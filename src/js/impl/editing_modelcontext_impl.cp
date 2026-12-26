@@ -6120,36 +6120,210 @@ fn wrapNodeWithBoolStyleOverride(ctx: *JSContext, doc: JSValue, node: JSValue, c
     }
 }
 
+fn removeTrailingRedundantBrAfterNode(ctx: *JSContext, node: JSValue, host: JSValue, alloc: std.mem.Allocator) {
+    let cur = JS_DupValue(ctx, node);
+    let g: usize = 0;
+    while (jsIsObj(cur) && (!jsIsObj(host) || !jsStrictEq(cur, host)) && g < 16) : (g += 1) {
+        const ns = getPropCStr(ctx, cur, "nextSibling");
+        if (jsIsObj(ns)) {
+            if (getPropInt(ctx, ns, "nodeType", 0) == 1) {
+                const ntag = getNodeTagLower(ctx, ns, alloc);
+                const is_br = std.mem.eql(u8, ntag, "br");
+                if (ntag.len > 0) unsafe { alloc.free(ntag); }
+                if (is_br && itOnlyEmptyInlineAfter(ctx, ns, host, alloc)) {
+                    const p_ns = getPropCStr(ctx, ns, "parentNode");
+                    if (jsIsObj(p_ns)) delRemoveChild(ctx, p_ns, ns);
+                    JS_FreeValue(ctx, p_ns);
+                }
+            }
+            JS_FreeValue(ctx, ns);
+            break;
+        }
+        JS_FreeValue(ctx, ns);
+        const p = getPropCStr(ctx, cur, "parentNode");
+        if (!jsIsObj(p) || (jsIsObj(host) && jsStrictEq(p, host)) || isBlockNodeForEditing(ctx, p)) {
+            JS_FreeValue(ctx, p);
+            break;
+        }
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    JS_FreeValue(ctx, cur);
+}
+
+fn splitOutOfBoolStyleForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd: []const u8, style_with_css: bool) {
+    if (!jsIsObj(node)) return;
+    const alloc = std.heap.c_allocator;
+    const host = getEditingHost(ctx, node);
+    defer JS_FreeValue(ctx, host);
+    if (!jsIsObj(host)) return;
+
+    removeTrailingRedundantBrAfterNode(ctx, node, host, alloc);
+
+    // Find highest inline ancestor matching `cmd` below `host` and any block boundary
+    let top_match = jsNull();
+    {
+        let cur = getPropCStr(ctx, node, "parentNode");
+        let g: usize = 0;
+        while (jsIsObj(cur) && !jsStrictEq(cur, host) && !isBlockNodeForEditing(ctx, cur) && g < 32) : (g += 1) {
+            if (getPropInt(ctx, cur, "nodeType", 0) == 1) {
+                const tag = getNodeTagLower(ctx, cur, alloc);
+                const matches = isStyleTagForCmd(tag, cmd) || isStyleSpanForCmd(ctx, cur, tag, cmd);
+                if (tag.len > 0) unsafe { alloc.free(tag); }
+                if (matches) {
+                    JS_FreeValue(ctx, top_match);
+                    top_match = JS_DupValue(ctx, cur);
+                }
+            }
+            const next = getPropCStr(ctx, cur, "parentNode");
+            JS_FreeValue(ctx, cur);
+            cur = next;
+        }
+        JS_FreeValue(ctx, cur);
+    }
+    defer JS_FreeValue(ctx, top_match);
+    if (!jsIsObj(top_match)) {
+        unwrapStyleAncestorForNode(ctx, doc, node, cmd, null, style_with_css);
+        return;
+    }
+
+    // Walk up from `node` to `top_match`, splitting inline ancestors after `cur_sub`
+    let cur_sub = JS_DupValue(ctx, node);
+    defer JS_FreeValue(ctx, cur_sub);
+    let step: usize = 0;
+    while (jsIsObj(cur_sub) && step < 32) : (step += 1) {
+        const anc = getPropCStr(ctx, cur_sub, "parentNode");
+        if (!jsIsObj(anc) || jsStrictEq(anc, host)) {
+            JS_FreeValue(ctx, anc);
+            break;
+        }
+        const anc_p = getPropCStr(ctx, anc, "parentNode");
+        if (!jsIsObj(anc_p)) {
+            JS_FreeValue(ctx, anc_p);
+            JS_FreeValue(ctx, anc);
+            break;
+        }
+        const is_top = jsStrictEq(anc, top_match);
+        const prev_s = getPropCStr(ctx, cur_sub, "previousSibling");
+        const has_prev = jsIsObj(prev_s);
+        JS_FreeValue(ctx, prev_s);
+
+        // Collect following siblings of cur_sub inside anc
+        let after_sibs = ManagedVec<JSValue>.init(alloc);
+        defer freeJSValueList(ctx, &after_sibs);
+        {
+            let nx = getPropCStr(ctx, cur_sub, "nextSibling");
+            while (jsIsObj(nx)) {
+                after_sibs.push(JS_DupValue(ctx, nx)) catch {};
+                const nx2 = getPropCStr(ctx, nx, "nextSibling");
+                JS_FreeValue(ctx, nx);
+                nx = nx2;
+            }
+            JS_FreeValue(ctx, nx);
+        }
+
+        const anc_next = getPropCStr(ctx, anc, "nextSibling");
+        if (is_top) {
+            // Move cur_sub right after top_match
+            fbInsertBefore(ctx, anc_p, cur_sub, anc_next);
+            // If top_match had following siblings, move them into a right clone of top_match after cur_sub
+            if (after_sibs.items.len > 0) {
+                const right_cl = rfCloneShallowWithoutId(ctx, anc);
+                if (jsIsObj(right_cl)) {
+                    let ri: usize = 0;
+                    while (ri < after_sibs.items.len) : (ri += 1) {
+                        delAppendChild(ctx, right_cl, after_sibs.items[ri]);
+                    }
+                    fbInsertBefore(ctx, anc_p, right_cl, anc_next);
+                    JS_FreeValue(ctx, right_cl);
+                }
+            }
+            if (!has_prev) {
+                const rem_fc = getPropCStr(ctx, anc, "firstChild");
+                const anc_empty = !jsIsObj(rem_fc);
+                JS_FreeValue(ctx, rem_fc);
+                if (anc_empty) delRemoveChild(ctx, anc_p, anc);
+            }
+            JS_FreeValue(ctx, anc_next);
+            JS_FreeValue(ctx, anc_p);
+            JS_FreeValue(ctx, anc);
+            break;
+        } else {
+            // anc is an inner inline wrapper (e.g. <i> inside <b>):
+            // split anc so cur_sub (and a single trailing <br> if it's the only following sibling)
+            // lives in its own clone of anc right after anc.
+            let take_trailing_br = false;
+            if (after_sibs.items.len == 1 && getPropInt(ctx, after_sibs.items[0], "nodeType", 0) == 1) {
+                const bt = getNodeTagLower(ctx, after_sibs.items[0], alloc);
+                take_trailing_br = std.mem.eql(u8, bt, "br");
+                if (bt.len > 0) unsafe { alloc.free(bt); }
+            }
+            if (has_prev) {
+                const mid_cl = rfCloneShallowWithoutId(ctx, anc);
+                if (jsIsObj(mid_cl)) {
+                    delAppendChild(ctx, mid_cl, cur_sub);
+                    if (take_trailing_br) {
+                        delAppendChild(ctx, mid_cl, after_sibs.items[0]);
+                    }
+                    fbInsertBefore(ctx, anc_p, mid_cl, anc_next);
+                    if (!take_trailing_br && after_sibs.items.len > 0) {
+                        const right_cl = rfCloneShallowWithoutId(ctx, anc);
+                        if (jsIsObj(right_cl)) {
+                            let ri: usize = 0;
+                            while (ri < after_sibs.items.len) : (ri += 1) {
+                                delAppendChild(ctx, right_cl, after_sibs.items[ri]);
+                            }
+                            fbInsertBefore(ctx, anc_p, right_cl, anc_next);
+                            JS_FreeValue(ctx, right_cl);
+                        }
+                    }
+                    JS_FreeValue(ctx, cur_sub);
+                    cur_sub = mid_cl;
+                }
+            } else {
+                // No preceding siblings inside anc: just step cur_sub up to anc
+                if (!take_trailing_br && after_sibs.items.len > 0) {
+                    const right_cl = rfCloneShallowWithoutId(ctx, anc);
+                    if (jsIsObj(right_cl)) {
+                        let ri: usize = 0;
+                        while (ri < after_sibs.items.len) : (ri += 1) {
+                            delAppendChild(ctx, right_cl, after_sibs.items[ri]);
+                        }
+                        fbInsertBefore(ctx, anc_p, right_cl, anc_next);
+                        JS_FreeValue(ctx, right_cl);
+                    }
+                }
+                JS_FreeValue(ctx, cur_sub);
+                cur_sub = JS_DupValue(ctx, anc);
+            }
+            JS_FreeValue(ctx, anc_next);
+            JS_FreeValue(ctx, anc_p);
+            JS_FreeValue(ctx, anc);
+        }
+    }
+}
+
 fn applyBoolStyleOverridesToNode(ctx: *JSContext, doc: JSValue, node: JSValue, st: JSValue, style_with_css: bool) {
     if (!jsIsObj(node) || !jsIsObj(st)) return;
-    if (ov := getStyleOverride(ctx, st, "bold")) {
-        if (ov && !isNodeStyledForCommand(ctx, node, "bold")) {
-            wrapNodeWithBoolStyleOverride(ctx, doc, node, "bold", style_with_css);
+    // Pass 1: apply false (toggle-off) overrides first so newly typed text splits out of matching inline ancestors
+    const bool_cmds: [6][]const u8 = [ "bold", "italic", "underline", "strikethrough", "subscript", "superscript" ];
+    let bi_off: usize = 0;
+    while (bi_off < bool_cmds.len) : (bi_off += 1) {
+        const bcmd = bool_cmds[bi_off];
+        if (ov := getStyleOverride(ctx, st, bcmd)) {
+            if (!ov && isNodeStyledForCommand(ctx, node, bcmd)) {
+                splitOutOfBoolStyleForNode(ctx, doc, node, bcmd, style_with_css);
+            }
         }
     }
-    if (ov := getStyleOverride(ctx, st, "italic")) {
-        if (ov && !isNodeStyledForCommand(ctx, node, "italic")) {
-            wrapNodeWithBoolStyleOverride(ctx, doc, node, "italic", style_with_css);
-        }
-    }
-    if (ov := getStyleOverride(ctx, st, "underline")) {
-        if (ov && !isNodeStyledForCommand(ctx, node, "underline")) {
-            wrapNodeWithBoolStyleOverride(ctx, doc, node, "underline", style_with_css);
-        }
-    }
-    if (ov := getStyleOverride(ctx, st, "strikethrough")) {
-        if (ov && !isNodeStyledForCommand(ctx, node, "strikethrough")) {
-            wrapNodeWithBoolStyleOverride(ctx, doc, node, "strikethrough", style_with_css);
-        }
-    }
-    if (ov := getStyleOverride(ctx, st, "subscript")) {
-        if (ov && !isNodeStyledForCommand(ctx, node, "subscript")) {
-            wrapNodeWithBoolStyleOverride(ctx, doc, node, "subscript", style_with_css);
-        }
-    }
-    if (ov := getStyleOverride(ctx, st, "superscript")) {
-        if (ov && !isNodeStyledForCommand(ctx, node, "superscript")) {
-            wrapNodeWithBoolStyleOverride(ctx, doc, node, "superscript", style_with_css);
+    // Pass 2: apply true (toggle-on) overrides
+    let bi_on: usize = 0;
+    while (bi_on < bool_cmds.len) : (bi_on += 1) {
+        const bcmd = bool_cmds[bi_on];
+        if (ov := getStyleOverride(ctx, st, bcmd)) {
+            if (ov && !isNodeStyledForCommand(ctx, node, bcmd)) {
+                wrapNodeWithBoolStyleOverride(ctx, doc, node, bcmd, style_with_css);
+            }
         }
     }
 }
@@ -18247,6 +18421,7 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
         };
         defer saved_vals.freeAll(alloc);
         const first_txt_del = itFirstTextAtRangeStart(ctx, sc, so, host);
+        defer JS_FreeValue(ctx, first_txt_del);
         if (jsIsObj(first_txt_del)) {
             saved_bold = isNodeStyledForCommand(ctx, first_txt_del, "bold");
             saved_italic = isNodeStyledForCommand(ctx, first_txt_del, "italic");
@@ -18255,7 +18430,6 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
             saved_sub = isNodeStyledForCommand(ctx, first_txt_del, "subscript");
             saved_sup = isNodeStyledForCommand(ctx, first_txt_del, "superscript");
             saved_vals = delCollectInlineValueStyles(ctx, first_txt_del, host, alloc);
-            JS_FreeValue(ctx, first_txt_del);
         }
 
         // If selection wraps an entire single <ul>/<ol> (e.g. {<ul><li>...</li></ul>}),
@@ -18608,8 +18782,10 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
         }
 
         // Batch2699b: restore saved inline styles as pending overrides only when
+        // the first text node in the deleted selection was actually removed and
         // the collapsed caret after deletion is no longer inside that style.
-        if (jsIsObj(st)) {
+        const first_txt_survived = jsIsObj(first_txt_del) && listIsInSubtree(ctx, host, first_txt_del);
+        if (jsIsObj(st) && !first_txt_survived) {
             const post_sc = getPropCStr(ctx, range, "startContainer");
             defer JS_FreeValue(ctx, post_sc);
             let wrote_ov = false;
@@ -20148,6 +20324,14 @@ fn wrapNodeWithStyleOverride(ctx: *JSContext, doc: JSValue, node: JSValue, cmd: 
             {
                 return;
             }
+            if (cur_col := getNodeColorValue(ctx, node, false, alloc)) {
+                const same_col = if (parsed_cur := parseCssColorRgba(cur_col))
+                    (parsed_cur.r == parsed_fg.r && parsed_cur.g == parsed_fg.g && parsed_cur.b == parsed_fg.b && parsed_cur.a == parsed_fg.a)
+                else
+                    false;
+                unsafe { alloc.free(cur_col); }
+                if (same_col) return;
+            }
         }
     }
     const parent = getPropCStr(ctx, node, "parentNode");
@@ -20158,10 +20342,43 @@ fn wrapNodeWithStyleOverride(ctx: *JSContext, doc: JSValue, node: JSValue, cmd: 
 
     const is_fs = std.mem.eql(u8, cmd, "fontsize");
     const fs_ov_code: u8 = if (is_fs) parseFontSizeExecValue(val) else 0;
+    if (is_fs && fs_ov_code > 0 && fs_ov_code != 3) {
+        const cur_fs_s = getNodeFontSizeValue(ctx, node, alloc);
+        const cur_fs_code = parseFontSizeExecValue(cur_fs_s);
+        if (cur_fs_code == fs_ov_code) return;
+    }
     const is_bg = std.mem.eql(u8, cmd, "backcolor") || std.mem.eql(u8, cmd, "hilitecolor");
     const is_fg_non_opaque = std.mem.eql(u8, cmd, "forecolor") && isNonOpaqueCssColor(val);
     const use_span = if (is_fs) (style_with_css && fs_ov_code != 7) else (style_with_css || is_bg || is_fg_non_opaque);
     const wrap_tag: []const u8 = if (use_span) "span" else "font";
+
+    // Merge multiple <font> attributes onto an existing sole-child <font> parent instead of nesting <font><font>
+    if (!use_span && getPropInt(ctx, parent, "nodeType", 0) == 1) {
+        const ptag = getNodeTagLower(ctx, parent, alloc);
+        const p_is_font = std.mem.eql(u8, ptag, "font");
+        if (ptag.len > 0) unsafe { alloc.free(ptag); }
+        if (p_is_font) {
+            const pfc = getPropCStr(ctx, parent, "firstChild");
+            const plc = getPropCStr(ctx, parent, "lastChild");
+            const sole_child = jsIsObj(pfc) && jsIsObj(plc) && jsStrictEq(pfc, node) && jsStrictEq(plc, node);
+            JS_FreeValue(ctx, pfc);
+            JS_FreeValue(ctx, plc);
+            if (sole_child) {
+                if (std.mem.eql(u8, cmd, "forecolor")) {
+                    if (parsed := parseCssColorRgba(val)) {
+                        const hex = formatCssColorHexLower(&parsed, alloc);
+                        if (hex.len > 0) {
+                            callSetAttribute(ctx, parent, "color", hex);
+                            unsafe { alloc.free(hex); }
+                            return;
+                        }
+                    }
+                }
+                setFontAttrForCmd(ctx, parent, cmd, val, alloc);
+                return;
+            }
+        }
+    }
 
     const tj = jsNewString(ctx, wrap_tag);
     let ca: [1]JSValue = [tj];
@@ -21659,6 +21876,37 @@ fn ipBuildEmptyLineWithInlineChain(
         JS_FreeValue(ctx, br);
     }
     return cur;
+}
+
+fn ipFindLeadingInlineText(ctx: *JSContext, start_el: JSValue, host: JSValue, alloc: std.mem.Allocator): JSValue {
+    if (!jsIsObj(start_el) || getPropInt(ctx, start_el, "nodeType", 0) != 1) return jsNull();
+    if (!lbIsStyleInlineCandidate(ctx, start_el, host, alloc)) return jsNull();
+    let cur = JS_DupValue(ctx, start_el);
+    let g: usize = 0;
+    while (jsIsObj(cur) && g < 32) : (g += 1) {
+        const fc = getPropCStr(ctx, cur, "firstChild");
+        JS_FreeValue(ctx, cur);
+        if (!jsIsObj(fc)) {
+            JS_FreeValue(ctx, fc);
+            return jsNull();
+        }
+        const nt = getPropInt(ctx, fc, "nodeType", 0);
+        if (nt == 3) {
+            if (isNodeEditable(ctx, fc) && getNodeTextLen(ctx, fc) > 0) {
+                return fc;
+            }
+            JS_FreeValue(ctx, fc);
+            return jsNull();
+        }
+        if (nt == 1 && lbIsStyleInlineCandidate(ctx, fc, host, alloc)) {
+            cur = fc;
+            continue;
+        }
+        JS_FreeValue(ctx, fc);
+        return jsNull();
+    }
+    JS_FreeValue(ctx, cur);
+    return jsNull();
 }
 
 fn performInsertParagraph(ctx: *JSContext, doc: JSValue, range: JSValue, default_sep_in: []const u8, alloc: std.mem.Allocator): bool {
@@ -24307,7 +24555,7 @@ fn performInsertLineBreak(ctx: *JSContext, doc: JSValue, range: JSValue, st: JSV
                     keep_inline = JS_DupValue(ctx, sc0);
                 } else if (so0 >= 0) {
                     const cand_ch = delGetChildAt(ctx, sc0, so0);
-                    if (lbIsStyleInlineCandidate(ctx, cand_ch, host0, alloc)) {
+                    if (lbIsStyleInlineCandidate(ctx, cand_ch, host0, alloc) && !lbIsEmptyInlineElem(ctx, cand_ch, host0, alloc)) {
                         keep_inline_orig = JS_DupValue(ctx, cand_ch);
                         keep_inline_clone = rfCloneShallowWithoutId(ctx, cand_ch);
                     }
@@ -24582,6 +24830,17 @@ fn performInsertLineBreak(ctx: *JSContext, doc: JSValue, range: JSValue, st: JSV
                 }
                 JS_FreeValue(ctx, sa_fn);
                 JS_FreeValue(ctx, col_fn);
+                if (non_collapsed) {
+                    const ns_br = getPropCStr(ctx, br1, "nextSibling");
+                    if (jsIsObj(ns_br) && getPropInt(ctx, ns_br, "nodeType", 0) == 1) {
+                        const lead_lb = ipFindLeadingInlineText(ctx, ns_br, host_lb, alloc);
+                        if (jsIsObj(lead_lb)) {
+                            setRangeEndpoints(ctx, range, lead_lb, 0, lead_lb, 0);
+                            JS_FreeValue(ctx, lead_lb);
+                        }
+                    }
+                    JS_FreeValue(ctx, ns_br);
+                }
                 return true;
             }
         }
@@ -25423,6 +25682,20 @@ fn editRequireDocumentBrand(ctx: *JSContext, this_val: JSValue): bool {
         defer JS_FreeValue(ctx, range);
         if (!jsIsObj(range)) return jsBool(false);
 
+        const sc_tl = getPropCStr(ctx, range, "startContainer");
+        defer JS_FreeValue(ctx, sc_tl);
+        if (jsIsObj(sc_tl) && getPropInt(ctx, sc_tl, "nodeType", 0) == 1) {
+            const sc_tag_tl = getNodeTagLower(ctx, sc_tl, alloc);
+            const is_tbl_row_sec = std.mem.eql(u8, sc_tag_tl, "tr") ||
+                std.mem.eql(u8, sc_tag_tl, "tbody") ||
+                std.mem.eql(u8, sc_tag_tl, "thead") ||
+                std.mem.eql(u8, sc_tag_tl, "tfoot");
+            if (sc_tag_tl.len > 0) unsafe { alloc.free(sc_tag_tl); }
+            if (is_tbl_row_sec && !isNodeInListTag(ctx, sc_tl, target_tag, alloc)) {
+                return jsBool(false);
+            }
+        }
+
         let texts = ManagedVec<JSValue>.init(alloc);
         defer freeJSValueList(ctx, &texts);
         collectRangeTextNodes(ctx, range, &texts);
@@ -25522,6 +25795,20 @@ fn editRequireDocumentBrand(ctx: *JSContext, this_val: JSValue): bool {
         const range = getActiveEditingRange(ctx, this_val);
         defer JS_FreeValue(ctx, range);
         if (!jsIsObj(range)) return jsBool(false);
+
+        const sc_tl = getPropCStr(ctx, range, "startContainer");
+        defer JS_FreeValue(ctx, sc_tl);
+        if (jsIsObj(sc_tl) && getPropInt(ctx, sc_tl, "nodeType", 0) == 1) {
+            const sc_tag_tl = getNodeTagLower(ctx, sc_tl, alloc);
+            const is_tbl_row_sec = std.mem.eql(u8, sc_tag_tl, "tr") ||
+                std.mem.eql(u8, sc_tag_tl, "tbody") ||
+                std.mem.eql(u8, sc_tag_tl, "thead") ||
+                std.mem.eql(u8, sc_tag_tl, "tfoot");
+            if (sc_tag_tl.len > 0) unsafe { alloc.free(sc_tag_tl); }
+            if (is_tbl_row_sec && !isNodeInListTag(ctx, sc_tl, target_tag, alloc)) {
+                return jsBool(false);
+            }
+        }
 
         let texts = ManagedVec<JSValue>.init(alloc);
         defer freeJSValueList(ctx, &texts);
@@ -27787,12 +28074,127 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         syncOverridesWithRange(ctx, st, range);
         const had_ov_ip = hasAnyActiveOverride(ctx, st);
         const sc_ip = getPropCStr(ctx, range, "startContainer");
+        const ec_ip = getPropCStr(ctx, range, "endContainer");
+        const so_ip = getPropInt(ctx, range, "startOffset", 0);
+        const eo_ip = getPropInt(ctx, range, "endOffset", 0);
+        const ip_non_collapsed = !jsStrictEq(sc_ip, ec_ip) || so_ip != eo_ip;
         const host_ip = getEditingHost(ctx, sc_ip);
-        JS_FreeValue(ctx, sc_ip);
         defer JS_FreeValue(ctx, host_ip);
+
+        // Save inline styles at range start across non-collapsed insertParagraph
+        let ip_saved_bold = false;
+        let ip_saved_italic = false;
+        let ip_saved_underline = false;
+        let ip_saved_strike = false;
+        let ip_saved_sub = false;
+        let ip_saved_sup = false;
+        let ip_saved_vals = DelSavedInlineValues{
+            fontname: null,
+            fontsize: null,
+            forecolor: null,
+            backcolor: null,
+            createlink: null,
+        };
+        defer ip_saved_vals.freeAll(alloc);
+        let ip_first_txt = jsNull();
+        defer JS_FreeValue(ctx, ip_first_txt);
+        if (ip_non_collapsed && jsIsObj(host_ip)) {
+            ip_first_txt = itFirstTextAtRangeStart(ctx, sc_ip, so_ip, host_ip);
+            if (jsIsObj(ip_first_txt)) {
+                ip_saved_bold = isNodeStyledForCommand(ctx, ip_first_txt, "bold");
+                ip_saved_italic = isNodeStyledForCommand(ctx, ip_first_txt, "italic");
+                ip_saved_underline = isNodeStyledForCommand(ctx, ip_first_txt, "underline");
+                ip_saved_strike = isNodeStyledForCommand(ctx, ip_first_txt, "strikethrough");
+                ip_saved_sub = isNodeStyledForCommand(ctx, ip_first_txt, "subscript");
+                ip_saved_sup = isNodeStyledForCommand(ctx, ip_first_txt, "superscript");
+                ip_saved_vals = delCollectInlineValueStyles(ctx, ip_first_txt, host_ip, alloc);
+            }
+        }
+        JS_FreeValue(ctx, sc_ip);
+        JS_FreeValue(ctx, ec_ip);
+
         const before_html_ip = if (jsIsObj(host_ip)) getPropCStr(ctx, host_ip, "innerHTML") else jsUndefined();
         defer JS_FreeValue(ctx, before_html_ip);
         const ok_ip = performInsertParagraph(ctx, doc, range, sep_ip, alloc);
+        if (ok_ip && ip_non_collapsed && jsIsObj(host_ip)) {
+            // If caret landed at offset 0 of the new paragraph right before a surviving inline element
+            // (e.g. <div>[]<b><i>f</i></b>ghi</div>), step into its leading text node.
+            const p_sc0 = getPropCStr(ctx, range, "startContainer");
+            const p_so0 = getPropInt(ctx, range, "startOffset", 0);
+            if (jsIsObj(p_sc0) && getPropInt(ctx, p_sc0, "nodeType", 0) == 1 && p_so0 == 0) {
+                const fc_p = delGetChildAt(ctx, p_sc0, 0);
+                if (jsIsObj(fc_p) && getPropInt(ctx, fc_p, "nodeType", 0) == 1) {
+                    const lead_ip = ipFindLeadingInlineText(ctx, fc_p, host_ip, alloc);
+                    if (jsIsObj(lead_ip)) {
+                        setRangeEndpoints(ctx, range, lead_ip, 0, lead_ip, 0);
+                        JS_FreeValue(ctx, lead_ip);
+                    }
+                }
+                JS_FreeValue(ctx, fc_p);
+            }
+            JS_FreeValue(ctx, p_sc0);
+
+            // Restore saved inline styles as overrides if the deleted text node did not survive
+            const ip_first_survived = jsIsObj(ip_first_txt) && listIsInSubtree(ctx, host_ip, ip_first_txt);
+            if (jsIsObj(st) && !ip_first_survived) {
+                const post_sc_ip = getPropCStr(ctx, range, "startContainer");
+                defer JS_FreeValue(ctx, post_sc_ip);
+                let wrote_ov_ip = false;
+                if (jsIsObj(post_sc_ip)) {
+                    if (ip_saved_bold && !isNodeStyledForCommand(ctx, post_sc_ip, "bold") && getStyleOverride(ctx, st, "bold") == null) {
+                        setStyleOverride(ctx, st, "bold", true);
+                        wrote_ov_ip = true;
+                    }
+                    if (ip_saved_italic && !isNodeStyledForCommand(ctx, post_sc_ip, "italic") && getStyleOverride(ctx, st, "italic") == null) {
+                        setStyleOverride(ctx, st, "italic", true);
+                        wrote_ov_ip = true;
+                    }
+                    if (ip_saved_underline && !isNodeStyledForCommand(ctx, post_sc_ip, "underline") && getStyleOverride(ctx, st, "underline") == null) {
+                        setStyleOverride(ctx, st, "underline", true);
+                        wrote_ov_ip = true;
+                    }
+                    if (ip_saved_strike && !isNodeStyledForCommand(ctx, post_sc_ip, "strikethrough") && getStyleOverride(ctx, st, "strikethrough") == null) {
+                        setStyleOverride(ctx, st, "strikethrough", true);
+                        wrote_ov_ip = true;
+                    }
+                    if (ip_saved_sub && !isNodeStyledForCommand(ctx, post_sc_ip, "subscript") && getStyleOverride(ctx, st, "subscript") == null) {
+                        setStyleOverride(ctx, st, "subscript", true);
+                        wrote_ov_ip = true;
+                    }
+                    if (ip_saved_sup && !isNodeStyledForCommand(ctx, post_sc_ip, "superscript") && getStyleOverride(ctx, st, "superscript") == null) {
+                        setStyleOverride(ctx, st, "superscript", true);
+                        wrote_ov_ip = true;
+                    }
+                    if (ip_saved_vals.fontname != null || ip_saved_vals.fontsize != null || ip_saved_vals.forecolor != null || ip_saved_vals.backcolor != null || ip_saved_vals.createlink != null) {
+                        let post_vals_ip = delCollectInlineValueStyles(ctx, post_sc_ip, host_ip, alloc);
+                        defer post_vals_ip.freeAll(alloc);
+                        if (ip_saved_vals.fontname != null && post_vals_ip.fontname == null && !isOverridePropActive(ctx, st, "override_fontname")) {
+                            setValueOverride(ctx, st, "fontname", ip_saved_vals.fontname.?);
+                            wrote_ov_ip = true;
+                        }
+                        if (ip_saved_vals.fontsize != null && post_vals_ip.fontsize == null && !isOverridePropActive(ctx, st, "override_fontsize")) {
+                            setValueOverride(ctx, st, "fontsize", ip_saved_vals.fontsize.?);
+                            wrote_ov_ip = true;
+                        }
+                        if (ip_saved_vals.forecolor != null && post_vals_ip.forecolor == null && !isOverridePropActive(ctx, st, "override_forecolor")) {
+                            setValueOverride(ctx, st, "forecolor", ip_saved_vals.forecolor.?);
+                            wrote_ov_ip = true;
+                        }
+                        if (ip_saved_vals.backcolor != null && post_vals_ip.backcolor == null && !isOverridePropActive(ctx, st, "override_backcolor")) {
+                            setValueOverride(ctx, st, "backcolor", ip_saved_vals.backcolor.?);
+                            wrote_ov_ip = true;
+                        }
+                        if (ip_saved_vals.createlink != null && post_vals_ip.createlink == null && !isOverridePropActive(ctx, st, "override_createlink")) {
+                            setValueOverride(ctx, st, "createlink", ip_saved_vals.createlink.?);
+                            wrote_ov_ip = true;
+                        }
+                    }
+                }
+                if (wrote_ov_ip) {
+                    recordOverrideRange(ctx, st, range);
+                }
+            }
+        }
         if (ok_ip && jsIsObj(host_ip)) {
             const after_html_ip = getPropCStr(ctx, host_ip, "innerHTML");
             pushSnapshotUndoEntry(ctx, st, host_ip, before_html_ip, after_html_ip);

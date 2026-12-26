@@ -26,6 +26,7 @@ import {
     JS_NewObject,
     JS_NewArray,
     JS_Call,
+    JS_CallConstructor,
     JS_GetException,
     JS_IsArray,
     JS_IsFunction,
@@ -3825,27 +3826,364 @@ fn wpApplyInheritFunctions(wctx: WpCtx) {
     }
 }
 
-fn wpMeasureIntrinsicAxisPx(wctx: WpCtx, is_horiz: bool, font_size: f64): f64 {
-    let total: f64 = 0.0;
-    const pseudos: [2][]const u8 = [ "::before", "::after" ];
-    for (ps of pseudos) {
-        const pmap = wpCollectRawComputedMapReadonly(wctx, wctx.element, ps);
-        defer JS_FreeValue(wctx.ctx, pmap);
-        const cont = wpTrim(wpMapGet(wctx, pmap, "content"));
-        if (cont.len > 0 && !wpEqlIgnoreCase(cont, "none") && !wpEqlIgnoreCase(cont, "normal")) {
-            const prop_k = if (is_horiz) "width" else "height";
-            const pv = wpTrim(wpMapGet(wctx, pmap, prop_k));
-            if (pv.len > 0) {
-                if (px := wpEvalCssLengthExpr(wctx, pv, null, font_size, null)) {
-                    if (is_horiz) {
-                        if (px > total) total = px;
-                    } else {
-                        total += px;
+const WpPseudoFlags = struct {
+    has_before: bool,
+    has_after: bool,
+};
+
+const WpStylePseudoScanSlot = struct {
+    ctx_ptr: usize,
+    sn_ptr: u64,
+    dom_epoch: f64,
+    cssom_epoch: f64,
+    has_before: bool,
+    has_after: bool,
+};
+
+const WpIntrinsicAxisCacheSlot = struct {
+    ctx_ptr: usize,
+    el_nid: i32,
+    dom_epoch: f64,
+    cssom_epoch: f64,
+    fs_bits: u64,
+    is_horiz: bool,
+    val: f64,
+};
+
+const WpIntrinsicWCacheSlot = struct {
+    ctx_ptr: usize,
+    el_nid: i32,
+    dom_epoch: f64,
+    cssom_epoch: f64,
+    fs_bits: u64,
+    min_w: f64,
+    max_w: f64,
+};
+
+@tls let wp_style_pseudo_cache: [32]WpStylePseudoScanSlot = undefined;
+@tls let wp_style_pseudo_cache_inited: bool = false;
+@tls let wp_intr_axis_cache: [64]WpIntrinsicAxisCacheSlot = undefined;
+@tls let wp_intr_axis_cache_inited: bool = false;
+@tls let wp_intr_w_cache: [64]WpIntrinsicWCacheSlot = undefined;
+@tls let wp_intr_w_cache_inited: bool = false;
+
+fn wpEnsureIntrinsicCachesInit() {
+    if (!wp_style_pseudo_cache_inited) {
+        let i: usize = 0;
+        while (i < 32) : (i += 1) {
+            wp_style_pseudo_cache[i] = WpStylePseudoScanSlot{
+                ctx_ptr: 0,
+                sn_ptr: 0,
+                dom_epoch: -1.0,
+                cssom_epoch: -1.0,
+                has_before: false,
+                has_after: false,
+            };
+        }
+        wp_style_pseudo_cache_inited = true;
+    }
+    if (!wp_intr_axis_cache_inited) {
+        let i: usize = 0;
+        while (i < 64) : (i += 1) {
+            wp_intr_axis_cache[i] = WpIntrinsicAxisCacheSlot{
+                ctx_ptr: 0,
+                el_nid: 0,
+                dom_epoch: -1.0,
+                cssom_epoch: -1.0,
+                fs_bits: 0,
+                is_horiz: false,
+                val: 0.0,
+            };
+        }
+        wp_intr_axis_cache_inited = true;
+    }
+    if (!wp_intr_w_cache_inited) {
+        let i: usize = 0;
+        while (i < 64) : (i += 1) {
+            wp_intr_w_cache[i] = WpIntrinsicWCacheSlot{
+                ctx_ptr: 0,
+                el_nid: 0,
+                dom_epoch: -1.0,
+                cssom_epoch: -1.0,
+                fs_bits: 0,
+                min_w: 0.0,
+                max_w: 0.0,
+            };
+        }
+        wp_intr_w_cache_inited = true;
+    }
+}
+
+fn wpGetFloatProp(ctx: *JSContext, obj: JSValue, name: [*c]const u8, fallback: f64): f64 {
+    if (!wpIsObj(obj)) return fallback;
+    const v = JS_GetPropertyStr(ctx, obj, name);
+    defer JS_FreeValue(ctx, v);
+    if (fv := wpJsToF64Opt(ctx, v)) return fv;
+    return fallback;
+}
+
+fn wpNewEmptyJsMap(wctx: WpCtx): JSValue {
+    const ctor = wpGetPropStr(wctx.ctx, wctx.global_obj, "Map");
+    defer JS_FreeValue(wctx.ctx, ctor);
+    if (!JS_IsFunction(wctx.ctx, ctor)) return JS_NewObject(wctx.ctx);
+    let dummy: [1]JSValue = [jsUndefined()];
+    const m = JS_CallConstructor(wctx.ctx, ctor, 0, unsafe { @ptrCast(&dummy[0]) });
+    if (jsIsException(m)) {
+        wpClearEx(wctx.ctx);
+        return JS_NewObject(wctx.ctx);
+    }
+    return m;
+}
+
+fn wpScanJsStrForPseudos(ctx: *JSContext, jv: JSValue): WpPseudoFlags {
+    if (jv.tag != JS_TAG_STRING) return WpPseudoFlags{ has_before: false, has_after: false };
+    let s_len: usize = 0;
+    const s_ptr = JS_ToCStringLen2(ctx, &s_len, jv, 0);
+    if (s_ptr == null) {
+        wpClearEx(ctx);
+        return WpPseudoFlags{ has_before: false, has_after: false };
+    }
+    defer JS_FreeCString(ctx, s_ptr);
+    if (s_len < 5) return WpPseudoFlags{ has_before: false, has_after: false };
+    const slice = unsafe { s_ptr.?[0..s_len] };
+    return WpPseudoFlags{
+        has_before: wpContainsIgnoreCase(slice, "before"),
+        has_after: wpContainsIgnoreCase(slice, "after"),
+    };
+}
+
+fn wpScanStyleNodePseudos(wctx: WpCtx, sn: JSValue, ctx_ptr: usize, dom_epoch: f64, cssom_epoch: f64): WpPseudoFlags {
+    if (!wpIsObj(sn)) return WpPseudoFlags{ has_before: false, has_after: false };
+    const sn_ptr = unsafe { sn.u.uint64 };
+    const slot_idx = @as(usize, @intCast((sn_ptr >> 4) & 31));
+    const slot = wp_style_pseudo_cache[slot_idx];
+    if (slot.ctx_ptr == ctx_ptr && slot.sn_ptr == sn_ptr && slot.dom_epoch == dom_epoch && slot.cssom_epoch == cssom_epoch) {
+        return WpPseudoFlags{ has_before: slot.has_before, has_after: slot.has_after };
+    }
+
+    let flags = WpPseudoFlags{ has_before: true, has_after: true };
+    const tag = wpGetElementTagLow(wctx, sn);
+    if (!std.mem.eql(u8, tag, "link")) {
+        let checked = false;
+        const sh = wpGetPropStr(wctx.ctx, sn, "_sheet");
+        defer JS_FreeValue(wctx.ctx, sh);
+        if (wpIsObj(sh)) {
+            const has_mut_v = wpGetPropStr(wctx.ctx, sh, "_hasCssomMutation");
+            const has_mut = JS_ToBool(wctx.ctx, has_mut_v) > 0;
+            JS_FreeValue(wctx.ctx, has_mut_v);
+            const ct = wpGetPropStr(wctx.ctx, sh, "_cascadeCssText");
+            defer JS_FreeValue(wctx.ctx, ct);
+            if (ct.tag == JS_TAG_STRING) {
+                let ct_len: usize = 0;
+                const ct_ptr = JS_ToCStringLen2(wctx.ctx, &ct_len, ct, 0);
+                if (ct_ptr != null) {
+                    if (has_mut || ct_len > 0) {
+                        const ct_slice = unsafe { ct_ptr.?[0..ct_len] };
+                        flags = WpPseudoFlags{
+                            has_before: ct_len >= 6 && wpContainsIgnoreCase(ct_slice, "before"),
+                            has_after: ct_len >= 5 && wpContainsIgnoreCase(ct_slice, "after"),
+                        };
+                        checked = true;
                     }
+                    JS_FreeCString(wctx.ctx, ct_ptr);
+                } else {
+                    wpClearEx(wctx.ctx);
                 }
             }
         }
+        if (!checked) {
+            const tc = wpGetPropStr(wctx.ctx, sn, "textContent");
+            defer JS_FreeValue(wctx.ctx, tc);
+            flags = wpScanJsStrForPseudos(wctx.ctx, tc);
+        }
     }
+
+    wp_style_pseudo_cache[slot_idx] = WpStylePseudoScanSlot{
+        ctx_ptr: ctx_ptr,
+        sn_ptr: sn_ptr,
+        dom_epoch: dom_epoch,
+        cssom_epoch: cssom_epoch,
+        has_before: flags.has_before,
+        has_after: flags.has_after,
+    };
+    return flags;
+}
+
+fn wpHasAdoptedSheetsForEl(wctx: WpCtx, el: JSValue): bool {
+    const od = wpGetPropStr(wctx.ctx, el, "ownerDocument");
+    const doc = if (wpIsObj(od)) od else blk_doc: {
+        JS_FreeValue(wctx.ctx, od);
+        break :blk_doc wpGetPropStr(wctx.ctx, wctx.global_obj, "document");
+    };
+    defer JS_FreeValue(wctx.ctx, doc);
+    if (wpIsObj(doc)) {
+        const ad = wpGetPropStr(wctx.ctx, doc, "adoptedStyleSheets");
+        defer JS_FreeValue(wctx.ctx, ad);
+        if (wpIsObj(ad) && wpGetIntProp(wctx.ctx, ad, "length", 0) > 0) return true;
+    }
+    const grn = wpGetPropStr(wctx.ctx, el, "getRootNode");
+    defer JS_FreeValue(wctx.ctx, grn);
+    if (JS_IsFunction(wctx.ctx, grn)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const root = JS_Call(wctx.ctx, grn, el, 0, unsafe { @ptrCast(&dummy[0]) });
+        if (jsIsException(root)) {
+            wpClearEx(wctx.ctx);
+        } else {
+            defer JS_FreeValue(wctx.ctx, root);
+            if (wpIsObj(root) && wpGetIntProp(wctx.ctx, root, "nodeType", 0) == 11) {
+                const rad = wpGetPropStr(wctx.ctx, root, "adoptedStyleSheets");
+                defer JS_FreeValue(wctx.ctx, rad);
+                if (wpIsObj(rad) && wpGetIntProp(wctx.ctx, rad, "length", 0) > 0) return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn wpIsPseudoValNeedsFullMap(v: []const u8): bool {
+    if (v.len == 0) return false;
+    if (wpContainsIgnoreCase(v, "var(")) return true;
+    if (wpEqlIgnoreCase(v, "inherit") || wpEqlIgnoreCase(v, "unset") ||
+        wpEqlIgnoreCase(v, "revert") || wpEqlIgnoreCase(v, "revert-layer")) return true;
+    return false;
+}
+
+fn wpMeasurePseudoDimPx(
+    wctx: WpCtx,
+    ps: []const u8,
+    is_before: bool,
+    is_horiz: bool,
+    font_size: f64,
+    style_nodes: JSValue,
+    has_adopted: bool,
+    ua_has_pseudo: bool,
+    ctx_ptr: usize,
+    dom_epoch: f64,
+    cssom_epoch: f64,
+): f64 {
+    const filtered = JS_NewArray(wctx.ctx);
+    defer JS_FreeValue(wctx.ctx, filtered);
+    let filt_len: u32 = 0;
+    if (wpIsObj(style_nodes)) {
+        const sn_len = wpGetIntProp(wctx.ctx, style_nodes, "length", 0);
+        let si: i32 = 0;
+        while (si < sn_len) : (si += 1) {
+            const sn = JS_GetPropertyUint32(wctx.ctx, style_nodes, @as(u32, @intCast(si)));
+            if (!wpIsObj(sn)) {
+                JS_FreeValue(wctx.ctx, sn);
+                continue;
+            }
+            const fl = wpScanStyleNodePseudos(wctx, sn, ctx_ptr, dom_epoch, cssom_epoch);
+            const match_ps = if (is_before) fl.has_before else fl.has_after;
+            if (match_ps) {
+                * = JS_SetPropertyUint32(wctx.ctx, filtered, filt_len, sn);
+                filt_len += 1;
+            } else {
+                JS_FreeValue(wctx.ctx, sn);
+            }
+        }
+    }
+
+    if (filt_len == 0 && !has_adopted && !ua_has_pseudo) {
+        return 0.0;
+    }
+
+    const own_map = wpNewEmptyJsMap(wctx);
+    defer JS_FreeValue(wctx.ctx, own_map);
+    const j_ps = jsNewString(wctx.ctx, ps);
+    defer JS_FreeValue(wctx.ctx, j_ps);
+    let cargs: [4]JSValue = [wctx.element, filtered, j_ps, own_map];
+    const cres = wpCallWinHelper(
+        wctx.ctx,
+        wctx.global_obj,
+        "__capsurf_win_collectElementOwnDeclarations",
+        "collectElementOwnDeclarations",
+        4,
+        unsafe { @ptrCast(&cargs[0]) },
+    );
+    JS_FreeValue(wctx.ctx, cres);
+
+    const cont = wpTrim(wpMapGet(wctx, own_map, "content"));
+    const prop_k = if (is_horiz) "width" else "height";
+    const pv = wpTrim(wpMapGet(wctx, own_map, prop_k));
+
+    if (wpIsPseudoValNeedsFullMap(cont) || wpIsPseudoValNeedsFullMap(pv)) {
+        const pmap = wpCollectRawComputedMapReadonly(wctx, wctx.element, ps);
+        defer JS_FreeValue(wctx.ctx, pmap);
+        const f_cont = wpTrim(wpMapGet(wctx, pmap, "content"));
+        if (f_cont.len > 0 && !wpEqlIgnoreCase(f_cont, "none") && !wpEqlIgnoreCase(f_cont, "normal")) {
+            const f_pv = wpTrim(wpMapGet(wctx, pmap, prop_k));
+            if (f_pv.len > 0) {
+                if (px := wpEvalCssLengthExpr(wctx, f_pv, null, font_size, null)) {
+                    return px;
+                }
+            }
+        }
+        return 0.0;
+    }
+
+    if (cont.len == 0 || wpEqlIgnoreCase(cont, "none") || wpEqlIgnoreCase(cont, "normal")) {
+        return 0.0;
+    }
+    if (pv.len > 0) {
+        if (px := wpEvalCssLengthExpr(wctx, pv, null, font_size, null)) {
+            return px;
+        }
+    }
+    return 0.0;
+}
+
+fn wpMeasureIntrinsicAxisPx(wctx: WpCtx, is_horiz: bool, font_size: f64): f64 {
+    wpEnsureIntrinsicCachesInit();
+    const ctx_ptr = unsafe { @intFromPtr(wctx.ctx) };
+    const el_nid = wpGetIntProp(wctx.ctx, wctx.element, "_nid", 0);
+    const dom_epoch = wpGetFloatProp(wctx.ctx, wctx.global_obj, "__capsurf_domMutationEpoch", 0.0);
+    const cssom_epoch = wpGetFloatProp(wctx.ctx, wctx.global_obj, "__capsurf_cssom_epoch", 0.0);
+    const fs_bits = @as(u64, @bitCast(font_size));
+
+    if (el_nid > 0) {
+        const slot_idx = @as(usize, @intCast(((@as(u32, @intCast(el_nid)) *% 2654435761) ^ (if (is_horiz) @as(u32, 1) else @as(u32, 0))) & 63));
+        const slot = wp_intr_axis_cache[slot_idx];
+        if (slot.ctx_ptr == ctx_ptr && slot.el_nid == el_nid &&
+            slot.dom_epoch == dom_epoch && slot.cssom_epoch == cssom_epoch &&
+            slot.fs_bits == fs_bits && slot.is_horiz == is_horiz) {
+            return slot.val;
+        }
+    }
+
+    let total: f64 = 0.0;
+    let sn_args: [1]JSValue = [wctx.element];
+    const style_nodes = wpCallWinHelper(
+        wctx.ctx,
+        wctx.global_obj,
+        "__capsurf_win_getStyleNodesForElement",
+        "getStyleNodesForElement",
+        1,
+        unsafe { @ptrCast(&sn_args[0]) },
+    );
+    defer JS_FreeValue(wctx.ctx, style_nodes);
+    const has_adopted = wpHasAdoptedSheetsForEl(wctx, wctx.element);
+    const ua_v = wpGetPropStr(wctx.ctx, wctx.global_obj, "__capsurf_tty_ua_css_text");
+    const ua_flags = wpScanJsStrForPseudos(wctx.ctx, ua_v);
+    JS_FreeValue(wctx.ctx, ua_v);
+
+    const b_px = wpMeasurePseudoDimPx(wctx, "::before", true, is_horiz, font_size, style_nodes, has_adopted, ua_flags.has_before, ctx_ptr, dom_epoch, cssom_epoch);
+    if (b_px > 0.0) {
+        if (is_horiz) {
+            if (b_px > total) total = b_px;
+        } else {
+            total += b_px;
+        }
+    }
+    const a_px = wpMeasurePseudoDimPx(wctx, "::after", false, is_horiz, font_size, style_nodes, has_adopted, ua_flags.has_after, ctx_ptr, dom_epoch, cssom_epoch);
+    if (a_px > 0.0) {
+        if (is_horiz) {
+            if (a_px > total) total = a_px;
+        } else {
+            total += a_px;
+        }
+    }
+
     const ch = wpGetPropStr(wctx.ctx, wctx.element, "children");
     defer JS_FreeValue(wctx.ctx, ch);
     if (wpIsObj(ch)) {
@@ -3862,27 +4200,63 @@ fn wpMeasureIntrinsicAxisPx(wctx: WpCtx, is_horiz: bool, font_size: f64): f64 {
             }
         }
     }
+
+    if (el_nid > 0) {
+        const slot_idx = @as(usize, @intCast(((@as(u32, @intCast(el_nid)) *% 2654435761) ^ (if (is_horiz) @as(u32, 1) else @as(u32, 0))) & 63));
+        wp_intr_axis_cache[slot_idx] = WpIntrinsicAxisCacheSlot{
+            ctx_ptr: ctx_ptr,
+            el_nid: el_nid,
+            dom_epoch: dom_epoch,
+            cssom_epoch: cssom_epoch,
+            fs_bits: fs_bits,
+            is_horiz: is_horiz,
+            val: total,
+        };
+    }
     return total;
 }
 
 fn wpMeasureIntrinsicW(wctx: WpCtx, font_size: f64): WpIntrinsicW {
-    let min_w: f64 = 0.0;
-    let max_w: f64 = 0.0;
-    const pseudos: [2][]const u8 = [ "::before", "::after" ];
-    for (ps of pseudos) {
-        const pmap = wpCollectRawComputedMapReadonly(wctx, wctx.element, ps);
-        defer JS_FreeValue(wctx.ctx, pmap);
-        const cont = wpTrim(wpMapGet(wctx, pmap, "content"));
-        if (cont.len > 0 && !wpEqlIgnoreCase(cont, "none") && !wpEqlIgnoreCase(cont, "normal")) {
-            const pv = wpTrim(wpMapGet(wctx, pmap, "width"));
-            if (pv.len > 0) {
-                if (px := wpEvalCssLengthExpr(wctx, pv, null, font_size, null)) {
-                    if (px > min_w) min_w = px;
-                    if (px > max_w) max_w = px;
-                }
-            }
+    wpEnsureIntrinsicCachesInit();
+    const ctx_ptr = unsafe { @intFromPtr(wctx.ctx) };
+    const el_nid = wpGetIntProp(wctx.ctx, wctx.element, "_nid", 0);
+    const dom_epoch = wpGetFloatProp(wctx.ctx, wctx.global_obj, "__capsurf_domMutationEpoch", 0.0);
+    const cssom_epoch = wpGetFloatProp(wctx.ctx, wctx.global_obj, "__capsurf_cssom_epoch", 0.0);
+    const fs_bits = @as(u64, @bitCast(font_size));
+
+    if (el_nid > 0) {
+        const slot_idx = @as(usize, @intCast((@as(u32, @intCast(el_nid)) *% 2654435761) & 63));
+        const slot = wp_intr_w_cache[slot_idx];
+        if (slot.ctx_ptr == ctx_ptr && slot.el_nid == el_nid &&
+            slot.dom_epoch == dom_epoch && slot.cssom_epoch == cssom_epoch &&
+            slot.fs_bits == fs_bits) {
+            return WpIntrinsicW{ min_w: slot.min_w, max_w: slot.max_w };
         }
     }
+
+    let min_w: f64 = 0.0;
+    let max_w: f64 = 0.0;
+    let sn_args: [1]JSValue = [wctx.element];
+    const style_nodes = wpCallWinHelper(
+        wctx.ctx,
+        wctx.global_obj,
+        "__capsurf_win_getStyleNodesForElement",
+        "getStyleNodesForElement",
+        1,
+        unsafe { @ptrCast(&sn_args[0]) },
+    );
+    defer JS_FreeValue(wctx.ctx, style_nodes);
+    const has_adopted = wpHasAdoptedSheetsForEl(wctx, wctx.element);
+    const ua_v = wpGetPropStr(wctx.ctx, wctx.global_obj, "__capsurf_tty_ua_css_text");
+    const ua_flags = wpScanJsStrForPseudos(wctx.ctx, ua_v);
+    JS_FreeValue(wctx.ctx, ua_v);
+
+    const b_px = wpMeasurePseudoDimPx(wctx, "::before", true, true, font_size, style_nodes, has_adopted, ua_flags.has_before, ctx_ptr, dom_epoch, cssom_epoch);
+    if (b_px > min_w) min_w = b_px;
+    if (b_px > max_w) max_w = b_px;
+    const a_px = wpMeasurePseudoDimPx(wctx, "::after", false, true, font_size, style_nodes, has_adopted, ua_flags.has_after, ctx_ptr, dom_epoch, cssom_epoch);
+    if (a_px > min_w) min_w = a_px;
+    if (a_px > max_w) max_w = a_px;
 
     const ff_low = wpToLowerAlloc(wctx.alloc, wpMapGet(wctx, wctx.computed_map, "font-family"));
     const is_ahem = std.mem.indexOf(u8, ff_low, "ahem") != null;
@@ -3932,6 +4306,19 @@ fn wpMeasureIntrinsicW(wctx: WpCtx, font_size: f64): WpIntrinsicW {
     const tw_max = @as(f64, @floatFromInt(text_max_chars)) * char_w;
     if (tw_min > min_w) min_w = tw_min;
     if (tw_max > max_w) max_w = tw_max;
+
+    if (el_nid > 0) {
+        const slot_idx = @as(usize, @intCast((@as(u32, @intCast(el_nid)) *% 2654435761) & 63));
+        wp_intr_w_cache[slot_idx] = WpIntrinsicWCacheSlot{
+            ctx_ptr: ctx_ptr,
+            el_nid: el_nid,
+            dom_epoch: dom_epoch,
+            cssom_epoch: cssom_epoch,
+            fs_bits: fs_bits,
+            min_w: min_w,
+            max_w: max_w,
+        };
+    }
     return WpIntrinsicW{ min_w: min_w, max_w: max_w };
 }
 
