@@ -3,7 +3,7 @@
 // @supports condition evaluation, declaration splitting, @property syntax
 // validation, CSS.supports, and CSS.escape.
 
-import { OwnedBytes, ManagedVec } from "cap:col";
+import { OwnedBytes, ManagedVec, ManagedStringMap } from "cap:col";
 import { CssColor } from "cap:css";
 import { cssEvalSupports, cssEvalSupportsDecl } from "../../css/cascade.cp";
 import {
@@ -298,18 +298,32 @@ const STANDARD_CSS_PROPERTIES: [573][]const u8 = [
     "-moz-animation", "-moz-transform", "-moz-box-sizing", "-moz-appearance",
 ];
 
-fn isStandardCssProperty(s: []const u8): bool {
-    for (p of STANDARD_CSS_PROPERTIES) {
-        if (std.mem.eql(u8, s, p)) return true;
+@tls let g_std_css_props_map: ManagedStringMap<u8>? = null;
+
+fn getStdCssPropsMap(): *const ManagedStringMap<u8> {
+    if (g_std_css_props_map == null) {
+        let m = ManagedStringMap<u8>.init(std.heap.c_allocator);
+        for (p of STANDARD_CSS_PROPERTIES) {
+            m.put(p, 1) catch {};
+        }
+        g_std_css_props_map = move m;
     }
-    return false;
+    return &g_std_css_props_map.?;
+}
+
+fn isStandardCssProperty(s: []const u8): bool {
+    if (s.len == 0 || s.len > 34) return false;
+    return getStdCssPropsMap().get(s) != null;
 }
 
 fn isStandardCssPropertyLower(s: []const u8): bool {
-    for (p of STANDARD_CSS_PROPERTIES) {
-        if (std.ascii.eqlIgnoreCase(s, p)) return true;
+    if (s.len == 0 || s.len > 34) return false;
+    let buf: [34]u8 = undefined;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        buf[i] = std.ascii.toLower(s[i]);
     }
-    return false;
+    return getStdCssPropsMap().get(buf[0..s.len]) != null;
 }
 
 fn cssPropCamelToKebab(alloc: std.mem.Allocator, str: []const u8): OwnedBytes? {
