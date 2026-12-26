@@ -15255,6 +15255,7 @@ fn delDeepestLastBlock(ctx: *JSContext, block: JSValue, alloc: std.mem.Allocator
     while (jsIsObj(cur) && depth < 16) : (depth += 1) {
         if (delIsTableBoundaryElem(ctx, cur, alloc)) break;
         const cnt = delGetChildCount(ctx, cur);
+        const cur_is_list = outdentIsListElem(ctx, cur, alloc);
         let last_vis = jsNull();
         let i: i32 = cnt - 1;
         let guard: usize = 0;
@@ -15277,6 +15278,16 @@ fn delDeepestLastBlock(ctx: *JSContext, block: JSValue, alloc: std.mem.Allocator
             if (nt == 1 && delIsInvisibleElem(ctx, ch, alloc)) {
                 JS_FreeValue(ctx, ch);
                 continue;
+            }
+            if (nt == 1 && cur_is_list && !isNodeEditable(ctx, ch)) {
+                const ctag = getNodeTagLower(ctx, ch, alloc);
+                const is_li = std.mem.eql(u8, ctag, "li");
+                if (ctag.len > 0) unsafe { alloc.free(ctag); }
+                if (is_li) {
+                    delRemoveChild(ctx, cur, ch);
+                    JS_FreeValue(ctx, ch);
+                    continue;
+                }
             }
             last_vis = ch;
             break;
@@ -15352,11 +15363,32 @@ fn delPruneEmptyBlocksUpTo(ctx: *JSContext, start_node: JSValue, keep_node: JSVa
 
 fn delStripTrailingPlaceholderBr(ctx: *JSContext, block: JSValue, alloc: std.mem.Allocator) {
     if (!jsIsObj(block)) return;
-    const last_ch = getPropCStr(ctx, block, "lastChild");
-    if (delIsInlinePlaceholderBr(ctx, last_ch, alloc)) {
-        delRemoveChild(ctx, block, last_ch);
+    let cur = unsafe { JS_DupValue(ctx, block) };
+    let depth: usize = 0;
+    while (jsIsObj(cur) && depth < 16) : (depth += 1) {
+        const last_ch = getPropCStr(ctx, cur, "lastChild");
+        if (!jsIsObj(last_ch)) {
+            JS_FreeValue(ctx, last_ch);
+            break;
+        }
+        if (delIsInlinePlaceholderBr(ctx, last_ch, alloc)) {
+            delRemoveChild(ctx, cur, last_ch);
+            JS_FreeValue(ctx, last_ch);
+            break;
+        }
+        if (getPropInt(ctx, last_ch, "nodeType", 0) == 1 &&
+            !isBlockNodeForEditing(ctx, last_ch) &&
+            !delIsVoidLeafTag(ctx, last_ch, alloc) &&
+            isNodeEditable(ctx, last_ch))
+        {
+            JS_FreeValue(ctx, cur);
+            cur = last_ch;
+            continue;
+        }
+        JS_FreeValue(ctx, last_ch);
+        break;
     }
-    JS_FreeValue(ctx, last_ch);
+    JS_FreeValue(ctx, cur);
 }
 
 fn delDecodeUtf8Codepoint(s: []const u8, byte_pos: usize): u32 {
@@ -18405,6 +18437,36 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, s
                     JS_FreeValue(ctx, found_parent);
                     JS_FreeValue(ctx, up_parent);
                     break;
+                }
+                if (ipIsFlexOrGridDisplay(ctx, up_parent, alloc) &&
+                    getPropInt(ctx, cur_parent, "nodeType", 0) == 1 &&
+                    isNodeEditable(ctx, cur_parent))
+                {
+                    let next_sib = getPropCStr(ctx, cur_parent, "nextSibling");
+                    let sguard: usize = 0;
+                    while (jsIsObj(next_sib) && sguard < 64) : (sguard += 1) {
+                        const snt = getPropInt(ctx, next_sib, "nodeType", 0);
+                        if (snt == 8 || (snt == 3 && delIsSkippableTextNode(ctx, next_sib, alloc))) {
+                            const sn = getPropCStr(ctx, next_sib, "nextSibling");
+                            JS_FreeValue(ctx, next_sib);
+                            next_sib = sn;
+                            continue;
+                        }
+                        break;
+                    }
+                    if (jsIsObj(next_sib) &&
+                        getPropInt(ctx, next_sib, "nodeType", 0) == 1 &&
+                        isNodeEditable(ctx, next_sib) &&
+                        !delIsTableBoundaryElem(ctx, next_sib, alloc) &&
+                        !delIsVoidLeafTag(ctx, next_sib, alloc))
+                    {
+                        delMergeBlocks(ctx, doc, range, cur_parent, next_sib, host, style_with_css, alloc);
+                        JS_FreeValue(ctx, next_sib);
+                        JS_FreeValue(ctx, up_parent);
+                        JS_FreeValue(ctx, cur_parent);
+                        return true;
+                    }
+                    JS_FreeValue(ctx, next_sib);
                 }
                 const pidx = delGetIndexInParent(ctx, cur_parent, up_parent);
                 JS_FreeValue(ctx, cur_parent);
