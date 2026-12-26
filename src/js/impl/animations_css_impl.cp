@@ -10082,6 +10082,8 @@ fn flushPendingStyleChecksImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     }
 
     * = refreshPageHasAnimOrTrans(ctx, eng);
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
     for (el of list.items) {
         if (el.tag != JS_TAG_OBJECT) continue;
         const nt = unsafe { JS_GetPropertyStr(ctx, el, "nodeType") };
@@ -10095,7 +10097,14 @@ fn flushPendingStyleChecksImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
         }
         const st = getElAnimStateObj(ctx, eng, el);
         if (!eng.snapshots_initialized && (st == null || !st.?.base.has_last_style)) continue;
-        touchGetComputedStyleLength(ctx, el);
+        if (st != null && st.?.base.has_last_style) {
+            const prev_flag = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_capturingBeforeChange") };
+            * = unsafe { JS_SetPropertyStr(ctx, global, "__capsurf_capturingBeforeChange", jsBool(true)) };
+            touchGetComputedStyleLength(ctx, el);
+            * = unsafe { JS_SetPropertyStr(ctx, global, "__capsurf_capturingBeforeChange", prev_flag) };
+        } else {
+            touchGetComputedStyleLength(ctx, el);
+        }
     }
 }
 

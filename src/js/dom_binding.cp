@@ -420,6 +420,11 @@ pub struct JsDomContext {
     cached_sheet_vh: f32 = 0.0,
     cached_sheet_print: bool = false,
     cached_sheet_dpr: f32 = 1.0,
+    style_version: u64 = 1,
+    cached_sheet_mutation_seq: u32 = 0,
+    cached_sheet_style_version: u64 = 0,
+    cached_sheet_sheet_epoch: f64 = -1.0,
+    cached_sheet_ext_len: usize = 0,
     last_cssom_epoch: f64 = -1.0,
     last_anim_hash: u64 = 0,
     last_anim_len: usize = 0,
@@ -555,6 +560,11 @@ pub struct JsDomContext {
         _.cached_sheet_vh = 0.0;
         _.cached_sheet_print = false;
         _.cached_sheet_dpr = 1.0;
+        _.cached_sheet_mutation_seq = 0;
+        _.cached_sheet_style_version = 0;
+        _.cached_sheet_sheet_epoch = -1.0;
+        _.cached_sheet_ext_len = 0;
+        _.style_version +%= 1;
         _.styles_dirty = true;
     }
 
@@ -1110,6 +1120,14 @@ fn setNodeText(doc: *Document, node_id: NodeId, text: []const u8) {
     const attr_name_dup = el.dom_ctx.doc.allocString(effective_name) catch effective_name;
     const attr_val_dup = el.dom_ctx.doc.allocString(attr_val) catch attr_val;
     el.dom_ctx.doc.setAttribute(el.node_id, attr_name_dup, attr_val_dup);
+    if (el.dom_ctx.cached_sheet != null &&
+        el.dom_ctx.cached_sheet_mutation_seq +% 1 == el.dom_ctx.doc.mutation_seq &&
+        @as(usize, el.node_id) < el.dom_ctx.doc.nodes.items.len) {
+        const ntag = el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)].tag_name;
+        if (!std.ascii.eqlIgnoreCase(ntag, "style") && !std.ascii.eqlIgnoreCase(ntag, "link")) {
+            el.dom_ctx.cached_sheet_mutation_seq = el.dom_ctx.doc.mutation_seq;
+        }
+    }
     el.dom_ctx.recordAttrModified(el.node_id, attr_name_dup, attr_val_dup);
     el.dom_ctx.layout_dirty = true;
     el.dom_ctx.styles_dirty = true;
@@ -1134,6 +1152,14 @@ fn setNodeText(doc: *Document, node_id: NodeId, text: []const u8) {
     defer unsafe { std.heap.c_allocator.free(attr_name); }
     if (el.dom_ctx.doc.removeAttribute(el.node_id, attr_name)) {
         el.dom_ctx.recordAttrRemoved(el.node_id, attr_name);
+    }
+    if (el.dom_ctx.cached_sheet != null &&
+        el.dom_ctx.cached_sheet_mutation_seq +% 1 == el.dom_ctx.doc.mutation_seq &&
+        @as(usize, el.node_id) < el.dom_ctx.doc.nodes.items.len) {
+        const ntag = el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)].tag_name;
+        if (!std.ascii.eqlIgnoreCase(ntag, "style") && !std.ascii.eqlIgnoreCase(ntag, "link")) {
+            el.dom_ctx.cached_sheet_mutation_seq = el.dom_ctx.doc.mutation_seq;
+        }
     }
     el.dom_ctx.layout_dirty = true;
     el.dom_ctx.styles_dirty = true;
@@ -2757,6 +2783,7 @@ fn appendAdoptedCss(buf: []u8, cur_len: usize, adopted: ([]u8)?): usize {
             dom_ctx.adopted_css = unsafe { std.heap.c_allocator.dupe(u8, css_slice) } catch null;
         }
     }
+    dom_ctx.style_version +%= 1;
     dom_ctx.layout_dirty = true;
     dom_ctx.styles_dirty = true;
     return jsUndefined();
@@ -2783,6 +2810,7 @@ fn appendAdoptedCss(buf: []u8, cur_len: usize, adopted: ([]u8)?): usize {
     if (nid_u >= dom_ctx.doc.nodes.items.len) return jsUndefined();
 
     dom_ctx.doc.nodes.items[nid_u].popover_open = jsToBool(ctx, unsafe { argv[1] });
+    dom_ctx.style_version +%= 1;
     dom_ctx.layout_dirty = true;
     dom_ctx.styles_dirty = true;
     return jsUndefined();
@@ -2810,6 +2838,7 @@ fn appendAdoptedCss(buf: []u8, cur_len: usize, adopted: ([]u8)?): usize {
 
     dom_ctx.doc.nodes.items[nid_u].overlay_transition_in = jsToBool(ctx, unsafe { argv[1] });
     dom_ctx.doc.nodes.items[nid_u].overlay_transition_out = jsToBool(ctx, unsafe { argv[2] });
+    dom_ctx.style_version +%= 1;
     dom_ctx.layout_dirty = true;
     dom_ctx.styles_dirty = true;
     return jsUndefined();
@@ -2836,6 +2865,7 @@ fn appendAdoptedCss(buf: []u8, cur_len: usize, adopted: ([]u8)?): usize {
     if (nid_u >= dom_ctx.doc.nodes.items.len) return jsUndefined();
 
     dom_ctx.doc.nodes.items[nid_u].checked_state = jsToBool(ctx, unsafe { argv[1] });
+    dom_ctx.style_version +%= 1;
     dom_ctx.layout_dirty = true;
     dom_ctx.styles_dirty = true;
     return jsUndefined();
@@ -3123,6 +3153,13 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
                 }
                 dom_ctx.cached_styles = styles;
             }
+            if (!can_reuse_sheet_fast) {
+                const ep_upd = readCssomEpochsFast(dom_ctx);
+                dom_ctx.cached_sheet_mutation_seq = doc.mutation_seq;
+                dom_ctx.cached_sheet_style_version = dom_ctx.style_version;
+                dom_ctx.cached_sheet_sheet_epoch = ep_upd.sheet_epoch;
+                dom_ctx.cached_sheet_ext_len = dom_ctx.external_css.len;
+            }
         } else {
             dom_ctx.invalidateCachedStyles();
             dom_ctx.cached_styles = styles;
@@ -3138,6 +3175,11 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
             dom_ctx.cached_sheet_vh = vh;
             dom_ctx.cached_sheet_print = is_print;
             dom_ctx.cached_sheet_dpr = dpr;
+            const ep_new = readCssomEpochsFast(dom_ctx);
+            dom_ctx.cached_sheet_mutation_seq = doc.mutation_seq;
+            dom_ctx.cached_sheet_style_version = dom_ctx.style_version;
+            dom_ctx.cached_sheet_sheet_epoch = ep_new.sheet_epoch;
+            dom_ctx.cached_sheet_ext_len = dom_ctx.external_css.len;
         }
         dom_ctx.styles_dirty = false;
         dom_ctx.paint_prepares += 1;
@@ -3255,6 +3297,11 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
             }
             dom_ctx.cached_styles = styles;
         }
+        const ep_hit = readCssomEpochsFast(dom_ctx);
+        dom_ctx.cached_sheet_mutation_seq = doc.mutation_seq;
+        dom_ctx.cached_sheet_style_version = dom_ctx.style_version;
+        dom_ctx.cached_sheet_sheet_epoch = ep_hit.sheet_epoch;
+        dom_ctx.cached_sheet_ext_len = dom_ctx.external_css.len;
     } else {
         dom_ctx.invalidateCachedStyles();
         dom_ctx.cached_styles = styles;
@@ -3268,6 +3315,11 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
         dom_ctx.cached_sheet_vh = vh;
         dom_ctx.cached_sheet_print = is_print;
         dom_ctx.cached_sheet_dpr = dpr;
+        const ep_miss = readCssomEpochsFast(dom_ctx);
+        dom_ctx.cached_sheet_mutation_seq = doc.mutation_seq;
+        dom_ctx.cached_sheet_style_version = dom_ctx.style_version;
+        dom_ctx.cached_sheet_sheet_epoch = ep_miss.sheet_epoch;
+        dom_ctx.cached_sheet_ext_len = dom_ctx.external_css.len;
     }
     dom_ctx.styles_dirty = false;
     return styles;
@@ -3343,9 +3395,164 @@ fn declNeedsFullCascadeFast(name_raw: []const u8, val_raw: []const u8): bool {
     return false;
 }
 
-fn getCachedStyleSheetFast(dom_ctx: *JsDomContext): (*StyleSheet)? {
+@tls let g_epoch_ctx_key: usize = 0;
+@tls let g_cssom_epoch_atom: u32 = 0;
+@tls let g_inline_epoch_atom: u32 = 0;
+
+struct CssomEpochs {
+    cssom_epoch: f64 = 0.0,
+    sheet_epoch: f64 = 0.0,
+}
+
+fn readCssomEpochsFast(dom_ctx: *const JsDomContext): CssomEpochs {
+    const raw_ctx = dom_ctx.raw_ctx ?? return CssomEpochs{};
+    const ck = unsafe { @intFromPtr(raw_ctx) };
+    if (g_epoch_ctx_key != ck || g_cssom_epoch_atom == 0) {
+        g_epoch_ctx_key = ck;
+        g_cssom_epoch_atom = JS_NewAtom(raw_ctx, "__capsurf_cssom_epoch");
+        g_inline_epoch_atom = JS_NewAtom(raw_ctx, "__capsurf_inlineStyleEpoch");
+    }
+    const global_obj = JS_GetGlobalObject(raw_ctx);
+    defer JS_FreeValue(raw_ctx, global_obj);
+    let ce: f64 = 0.0;
+    let ie: f64 = 0.0;
+    const ce_v = JS_GetProperty(raw_ctx, global_obj, g_cssom_epoch_atom);
+    if (!jsIsUndefined(ce_v) && ce_v.tag != JS_TAG_NULL) {
+        * = JS_ToFloat64(raw_ctx, &ce, ce_v);
+    }
+    JS_FreeValue(raw_ctx, ce_v);
+    const ie_v = JS_GetProperty(raw_ctx, global_obj, g_inline_epoch_atom);
+    if (!jsIsUndefined(ie_v) && ie_v.tag != JS_TAG_NULL) {
+        * = JS_ToFloat64(raw_ctx, &ie, ie_v);
+    }
+    JS_FreeValue(raw_ctx, ie_v);
+    return CssomEpochs{
+        cssom_epoch: ce,
+        sheet_epoch: ce - ie,
+    };
+}
+
+struct AcsCacheStamp {
+    dom_ctx_ptr: usize = 0,
+    sheet_ptr: usize = 0,
+    doc_mutation_seq: u32 = 0,
+    node_count: u32 = 0,
+    focused_node: NodeId = NULL_NODE,
+    style_version: u64 = 0,
+    cssom_epoch_bits: u64 = 0,
+    sheet_hash: u64 = 0,
+    sheet_len: usize = 0,
+    vw_bits: u32 = 0,
+    vh_bits: u32 = 0,
+    dpr_bits: u32 = 0,
+    flags: u8 = 0,
+}
+
+fn acsStampEq(a: AcsCacheStamp, b: AcsCacheStamp): bool {
+    return a.dom_ctx_ptr == b.dom_ctx_ptr &&
+        a.sheet_ptr == b.sheet_ptr &&
+        a.doc_mutation_seq == b.doc_mutation_seq &&
+        a.node_count == b.node_count &&
+        a.focused_node == b.focused_node &&
+        a.style_version == b.style_version &&
+        a.cssom_epoch_bits == b.cssom_epoch_bits &&
+        a.sheet_hash == b.sheet_hash &&
+        a.sheet_len == b.sheet_len &&
+        a.vw_bits == b.vw_bits &&
+        a.vh_bits == b.vh_bits &&
+        a.dpr_bits == b.dpr_bits &&
+        a.flags == b.flags;
+}
+
+fn buildAcsCacheStamp(dom_ctx: *const JsDomContext, cssom_epoch: f64): AcsCacheStamp {
+    let vw: f32 = 1280.0;
+    let vh: f32 = 720.0;
+    if (lt := dom_ctx.layout) {
+        vw = lt.viewport_width;
+        vh = lt.viewport_height;
+    }
+    let fl: u8 = 0;
+    if (dom_ctx.emulated_media_print) fl |= 1;
+    if (dom_ctx.doc.in_quirks_mode) fl |= 2;
+    const sp_addr: usize = if (sp := dom_ctx.cached_sheet) unsafe { @intFromPtr(sp) } else 0;
+    const ce_bits = @as(u64, @bitCast(cssom_epoch));
+    const vw_b = @as(u32, @bitCast(vw));
+    const vh_b = @as(u32, @bitCast(vh));
+    const dpr_b = @as(u32, @bitCast(dom_ctx.device_scale_factor));
+    return AcsCacheStamp{
+        dom_ctx_ptr: unsafe { @intFromPtr(dom_ctx) },
+        sheet_ptr: sp_addr,
+        doc_mutation_seq: dom_ctx.doc.mutation_seq,
+        node_count: @as(u32, @intCast(dom_ctx.doc.nodes.items.len)),
+        focused_node: dom_ctx.doc.focused_node,
+        style_version: dom_ctx.style_version,
+        cssom_epoch_bits: ce_bits,
+        sheet_hash: dom_ctx.cached_sheet_css_hash,
+        sheet_len: dom_ctx.cached_sheet_css_len,
+        vw_bits: vw_b,
+        vh_bits: vh_b,
+        dpr_bits: dpr_b,
+        flags: fl,
+    };
+}
+
+const ACS_CACHE_SIZE: usize = 16;
+@tls let g_acs_valid: [ACS_CACHE_SIZE]bool = [false; ACS_CACHE_SIZE];
+@tls let g_acs_nid: [ACS_CACHE_SIZE]NodeId = [NULL_NODE; ACS_CACHE_SIZE];
+@tls let g_acs_stamp: [ACS_CACHE_SIZE]AcsCacheStamp = [AcsCacheStamp{}; ACS_CACHE_SIZE];
+@tls let g_acs_root_font: [ACS_CACHE_SIZE]f32 = [16.0; ACS_CACHE_SIZE];
+@tls let g_acs_style: [ACS_CACHE_SIZE]ComputedStyle = [ComputedStyle{}; ACS_CACHE_SIZE];
+@tls let g_acs_nc_parent: [ACS_CACHE_SIZE]ComputedStyle = [ComputedStyle{}; ACS_CACHE_SIZE];
+@tls let g_acs_has_nc_parent: [ACS_CACHE_SIZE]bool = [false; ACS_CACHE_SIZE];
+
+const PROP_CACHE_SIZE: usize = 64;
+struct PropCacheEntry {
+    valid: bool = false,
+    nid: NodeId = NULL_NODE,
+    prop_hash: u64 = 0,
+    prop_len: u8 = 0,
+    val_len: u8 = 0,
+    prop_buf: [32]u8 = [0; 32],
+    val_buf: [48]u8 = [0; 48],
+    stamp: AcsCacheStamp = AcsCacheStamp{},
+}
+@tls let g_prop_cache: [PROP_CACHE_SIZE]PropCacheEntry = [PropCacheEntry{}; PROP_CACHE_SIZE];
+
+fn hashPropNameFast(prop: []const u8): u64 {
+    let h: u64 = 0xcbf29ce484222325;
+    for (b of prop) {
+        h ^= @as(u64, b);
+        h = h *% 0x100000001b3;
+    }
+    return h;
+}
+
+fn cacheAndReturnPropStr(
+    ctx: *JSContext,
+    can_cache: bool,
+    pslot: usize,
+    nid: NodeId,
+    prop: []const u8,
+    prop_hash: u64,
+    stamp: AcsCacheStamp,
+    val: []const u8,
+): JSValue {
+    if (can_cache && prop.len <= 32 && val.len <= 48) {
+        let pe = &g_prop_cache[pslot];
+        pe.valid = true;
+        pe.nid = nid;
+        pe.prop_hash = prop_hash;
+        pe.prop_len = @as(u8, @intCast(prop.len));
+        @memcpy(pe.prop_buf[0..prop.len], prop);
+        pe.val_len = @as(u8, @intCast(val.len));
+        @memcpy(pe.val_buf[0..val.len], val);
+        pe.stamp = stamp;
+    }
+    return jsNewString(ctx, val);
+}
+
+fn getCachedStyleSheetFast(dom_ctx: *JsDomContext, sheet_epoch: f64): (*StyleSheet)? {
     if (dom_ctx.cached_sheet == null || dom_ctx.cached_css_buf == null) return null;
-    if (dom_ctx.cached_sheet_css_len >= 65536) return null;
     let vw: f32 = 1280.0;
     let vh: f32 = 720.0;
     if (lt := dom_ctx.layout) {
@@ -3356,6 +3563,12 @@ fn getCachedStyleSheetFast(dom_ctx: *JsDomContext): (*StyleSheet)? {
         dom_ctx.emulated_media_print != dom_ctx.cached_sheet_print ||
         dom_ctx.device_scale_factor != dom_ctx.cached_sheet_dpr) {
         return null;
+    }
+    if (dom_ctx.doc.mutation_seq == dom_ctx.cached_sheet_mutation_seq &&
+        dom_ctx.style_version == dom_ctx.cached_sheet_style_version &&
+        sheet_epoch == dom_ctx.cached_sheet_sheet_epoch &&
+        dom_ctx.external_css.len == dom_ctx.cached_sheet_ext_len) {
+        return dom_ctx.cached_sheet;
     }
     let css_buf: [65536]u8 = undefined;
     let css_len = appendExternalCss(&css_buf, 0, dom_ctx.external_css);
@@ -3372,6 +3585,10 @@ fn getCachedStyleSheetFast(dom_ctx: *JsDomContext): (*StyleSheet)? {
         css_hash = css_hash *% 0x100000001b3;
     }
     if (css_hash != dom_ctx.cached_sheet_css_hash) return null;
+    dom_ctx.cached_sheet_mutation_seq = dom_ctx.doc.mutation_seq;
+    dom_ctx.cached_sheet_style_version = dom_ctx.style_version;
+    dom_ctx.cached_sheet_sheet_epoch = sheet_epoch;
+    dom_ctx.cached_sheet_ext_len = dom_ctx.external_css.len;
     return dom_ctx.cached_sheet;
 }
 
@@ -3387,12 +3604,22 @@ fn computeAncestorChainStyle(
     if (target_nid == NULL_NODE || @as(usize, target_nid) >= doc.nodes.items.len) return false;
     if (doc.nodes.items[@as(usize, target_nid)].node_type != NodeType.Element) return false;
 
-    const sheet_ptr = getCachedStyleSheetFast(dom_ctx) ?? return false;
+    const epochs = readCssomEpochsFast(dom_ctx);
+    const cur_stamp = buildAcsCacheStamp(dom_ctx, epochs.cssom_epoch);
+    const sheet_ptr = getCachedStyleSheetFast(dom_ctx, epochs.sheet_epoch) ?? return false;
     if (sheet_ptr.container_rule_count > 0 ||
         sheet_ptr.property_rule_count > 0 ||
         sheet_ptr.font_face_count > 0 ||
         sheet_ptr.counter_style_count > 0) {
         return false;
+    }
+
+    const target_slot = (@as(usize, target_nid) *% 2654435761) & (ACS_CACHE_SIZE - 1);
+    if (g_acs_valid[target_slot] && g_acs_nid[target_slot] == target_nid && acsStampEq(g_acs_stamp[target_slot], cur_stamp)) {
+        out_style.* = g_acs_style[target_slot];
+        out_non_contents_parent.* = g_acs_nc_parent[target_slot];
+        out_has_non_contents_parent.* = g_acs_has_nc_parent[target_slot];
+        return true;
     }
 
     let chain: [128]NodeId = [NULL_NODE; 128];
@@ -3423,6 +3650,20 @@ fn computeAncestorChainStyle(
     while (idx > 0) {
         idx -= 1;
         const anc_id = chain[idx];
+        const anc_slot = (@as(usize, anc_id) *% 2654435761) & (ACS_CACHE_SIZE - 1);
+        if (g_acs_valid[anc_slot] && g_acs_nid[anc_slot] == anc_id && acsStampEq(g_acs_stamp[anc_slot], cur_stamp)) {
+            prev_style = g_acs_style[anc_slot];
+            has_prev = true;
+            effective_root_font_px = g_acs_root_font[anc_slot];
+            if (idx > 0 && !prev_style.display.isContents()) {
+                last_nc_parent = prev_style;
+                has_nc_parent = true;
+            } else {
+                last_nc_parent = g_acs_nc_parent[anc_slot];
+                has_nc_parent = g_acs_has_nc_parent[anc_slot];
+            }
+            continue;
+        }
         const node = &doc.nodes.items[@as(usize, anc_id)];
         if (node.hasTag("bdi") || node.hasTag("bdo") ||
             node.hasTag("table") || node.hasTag("td") || node.hasTag("th") ||
@@ -3600,6 +3841,14 @@ fn computeAncestorChainStyle(
                 effective_root_font_px = style.font_size_px;
             }
         }
+
+        g_acs_valid[anc_slot] = true;
+        g_acs_nid[anc_slot] = anc_id;
+        g_acs_stamp[anc_slot] = cur_stamp;
+        g_acs_root_font[anc_slot] = effective_root_font_px;
+        g_acs_style[anc_slot] = style;
+        g_acs_nc_parent[anc_slot] = last_nc_parent;
+        g_acs_has_nc_parent[anc_slot] = has_nc_parent;
 
         if (idx > 0) {
             if (!style.display.isContents()) {
@@ -4030,6 +4279,25 @@ fn isLayoutBoxComputedProp(prop: []const u8): bool {
     let use_single_style = false;
 
     const is_layout_prop = isLayoutBoxComputedProp(prop);
+    const nid_val = @as(NodeId, @intCast(nid_u));
+    const can_prop_cache = !is_layout_prop && prop.len <= 32;
+    let prop_hash: u64 = 0;
+    let pslot: usize = 0;
+    let prop_epochs = CssomEpochs{};
+    let prop_stamp = AcsCacheStamp{};
+    if (can_prop_cache) {
+        prop_hash = hashPropNameFast(prop);
+        pslot = ((nid_u *% 2654435761) ^ @as(usize, @truncate(prop_hash))) & (PROP_CACHE_SIZE - 1);
+        prop_epochs = readCssomEpochsFast(dom_ctx);
+        prop_stamp = buildAcsCacheStamp(dom_ctx, prop_epochs.cssom_epoch);
+        const pe = &g_prop_cache[pslot];
+        if (pe.valid && pe.nid == nid_val && pe.prop_hash == prop_hash &&
+            @as(usize, pe.prop_len) == prop.len &&
+            std.mem.eql(u8, pe.prop_buf[0..@as(usize, pe.prop_len)], prop) &&
+            acsStampEq(pe.stamp, prop_stamp)) {
+            return jsNewString(ctx, pe.val_buf[0..@as(usize, pe.val_len)]);
+        }
+    }
     if (!is_layout_prop || dom_ctx.layout == null) {
         const has_clean_full = !dom_ctx.styles_dirty &&
             dom_ctx.cached_styles != null &&
@@ -4093,6 +4361,9 @@ fn isLayoutBoxComputedProp(prop: []const u8): bool {
         st = &styles[nid_u];
     }
     if (st.has_all_shorthand) return jsNull();
+    if (can_prop_cache && !use_single_style) {
+        prop_stamp = buildAcsCacheStamp(dom_ctx, prop_epochs.cssom_epoch);
+    }
     let vw: f32 = 1280.0;
     let vh: f32 = 720.0;
     let has_box: bool = false;
@@ -4110,58 +4381,62 @@ fn isLayoutBoxComputedProp(prop: []const u8): bool {
 
     // Layout & positioning
     if (std.mem.eql(u8, prop, "display")) {
-        return jsNewString(ctx, formatDisplayVal(st));
+        return cacheAndReturnPropStr(ctx, can_prop_cache, pslot, nid_val, prop, prop_hash, prop_stamp, formatDisplayVal(st));
     }
     if (std.mem.eql(u8, prop, "position")) {
-        if (st.position == CssPosition.Relative) return jsNewString(ctx, "relative");
-        if (st.position == CssPosition.Absolute) return jsNewString(ctx, "absolute");
-        if (st.position == CssPosition.Fixed) return jsNewString(ctx, "fixed");
-        if (st.position == CssPosition.Sticky) return jsNewString(ctx, "sticky");
-        return jsNewString(ctx, "static");
+        const pos_s = if (st.position == CssPosition.Relative) "relative"
+            else if (st.position == CssPosition.Absolute) "absolute"
+            else if (st.position == CssPosition.Fixed) "fixed"
+            else if (st.position == CssPosition.Sticky) "sticky"
+            else "static";
+        return cacheAndReturnPropStr(ctx, can_prop_cache, pslot, nid_val, prop, prop_hash, prop_stamp, pos_s);
     }
     if (std.mem.eql(u8, prop, "box-sizing")) {
-        if (st.box_sizing == BoxSizing.BorderBox) return jsNewString(ctx, "border-box");
-        return jsNewString(ctx, "content-box");
+        const bs_s = if (st.box_sizing == BoxSizing.BorderBox) "border-box" else "content-box";
+        return cacheAndReturnPropStr(ctx, can_prop_cache, pslot, nid_val, prop, prop_hash, prop_stamp, bs_s);
     }
     if (std.mem.eql(u8, prop, "visibility")) {
-        if (st.visibility == Visibility.Hidden) return jsNewString(ctx, "hidden");
-        if (st.visibility == Visibility.Collapse) return jsNewString(ctx, "collapse");
-        return jsNewString(ctx, "visible");
+        const vis_s = if (st.visibility == Visibility.Hidden) "hidden"
+            else if (st.visibility == Visibility.Collapse) "collapse"
+            else "visible";
+        return cacheAndReturnPropStr(ctx, can_prop_cache, pslot, nid_val, prop, prop_hash, prop_stamp, vis_s);
     }
     if (std.mem.eql(u8, prop, "overflow-x")) {
         if (st.overflow_logical_needs_js) return jsNull();
-        return jsNewString(ctx, formatOverflowVal(st.resolvedOverflowX()));
+        return cacheAndReturnPropStr(ctx, can_prop_cache, pslot, nid_val, prop, prop_hash, prop_stamp, formatOverflowVal(st.resolvedOverflowX()));
     }
     if (std.mem.eql(u8, prop, "overflow-y")) {
         if (st.overflow_logical_needs_js) return jsNull();
-        return jsNewString(ctx, formatOverflowVal(st.resolvedOverflowY()));
+        return cacheAndReturnPropStr(ctx, can_prop_cache, pslot, nid_val, prop, prop_hash, prop_stamp, formatOverflowVal(st.resolvedOverflowY()));
     }
     if (std.mem.eql(u8, prop, "overflow-inline")) {
         if (st.overflow_logical_needs_js) return jsNull();
         const m = if (st.writing_mode.isVertical()) st.resolvedOverflowY() else st.resolvedOverflowX();
-        return jsNewString(ctx, formatOverflowVal(m));
+        return cacheAndReturnPropStr(ctx, can_prop_cache, pslot, nid_val, prop, prop_hash, prop_stamp, formatOverflowVal(m));
     }
     if (std.mem.eql(u8, prop, "overflow-block")) {
         if (st.overflow_logical_needs_js) return jsNull();
         const m = if (st.writing_mode.isVertical()) st.resolvedOverflowX() else st.resolvedOverflowY();
-        return jsNewString(ctx, formatOverflowVal(m));
+        return cacheAndReturnPropStr(ctx, can_prop_cache, pslot, nid_val, prop, prop_hash, prop_stamp, formatOverflowVal(m));
     }
     if (std.mem.eql(u8, prop, "z-index")) {
         if (st.z_index_needs_js) return jsNull();
-        if (!st.has_z_index) return jsNewString(ctx, "auto");
+        if (!st.has_z_index) return cacheAndReturnPropStr(ctx, can_prop_cache, pslot, nid_val, prop, prop_hash, prop_stamp, "auto");
         const s = std.fmt.bufPrint(&out_buf, "{d}", .{st.z_index}) catch return jsNull();
-        return jsNewString(ctx, s);
+        return cacheAndReturnPropStr(ctx, can_prop_cache, pslot, nid_val, prop, prop_hash, prop_stamp, s);
     }
     if (std.mem.eql(u8, prop, "float")) {
-        if (st.float_mode == FloatMode.Left) return jsNewString(ctx, "left");
-        if (st.float_mode == FloatMode.Right) return jsNewString(ctx, "right");
-        return jsNewString(ctx, "none");
+        const fl_s = if (st.float_mode == FloatMode.Left) "left"
+            else if (st.float_mode == FloatMode.Right) "right"
+            else "none";
+        return cacheAndReturnPropStr(ctx, can_prop_cache, pslot, nid_val, prop, prop_hash, prop_stamp, fl_s);
     }
     if (std.mem.eql(u8, prop, "clear")) {
-        if (st.clear_mode == ClearMode.Left) return jsNewString(ctx, "left");
-        if (st.clear_mode == ClearMode.Right) return jsNewString(ctx, "right");
-        if (st.clear_mode == ClearMode.Both) return jsNewString(ctx, "both");
-        return jsNewString(ctx, "none");
+        const cl_s = if (st.clear_mode == ClearMode.Left) "left"
+            else if (st.clear_mode == ClearMode.Right) "right"
+            else if (st.clear_mode == ClearMode.Both) "both"
+            else "none";
+        return cacheAndReturnPropStr(ctx, can_prop_cache, pslot, nid_val, prop, prop_hash, prop_stamp, cl_s);
     }
 
     // Box dimensions
@@ -4288,10 +4563,11 @@ fn isLayoutBoxComputedProp(prop: []const u8): bool {
 
     // Flexbox
     if (std.mem.eql(u8, prop, "flex-direction")) {
-        if (st.flex_direction == FlexDirection.RowReverse) return jsNewString(ctx, "row-reverse");
-        if (st.flex_direction == FlexDirection.Column) return jsNewString(ctx, "column");
-        if (st.flex_direction == FlexDirection.ColumnReverse) return jsNewString(ctx, "column-reverse");
-        return jsNewString(ctx, "row");
+        const fd_s = if (st.flex_direction == FlexDirection.RowReverse) "row-reverse"
+            else if (st.flex_direction == FlexDirection.Column) "column"
+            else if (st.flex_direction == FlexDirection.ColumnReverse) "column-reverse"
+            else "row";
+        return cacheAndReturnPropStr(ctx, can_prop_cache, pslot, nid_val, prop, prop_hash, prop_stamp, fd_s);
     }
     if (std.mem.eql(u8, prop, "flex-wrap")) {
         if (st.flex_wrap == FlexWrap.Wrap) return jsNewString(ctx, "wrap");
@@ -4352,8 +4628,8 @@ fn isLayoutBoxComputedProp(prop: []const u8): bool {
     }
     if (std.mem.eql(u8, prop, "direction")) {
         if (st.direction_needs_js) return jsNull();
-        if (st.direction == Direction.Rtl) return jsNewString(ctx, "rtl");
-        return jsNewString(ctx, "ltr");
+        const dir_s = if (st.direction == Direction.Rtl) "rtl" else "ltr";
+        return cacheAndReturnPropStr(ctx, can_prop_cache, pslot, nid_val, prop, prop_hash, prop_stamp, dir_s);
     }
     if (std.mem.eql(u8, prop, "overflow-wrap") || std.mem.eql(u8, prop, "word-wrap")) {
         if (st.overflow_wrap_needs_js) return jsNull();
@@ -4364,11 +4640,12 @@ fn isLayoutBoxComputedProp(prop: []const u8): bool {
         return jsNewString(ctx, st.formatTextTransform(&out_buf));
     }
     if (std.mem.eql(u8, prop, "writing-mode")) {
-        if (st.writing_mode == WritingMode.VerticalRl) return jsNewString(ctx, "vertical-rl");
-        if (st.writing_mode == WritingMode.VerticalLr) return jsNewString(ctx, "vertical-lr");
-        if (st.writing_mode == WritingMode.SidewaysRl) return jsNewString(ctx, "sideways-rl");
-        if (st.writing_mode == WritingMode.SidewaysLr) return jsNewString(ctx, "sideways-lr");
-        return jsNewString(ctx, "horizontal-tb");
+        const wm_s = if (st.writing_mode == WritingMode.VerticalRl) "vertical-rl"
+            else if (st.writing_mode == WritingMode.VerticalLr) "vertical-lr"
+            else if (st.writing_mode == WritingMode.SidewaysRl) "sideways-rl"
+            else if (st.writing_mode == WritingMode.SidewaysLr) "sideways-lr"
+            else "horizontal-tb";
+        return cacheAndReturnPropStr(ctx, can_prop_cache, pslot, nid_val, prop, prop_hash, prop_stamp, wm_s);
     }
     if (std.mem.eql(u8, prop, "opacity")) {
         return jsNewString(ctx, formatCssNumVal(&out_buf, st.opacity));
@@ -6499,6 +6776,8 @@ fn getOwnDataPropAtom(ctx: *JSContext, obj: JSValue, atom: u32): JSValue {
         const ntype = el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)].node_type;
         if (ntype == NodeType.Text || ntype == NodeType.Comment || ntype == NodeType.ProcessingInstruction) {
             el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)].text_content = new_text_dup;
+            el.dom_ctx.doc.mutation_seq +%= 1;
+            el.dom_ctx.style_version +%= 1;
             el.dom_ctx.recordCharDataModified(el.node_id, new_text_dup);
             el.dom_ctx.layout_dirty = true;
     el.dom_ctx.styles_dirty = true;

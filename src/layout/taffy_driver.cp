@@ -3027,6 +3027,15 @@ fn td_resolveSubtreeAvailWidth(style: *const taffy.Style, parent_avail_w: f32): 
             return w;
         }
     }
+    if (std.math.isFinite(parent_avail_w)) {
+        const pad_l = style.padding.left.resolveOrZero(parent_avail_w);
+        const pad_r = style.padding.right.resolveOrZero(parent_avail_w);
+        const bdr_l = style.border.left.resolveOrZero(parent_avail_w);
+        const bdr_r = style.border.right.resolveOrZero(parent_avail_w);
+        const mar_l = style.margin.left.resolveOrZero(parent_avail_w);
+        const mar_r = style.margin.right.resolveOrZero(parent_avail_w);
+        return @max(0.0, parent_avail_w - pad_l - pad_r - bdr_l - bdr_r - mar_l - mar_r);
+    }
     return parent_avail_w;
 }
 
@@ -8127,7 +8136,7 @@ fn td_buildTaffySubtree(
             style.gap.width = taffy.LengthPercentage.percent(gp_val.column_gap_pct / 100.0);
         } else if (gp_val.column_gap_calc.has_calc) {
             let inner_w = td_resolveSubtreeAvailWidth(&style, parent_avail_w);
-            if (style.box_sizing == .BorderBox) {
+            if (!style.size.width.isAuto() && style.box_sizing == .BorderBox) {
                 const pad_l = style.padding.left.resolveOrZero(parent_avail_w);
                 const pad_r = style.padding.right.resolveOrZero(parent_avail_w);
                 const bdr_l = style.border.left.resolveOrZero(parent_avail_w);
@@ -15225,6 +15234,11 @@ fn td_vifcCollectSubtree(
                     )) return false;
                 }
             } else if (cbox.kind == .Block && (parent_inline_idx >= 0 || parent_has_ib_split)) {
+                if (cbnode := td_vifcBoxNodeForLbox(ctx, cid)) {
+                    if (cbnode.style.display.isInlineLevel()) {
+                        return false;
+                    }
+                }
                 if (leaf_count.* >= leaves.len) return false;
                 leaves[leaf_count.*] = VertIfcLeaf{
                     box_id: cid,
