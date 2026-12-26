@@ -460,6 +460,7 @@ struct TaffyDriverCtx {
     box_flat_ifc_flex: ManagedVec<u32> = ManagedVec<u32>.init(std.heap.c_allocator),
     box_before_tid: ManagedVec<u32> = ManagedVec<u32>.init(std.heap.c_allocator),
     box_baseline: ManagedVec<f32> = ManagedVec<f32>.init(std.heap.c_allocator),
+    box_line_height: ManagedVec<f32> = ManagedVec<f32>.init(std.heap.c_allocator),
     box_va_shift: ManagedVec<f32> = ManagedVec<f32>.init(std.heap.c_allocator),
     text_entries: ManagedVec<TextMeasureEntry> = ManagedVec<TextMeasureEntry>.init(std.heap.c_allocator),
     replaced_entries: ManagedVec<ReplacedMeasureEntry> = ManagedVec<ReplacedMeasureEntry>.init(std.heap.c_allocator),
@@ -483,6 +484,7 @@ struct TaffyDriverCtx {
         _.box_flat_ifc_flex.deinit();
         _.box_before_tid.deinit();
         _.box_baseline.deinit();
+        _.box_line_height.deinit();
         _.box_va_shift.deinit();
         for (entry of _.text_entries.items) {
             unsafe { _.allocator.free(entry.text); }
@@ -3942,7 +3944,14 @@ fn td_measureTaffyNodeWithBaselines(
         if (measured.line_count > 0) {
             const fsz_v = if (node.style.parley_style.font_size > 0.0) node.style.parley_style.font_size else 16.0;
             const lh_v = if (node.style.parley_style.line_height_is_normal) fsz_v else node.style.parley_style.line_height_px;
-            const col_w = @min(lh_v, if (h > 0.0) h else lh_v);
+            const line_cnt_f: f32 = if (measured.line_count > 0) @as(f32, @floatFromInt(measured.line_count)) else 1.0;
+            const col_w = if (node.style.parley_style.line_height_is_normal && h > 0.0)
+                (h / line_cnt_f)
+            else
+                @min(lh_v, if (h > 0.0) h else lh_v);
+            if (box_idx < ctx.box_line_height.items.len && col_w > 0.0) {
+                ctx.box_line_height.items[box_idx] = col_w;
+            }
             let is_sideways = false;
             let cur_dom_v = owner_dom;
             if (cur_dom_v != NULL_NODE && @as(usize, cur_dom_v) < ctx.doc.nodes.items.len && ctx.doc.nodes.items[@as(usize, cur_dom_v)].node_type == NodeType.Text) {
@@ -3965,23 +3974,22 @@ fn td_measureTaffyNodeWithBaselines(
                 else
                     (col_w * 0.2)
             ) else (col_w * 0.5);
+            const last_bl_in_line: f32 = if (measured.line_count > 1)
+                (measured.last_baseline - (h - col_w))
+            else
+                measured.last_baseline;
             const last_off: f32 = if (is_sideways) (
-                if (measured.last_baseline >= 0.0 && std.math.isFinite(measured.last_baseline) && measured.last_baseline <= col_w)
-                    (col_w - @round(measured.last_baseline))
+                if (last_bl_in_line >= 0.0 && std.math.isFinite(last_bl_in_line) && last_bl_in_line <= col_w)
+                    (col_w - @round(last_bl_in_line))
                 else
                     (col_w * 0.2)
             ) else (col_w * 0.5);
             if (text_wm == .VerticalRl) {
-                if (is_sideways) {
-                    out.first_baseline_x = @max(0.0, h - col_w + first_off);
-                    out.last_baseline_x = last_off;
-                } else {
-                    out.first_baseline_x = @max(0.0, h - first_off);
-                    out.last_baseline_x = @max(0.0, h - last_off);
-                }
+                out.first_baseline_x = @max(0.0, h - col_w + first_off);
+                out.last_baseline_x = last_off;
             } else {
                 out.first_baseline_x = first_off;
-                out.last_baseline_x = last_off;
+                out.last_baseline_x = @max(0.0, h - col_w + last_off);
             }
         }
         return out;
@@ -19986,8 +19994,23 @@ fn td_findVerticalBaselineOffset(
             return null;
         }
         const fsz = if (node.style.parley_style.font_size > 0.0) node.style.parley_style.font_size else 16.0;
-        const lh = if (node.style.parley_style.line_height_is_normal) fsz else node.style.parley_style.line_height_px;
-        const col_w = @min(lh, if (lay.size.width > 0.0) lay.size.width else lh);
+        const recorded_lh: f32 = if (@as(usize, box_id) < ctx.box_line_height.items.len) ctx.box_line_height.items[@as(usize, box_id)] else -1.0;
+        let col_w: f32 = 0.0;
+        if (node.style.parley_style.line_height_is_normal) {
+            if (recorded_lh > 0.0) {
+                col_w = @min(recorded_lh, if (lay.size.width > 0.0) lay.size.width else recorded_lh);
+            } else if (lay.size.width > 0.0 && lay.size.width <= fsz * 1.8) {
+                col_w = lay.size.width;
+            } else if (lay.size.width > 0.0) {
+                const est_lines: f32 = @max(1.0, @round(lay.size.width / (fsz * 1.2)));
+                col_w = lay.size.width / est_lines;
+            } else {
+                col_w = fsz;
+            }
+        } else {
+            const lh = node.style.parley_style.line_height_px;
+            col_w = @min(lh, if (lay.size.width > 0.0) lay.size.width else lh);
+        }
         let is_sideways = false;
         let eff_dom_v = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
         if (eff_dom_v != NULL_NODE && @as(usize, eff_dom_v) < ctx.doc.nodes.items.len && ctx.doc.nodes.items[@as(usize, eff_dom_v)].node_type == NodeType.Text) {
@@ -21068,6 +21091,7 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
     ctx.box_flat_ifc_flex.reserve(box_count)?;
     ctx.box_before_tid.reserve(box_count)?;
     ctx.box_baseline.reserve(box_count)?;
+    ctx.box_line_height.reserve(box_count)?;
     ctx.box_va_shift.reserve(box_count)?;
     let k: usize = 0;
     while (k < box_count) : (k += 1) {
@@ -21076,6 +21100,7 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
         ctx.box_flat_ifc_flex.appendAssumeCapacity(NULL_TAFFY_NODE);
         ctx.box_before_tid.appendAssumeCapacity(NULL_TAFFY_NODE);
         ctx.box_baseline.appendAssumeCapacity(-1.0);
+        ctx.box_line_height.appendAssumeCapacity(-1.0);
         ctx.box_va_shift.appendAssumeCapacity(0.0);
     }
 

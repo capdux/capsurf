@@ -74,6 +74,41 @@ const UgViewport = struct {
     vb: f64,
 };
 
+const UgCacheEpoch = struct {
+    ctx_ptr: usize,
+    dom_epoch: f64,
+    cssom_epoch: f64,
+    glob_iw: f64,
+    glob_ih: f64,
+};
+
+const UgViewportCacheSlot = struct {
+    ctx_ptr: usize,
+    doc_u64: u64,
+    dom_epoch: f64,
+    cssom_epoch: f64,
+    glob_iw: f64,
+    glob_ih: f64,
+    vp: UgViewport,
+};
+
+const UgUsedGeomCacheSlot = struct {
+    ctx_ptr: usize,
+    el_nid: i32,
+    el_u64: u64,
+    dom_epoch: f64,
+    cssom_epoch: f64,
+    glob_iw: f64,
+    glob_ih: f64,
+    kind: u8, // 0 = width, 1 = height (!from_parent_walk), 2 = height (from_parent_walk)
+    val: f64,
+};
+
+const UgUsedSizeMapResult = struct {
+    map: JSValue,
+    has_anim: bool,
+};
+
 const UgPctPx = struct {
     pct: f64,
     px: f64,
@@ -82,6 +117,65 @@ const UgPctPx = struct {
 @tls let ug_in_root_wm: bool = false;
 @tls let ug_in_root_fs: bool = false;
 @tls let ug_in_root_lh: bool = false;
+@tls let ug_vp_cache: [8]UgViewportCacheSlot = undefined;
+@tls let ug_vp_cache_inited: bool = false;
+@tls let ug_vp_cache_cursor: usize = 0;
+@tls let ug_used_geom_cache: [64]UgUsedGeomCacheSlot = undefined;
+@tls let ug_used_geom_cache_inited: bool = false;
+@tls let ug_used_geom_no_cache: bool = false;
+
+fn ugEnsureCachesInit() {
+    if (!ug_vp_cache_inited) {
+        let i: usize = 0;
+        while (i < 8) : (i += 1) {
+            ug_vp_cache[i] = UgViewportCacheSlot{
+                ctx_ptr: 0,
+                doc_u64: 0,
+                dom_epoch: -1.0,
+                cssom_epoch: -1.0,
+                glob_iw: -1.0,
+                glob_ih: -1.0,
+                vp: UgViewport{ vw: 800.0, vh: 600.0, vi: 800.0, vb: 600.0 },
+            };
+        }
+        ug_vp_cache_inited = true;
+    }
+    if (!ug_used_geom_cache_inited) {
+        let i: usize = 0;
+        while (i < 64) : (i += 1) {
+            ug_used_geom_cache[i] = UgUsedGeomCacheSlot{
+                ctx_ptr: 0,
+                el_nid: 0,
+                el_u64: 0,
+                dom_epoch: -1.0,
+                cssom_epoch: -1.0,
+                glob_iw: -1.0,
+                glob_ih: -1.0,
+                kind: 255,
+                val: 0.0,
+            };
+        }
+        ug_used_geom_cache_inited = true;
+    }
+}
+
+fn ugUsedGeomCacheIdx(el_u64: u64, el_nid: i32, kind: u8): usize {
+    let h: u64 = (el_u64 >> 4) ^ @as(u64, @bitCast(@as(i64, el_nid)));
+    h *%= 2654435761;
+    h ^= @as(u64, kind) *% 17;
+    h ^= h >> 16;
+    return @as(usize, @intCast(h & 63));
+}
+
+fn ugReadCacheEpoch(uctx: UgCtx): UgCacheEpoch {
+    return UgCacheEpoch{
+        ctx_ptr: unsafe { @intFromPtr(uctx.ctx) },
+        dom_epoch: ugGetF64Prop(uctx.ctx, uctx.global_obj, "__capsurf_domMutationEpoch") ?? 0.0,
+        cssom_epoch: ugGetF64Prop(uctx.ctx, uctx.global_obj, "__capsurf_cssom_epoch") ?? 0.0,
+        glob_iw: ugGetF64Prop(uctx.ctx, uctx.global_obj, "innerWidth") ?? -1.0,
+        glob_ih: ugGetF64Prop(uctx.ctx, uctx.global_obj, "innerHeight") ?? -1.0,
+    };
+}
 
 fn ugIsWs(c: u8): bool {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0c' || c == '\x0b';
@@ -506,13 +600,41 @@ fn ugFormatCssPx(alloc: std.mem.Allocator, n: f64): []const u8 {
 // =========================================================================
 
 fn ugGetViewportMetrics(uctx: UgCtx, el: JSValue): UgViewport {
-    let target_win = jsUndefined();
+    ugEnsureCachesInit();
+    let od = jsUndefined();
     if (ugIsValidObj(el)) {
-        const od = ugGetPropStr(uctx.ctx, el, "ownerDocument");
-        defer JS_FreeValue(uctx.ctx, od);
-        if (ugIsValidObj(od)) {
-            target_win = ugGetPropStr(uctx.ctx, od, "defaultView");
+        od = ugGetPropStr(uctx.ctx, el, "ownerDocument");
+    }
+    defer JS_FreeValue(uctx.ctx, od);
+
+    const doc_u64: u64 = if (ugIsValidObj(od)) unsafe { od.u.uint64 } else 0;
+    let ep = UgCacheEpoch{
+        ctx_ptr: 0,
+        dom_epoch: -1.0,
+        cssom_epoch: -1.0,
+        glob_iw: -1.0,
+        glob_ih: -1.0,
+    };
+    if (!ug_in_root_wm) {
+        ep = ugReadCacheEpoch(uctx);
+        let ci: usize = 0;
+        while (ci < 8) : (ci += 1) {
+            const slot = ug_vp_cache[ci];
+            if (slot.ctx_ptr == ep.ctx_ptr &&
+                slot.doc_u64 == doc_u64 &&
+                slot.dom_epoch == ep.dom_epoch &&
+                slot.cssom_epoch == ep.cssom_epoch &&
+                slot.glob_iw == ep.glob_iw &&
+                slot.glob_ih == ep.glob_ih)
+            {
+                return slot.vp;
+            }
         }
+    }
+
+    let target_win = jsUndefined();
+    if (ugIsValidObj(od)) {
+        target_win = ugGetPropStr(uctx.ctx, od, "defaultView");
     }
     if (!ugIsValidObj(target_win)) {
         JS_FreeValue(uctx.ctx, target_win);
@@ -535,14 +657,11 @@ fn ugGetViewportMetrics(uctx: UgCtx, el: JSValue): UgViewport {
     }
 
     let is_vertical_root = false;
+    let used_fallback_el = false;
     if (!ug_in_root_wm) {
         let root_el = jsNull();
-        if (ugIsValidObj(el)) {
-            const od = ugGetPropStr(uctx.ctx, el, "ownerDocument");
-            defer JS_FreeValue(uctx.ctx, od);
-            if (ugIsValidObj(od)) {
-                root_el = ugGetPropStr(uctx.ctx, od, "documentElement");
-            }
+        if (ugIsValidObj(od)) {
+            root_el = ugGetPropStr(uctx.ctx, od, "documentElement");
         }
         if (!ugIsValidObj(root_el)) {
             JS_FreeValue(uctx.ctx, root_el);
@@ -555,6 +674,7 @@ fn ugGetViewportMetrics(uctx: UgCtx, el: JSValue): UgViewport {
         if (!ugIsValidObj(root_el) && ugIsValidObj(el) && ugGetIntProp(uctx.ctx, el, "nodeType", 0) == 1) {
             JS_FreeValue(uctx.ctx, root_el);
             root_el = JS_DupValue(uctx.ctx, el);
+            used_fallback_el = true;
         }
         defer JS_FreeValue(uctx.ctx, root_el);
 
@@ -612,12 +732,39 @@ fn ugGetViewportMetrics(uctx: UgCtx, el: JSValue): UgViewport {
         }
     }
 
-    return UgViewport{
+    const res_vp = UgViewport{
         vw: vw,
         vh: vh,
         vi: if (is_vertical_root) vh else vw,
         vb: if (is_vertical_root) vw else vh,
     };
+
+    if (!ug_in_root_wm && !used_fallback_el && ep.ctx_ptr != 0) {
+        let store_idx: usize = ug_vp_cache_cursor & 7;
+        let found_slot = false;
+        let si: usize = 0;
+        while (si < 8) : (si += 1) {
+            if (ug_vp_cache[si].ctx_ptr == ep.ctx_ptr && ug_vp_cache[si].doc_u64 == doc_u64) {
+                store_idx = si;
+                found_slot = true;
+                break;
+            }
+        }
+        if (!found_slot) {
+            ug_vp_cache_cursor = (ug_vp_cache_cursor + 1) & 7;
+        }
+        ug_vp_cache[store_idx] = UgViewportCacheSlot{
+            ctx_ptr: ep.ctx_ptr,
+            doc_u64: doc_u64,
+            dom_epoch: ep.dom_epoch,
+            cssom_epoch: ep.cssom_epoch,
+            glob_iw: ep.glob_iw,
+            glob_ih: ep.glob_ih,
+            vp: res_vp,
+        };
+    }
+
+    return res_vp;
 }
 
 @c fn qjs_ug_url_resolver_cb(
@@ -1925,13 +2072,19 @@ fn ugSyncAnimMapForUsedSize(uctx: UgCtx, el: JSValue, r_map: JSValue) {
     ugSyncAnimMapForUsedSizeCore(uctx, el, r_map);
 }
 
-fn ugCollectUsedSizeMapForRead(uctx: UgCtx, el: JSValue): JSValue {
+fn ugCollectUsedSizeMapForReadEx(uctx: UgCtx, el: JSValue): UgUsedSizeMapResult {
     const ro_map = ugCollectRawComputedMapReadonly(uctx, el, "");
-    if (!ugHasUsedSizeAnim(uctx, el, ro_map)) return ro_map;
+    if (!ugHasUsedSizeAnim(uctx, el, ro_map)) {
+        return UgUsedSizeMapResult{ map: ro_map, has_anim: false };
+    }
     JS_FreeValue(uctx.ctx, ro_map);
     const w_map = ugCollectRawComputedMap(uctx, el, "");
     ugSyncAnimMapForUsedSizeCore(uctx, el, w_map);
-    return w_map;
+    return UgUsedSizeMapResult{ map: w_map, has_anim: true };
+}
+
+fn ugCollectUsedSizeMapForRead(uctx: UgCtx, el: JSValue): JSValue {
+    return ugCollectUsedSizeMapForReadEx(uctx, el).map;
 }
 
 fn ugSetHas(ctx: *JSContext, set_obj: JSValue, item: JSValue): bool {
@@ -2394,9 +2547,66 @@ fn ugEvalCalcSizeHeightPx(
 }
 
 fn ugComputeElementUsedWidthPx(uctx: UgCtx, element: JSValue, depth: i32, visited_in: JSValue): f64 {
-    const vp_w = ugGetViewportMetrics(uctx, element).vw;
-    if (!ugIsValidObj(element) || ugGetIntProp(uctx.ctx, element, "nodeType", 0) != 1 || depth > 24) return vp_w;
+    if (!ugIsValidObj(element) || depth > 24 || ugGetIntProp(uctx.ctx, element, "nodeType", 0) != 1) {
+        if (depth > 24) ug_used_geom_no_cache = true;
+        return ugGetViewportMetrics(uctx, element).vw;
+    }
+    if (ugIsValidObj(visited_in) && ugSetHas(uctx.ctx, visited_in, element)) {
+        ug_used_geom_no_cache = true;
+        return 0.0;
+    }
 
+    ugEnsureCachesInit();
+    const el_nid = ugGetIntProp(uctx.ctx, element, "_nid", 0);
+    const el_u64: u64 = unsafe { element.u.uint64 };
+    const idx = ugUsedGeomCacheIdx(el_u64, el_nid, 0);
+    let ep = UgCacheEpoch{
+        ctx_ptr: 0,
+        dom_epoch: -1.0,
+        cssom_epoch: -1.0,
+        glob_iw: -1.0,
+        glob_ih: -1.0,
+    };
+    if (!ug_in_root_wm) {
+        ep = ugReadCacheEpoch(uctx);
+        const slot = ug_used_geom_cache[idx];
+        if (slot.ctx_ptr == ep.ctx_ptr &&
+            slot.el_nid == el_nid &&
+            slot.el_u64 == el_u64 &&
+            slot.dom_epoch == ep.dom_epoch &&
+            slot.cssom_epoch == ep.cssom_epoch &&
+            slot.glob_iw == ep.glob_iw &&
+            slot.glob_ih == ep.glob_ih &&
+            slot.kind == 0)
+        {
+            return slot.val;
+        }
+    }
+
+    const prev_no_cache = ug_used_geom_no_cache;
+    ug_used_geom_no_cache = false;
+    const vp_w = ugGetViewportMetrics(uctx, element).vw;
+    const res = ugComputeElementUsedWidthPxCore(uctx, element, depth, visited_in, vp_w);
+    const my_no_cache = ug_used_geom_no_cache;
+    ug_used_geom_no_cache = prev_no_cache || my_no_cache;
+
+    if (!my_no_cache && !ug_in_root_wm && ep.ctx_ptr != 0 && !std.math.isNan(res)) {
+        ug_used_geom_cache[idx] = UgUsedGeomCacheSlot{
+            ctx_ptr: ep.ctx_ptr,
+            el_nid: el_nid,
+            el_u64: el_u64,
+            dom_epoch: ep.dom_epoch,
+            cssom_epoch: ep.cssom_epoch,
+            glob_iw: ep.glob_iw,
+            glob_ih: ep.glob_ih,
+            kind: 0,
+            val: res,
+        };
+    }
+    return res;
+}
+
+fn ugComputeElementUsedWidthPxCore(uctx: UgCtx, element: JSValue, depth: i32, visited_in: JSValue, vp_w: f64): f64 {
     const prev_active = ugSetActiveComputedEl(uctx, element);
     defer ugRestoreActiveComputedEl(uctx, prev_active);
 
@@ -2417,11 +2627,16 @@ fn ugComputeElementUsedWidthPx(uctx: UgCtx, element: JSValue, depth: i32, visite
     }
     defer JS_FreeValue(uctx.ctx, visited);
 
-    if (ugSetHas(uctx.ctx, visited, element)) return 0.0;
+    if (ugSetHas(uctx.ctx, visited, element)) {
+        ug_used_geom_no_cache = true;
+        return 0.0;
+    }
     ugSetAdd(uctx.ctx, visited, element);
     defer ugSetDelete(uctx.ctx, visited, element);
 
-    const raw_map = ugCollectUsedSizeMapForRead(uctx, element);
+    const map_res = ugCollectUsedSizeMapForReadEx(uctx, element);
+    if (map_res.has_anim) ug_used_geom_no_cache = true;
+    const raw_map = map_res.map;
     defer JS_FreeValue(uctx.ctx, raw_map);
 
     let disp = ugMapGetStr(uctx, raw_map, "display");
@@ -3054,13 +3269,69 @@ fn ugComputeAutoTableHeightPx(uctx: UgCtx, table_el: JSValue, raw_map: JSValue, 
 }
 
 fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_parent_walk: bool): f64 {
-    const vh = ugGetViewportMetrics(uctx, element).vh;
-    if (!ugIsValidObj(element) || ugGetIntProp(uctx.ctx, element, "nodeType", 0) != 1 || depth > 24) return vh;
+    if (!ugIsValidObj(element) || depth > 24 || ugGetIntProp(uctx.ctx, element, "nodeType", 0) != 1) {
+        if (depth > 24) ug_used_geom_no_cache = true;
+        return ugGetViewportMetrics(uctx, element).vh;
+    }
 
+    ugEnsureCachesInit();
+    const kind: u8 = if (from_parent_walk) 2 else 1;
+    const el_nid = ugGetIntProp(uctx.ctx, element, "_nid", 0);
+    const el_u64: u64 = unsafe { element.u.uint64 };
+    const idx = ugUsedGeomCacheIdx(el_u64, el_nid, kind);
+    let ep = UgCacheEpoch{
+        ctx_ptr: 0,
+        dom_epoch: -1.0,
+        cssom_epoch: -1.0,
+        glob_iw: -1.0,
+        glob_ih: -1.0,
+    };
+    if (!ug_in_root_wm) {
+        ep = ugReadCacheEpoch(uctx);
+        const slot = ug_used_geom_cache[idx];
+        if (slot.ctx_ptr == ep.ctx_ptr &&
+            slot.el_nid == el_nid &&
+            slot.el_u64 == el_u64 &&
+            slot.dom_epoch == ep.dom_epoch &&
+            slot.cssom_epoch == ep.cssom_epoch &&
+            slot.glob_iw == ep.glob_iw &&
+            slot.glob_ih == ep.glob_ih &&
+            slot.kind == kind)
+        {
+            return slot.val;
+        }
+    }
+
+    const prev_no_cache = ug_used_geom_no_cache;
+    ug_used_geom_no_cache = false;
+    const vh = ugGetViewportMetrics(uctx, element).vh;
+    const res = ugComputeElementUsedHeightPxCore(uctx, element, depth, from_parent_walk, vh);
+    const my_no_cache = ug_used_geom_no_cache;
+    ug_used_geom_no_cache = prev_no_cache || my_no_cache;
+
+    if (!my_no_cache && !ug_in_root_wm && ep.ctx_ptr != 0 && !std.math.isNan(res)) {
+        ug_used_geom_cache[idx] = UgUsedGeomCacheSlot{
+            ctx_ptr: ep.ctx_ptr,
+            el_nid: el_nid,
+            el_u64: el_u64,
+            dom_epoch: ep.dom_epoch,
+            cssom_epoch: ep.cssom_epoch,
+            glob_iw: ep.glob_iw,
+            glob_ih: ep.glob_ih,
+            kind: kind,
+            val: res,
+        };
+    }
+    return res;
+}
+
+fn ugComputeElementUsedHeightPxCore(uctx: UgCtx, element: JSValue, depth: i32, from_parent_walk: bool, vh: f64): f64 {
     const prev_active = ugSetActiveComputedEl(uctx, element);
     defer ugRestoreActiveComputedEl(uctx, prev_active);
 
-    const raw_map = ugCollectUsedSizeMapForRead(uctx, element);
+    const map_res = ugCollectUsedSizeMapForReadEx(uctx, element);
+    if (map_res.has_anim) ug_used_geom_no_cache = true;
+    const raw_map = map_res.map;
     defer JS_FreeValue(uctx.ctx, raw_map);
 
     let fs_raw = ugMapGetStr(uctx, raw_map, "font-size");
