@@ -2100,7 +2100,29 @@ fn ensureAttributesMap(ctx: *JSContext, el: JSValue): JSValue {
         * = JS_SetPropertyStr(ctx, attr, "_ownerDocument", JS_DupValue(ctx, owner_doc));
     }
     JS_FreeValue(ctx, owner_doc);
-    const rem_res = callMethod1(ctx, this_val, "removeAttribute", attr_name);
+    const attr_ns = JS_GetPropertyStr(ctx, attr, "namespaceURI");
+    defer JS_FreeValue(ctx, attr_ns);
+    let has_ns = false;
+    if (attr_ns.tag == JS_TAG_STRING) {
+        let ns_len: usize = 0;
+        const ns_ptr = JS_ToCStringLen2(ctx, &ns_len, attr_ns, 0);
+        if (ns_ptr != null) {
+            has_ns = ns_len > 0;
+            JS_FreeCString(ctx, ns_ptr);
+        }
+    }
+    let rem_res = jsUndefined();
+    if (has_ns) {
+        let attr_loc = JS_GetPropertyStr(ctx, attr, "localName");
+        if (jsIsNull(attr_loc) || jsIsUndefined(attr_loc)) {
+            JS_FreeValue(ctx, attr_loc);
+            attr_loc = JS_DupValue(ctx, attr_name);
+        }
+        rem_res = callMethod2(ctx, this_val, "removeAttributeNS", attr_ns, attr_loc);
+        JS_FreeValue(ctx, attr_loc);
+    } else {
+        rem_res = callMethod1(ctx, this_val, "removeAttribute", attr_name);
+    }
     if (jsIsException(rem_res)) return rem_res;
     JS_FreeValue(ctx, rem_res);
     * = JS_SetPropertyStr(ctx, attr, "ownerElement", jsNull());

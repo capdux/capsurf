@@ -14912,7 +14912,49 @@ fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document, initial
                     }
                 }
                 const is_stylesheet = wptLinkIsStylesheet(rel_attr);
-                const is_render_blocking = in_head && !is_media_print && (is_stylesheet || has_blocking_render);
+                let is_render_blocking = in_head && !is_media_print && (is_stylesheet || has_blocking_render);
+                if (!is_render_blocking && in_head && std.ascii.eqlIgnoreCase(std.mem.trim(u8, rel_attr, " \t\r\n"), "preload")) {
+                    const as_attr = std.mem.trim(u8, doc.getAttribute(nid, "as") ?? "", " \t\r\n");
+                    if (std.ascii.eqlIgnoreCase(as_attr, "script")) {
+                        let s_url_buf: [1024]u8 = undefined;
+                        let si: usize = ni + 1;
+                        while (si < total) : (si += 1) {
+                            const snode = &doc.nodes.items[si];
+                            if (snode.node_type != NodeType.Element) continue;
+                            if (!std.ascii.eqlIgnoreCase(snode.tag_name, "script")) continue;
+                            const snid = @as(NodeId, @intCast(si));
+                            if (doc.getAttribute(snid, "async") != null) continue;
+                            if (doc.getAttribute(snid, "defer") != null) continue;
+                            if (st := doc.getAttribute(snid, "type")) {
+                                if (wptIsModuleScriptType(st)) continue;
+                            }
+                            let s_in_head = false;
+                            let spid = snode.parent;
+                            while (spid != NULL_NODE && @as(usize, spid) < total) {
+                                const spn = &doc.nodes.items[@as(usize, spid)];
+                                if (spn.node_type == NodeType.Element) {
+                                    if (std.ascii.eqlIgnoreCase(spn.tag_name, "body")) {
+                                        s_in_head = false;
+                                        break;
+                                    }
+                                    if (std.ascii.eqlIgnoreCase(spn.tag_name, "head")) {
+                                        s_in_head = true;
+                                        break;
+                                    }
+                                }
+                                spid = spn.parent;
+                            }
+                            if (!s_in_head) continue;
+                            const s_src = std.mem.trim(u8, doc.getAttribute(snid, "src") ?? "", " \t\r\n");
+                            if (s_src.len == 0) continue;
+                            const s_url = wptResolveUrlWithDots(base_url, s_src, &s_url_buf);
+                            if (std.mem.eql(u8, s_url, target_url)) {
+                                is_render_blocking = true;
+                                break;
+                            }
+                        }
+                    }
+                }
                 recordResourceTimingWithBlocking(ctx, target_url, init_type_opt.?, is_render_blocking);
                 if (is_stylesheet) {
                     if (wptLoadFixtureUrlIntoOwned(target_url, &css_buf)) {
@@ -17703,7 +17745,29 @@ pub struct WptNativeRunner {
                         }
                     }
                     if (!wptIsSkippableRtUrl(target_url)) {
-                        recordResourceTiming(ctx.raw_ctx, target_url, "script");
+                        let script_in_head = false;
+                        if (@as(usize, sid) < doc.nodes.items.len) {
+                            let spid = doc.nodes.items[@as(usize, sid)].parent;
+                            while (spid != NULL_NODE && @as(usize, spid) < doc.nodes.items.len) {
+                                const spn = &doc.nodes.items[@as(usize, spid)];
+                                if (spn.node_type == NodeType.Element) {
+                                    if (std.ascii.eqlIgnoreCase(spn.tag_name, "body")) {
+                                        script_in_head = false;
+                                        break;
+                                    }
+                                    if (std.ascii.eqlIgnoreCase(spn.tag_name, "head")) {
+                                        script_in_head = true;
+                                        break;
+                                    }
+                                }
+                                spid = spn.parent;
+                            }
+                        }
+                        const script_is_blocking = script_in_head &&
+                            !is_module &&
+                            doc.getAttribute(sid, "async") == null &&
+                            doc.getAttribute(sid, "defer") == null;
+                        recordResourceTimingWithBlocking(ctx.raw_ctx, target_url, "script", script_is_blocking);
                     }
                     if (wptIsTestDriverVendorPath(src_trimmed)) {
                         code_to_eval = WPT_TESTDRIVER_VENDOR_JS;
@@ -17891,33 +17955,59 @@ pub struct WptNativeRunner {
                     defer unsafe { std.heap.c_allocator.free(exc_s); }
                     exc_str_opt = unsafe { allocator.dupe(u8, exc_s) } catch null;
                 }
+                let is_mod_fetch_fail = false;
                 if (is_module) {
-                    ctx.drainJobs();
+                    if (es := exc_str_opt) {
+                        if (std.mem.indexOf(u8, es, "Failed to load module file") != null ||
+                            std.mem.indexOf(u8, es, "Module fetch failed") != null)
+                        {
+                            is_mod_fetch_fail = true;
+                        }
+                    }
                 }
-                const g_err = ctx.getGlobal();
-                * = unsafe { JS_SetPropertyStr(ctx.raw_ctx, g_err, "__capsurf_last_exc", exc) };
-                ctx.freeValue(g_err);
-                const disp_v = ctx.eval("typeof globalThis.__capsurfDispatchScriptError === 'function' ? globalThis.__capsurfDispatchScriptError() : false;");
-                let err_handled = false;
-                if (jsIsException(disp_v)) {
-                    const d_exc = ctx.getException();
-                    ctx.freeValue(d_exc);
+                if (is_mod_fetch_fail) {
+                    ctx.freeValue(exc);
+                    ctx.drainJobs();
+                    let ev_buf: [512]u8 = undefined;
+                    const ev_js = std.fmt.bufPrint(&ev_buf, "if (typeof document !== 'undefined' && document.querySelectorAll) {{ var _sc = document.querySelectorAll('script')[{d}]; if (_sc && typeof _sc.dispatchEvent === 'function' && typeof Event === 'function') {{ try {{ _sc.dispatchEvent(new Event('error')); }} catch (_e) {{}} }} }}", .{idx}) catch "";
+                    if (ev_js.len > 0) {
+                        const ev_v = ctx.eval(ev_js);
+                        if (jsIsException(ev_v)) {
+                            const d_exc = ctx.getException();
+                            ctx.freeValue(d_exc);
+                        } else {
+                            ctx.freeValue(ev_v);
+                        }
+                    }
                 } else {
-                    err_handled = jsToBool(ctx.raw_ctx, disp_v);
-                    ctx.freeValue(disp_v);
-                }
-                if (!is_module) {
-                    ctx.drainJobs();
-                }
-                if (!err_handled && !is_crash_without_harness) {
-                    const msg_slice = exc_str_opt ?? "Uncaught script error";
-                    harness_ok = false;
-                    report.subtests_failed += 1;
-                    report.subtests.append(allocator, WptSubtestResult{
-                        name: wptDupeString(allocator, "<harness>")?,
-                        passed: false,
-                        message: wptDupeString(allocator, msg_slice)?,
-                    })?;
+                    if (is_module) {
+                        ctx.drainJobs();
+                    }
+                    const g_err = ctx.getGlobal();
+                    * = unsafe { JS_SetPropertyStr(ctx.raw_ctx, g_err, "__capsurf_last_exc", exc) };
+                    ctx.freeValue(g_err);
+                    const disp_v = ctx.eval("typeof globalThis.__capsurfDispatchScriptError === 'function' ? globalThis.__capsurfDispatchScriptError() : false;");
+                    let err_handled = false;
+                    if (jsIsException(disp_v)) {
+                        const d_exc = ctx.getException();
+                        ctx.freeValue(d_exc);
+                    } else {
+                        err_handled = jsToBool(ctx.raw_ctx, disp_v);
+                        ctx.freeValue(disp_v);
+                    }
+                    if (!is_module) {
+                        ctx.drainJobs();
+                    }
+                    if (!err_handled && !is_crash_without_harness) {
+                        const msg_slice = exc_str_opt ?? "Uncaught script error";
+                        harness_ok = false;
+                        report.subtests_failed += 1;
+                        report.subtests.append(allocator, WptSubtestResult{
+                            name: wptDupeString(allocator, "<harness>")?,
+                            passed: false,
+                            message: wptDupeString(allocator, msg_slice)?,
+                        })?;
+                    }
                 }
             } else {
                 if (is_module && eval_val.tag == JS_TAG_OBJECT) {

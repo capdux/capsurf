@@ -628,6 +628,10 @@ fn createCustomStateSetInstance(ctx: *JSContext, element: JSValue): JSValue {
     if (jsIsException(s)) return s;
     defer JS_FreeValue(ctx, s);
     jsSetAdd(ctx, data.set_obj, s);
+    const g = JS_GetGlobalObject(ctx);
+    heBumpGlobalEpoch(ctx, g, "__capsurf_cssom_epoch");
+    heBumpGlobalEpoch(ctx, g, "__capsurf_domMutationEpoch");
+    JS_FreeValue(ctx, g);
     return JS_DupValue(ctx, this_val);
 }
 
@@ -639,7 +643,14 @@ fn createCustomStateSetInstance(ctx: *JSContext, element: JSValue): JSValue {
     const s = jsToStringValue(ctx, arg0);
     if (jsIsException(s)) return s;
     defer JS_FreeValue(ctx, s);
-    return jsBool(jsCollDelete(ctx, data.set_obj, s));
+    const deleted = jsCollDelete(ctx, data.set_obj, s);
+    if (deleted) {
+        const g = JS_GetGlobalObject(ctx);
+        heBumpGlobalEpoch(ctx, g, "__capsurf_cssom_epoch");
+        heBumpGlobalEpoch(ctx, g, "__capsurf_domMutationEpoch");
+        JS_FreeValue(ctx, g);
+    }
+    return jsBool(deleted);
 }
 
 @c fn qjs_custom_state_set_clear(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -653,6 +664,10 @@ fn createCustomStateSetInstance(ctx: *JSContext, element: JSValue): JSValue {
     if (JS_IsFunction(ctx, f)) {
         const res = jsCall0(ctx, f, data.set_obj);
         JS_FreeValue(ctx, res);
+        const g = JS_GetGlobalObject(ctx);
+        heBumpGlobalEpoch(ctx, g, "__capsurf_cssom_epoch");
+        heBumpGlobalEpoch(ctx, g, "__capsurf_domMutationEpoch");
+        JS_FreeValue(ctx, g);
     }
     return jsUndefined();
 }
@@ -1082,6 +1097,72 @@ fn internalsHasValidationMessage(ctx: *JSContext, data: *const ElementInternalsD
     return jsNewString(ctx, "");
 }
 
+fn heIsAncestorOf(ctx: *JSContext, ancestor: JSValue, node: JSValue): bool {
+    let cur = unsafe { JS_GetPropertyStr(ctx, node, "parentNode") };
+    let depth: i32 = 0;
+    while (isObjectOrFunction(cur) && depth < 512) : (depth += 1) {
+        if (cur.tag == ancestor.tag && cur.u.uint64 == ancestor.u.uint64) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        const next = unsafe { JS_GetPropertyStr(ctx, cur, "parentNode") };
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn heWalkCollectLabels(ctx: *JSContext, node: JSValue, target: JSValue, target_id: []const u8, out_arr: JSValue, out_idx: *u32) {
+    if (!isObjectOrFunction(node)) return;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, node, "nodeType") };
+    let nt: i32 = 0;
+    * = JS_ToInt32(ctx, &nt, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    if (nt == 1) {
+        const alloc = std.heap.c_allocator;
+        const tag_v = unsafe { JS_GetPropertyStr(ctx, node, "tagName") };
+        const tag_low = heJsValToLowerSlice(ctx, tag_v, alloc);
+        JS_FreeValue(ctx, tag_v);
+        if (tl := tag_low) {
+            if (std.mem.eql(u8, tl, "label")) {
+                const for_attr = heElGetAttr(ctx, node, "for");
+                let has_for = false;
+                let matched = false;
+                if (!jsIsNull(for_attr) && !jsIsUndefined(for_attr)) {
+                    has_for = true;
+                    if (target_id.len > 0) {
+                        let flen: usize = 0;
+                        const fptr = JS_ToCStringLen2(ctx, &flen, for_attr, 0);
+                        if (fptr != null) {
+                            if (std.mem.eql(u8, unsafe { fptr.?[0..flen] }, target_id)) {
+                                matched = true;
+                            }
+                            JS_FreeCString(ctx, fptr);
+                        }
+                    }
+                }
+                JS_FreeValue(ctx, for_attr);
+                if (!has_for) {
+                    matched = heIsAncestorOf(ctx, node, target);
+                }
+                if (matched) {
+                    * = JS_SetPropertyUint32(ctx, out_arr, out_idx.*, JS_DupValue(ctx, node));
+                    out_idx.* += 1;
+                }
+            }
+        }
+    }
+    let ch = unsafe { JS_GetPropertyStr(ctx, node, "firstChild") };
+    while (isObjectOrFunction(ch)) {
+        heWalkCollectLabels(ctx, ch, target, target_id, out_arr, out_idx);
+        const nx = unsafe { JS_GetPropertyStr(ctx, ch, "nextSibling") };
+        JS_FreeValue(ctx, ch);
+        ch = nx;
+    }
+    JS_FreeValue(ctx, ch);
+}
+
 @c fn qjs_element_internals_get_labels(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -1089,7 +1170,37 @@ fn internalsHasValidationMessage(ctx: *JSContext, data: *const ElementInternalsD
     if (ptr == null) return jsException();
     const data = unsafe { @as(*ElementInternalsData, @ptrCast(ptr.?)) };
     if (!assertFormAssociated(ctx, data, "labels")) return jsException();
-    return JS_NewArray(ctx);
+    const arr = JS_NewArray(ctx);
+    if (!isObjectOrFunction(data.element)) return arr;
+
+    const grn = unsafe { JS_GetPropertyStr(ctx, data.element, "getRootNode") };
+    let root = jsNull();
+    if (JS_IsFunction(ctx, grn)) {
+        root = jsCall0(ctx, grn, data.element);
+        if (jsIsException(root)) {
+            heClearExc(ctx);
+            root = jsNull();
+        }
+    }
+    JS_FreeValue(ctx, grn);
+    if (!isObjectOrFunction(root)) {
+        JS_FreeValue(ctx, root);
+        return arr;
+    }
+    defer JS_FreeValue(ctx, root);
+
+    const id_attr = heElGetAttr(ctx, data.element, "id");
+    defer JS_FreeValue(ctx, id_attr);
+    let id_len: usize = 0;
+    const id_ptr = if (!jsIsNull(id_attr) && !jsIsUndefined(id_attr)) JS_ToCStringLen2(ctx, &id_len, id_attr, 0) else null;
+    defer {
+        if (id_ptr != null) JS_FreeCString(ctx, id_ptr);
+    }
+    const target_id: []const u8 = if (id_ptr != null) unsafe { id_ptr.?[0..id_len] } else "";
+
+    let out_idx: u32 = 0;
+    heWalkCollectLabels(ctx, root, data.element, target_id, arr, &out_idx);
+    return arr;
 }
 
 // ============================================================================
@@ -1342,11 +1453,7 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
     // 4. Fire attributeChangedCallback for observed attributes
     const observed = jsCollGet(ctx, state.observed_attrs_map, ctor);
     defer JS_FreeValue(ctx, observed);
-    let cb = unsafe { JS_GetPropertyStr(ctx, element, "attributeChangedCallback") };
-    if (!JS_IsFunction(ctx, cb)) {
-        JS_FreeValue(ctx, cb);
-        cb = jsCollGet(ctx, state.callbacks_map, ctor);
-    }
+    const cb = jsCollGet(ctx, state.callbacks_map, ctor);
     defer JS_FreeValue(ctx, cb);
 
     if (isObjectOrFunction(observed) && JS_IsFunction(ctx, cb)) {
@@ -2658,11 +2765,7 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, registry_val: JSVa
     const name_arg = unsafe { argv[1] };
     if (!isObjectOrFunction(observed) || !jsCollHas(ctx, observed, name_arg)) return jsUndefined();
 
-    let cb = unsafe { JS_GetPropertyStr(ctx, el, "attributeChangedCallback") };
-    if (!JS_IsFunction(ctx, cb)) {
-        JS_FreeValue(ctx, cb);
-        cb = jsCollGet(ctx, state.callbacks_map, ctor);
-    }
+    const cb = jsCollGet(ctx, state.callbacks_map, ctor);
     defer JS_FreeValue(ctx, cb);
     if (!JS_IsFunction(ctx, cb)) return jsUndefined();
 

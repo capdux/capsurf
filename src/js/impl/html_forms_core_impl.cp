@@ -3310,6 +3310,49 @@ fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const 
                     }
                 }
                 JS_FreeValue(ctx, sel_opts);
+            } else if (std.mem.indexOfScalar(u8, tag, '-') != null) {
+                const global = JS_GetGlobalObject(ctx);
+                const ctor = unsafe { JS_GetPropertyStr(ctx, c, "constructor") };
+                let def = jsNull();
+                if (fcIsObj(ctor)) {
+                    def = fcCallMethod1(ctx, global, "__capsurf_getCustomElementByCtor", ctor);
+                }
+                JS_FreeValue(ctx, ctor);
+                if (!fcIsObj(def)) {
+                    JS_FreeValue(ctx, def);
+                    const tag_js = jsNewString(ctx, tag);
+                    def = fcCallMethod1(ctx, global, "__capsurf_getCustomElementDefinition", tag_js);
+                    JS_FreeValue(ctx, tag_js);
+                }
+                if (fcIsObj(def)) {
+                    const fa_v = unsafe { JS_GetPropertyStr(ctx, def, "formAssociated") };
+                    const is_fa = webidlToBoolean(ctx, fa_v);
+                    JS_FreeValue(ctx, fa_v);
+                    if (is_fa) {
+                        const lc = unsafe { JS_GetPropertyStr(ctx, def, "lifecycleCallbacks") };
+                        if (fcIsObj(lc)) {
+                            const cb = unsafe { JS_GetPropertyStr(ctx, lc, "formResetCallback") };
+                            if (JS_IsFunction(ctx, cb)) {
+                                const res = fcCall0(ctx, cb, c);
+                                if (jsIsException(res)) {
+                                    const exc = JS_GetException(ctx);
+                                    const rep = unsafe { JS_GetPropertyStr(ctx, global, "reportError") };
+                                    if (JS_IsFunction(ctx, rep)) {
+                                        const rr = fcCall1(ctx, rep, global, exc);
+                                        JS_FreeValue(ctx, rr);
+                                    }
+                                    JS_FreeValue(ctx, rep);
+                                    JS_FreeValue(ctx, exc);
+                                }
+                                JS_FreeValue(ctx, res);
+                            }
+                            JS_FreeValue(ctx, cb);
+                        }
+                        JS_FreeValue(ctx, lc);
+                    }
+                }
+                JS_FreeValue(ctx, def);
+                JS_FreeValue(ctx, global);
             }
         }
         JS_FreeValue(ctx, c);

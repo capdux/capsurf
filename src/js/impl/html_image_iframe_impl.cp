@@ -2057,6 +2057,43 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
     return jsUndefined();
 }
 
+@c fn qjs_ii_ensure_img_resource_timing(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const alloc = std.heap.c_allocator;
+    const url = iiToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsUndefined();
+    defer unsafe { alloc.free(url); }
+    if (url.len == 0 || iiAsciiStartsWithIgnoreCase(url, "data:") || iiAsciiStartsWithIgnoreCase(url, "about:")) {
+        return jsUndefined();
+    }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const perf = unsafe { JS_GetPropertyStr(ctx, g, "performance") };
+    defer JS_FreeValue(ctx, perf);
+    if (iiIsObjectOrFunction(perf)) {
+        const get_by_name = unsafe { JS_GetPropertyStr(ctx, perf, "getEntriesByName") };
+        defer JS_FreeValue(ctx, get_by_name);
+        if (JS_IsFunction(ctx, get_by_name)) {
+            const type_str = iiJsNewStringSlice(ctx, "resource");
+            defer JS_FreeValue(ctx, type_str);
+            let args: [2]JSValue = [unsafe { argv[0] }, type_str];
+            const res = JS_Call(ctx, get_by_name, perf, 2, unsafe { @ptrCast(&args[0]) });
+            if (jsIsException(res)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else {
+                defer JS_FreeValue(ctx, res);
+                const len_v = unsafe { JS_GetPropertyStr(ctx, res, "length") };
+                defer JS_FreeValue(ctx, len_v);
+                let len: i32 = 0;
+                * = JS_ToInt32(ctx, &len, len_v);
+                if (len > 0) return jsUndefined();
+            }
+        }
+    }
+    recordResourceTiming(ctx, url, "img");
+    return jsUndefined();
+}
+
 @c fn qjs_ii_trigger_image_load(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsUndefined();
@@ -10445,6 +10482,7 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_getSvgAspectRatioOnly", qjs_ii_get_svg_aspect_ratio_only, 1);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_isImgDisplayNone", qjs_ii_is_img_display_none, 1);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_triggerImageLoad", qjs_ii_trigger_image_load, 3);
+    iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_ensureImgResourceTiming", qjs_ii_ensure_img_resource_timing, 1);
 
     const img_fetch_js =
         \\(function() {
@@ -10561,6 +10599,9 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\        if (isSvgNoNatW) cacheEntry.noDensityW = true;
         \\        if (isSvgNoNatH) cacheEntry.noDensityH = true;
         \\        globalThis.__capsurf_loadedImages[resolvedSrc] = cacheEntry;
+        \\        if (typeof globalThis.__capsurf_ensureImgResourceTiming === "function") {
+        \\          globalThis.__capsurf_ensureImgResourceTiming(resolvedSrc);
+        \\        }
         \\        img.dispatchEvent(new Event("load"));
         \\      } else {
         \\        img._imgError = true;

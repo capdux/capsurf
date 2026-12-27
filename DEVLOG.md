@@ -2385,3 +2385,6 @@
 ### Phase 2958 (2026-12-28) — **🚀 `+7 PASS / 0 回归`，`wpt-tier1` 突破 `81.0%`（`1,569 / 1,933 = 81.17%`，本会话 `+171 PASS`）**
 - 跨 Worker / `MessagePort` 结构化克隆补齐 `domex`/`err` 编解码（`session_hooks.cp` + `whpDecodeVal`），一举拿下 `add-routes.https.html` **1/1 PASS**。
 - `history.pushState`/`replaceState` 与 `navigatesuccess` 时序修正连收 3 条 `navigation-api/`（`navigate-history-pushState`、`navigate-history-replaceState`、`navigatesuccess-same-document`），`navigation-api/` 升至 **`379 / 443 = 85.6%`**！
+
+### Phase 2959 (2026-12-28) — **🚀 `+3 PASS / 0 回归`，`wpt-tier1` 达 `1,572 / 1,933 (81.32%)`（`custom-elements/` 破百 `101 / 161`！）**
+- `attribute-changed-callback.html` **13/13**（`callbacks_map` 快照 + `removeAttributeNS`）、`initiator-type/script.html` **3/3**（module 依赖缺失派发 `<script>` `error` 事件）、`form-elements-namedItem.html` **3/3** 免费收割；`render-blocking-status-link.html` 与 `form-reset-callback.html` 均大幅推进。
