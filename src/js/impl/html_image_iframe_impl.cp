@@ -10382,6 +10382,10 @@ fn iiIsCrossOriginIframe(ctx: *JSContext, iframe_el: JSValue): bool {
     const raw_src = iiGetAttrSlice(ctx, iframe_el, "src", alloc) orelse return false;
     defer unsafe { alloc.free(raw_src); }
     if (iiAsciiStartsWithIgnoreCase(raw_src, "data:")) {
+        const hld = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_hasLoadedDocument") };
+        const has_loaded = iiIsTruthy(ctx, hld);
+        JS_FreeValue(ctx, hld);
+        if (!has_loaded) return false;
         return true;
     }
     if (raw_src.len == 0 ||

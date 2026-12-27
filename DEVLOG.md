@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3040 (2026-12-28) — **`TT DOMParser` `1/1 PASS` & SW `self.caches` 上线（`wpt-tier1` 1,698/1,933）**
+- `iiIsCrossOriginIframe` 区分异步 `data:` 导航 commit 前后状态，避免误拦截同步读取初始 `about:blank` `contentDocument`；Worker `JSContext` 完整复用 `installCacheAndStorage` 与共享 `@tls g_cache_entries` 存储，解锁 SW Cache API 子测试。
+
 ### Phase 3039 (2026-12-28) — **`Node-cloneNode` `13/13 PASS`（`wpt-tier1` 1,697/1,933，距 1,700 仅差 3）**
 - 区分同步创建与升级已有元素的失败原型语义：前者在 `ibApplyRealmElementProto` 之后回退至 `HTMLUnknownElement.prototype`，后者保持 `PreserveCurrent`；补齐 iframe `contentWindow` 21 个 HTML 子类构造器。
 

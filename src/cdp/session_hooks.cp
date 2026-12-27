@@ -6,6 +6,7 @@ import { JsDomContext } from "../js/dom_binding.cp";
 import { registerCryptoClasses } from "../js/impl/crypto_impl.cp";
 import { registerIndexedDBClasses } from "../js/impl/idb_impl.cp";
 import { installWebAssemblyFallback, wasmModuleCloneId, wasmModuleFromCloneId } from "../js/impl/window_tail_globals_impl.cp";
+import { installCacheAndStorage } from "../js/impl/wtg/wtg_cache_popup.cp";
 import { encodeBlobToPayloadJS } from "../js/impl/blob_file_impl.cp";
 import { attachMessagePortBridge } from "../js/impl/messaging_impl.cp";
 import { CookieJar, RequestContext } from "../net/cookies.cp";
@@ -1796,6 +1797,10 @@ pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump", js_capsurf_worker_pump, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump_cb", js_capsurf_worker_pump_timer_cb, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_hr_now", js_capsurf_hr_now, 0);
+    defineMethod(raw_ctx, global_obj, "__capsurf_cache_put", js_capsurf_cache_put, 4);
+    defineMethod(raw_ctx, global_obj, "__capsurf_cache_match", js_capsurf_cache_match, 3);
+    defineMethod(raw_ctx, global_obj, "__capsurf_cache_has", js_capsurf_cache_has, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_cache_delete", js_capsurf_cache_delete, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_wpt_stash_put", js_capsurf_wpt_stash_put, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_wpt_stash_take", js_capsurf_wpt_stash_take, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_open", js_capsurf_bc_open, 2);
@@ -6448,6 +6453,10 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     defineMethod(w_ctx, wg, "__capsurf_bc_post", js_capsurf_bc_post, 2);
     defineMethod(w_ctx, wg, "__capsurf_bc_close", js_capsurf_bc_close, 1);
     defineMethod(w_ctx, wg, "__capsurf_hr_now", js_capsurf_hr_now, 0);
+    defineMethod(w_ctx, wg, "__capsurf_cache_put", js_capsurf_cache_put, 4);
+    defineMethod(w_ctx, wg, "__capsurf_cache_match", js_capsurf_cache_match, 3);
+    defineMethod(w_ctx, wg, "__capsurf_cache_has", js_capsurf_cache_has, 2);
+    defineMethod(w_ctx, wg, "__capsurf_cache_delete", js_capsurf_cache_delete, 3);
     defineMethod(w_ctx, wg, "__capsurf_should_intercept_fetch", js_capsurf_should_intercept_fetch, 2);
     defineMethod(w_ctx, wg, "__capsurf_fetch_pause", js_capsurf_fetch_pause, 5);
     defineMethod(w_ctx, wg, "__capsurf_sw_clients_match_all", js_capsurf_sw_clients_match_all, 4);
@@ -6461,6 +6470,7 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     registerCryptoClasses(w_ctx, JS_GetRuntime(w_ctx), wg);
     registerIndexedDBClasses(w_ctx, JS_GetRuntime(w_ctx), wg);
     installWebAssemblyFallback(w_ctx, wg);
+    installCacheAndStorage(w_ctx, wg);
     defineMethod(w_ctx, wg, "__capsurf_wasm_mod_encode", js_capsurf_wasm_mod_encode, 1);
     defineMethod(w_ctx, wg, "__capsurf_wasm_mod_decode", js_capsurf_wasm_mod_decode, 1);
     JS_FreeValue(w_ctx, wg);

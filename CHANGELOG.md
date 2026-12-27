@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3040 (2026-12-28) — 🏆 **`TT DOMParser` `1/1 PASS` + SW 独立 `JSContext` 接入 `self.caches`！`wpt-tier1` `1,698 / 1,933`（距 `1,700` 仅差 2！）**
+- `src/js/impl/html_image_iframe_impl.cp`：`iiIsCrossOriginIframe` 对 `data:` iframe 在 `_hasLoadedDocument == false`（尚未 commit）期间不误判为跨域，保留初始同源 `about:blank` `contentDocument`；**`trusted-types/DOMParser-parseFromString-regression.html`** **`0/1 -> 1/1 PASS`**！
+- `src/cdp/session_hooks.cp`：在 `registerWorkerHooksOnly` 与 Worker 独立 `JSContext` 补齐 4 个 `__capsurf_cache_*` hook 并调用 `installCacheAndStorage(w_ctx, wg)`；**`service-workers/service-worker/fetch-request-redirect.https.html`** 解锁 Cache API 全部 6 个新子测试并升至 **`27/35`**（`fetch-request-xhr` **13/13**、`unregister-then-register` **4/4**、`extendable-event-async-waituntil` **14/14** 全绿）。
+- `test/stats.db`：`wpt-tier1` **1,698 / 1,933 (87.84%)** | 子测试 **`7,186 / 9,006` (79.79%)** | `trusted-types` **175 / 213 (82.2%)** | `service-workers` **101 / 193 (52.3%, 408/706)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3039 (2026-12-28) — 🏆 **`Node-cloneNode` `9/13 -> 13/13 PASS`！`10/10` 全绿零回归！`wpt-tier1` `1,697 / 1,933`！**
 - `src/eval/wpt_native_runner.cp`：iframe `contentWindow` 的 `passthrough` 列表补充 `HTMLDivElement`、`HTMLUnknownElement` 等 21 个常用 HTML 元素构造器。
 - `src/js/impl/index_boot_impl.cp` + `src/js/impl/index_doc_ext_impl.cp`：同步创建自主自定义元素构造失败（`_customElementState === "failed"`）后，在 `ibApplyRealmElementProto` 之后将原型改为 `HTMLUnknownElement.prototype`（保留升级已有元素的 `PreserveCurrent`）；**`custom-elements/upgrading/Node-cloneNode.html`** **`9/13 -> 13/13 PASS`**！
