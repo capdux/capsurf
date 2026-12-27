@@ -6461,7 +6461,7 @@ fn dtlScanDirAutoWithCdata(
             }
             JS_FreeValue(ctx, grn);
             if (!in_shadow) {
-                if (JS_IsFunction(ctx, orig_matches)) {
+                if (!has_state && JS_IsFunction(ctx, orig_matches)) {
                     let margs: [1]JSValue = [unsafe { argv[0] }];
                     const mr = JS_Call(ctx, orig_matches, this_val, 1, unsafe { @ptrCast(&margs[0]) });
                     if (jsIsException(mr)) return mr;

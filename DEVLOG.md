@@ -2408,3 +2408,6 @@
 
 ### Phase 2966 (2026-12-28) — **🚀 `+6 PASS / 0 回归`，跨文档事件序 4/4 满贯（`1,589 / 1,933 = 82.20%`，本会话 `+191 PASS`）**
 - 移除 `qjs_wld_doc_onreadystatechange_set` 重复 `addEventListener` 与 `iiFireIframeLoadEvent` 冗余回退（`358ms` 增量重编），`{back,navigate}-cross-document-event-order{,-with-pagehide}` **4/4 全绿** + `precommitHandler-uncancelable` **1/1** + `dispose-skip-current-on-truncate` **1/1**。
+
+### Phase 2967 & 2968 (2026-12-28) — **🚀 `+5 PASS / 0 回归`，`wpt-tier1` 达 `1,594 / 1,933 (82.46%)`（本会话 `+196 PASS`）**
+- `promise_test` `if (_settled) return;` 守卫一举收官 `precommitHandler-redirect-throws.html` **7/7 PASS**；`_checkSingleElCsp` `img-src` 阻断收官 `inherited-csp-list-modifications-are-local.html` **3/3 PASS**；免费收割 +3（`generic-0_1-{img,script}-src`、`same-document-away-and-back-location-api`）。

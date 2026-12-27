@@ -1224,6 +1224,7 @@ const WPT_SHIM_P1: []const u8 =
     "        return this._signalCtrl ? this._signalCtrl.signal : undefined;\n" ++
     "      },\n" ++
     "      step: function(f, this_obj) {\n" ++
+    "        if (_settled) return;\n" ++
     "        var args = [];\n" ++
     "        for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);\n" ++
     "        return f.apply(this_obj || t, args);\n" ++
@@ -1231,6 +1232,7 @@ const WPT_SHIM_P1: []const u8 =
     "      step_func: function(f, this_obj) {\n" ++
     "        var ctxObj = arguments.length > 1 ? this_obj : t;\n" ++
     "        return function() {\n" ++
+    "          if (_settled) return;\n" ++
     "          var a = arguments;\n" ++
     "          try {\n" ++
     "            return f.apply(ctxObj, a);\n" ++
@@ -1243,6 +1245,7 @@ const WPT_SHIM_P1: []const u8 =
     "      step_func_done: function(f, this_obj) {\n" ++
     "        var ctxObj = arguments.length > 1 ? this_obj : t;\n" ++
     "        return function() {\n" ++
+    "          if (_settled) return;\n" ++
     "          var a = arguments;\n" ++
     "          if (f) {\n" ++
     "            try {\n" ++
@@ -4553,6 +4556,46 @@ const WPT_SHIM_P7: []const u8 =
     "            sample: '',\n" ++
     "            statusCode: 200\n" ++
     "          });\n" ++
+    "          if (dirName === 'img-src') {\n" ++
+    "            el._capsurf_img_csp_blocked = true;\n" ++
+    "            el.__capsurf_img_error_fired = true;\n" ++
+    "            try { el._capsurf_img_blocked_src = resolved; } catch (_ebSrc) {}\n" ++
+    "            try { el.onload = null; } catch (_eClrOl) {}\n" ++
+    "            var _fireImgCspErr = function() {\n" ++
+    "              try {\n" ++
+    "                var errEv = (typeof root.Event === 'function')\n" ++
+    "                  ? new root.Event('error', { bubbles: false, cancelable: false })\n" ++
+    "                  : { type: 'error', target: el };\n" ++
+    "                var errCalled = false;\n" ++
+    "                var origOnErr = (typeof el.onerror === 'function') ? el.onerror : null;\n" ++
+    "                if (origOnErr) {\n" ++
+    "                  el.onerror = function(e) { errCalled = true; return origOnErr.call(this, e); };\n" ++
+    "                }\n" ++
+    "                if (typeof el.dispatchEvent === 'function') {\n" ++
+    "                  try { el.dispatchEvent(errEv); } catch (_ede) {}\n" ++
+    "                }\n" ++
+    "                if (origOnErr) {\n" ++
+    "                  el.onerror = origOnErr;\n" ++
+    "                  if (!errCalled) {\n" ++
+    "                    try { origOnErr.call(el, errEv); } catch (_eoe) {}\n" ++
+    "                  }\n" ++
+    "                } else if (typeof el.getAttribute === 'function') {\n" ++
+    "                  var onErrAttr = el.getAttribute('onerror');\n" ++
+    "                  if (onErrAttr) {\n" ++
+    "                    var fnCtor = (win && typeof win.__capsurf_orig_Function === 'function')\n" ++
+    "                      ? win.__capsurf_orig_Function\n" ++
+    "                      : ((typeof root.__capsurf_orig_Function === 'function') ? root.__capsurf_orig_Function : ((win && typeof win.Function === 'function') ? win.Function : root.Function));\n" ++
+    "                    try { (new fnCtor('event', onErrAttr)).call(el, errEv); } catch (_eoa) {}\n" ++
+    "                  }\n" ++
+    "                }\n" ++
+    "              } catch (_eie) {}\n" ++
+    "            };\n" ++
+    "            if (win && typeof win.queueMicrotask === 'function') win.queueMicrotask(_fireImgCspErr);\n" ++
+    "            else if (typeof root.queueMicrotask === 'function') root.queueMicrotask(_fireImgCspErr);\n" ++
+    "            else if (typeof root.setTimeout === 'function') root.setTimeout(_fireImgCspErr, 0);\n" ++
+    "            else _fireImgCspErr();\n" ++
+    "          }\n" ++
+    "          break;\n" ++
     "        }\n" ++
     "      }\n" ++
     "    };\n" ++
@@ -14728,7 +14771,7 @@ fn wptDispatchParserImgLoadEvents(
             "(function(g) {\n" ++
             "  try {\n" ++
             "    var el = g.__capsurf_load_img;\n" ++
-            "    if (!el || el.__capsurf_img_load_fired || el.__capsurf_img_error_fired) return;\n" ++
+            "    if (!el || el.__capsurf_img_load_fired || el.__capsurf_img_error_fired || el._capsurf_img_csp_blocked) return;\n" ++
             "    el.__capsurf_img_load_fired = true;\n" ++
             "    var ev = (typeof g.Event === 'function') ? new g.Event('load', { bubbles: false, cancelable: false }) : { type: 'load', target: el };\n" ++
             "    var savedFn = g.Function;\n" ++
