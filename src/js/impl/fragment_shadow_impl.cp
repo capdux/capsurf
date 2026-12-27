@@ -718,7 +718,6 @@ fn fsShouldTrackShadowCe(ctx: *JSContext, parent: JSValue, child: JSValue): bool
     const doc_changed = if (track_ce) fsDocsDiffer(ctx, child, this_val) else false;
 
     fsDetachFromOwnerFragmentAndParent(ctx, child, this_val);
-    fsSetHiddenProp(ctx, child, "_ownerFragment", this_val);
     const res = fsCallProtoMethod1(ctx, "Node", "appendChild", this_val, child);
     if (jsIsException(res)) return res;
     fsSetHiddenProp(ctx, child, "_ownerFragment", this_val);
@@ -744,7 +743,6 @@ fn fsShouldTrackShadowCe(ctx: *JSContext, parent: JSValue, child: JSValue): bool
     const doc_changed = if (track_ce) fsDocsDiffer(ctx, new_child, this_val) else false;
 
     fsDetachFromOwnerFragmentAndParent(ctx, new_child, this_val);
-    fsSetHiddenProp(ctx, new_child, "_ownerFragment", this_val);
     const res = fsCallProtoMethod2(ctx, "Node", "insertBefore", this_val, new_child, ref_child);
     if (jsIsException(res)) return res;
     fsSetHiddenProp(ctx, new_child, "_ownerFragment", this_val);
@@ -1291,7 +1289,6 @@ fn fsStampAndUpgradeParsedSubtree(
     const doc_changed = if (track_ce) fsDocsDiffer(ctx, new_child, this_val) else false;
 
     fsDetachFromOwnerFragmentAndParent(ctx, new_child, jsUndefined());
-    fsSetHiddenProp(ctx, new_child, "_ownerFragment", this_val);
     const res = fsCallProtoMethod2(ctx, "Node", "replaceChild", this_val, new_child, old_child);
     if (jsIsException(res)) return res;
     fsSetHiddenProp(ctx, new_child, "_ownerFragment", this_val);

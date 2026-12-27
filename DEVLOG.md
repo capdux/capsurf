@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3065 (2026-12-28) — **`CE` +30 子测试（`ElementInternals-accessibility` `50/50`、`connected-callbacks` `36/40`、`adopted-callback` `63/71`）**
+- 仅删除 3 行提前写的 `_ownerFragment` 便消除了 shadow tree 跨文档插入时多余的 `disconnectedCallback`（+22 子测试），叠加 8 个 ARIA element reflection 属性（`50/50 PASS`），`wpt-tier1` 子测试突破 **`85.27%` (`7,747 / 9,085`)**！
+
 ### Phase 3064 (2026-12-28) — **`innerHTML` `script-src-attr` 上线 & 定位多 iframe `trustedTypes` 隔离需求**
 - 确认 `should-trusted-type-policy-creation-be-blocked-by-csp-00{1,2,3}` 与 `sink-001` 全部由多 iframe 共享全局 `trustedTypes` 与策略表导致跨 iframe 策略累加。
 

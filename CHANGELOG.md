@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3065 (2026-12-28) — 🏆 **`CE` +30 子测试！`ElementInternals-accessibility` `50/50 PASS` + `connected-callbacks` `36/40` + `adopted-callback` `63/71`！**
+- `src/js/impl/html_element_impl.cp`：`ElementInternals` 补齐 8 个缺失 ARIA element reflection 属性 getter/setter（`ariaActiveDescendantElement` / `ariaControlsElements` / `ariaDescribedByElements` / `ariaDetailsElements` / `ariaErrorMessageElements` / `ariaFlowToElements` / `ariaLabelledByElements` / `ariaOwnsElements`）；**`custom-elements/ElementInternals-accessibility.html`** **`42/50 -> 50/50 PASS`**！
+- `src/js/impl/fragment_shadow_impl.cp`：删除 `qjs_df_append_child` / `qjs_df_insert_before` / `qjs_df_replace_child` 中在调用 `Node.prototype.*` 之前提前写入 `_ownerFragment` 的 3 行（根治 `nodeIsConnected()` 误判 `was_connected = true` 引发的多余 `disconnectedCallback`）；**`connected-callbacks.html`** **`29/40 -> 36/40`**、**`adopted-callback.html`** **`48/71 -> 63/71`**！
+- 2/2 回归全绿（`disconnected-callbacks` **40/40**、`element-mutation` **15/15**）。
+- `test/stats.db`：`wpt-tier1` **1,726 / 1,935 (89.20%)** | 子测试 **`7,747 / 9,085` (85.27%)** | `custom-elements` **136 / 161 (84.47%, 3,710/4,307)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3064 (2026-12-28) — **`innerHTML` 接入 `script-src-attr` CSP + iframe `passthrough` 暴露 `trustedTypes`**
 - `src/js/impl/node_dom_core_impl.cp`：新增 `enforceScriptAttrCspOnSubtree` 并在 `qjs_ndc_inner_html_set` 调用 `__capsurf_native_check_script_attr_csp` 校验与剥离动态 `on*` 属性。
 - `src/eval/wpt_native_runner.cp`：iframe `contentWindow` 的 `passthrough` 补充 `'trustedTypes'`；`should-trusted-type-policy-creation-be-blocked-by-csp-002` **`0/21 -> 1/21`**、`-003` **`0/6 -> 1/6`**（同时暴露多 iframe 共享全局 `trustedTypes`/策略表污染，后续需按 iframe 隔离 `trustedTypes` 状态）。

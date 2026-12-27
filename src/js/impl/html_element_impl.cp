@@ -127,6 +127,19 @@ const ARIA_PROPS: [43]string = [
     "ariaValueMin", "ariaValueNow", "ariaValueText",
 ];
 
+const ARIA_ELEMENT_PROP_COUNT: usize = 8;
+
+const ARIA_ELEMENT_PROPS: [8]string = [
+    "ariaActiveDescendantElement",
+    "ariaControlsElements",
+    "ariaDescribedByElements",
+    "ariaDetailsElements",
+    "ariaErrorMessageElements",
+    "ariaFlowToElements",
+    "ariaLabelledByElements",
+    "ariaOwnsElements",
+];
+
 struct CeRealmState {
     registry_map: JSValue;
     by_ctor_map: JSValue;
@@ -158,6 +171,7 @@ struct ElementInternalsData {
     validity_flags: JSValue;
     validation_message: JSValue;
     aria_slots: [43]JSValue;
+    aria_element_slots: [8]JSValue;
     form_associated: bool;
 }
 
@@ -730,6 +744,10 @@ fn customStateSetCallSetMethod0(ctx: *JSContext, this_val: JSValue, method: [*:0
         while (i < ARIA_PROP_COUNT) : (i += 1) {
             JS_MarkValue(rt, data.aria_slots[i], mark_func);
         }
+        let j: usize = 0;
+        while (j < ARIA_ELEMENT_PROP_COUNT) : (j += 1) {
+            JS_MarkValue(rt, data.aria_element_slots[j], mark_func);
+        }
     }
 }
 
@@ -746,6 +764,10 @@ fn customStateSetCallSetMethod0(ctx: *JSContext, this_val: JSValue, method: [*:0
         let i: usize = 0;
         while (i < ARIA_PROP_COUNT) : (i += 1) {
             JS_FreeValueRT(rt, data.aria_slots[i]);
+        }
+        let j: usize = 0;
+        while (j < ARIA_ELEMENT_PROP_COUNT) : (j += 1) {
+            JS_FreeValueRT(rt, data.aria_element_slots[j]);
         }
         unsafe { std.heap.c_allocator.destroy(data); }
     }
@@ -771,11 +793,16 @@ fn createElementInternalsInstance(ctx: *JSContext, element: JSValue, form_associ
         validity_flags: jsUndefined(),
         validation_message: jsUndefined(),
         aria_slots: undefined,
+        aria_element_slots: undefined,
         form_associated: form_associated,
     };
     let i: usize = 0;
     while (i < ARIA_PROP_COUNT) : (i += 1) {
         data.aria_slots[i] = jsUndefined();
+    }
+    let j: usize = 0;
+    while (j < ARIA_ELEMENT_PROP_COUNT) : (j += 1) {
+        data.aria_element_slots[j] = jsUndefined();
     }
     const obj = JS_NewObjectClass(ctx, g_element_internals_class_id);
     if (jsIsUndefined(obj) || jsIsException(obj)) {
@@ -903,6 +930,68 @@ fn assertFormAssociated(ctx: *JSContext, data: *const ElementInternalsData, meth
         data.aria_slots[idx] = jsNull();
     } else {
         data.aria_slots[idx] = jsToStringValue(ctx, v);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_element_internals_aria_element_getter(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = func_data;
+    const ptr = webidlCheckBrand(ctx, this_val, g_element_internals_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*ElementInternalsData, @ptrCast(ptr.?)) };
+    const idx: usize = @as(usize, @intCast(magic));
+    if (idx >= ARIA_ELEMENT_PROP_COUNT) return jsNull();
+    const v = data.aria_element_slots[idx];
+    if (jsIsUndefined(v) || jsIsNull(v)) return jsNull();
+    return JS_DupValue(ctx, v);
+}
+
+@c fn qjs_element_internals_aria_element_setter(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = func_data;
+    const ptr = webidlCheckBrand(ctx, this_val, g_element_internals_class_id);
+    if (ptr == null) return jsException();
+    let data = unsafe { @as(*ElementInternalsData, @ptrCast(ptr.?)) };
+    const idx: usize = @as(usize, @intCast(magic));
+    if (idx >= ARIA_ELEMENT_PROP_COUNT) return jsUndefined();
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    JS_FreeValue(ctx, data.aria_element_slots[idx]);
+    if (jsIsNull(v) || jsIsUndefined(v)) {
+        data.aria_element_slots[idx] = jsNull();
+    } else if (JS_IsArray(v)) {
+        const copy = JS_NewArray(ctx);
+        const len_val = unsafe { JS_GetPropertyStr(ctx, v, "length") };
+        let len: i32 = 0;
+        if (!jsIsException(len_val)) {
+            * = JS_ToInt32(ctx, &len, len_val);
+        }
+        JS_FreeValue(ctx, len_val);
+        if (len < 0) len = 0;
+        let i: i32 = 0;
+        while (i < len) : (i += 1) {
+            const elem = JS_GetPropertyUint32(ctx, v, @as(u32, @intCast(i)));
+            * = JS_SetPropertyUint32(ctx, copy, @as(u32, @intCast(i)), elem);
+        }
+        data.aria_element_slots[idx] = copy;
+    } else if (isObjectOrFunction(v)) {
+        data.aria_element_slots[idx] = JS_DupValue(ctx, v);
+    } else {
+        data.aria_element_slots[idx] = jsNull();
     }
     return jsUndefined();
 }
@@ -3576,6 +3665,16 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
         const atom = unsafe { JS_NewAtom(ctx, @ptrCast(prop_name.ptr)) };
         const getter = unsafe { JS_NewCFunctionData2(ctx, qjs_element_internals_aria_getter, @ptrCast(prop_name.ptr), 0, @as(i32, @intCast(ai)), 0, @ptrCast(&dummy_fdata[0])) };
         const setter = unsafe { JS_NewCFunctionData2(ctx, qjs_element_internals_aria_setter, @ptrCast(prop_name.ptr), 1, @as(i32, @intCast(ai)), 0, @ptrCast(&dummy_fdata[0])) };
+        * = unsafe { JS_DefinePropertyGetSet(ctx, ei_proto, atom, getter, setter, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
+        JS_FreeAtom(ctx, atom);
+    }
+
+    let aei: usize = 0;
+    while (aei < ARIA_ELEMENT_PROP_COUNT) : (aei += 1) {
+        const prop_name = ARIA_ELEMENT_PROPS[aei];
+        const atom = unsafe { JS_NewAtom(ctx, @ptrCast(prop_name.ptr)) };
+        const getter = unsafe { JS_NewCFunctionData2(ctx, qjs_element_internals_aria_element_getter, @ptrCast(prop_name.ptr), 0, @as(i32, @intCast(aei)), 0, @ptrCast(&dummy_fdata[0])) };
+        const setter = unsafe { JS_NewCFunctionData2(ctx, qjs_element_internals_aria_element_setter, @ptrCast(prop_name.ptr), 1, @as(i32, @intCast(aei)), 0, @ptrCast(&dummy_fdata[0])) };
         * = unsafe { JS_DefinePropertyGetSet(ctx, ei_proto, atom, getter, setter, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) };
         JS_FreeAtom(ctx, atom);
     }
