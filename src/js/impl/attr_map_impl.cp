@@ -3,6 +3,7 @@
 
 import { OwnedBytes, ManagedVec } from "cap:col";
 import { webidlBindReceiverRealmProto } from "./realm_proto_impl.cp";
+import { ttRequireAttrValueNS } from "./trusted_types_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -13,6 +14,7 @@ import {
     JSGCObjectHeader,
     JSValue,
     JS_TAG_OBJECT,
+    JS_TAG_STRING,
     JS_NewClassID,
     JS_NewClass,
     JS_NewObject,
@@ -1281,6 +1283,40 @@ fn nnmUnwrapData(ctx: *JSContext, this_val: JSValue): (*NamedNodeMapData)? {
     return jsNull();
 }
 
+fn ttCheckAttrForOwner(ctx: *JSContext, owner: JSValue, attr_local: []const u8, attr_ns: []const u8, attr_val_s: []const u8): bool {
+    if (jsIsNull(owner) || jsIsUndefined(owner)) return true;
+    const elem_tag_v = unsafe { JS_GetPropertyStr(ctx, owner, "tagName") };
+    defer JS_FreeValue(ctx, elem_tag_v);
+    let tag_ob = OwnedBytes.init(std.heap.c_allocator);
+    if (elem_tag_v.tag == JS_TAG_STRING) {
+        let tag_len: usize = 0;
+        const tag_cstr = JS_ToCStringLen2(ctx, &tag_len, elem_tag_v, 0);
+        if (tag_cstr != null) {
+            tag_ob.appendSlice(unsafe { tag_cstr.?[0..tag_len] }) catch {};
+            JS_FreeCString(ctx, tag_cstr);
+        }
+    }
+
+    const elem_ns_v = unsafe { JS_GetPropertyStr(ctx, owner, "namespaceURI") };
+    defer JS_FreeValue(ctx, elem_ns_v);
+    let ns_ob = OwnedBytes.init(std.heap.c_allocator);
+    if (elem_ns_v.tag == JS_TAG_STRING) {
+        let ns_len: usize = 0;
+        const ns_cstr = JS_ToCStringLen2(ctx, &ns_len, elem_ns_v, 0);
+        if (ns_cstr != null) {
+            ns_ob.appendSlice(unsafe { ns_cstr.?[0..ns_len] }) catch {};
+            JS_FreeCString(ctx, ns_cstr);
+        }
+    }
+
+    const check_val = jsNewString(ctx, attr_val_s);
+    defer JS_FreeValue(ctx, check_val);
+    const checked_val = ttRequireAttrValueNS(ctx, tag_ob.asSlice(), ns_ob.asSlice(), attr_local, attr_ns, check_val);
+    if (jsIsException(checked_val)) return false;
+    JS_FreeValue(ctx, checked_val);
+    return true;
+}
+
 @c fn qjs_nnm_set_named_item_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let data = nnmUnwrapData(ctx, this_val) orelse return jsException();
 
@@ -1290,15 +1326,23 @@ fn nnmUnwrapData(ctx: *JSContext, this_val: JSValue): (*NamedNodeMapData)? {
     if (aptr == null) return webidlThrowTypeError(ctx, "Attr required");
     let adata = unsafe { @as(*AttrData, @ptrCast(aptr.?)) };
 
+    let loc_src: []const u8 = adata.name;
+    if (l := adata.local_name) {
+        loc_src = l;
+    }
+    let attr_ns_s: []const u8 = "";
+    if (n := adata.namespace_uri) {
+        attr_ns_s = n;
+    }
+    if (!ttCheckAttrForOwner(ctx, data.owner, loc_src, attr_ns_s, adata.value)) {
+        return jsException();
+    }
+
     if (!jsIsNull(adata.owner_element) && !jsIsUndefined(adata.owner_element) && !jsValSame(adata.owner_element, data.owner)) {
         return webidlThrowDOMException(ctx, "InUseAttributeError: Attr is already in use by another element", "InUseAttributeError");
     }
 
     const ns_val = if (n := adata.namespace_uri) jsNewString(ctx, n) else jsNull();
-    let loc_src: []const u8 = adata.name;
-    if (l := adata.local_name) {
-        loc_src = l;
-    }
     let ns_args: [2]JSValue = [ns_val, jsNewString(ctx, loc_src)];
     const old = qjs_nnm_get_named_item_ns(ctx, this_val, 2, unsafe { @ptrCast(&ns_args[0]) });
     JS_FreeValue(ctx, ns_args[0]);

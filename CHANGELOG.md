@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3056 (2026-12-28) — 🏆 **双线大捷（+15 子测试）！`TT error-cases` `8/8 PASS` + `RT nested-ctx-iframe` `0/9 -> 7/9`！**
+- `src/eval/wpt_native_runner.cp`：为 iframe-backed `__capsurf_open_popup` 安装独立 `history` 栈并修复 `pushState` 后 `history.back()` 的跨文档导航判断（`curBase !== entBase`）；**`resource-timing/nested-context-navigations-iframe.html`** **`0/9 -> 7/9`**！
+- `src/js/impl/attr_map_impl.cp`：新增 `ttCheckAttrForOwner`，在 `qjs_nnm_set_named_item_ns`（覆盖 `setAttributeNode`/`setAttributeNodeNS`/`setNamedItem`/`setNamedItemNS`）将 TT 校验提前至 `InUseAttributeError` 与 same-attribute 早退之前；**`trusted-types/set-attributes-require-trusted-types-no-default-policy-error-cases.html`** **`0/8 -> 8/8 PASS`**！
+- （另记 `P3055` 零重编收割 `trusted-types` **`+4` 满分文件、`+331` 子测试**：`block-text-node-insertion-into-script-element` **10/10**、`block-text-node-insertion-into-svg-script-element` **9/9**、`default-policy` **19/19**、`default-policy-report-only` **19/19**。）
+- `test/stats.db`：`wpt-tier1` **1,712 / 1,935 (88.48%)** | 子测试 **`7,619 / 9,085` (83.86%)** | `trusted-types` **180 / 213 (84.51%, 2,033/2,333)** | `resource-timing` **63 / 77 (135/242)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3054 (2026-12-28) — **为 `wtgWindowOpen` 补齐独立 `popup_win.history` 会话历史栈（零回归）**
 - `src/js/impl/wtg/wtg_cache_popup.cp`：新增 `_histStack` / `_histIdx` 与完整 `history` 对象（`length`/`state`/`pushState`/`replaceState`/`back`/`forward`/`go`），同步维护 `wtgPopupLocationSet` 的 `assign`/`replace` 导航历史（`window.html` `3/4`、`fetch-request-redirect` `35/35`、`fetch-request-xhr` `13/13` 全绿零回归）。
 - 诊断新线索：`resource-timing/nested-context-navigations-*.html` 的 `window.open()` 实际走 `src/eval/wpt_native_runner.cp` 的 iframe-backed `__capsurf_open_popup`，后续可直接在该路径补齐 `history.back()` 跨文档导航。

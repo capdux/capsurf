@@ -3903,6 +3903,166 @@ const WPT_SHIM_P6: []const u8 =
     "            try { root.__capsurf_on_iframe_connected(pop); } catch (_eConn) {}\n" ++
     "          }\n" ++
     "          if (isNoopener) return null;\n" ++
+    "          var cwPop = pop._contentWindow || pop.contentWindow || null;\n" ++
+    "          if (cwPop && !cwPop._capsurfPopupHistInstalled) {\n" ++
+    "            cwPop._capsurfPopupHistInstalled = true;\n" ++
+    "            var _pHist = [{ state: null, url: (cwPop.location && cwPop.location.href) || 'about:blank', docNav: false, method: 'GET', body: undefined, headers: undefined }];\n" ++
+    "            var _pIdx = 0;\n" ++
+    "            var _pState = null;\n" ++
+    "            var _pInTrav = false;\n" ++
+    "            var _pResolveUrl = function(rawU) {\n" ++
+    "              if (rawU === undefined || rawU === null || String(rawU) === '') return '';\n" ++
+    "              try {\n" ++
+    "                var pBaseU = (cwPop.document && cwPop.document.URL) || (cwPop.location && cwPop.location.href) || 'about:blank';\n" ++
+    "                return new URL(String(rawU), pBaseU).href;\n" ++
+    "              } catch (_ePr) { return ''; }\n" ++
+    "            };\n" ++
+    "            var _pApplyUrlNoNav = function(resU) {\n" ++
+    "              if (!resU) return;\n" ++
+    "              if (cwPop.document) {\n" ++
+    "                try { cwPop.document._url = resU; } catch (_eDu) {}\n" ++
+    "                try { cwPop.document._documentURI = resU; } catch (_eDuri) {}\n" ++
+    "                try { cwPop.document.baseURI = resU; } catch (_eDb) {}\n" ++
+    "              }\n" ++
+    "              if (cwPop.location && typeof cwPop.location._setCurrentNoNav === 'function') {\n" ++
+    "                try { cwPop.location._setCurrentNoNav(resU); } catch (_eSc) {}\n" ++
+    "              }\n" ++
+    "            };\n" ++
+    "            var _pDispatchPopState = function(st) {\n" ++
+    "              var firePs = function() {\n" ++
+    "                try {\n" ++
+    "                  var ev = (typeof root.PopStateEvent === 'function')\n" ++
+    "                    ? new root.PopStateEvent('popstate', { state: st })\n" ++
+    "                    : new root.Event('popstate', { bubbles: false, cancelable: false });\n" ++
+    "                  if (!('state' in ev)) {\n" ++
+    "                    try { Object.defineProperty(ev, 'state', { value: st, configurable: true }); } catch (_eOp) {}\n" ++
+    "                  }\n" ++
+    "                  if (typeof cwPop.dispatchEvent === 'function') cwPop.dispatchEvent(ev);\n" ++
+    "                } catch (_ePs) {}\n" ++
+    "              };\n" ++
+    "              if (typeof root.setTimeout === 'function') root.setTimeout(firePs, 0);\n" ++
+    "              else Promise.resolve().then(firePs);\n" ++
+    "            };\n" ++
+    "            var _pNavTo = function(targetUrl, bfOpts) {\n" ++
+    "              _pInTrav = true;\n" ++
+    "              try {\n" ++
+    "                if (typeof root.__capsurf_navigate_iframe === 'function') {\n" ++
+    "                  root.__capsurf_navigate_iframe(pop, targetUrl, bfOpts);\n" ++
+    "                } else if (cwPop.location && typeof cwPop.location.replace === 'function') {\n" ++
+    "                  cwPop.location.replace(targetUrl);\n" ++
+    "                } else if (typeof pop.setAttribute === 'function') {\n" ++
+    "                  pop.setAttribute('src', targetUrl);\n" ++
+    "                }\n" ++
+    "              } catch (_ePn) {} finally {\n" ++
+    "                _pInTrav = false;\n" ++
+    "              }\n" ++
+    "            };\n" ++
+    "            cwPop.history = {\n" ++
+    "              get length() { return _pHist.length; },\n" ++
+    "              get state() { return _pState; },\n" ++
+    "              scrollRestoration: 'auto',\n" ++
+    "              back: function() { return this.go(-1); },\n" ++
+    "              forward: function() { return this.go(1); },\n" ++
+    "              go: function(delta) {\n" ++
+    "                var d = (typeof delta === 'number' && !isNaN(delta)) ? (delta | 0) : 0;\n" ++
+    "                if (d === 0) {\n" ++
+    "                  if (cwPop.location && typeof cwPop.location.reload === 'function') {\n" ++
+    "                    cwPop.location.reload();\n" ++
+    "                  } else {\n" ++
+    "                    var reloadU = (cwPop.location && cwPop.location.href) || (_pHist[_pIdx] && _pHist[_pIdx].url) || '';\n" ++
+    "                    if (reloadU) {\n" ++
+    "                      var rOpts = { type: 'reload', cache: 'no-cache', isReloadNavigation: true, selfNav: true };\n" ++
+    "                      var curE = _pHist[_pIdx];\n" ++
+    "                      if (curE && curE.method && curE.method !== 'GET') rOpts.method = curE.method;\n" ++
+    "                      if (curE && curE.body !== undefined) rOpts.body = curE.body;\n" ++
+    "                      if (curE && curE.headers) rOpts.headers = curE.headers;\n" ++
+    "                      _pNavTo(reloadU, rOpts);\n" ++
+    "                    }\n" ++
+    "                  }\n" ++
+    "                  return;\n" ++
+    "                }\n" ++
+    "                var nextIdx = _pIdx + d;\n" ++
+    "                if (nextIdx < 0 || nextIdx >= _pHist.length) return;\n" ++
+    "                _pIdx = nextIdx;\n" ++
+    "                var ent = _pHist[_pIdx];\n" ++
+    "                _pState = ent ? ent.state : null;\n" ++
+    "                var curWUrl = (cwPop.location && cwPop.location.href) ? String(cwPop.location.href) : '';\n" ++
+    "                var entUrl = (ent && ent.url) ? String(ent.url) : '';\n" ++
+    "                var curBase = curWUrl ? curWUrl.split('#')[0] : '';\n" ++
+    "                var entBase = entUrl ? entUrl.split('#')[0] : '';\n" ++
+    "                var sameDoc = !!(ent && !ent.docNav && curBase && entBase && curBase === entBase);\n" ++
+    "                if (sameDoc) {\n" ++
+    "                  if (cwPop.navigation && typeof root.__capsurf_nav_sync_history === 'function') {\n" ++
+    "                    try { root.__capsurf_nav_sync_history(cwPop.navigation, 'traverse', entUrl, _pIdx, ent.state, curWUrl !== entUrl); } catch (_eTs) {}\n" ++
+    "                  }\n" ++
+    "                  _pApplyUrlNoNav(entUrl);\n" ++
+    "                  _pDispatchPopState(ent.state);\n" ++
+    "                  return;\n" ++
+    "                }\n" ++
+    "                if (entUrl && ((ent && ent.docNav) || curBase !== entBase)) {\n" ++
+    "                  var bfOpts = { type: 'back_forward', isHistoryNavigation: true, targetIdx: nextIdx };\n" ++
+    "                  if (ent && ent.method && ent.method !== 'GET') bfOpts.method = ent.method;\n" ++
+    "                  if (ent && ent.body !== undefined) bfOpts.body = ent.body;\n" ++
+    "                  if (ent && ent.headers) bfOpts.headers = ent.headers;\n" ++
+    "                  _pNavTo(entUrl, bfOpts);\n" ++
+    "                  return;\n" ++
+    "                }\n" ++
+    "                if (entUrl) _pApplyUrlNoNav(entUrl);\n" ++
+    "                _pDispatchPopState(ent ? ent.state : null);\n" ++
+    "              },\n" ++
+    "              _capsurf_recordSameDocNav: function(url) {\n" ++
+    "                if (_pInTrav || !url) return;\n" ++
+    "                _pHist.length = _pIdx + 1;\n" ++
+    "                _pHist.push({ state: null, url: String(url), docNav: false });\n" ++
+    "                _pIdx = _pHist.length - 1;\n" ++
+    "                _pState = null;\n" ++
+    "              },\n" ++
+    "              _capsurf_recordDocNav: function(url, method, body, headers) {\n" ++
+    "                if (_pInTrav || !url) return;\n" ++
+    "                var uStr = String(url);\n" ++
+    "                var mStr = method ? String(method).toUpperCase() : 'GET';\n" ++
+    "                if (_pHist.length === 1 && _pIdx === 0 && !_pHist[0].docNav && _pHist[0].url === 'about:blank') {\n" ++
+    "                  _pHist[0] = { state: null, url: uStr, docNav: true, method: mStr, body: body, headers: headers };\n" ++
+    "                  return;\n" ++
+    "                }\n" ++
+    "                var curE2 = _pHist[_pIdx];\n" ++
+    "                if (curE2 && curE2.docNav && curE2.url === uStr && (curE2.method || 'GET') === mStr) return;\n" ++
+    "                _pHist.length = _pIdx + 1;\n" ++
+    "                _pHist.push({ state: null, url: uStr, docNav: true, method: mStr, body: body, headers: headers });\n" ++
+    "                _pIdx = _pHist.length - 1;\n" ++
+    "                _pState = null;\n" ++
+    "              },\n" ++
+    "              pushState: function(state, unused, url) {\n" ++
+    "                if (!cwPop.__capsurf_sw_creation_url) {\n" ++
+    "                  cwPop.__capsurf_sw_creation_url = (cwPop.location && cwPop.location.href) || '';\n" ++
+    "                }\n" ++
+    "                var rU = _pResolveUrl(url);\n" ++
+    "                if (rU) _pApplyUrlNoNav(rU);\n" ++
+    "                var curU = (cwPop.location && cwPop.location.href) || (_pHist[_pIdx] && _pHist[_pIdx].url) || 'about:blank';\n" ++
+    "                _pHist.length = _pIdx + 1;\n" ++
+    "                _pHist.push({ state: state, url: curU, docNav: false });\n" ++
+    "                _pIdx = _pHist.length - 1;\n" ++
+    "                _pState = state;\n" ++
+    "                if (cwPop.navigation && typeof root.__capsurf_nav_sync_history === 'function') {\n" ++
+    "                  try { root.__capsurf_nav_sync_history(cwPop.navigation, 'push', curU, _pIdx, state, false); } catch (_ePsync) {}\n" ++
+    "                }\n" ++
+    "              },\n" ++
+    "              replaceState: function(state, unused, url) {\n" ++
+    "                if (!cwPop.__capsurf_sw_creation_url) {\n" ++
+    "                  cwPop.__capsurf_sw_creation_url = (cwPop.location && cwPop.location.href) || '';\n" ++
+    "                }\n" ++
+    "                var rU = _pResolveUrl(url);\n" ++
+    "                if (rU) _pApplyUrlNoNav(rU);\n" ++
+    "                var curU = (cwPop.location && cwPop.location.href) || (_pHist[_pIdx] && _pHist[_pIdx].url) || 'about:blank';\n" ++
+    "                var keepDocNav = !!(_pHist[_pIdx] && _pHist[_pIdx].docNav);\n" ++
+    "                _pHist[_pIdx] = { state: state, url: curU, docNav: keepDocNav };\n" ++
+    "                _pState = state;\n" ++
+    "                if (cwPop.navigation && typeof root.__capsurf_nav_sync_history === 'function') {\n" ++
+    "                  try { root.__capsurf_nav_sync_history(cwPop.navigation, 'replace', curU, _pIdx, state, false); } catch (_eRsync) {}\n" ++
+    "                }\n" ++
+    "              }\n" ++
+    "            };\n" ++
+    "          }\n" ++
     "          if (deferPopupNav) {\n" ++
     "            var cwDef = pop._contentWindow || pop.contentWindow || null;\n" ++
     "            if (cwDef) {\n" ++

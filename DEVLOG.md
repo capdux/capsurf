@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3056 (2026-12-28) — **`TT error-cases` `8/8 PASS` & `RT nested-ctx-iframe` `7/9`（`wpt-tier1` 1,712/1,935, 83.86% 子测试）**
+- `P3055` 零重编收割 `trusted-types` +4 满分文件 / +331 子测试；`P3056` 补齐 `__capsurf_open_popup` 独立 `history` 栈跨文档 `go()`（`nested-context-navigations-iframe` `0/9 -> 7/9`）并前置 `setNamedItemNS` TT 校验（`error-cases` `0/8 -> 8/8 PASS`）。
+
 ### Phase 3054 (2026-12-28) — **`wtgWindowOpen` 独立 `popup_win.history` 上线**
 - 补齐 `popup_win` 会话历史栈（`pushState`/`replaceState`/`back`/`forward`/`go`）并确认 `nested-context-navigations-*` 实际走 iframe-backed `__capsurf_open_popup` 路径。
 
