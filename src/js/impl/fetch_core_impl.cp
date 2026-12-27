@@ -2203,15 +2203,49 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                         const stxt_v = unsafe { JS_GetPropertyStr(ctx, res, "statusText") };
                         * = unsafe { JS_SetPropertyStr(ctx, init_obj, "statusText", stxt_v) };
                         const url_v = unsafe { JS_GetPropertyStr(ctx, res, "url") };
+                        let rurl_owned: []u8 = [];
+                        let rurl_is_owned = false;
                         if (url_v.tag == JS_TAG_STRING) {
+                            rurl_owned = fcJsStrDup(ctx, url_v, alloc);
+                            rurl_is_owned = true;
                             * = unsafe { JS_SetPropertyStr(ctx, init_obj, "url", url_v) };
                         } else {
                             JS_FreeValue(ctx, url_v);
                             * = unsafe { JS_SetPropertyStr(ctx, init_obj, "url", jsNewString(ctx, st.url)) };
                         }
+                        defer {
+                            if (rurl_is_owned) fcFreeSlice(alloc, rurl_owned);
+                        }
+                        const eff_url = if (rurl_owned.len > 0) rurl_owned else st.url;
+                        const type_v = unsafe { JS_GetPropertyStr(ctx, res, "type") };
+                        let sw_type_owned: []u8 = [];
+                        let sw_type_is_owned = false;
+                        if (type_v.tag == JS_TAG_STRING) {
+                            sw_type_owned = fcJsStrDup(ctx, type_v, alloc);
+                            sw_type_is_owned = true;
+                        }
+                        JS_FreeValue(ctx, type_v);
+                        defer {
+                            if (sw_type_is_owned) fcFreeSlice(alloc, sw_type_owned);
+                        }
+                        const final_is_cross = if (st.doc_origin.len == 0 || std.mem.eql(u8, st.doc_origin, "null")) true else isCrossOrigin(if (st.doc_url.len > 0) st.doc_url else st.doc_origin, eff_url);
+                        const eff_res_type: []const u8 = if (std.mem.eql(u8, sw_type_owned, "cors"))
+                            "cors"
+                        else if (std.mem.eql(u8, sw_type_owned, "basic"))
+                            "basic"
+                        else if (final_is_cross && std.mem.eql(u8, st.mode, "cors"))
+                            "cors"
+                        else
+                            "basic";
+                        const creds_include = std.mem.eql(u8, st.credentials, "include");
                         const hdrs_v = unsafe { JS_GetPropertyStr(ctx, res, "headers") };
                         if (hdrs_v.tag == JS_TAG_OBJECT) {
-                            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "headers", hdrs_v) };
+                            let resp_hdrs = ManagedVec<FetchHeaderEntry>.init(alloc);
+                            defer fcFreeHeaderEntries(alloc, &resp_hdrs);
+                            fcExtractHeadersFromJS(ctx, hdrs_v, alloc, &resp_hdrs);
+                            JS_FreeValue(ctx, hdrs_v);
+                            const filtered_hdrs = fcBuildFilteredResponseHeadersObj(ctx, resp_hdrs.items, eff_res_type, creds_include);
+                            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "headers", filtered_hdrs) };
                         } else {
                             JS_FreeValue(ctx, hdrs_v);
                         }

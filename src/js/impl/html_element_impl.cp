@@ -5570,6 +5570,68 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
             JS_FreeValue(ctx, seq_v);
             unsafe { * = JS_SetPropertyStr(ctx, doc, "_focusChangeSeq", jsInt(seq +% 1)); }
         }
+        {
+            let cur_doc = JS_DupValue(ctx, doc);
+            let fdepth: usize = 0;
+            while (isObjectOrFunction(cur_doc) && fdepth < 16) : (fdepth += 1) {
+                let fe = unsafe { JS_GetPropertyStr(ctx, cur_doc, "_iframeElement") };
+                if (jsIsException(fe)) {
+                    heClearExc(ctx);
+                    fe = jsNull();
+                }
+                if (!isObjectOrFunction(fe)) {
+                    JS_FreeValue(ctx, fe);
+                    fe = jsNull();
+                    const dv = unsafe { JS_GetPropertyStr(ctx, cur_doc, "defaultView") };
+                    if (jsIsException(dv)) {
+                        heClearExc(ctx);
+                    } else if (isObjectOrFunction(dv)) {
+                        let wfe = unsafe { JS_GetPropertyStr(ctx, dv, "_frameElement") };
+                        if (jsIsException(wfe)) {
+                            heClearExc(ctx);
+                            wfe = jsNull();
+                        }
+                        if (!isObjectOrFunction(wfe)) {
+                            JS_FreeValue(ctx, wfe);
+                            wfe = unsafe { JS_GetPropertyStr(ctx, dv, "frameElement") };
+                            if (jsIsException(wfe)) {
+                                heClearExc(ctx);
+                                wfe = jsNull();
+                            }
+                        }
+                        fe = wfe;
+                    }
+                    JS_FreeValue(ctx, dv);
+                }
+                if (!isObjectOrFunction(fe)) {
+                    JS_FreeValue(ctx, fe);
+                    break;
+                }
+                const parent_doc = unsafe { JS_GetPropertyStr(ctx, fe, "ownerDocument") };
+                if (jsIsException(parent_doc)) {
+                    heClearExc(ctx);
+                    JS_FreeValue(ctx, fe);
+                    break;
+                }
+                if (!isObjectOrFunction(parent_doc) || heIsSameObj(parent_doc, cur_doc)) {
+                    JS_FreeValue(ctx, parent_doc);
+                    JS_FreeValue(ctx, fe);
+                    break;
+                }
+                unsafe { * = JS_SetPropertyStr(ctx, parent_doc, "_activeElement", JS_DupValue(ctx, fe)); }
+                {
+                    const pseq_v = unsafe { JS_GetPropertyStr(ctx, parent_doc, "_focusChangeSeq") };
+                    let pseq: i32 = 0;
+                    if (pseq_v.tag == JS_TAG_INT) * = unsafe { JS_ToInt32(ctx, &pseq, pseq_v) };
+                    JS_FreeValue(ctx, pseq_v);
+                    unsafe { * = JS_SetPropertyStr(ctx, parent_doc, "_focusChangeSeq", jsInt(pseq +% 1)); }
+                }
+                JS_FreeValue(ctx, fe);
+                JS_FreeValue(ctx, cur_doc);
+                cur_doc = parent_doc;
+            }
+            JS_FreeValue(ctx, cur_doc);
+        }
         heSyncFocusedNode(ctx, global, this_val);
 
         const alloc = std.heap.c_allocator;
@@ -5740,8 +5802,8 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
                 if (JS_IsFunction(ctx, siv)) {
                     const opt = JS_NewObject(ctx);
                     unsafe {
-                        * = JS_SetPropertyStr(ctx, opt, "block", jsNewString(ctx, "nearest"));
-                        * = JS_SetPropertyStr(ctx, opt, "inline", jsNewString(ctx, "nearest"));
+                        * = JS_SetPropertyStr(ctx, opt, "block", jsNewString(ctx, "center"));
+                        * = JS_SetPropertyStr(ctx, opt, "inline", jsNewString(ctx, "center"));
                     }
                     const sres = jsCall1(ctx, siv, this_val, opt);
                     if (jsIsException(sres)) heClearExc(ctx);
@@ -5782,7 +5844,6 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
             JS_FreeValue(ctx, sw_fn);
         }
         JS_FreeValue(ctx, cw);
-    } else {
         heScheduleIframeBodyFocusEvent(ctx, global, this_val, "focus");
     }
     return jsUndefined();

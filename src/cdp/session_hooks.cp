@@ -3692,19 +3692,20 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    }\n" ++
     "    var reqHeaders = {};\n" ++
     "    var contentType = '';\n" ++
-    "    if (init && init.headers) {\n" ++
-    "      if (typeof init.headers.forEach === 'function') {\n" ++
-    "        init.headers.forEach(function(v, k) { reqHeaders[String(k).toLowerCase()] = String(v); });\n" ++
+    "    var srcHeaders = (init && init.headers) ? init.headers : ((resource && typeof resource === 'object' && resource.headers) ? resource.headers : null);\n" ++
+    "    if (srcHeaders) {\n" ++
+    "      if (typeof srcHeaders.forEach === 'function') {\n" ++
+    "        srcHeaders.forEach(function(v, k) { reqHeaders[String(k).toLowerCase()] = String(v); });\n" ++
     "        contentType = reqHeaders['content-type'] || '';\n" ++
-    "      } else if (typeof init.headers.get === 'function') {\n" ++
-    "        contentType = init.headers.get('content-type') || '';\n" ++
+    "      } else if (typeof srcHeaders.get === 'function') {\n" ++
+    "        contentType = srcHeaders.get('content-type') || '';\n" ++
     "        if (contentType) reqHeaders['content-type'] = contentType;\n" ++
-    "      } else if (typeof init.headers === 'object') {\n" ++
-    "        var hk = Object.keys(init.headers);\n" ++
+    "      } else if (typeof srcHeaders === 'object') {\n" ++
+    "        var hk = Object.keys(srcHeaders);\n" ++
     "        for (var hi = 0; hi < hk.length; hi++) {\n" ++
     "          var lk = hk[hi].toLowerCase();\n" ++
-    "          reqHeaders[lk] = String(init.headers[hk[hi]]);\n" ++
-    "          if (lk === 'content-type') contentType = String(init.headers[hk[hi]]);\n" ++
+    "          reqHeaders[lk] = String(srcHeaders[hk[hi]]);\n" ++
+    "          if (lk === 'content-type') contentType = String(srcHeaders[hk[hi]]);\n" ++
     "        }\n" ++
     "      }\n" ++
     "    }\n" ++
@@ -4008,6 +4009,49 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          for (var i = 0; i < ks.length; i++) cb.call(ctx, this._map[ks[i]], ks[i], this);\n" ++
     "        };\n" ++
     "      }\n" ++
+    "      if (typeof g.Request !== 'function') {\n" ++
+    "        g.Request = function(input, init) {\n" ++
+    "          var opts = (init && typeof init === 'object') ? init : {};\n" ++
+    "          var isReq = (input && typeof input === 'object' && typeof input.url === 'string');\n" ++
+    "          var rawUrl = isReq ? input.url : String(input);\n" ++
+    "          var base = (_creatorOrigin && _creatorOrigin !== 'null') ? (_creatorOrigin + '/') : 'http://127.0.0.1:8787/';\n" ++
+    "          if (g.location && (g.location.protocol === 'http:' || g.location.protocol === 'https:')) base = g.location.href;\n" ++
+    "          var absUrl = rawUrl;\n" ++
+    "          try { absUrl = new URL(rawUrl, base).href; } catch (e) {}\n" ++
+    "          this.url = absUrl;\n" ++
+    "          this.method = (opts.method !== undefined ? String(opts.method) : (isReq && input.method ? String(input.method) : 'GET')).toUpperCase();\n" ++
+    "          this.headers = new g.Headers(opts.headers !== undefined ? opts.headers : (isReq ? input.headers : undefined));\n" ++
+    "          this.mode = opts.mode !== undefined ? String(opts.mode) : (isReq && input.mode ? String(input.mode) : 'cors');\n" ++
+    "          this.credentials = opts.credentials !== undefined ? String(opts.credentials) : (isReq && input.credentials ? String(input.credentials) : 'same-origin');\n" ++
+    "          this.cache = opts.cache !== undefined ? String(opts.cache) : (isReq && input.cache ? String(input.cache) : 'default');\n" ++
+    "          this.redirect = opts.redirect !== undefined ? String(opts.redirect) : (isReq && input.redirect ? String(input.redirect) : 'follow');\n" ++
+    "          this.referrer = opts.referrer !== undefined ? String(opts.referrer) : (isReq && input.referrer !== undefined ? String(input.referrer) : 'about:client');\n" ++
+    "          this.referrerPolicy = opts.referrerPolicy !== undefined ? String(opts.referrerPolicy) : (isReq && input.referrerPolicy !== undefined ? String(input.referrerPolicy) : '');\n" ++
+    "          this.integrity = opts.integrity !== undefined ? String(opts.integrity) : (isReq && input.integrity !== undefined ? String(input.integrity) : '');\n" ++
+    "          this.keepalive = opts.keepalive !== undefined ? Boolean(opts.keepalive) : (isReq ? Boolean(input.keepalive) : false);\n" ++
+    "          this.destination = (isReq && input.destination !== undefined) ? String(input.destination) : '';\n" ++
+    "          this._body = opts.body !== undefined ? opts.body : (isReq ? input._body : null);\n" ++
+    "          this.bodyUsed = false;\n" ++
+    "        };\n" ++
+    "        g.Request.prototype.clone = function() {\n" ++
+    "          return new g.Request(this.url, {\n" ++
+    "            method: this.method,\n" ++
+    "            headers: this.headers,\n" ++
+    "            mode: this.mode,\n" ++
+    "            credentials: this.credentials,\n" ++
+    "            cache: this.cache,\n" ++
+    "            redirect: this.redirect,\n" ++
+    "            referrer: this.referrer,\n" ++
+    "            referrerPolicy: this.referrerPolicy,\n" ++
+    "            integrity: this.integrity,\n" ++
+    "            keepalive: this.keepalive,\n" ++
+    "            body: this._body\n" ++
+    "          });\n" ++
+    "        };\n" ++
+    "        g.Request.prototype.text = function() { this.bodyUsed = true; return Promise.resolve(this._body === null || this._body === undefined ? '' : String(this._body)); };\n" ++
+    "        g.Request.prototype.json = function() { return this.text().then(function(t) { return JSON.parse(t); }); };\n" ++
+    "        g.Request.prototype.arrayBuffer = function() { return this.text().then(function(s) { var b = new ArrayBuffer(s.length); var u = new Uint8Array(b); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 0xff; return b; }); };\n" ++
+    "      }\n" ++
     "      if (typeof g.Response !== 'function') {\n" ++
     "        g.Response = function(body, init) {\n" ++
     "          var opts = init || {};\n" ++
@@ -4107,6 +4151,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  g.__capsurf_sw_dispatch_fetch = function(reqObj) {\n" ++
     "    if (!_isServiceWorker || _closing) return Promise.resolve({ responded: false, response: null });\n" ++
     "    var req = (reqObj && typeof reqObj === 'object') ? reqObj : { url: String(reqObj || ''), method: 'GET', headers: {} };\n" ++
+    "    if (typeof g.Request === 'function' && !(req instanceof g.Request)) {\n" ++
+    "      req = new g.Request(req);\n" ++
+    "    }\n" ++
     "    var clientId = (req && req.clientId !== undefined) ? String(req.clientId) : '';\n" ++
     "    var resultingClientId = (req && req.resultingClientId !== undefined) ? String(req.resultingClientId) : '';\n" ++
     "    var fe = new FetchEvent('fetch', {\n" ++
@@ -4134,6 +4181,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      var st = (resp.status !== undefined) ? Number(resp.status) : 200;\n" ++
     "      var stxt = (resp.statusText !== undefined) ? String(resp.statusText) : '';\n" ++
     "      var rurl = (resp.url !== undefined) ? String(resp.url) : '';\n" ++
+    "      var rtype = (resp.type !== undefined) ? String(resp.type) : '';\n" ++
+    "      var rredir = Boolean(resp.redirected);\n" ++
     "      var hdrs = {};\n" ++
     "      if (resp.headers) {\n" ++
     "        if (typeof resp.headers.forEach === 'function') {\n" ++
@@ -4144,17 +4193,17 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        }\n" ++
     "      }\n" ++
     "      if (st === 204 || st === 205 || st === 304) {\n" ++
-    "        return { responded: true, status: st, statusText: stxt, url: rurl, headers: hdrs, body: null };\n" ++
+    "        return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null };\n" ++
     "      }\n" ++
     "      if (typeof resp.text === 'function') {\n" ++
     "        return resp.text().then(function(txt) {\n" ++
-    "          return { responded: true, status: st, statusText: stxt, url: rurl, headers: hdrs, body: String(txt) };\n" ++
+    "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: String(txt) };\n" ++
     "        }, function(err) {\n" ++
     "          return { responded: true, error: String(err && err.message ? err.message : err) };\n" ++
     "        });\n" ++
     "      }\n" ++
     "      var b = (resp._body === undefined || resp._body === null) ? '' : String(resp._body);\n" ++
-    "      return { responded: true, status: st, statusText: stxt, url: rurl, headers: hdrs, body: b };\n" ++
+    "      return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: b };\n" ++
     "    });\n" ++
     "  };\n" ++
     "  g.__capsurf_sw_lifecycle = function(waitForActive) {\n" ++

@@ -906,7 +906,7 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
             * = JS_SetPropertyStr(ctx, init_obj, "canIntercept", jsBool(can_intercept));
             * = JS_SetPropertyStr(ctx, init_obj, "navigationType", jsNewString(ctx, if (eff_replace) "replace" else "push"));
             * = JS_SetPropertyStr(ctx, init_obj, "hashChange", jsBool(same_doc && hlHasHash(target_url)));
-            * = JS_SetPropertyStr(ctx, init_obj, "userInitiated", jsBool(true));
+            * = JS_SetPropertyStr(ctx, init_obj, "userInitiated", jsBool(false));
             * = JS_SetPropertyStr(ctx, init_obj, "destination", dest);
 
             let ctor_args: [2]JSValue = [jsNewString(ctx, "navigate"), init_obj];
@@ -920,11 +920,15 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
                 unsafe {
                     * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_trusted", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                     * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_owner", JS_DupValue(ctx, nav_inst), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                    * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_dispatching", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                 }
                 let d_arg = JS_DupValue(ctx, nav_ev);
                 defer JS_FreeValue(ctx, d_arg);
                 const d_res = hlClearException(ctx, JS_Call(ctx, nav_disp, nav_inst, 1, unsafe { @ptrCast(&d_arg) }));
                 JS_FreeValue(ctx, d_res);
+                unsafe {
+                    * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_dispatching", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                }
 
                 const def_prev = hlGetPropStr(ctx, nav_ev, "defaultPrevented");
                 const is_prev = jsToBool(ctx, def_prev);
