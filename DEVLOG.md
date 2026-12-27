@@ -2333,3 +2333,7 @@
 - `CustomElementRegistry.html` **46/46**：`webidlBindToRealmWindow` 跳过自定义元素原型覆写。
 - `cached-image-gets-single-entry.html` **1/1**：`wptRecordParserResourceTimings` 仅扫描 `ni < initial_node_count`。
 - `navigation-api/` **+7 PASS**：物化 `currentEntry`、`navSetOngoing` 前置、`sync_history` 执行 `_interceptHandlers`。
+
+### Phase 2945 (2026-12-28) — **`+2 PASS / 0 回归`，`wpt-tier1` 达 `1,452 / 1,933 (75.12%)`，总计 `13,149 / 13,734 (95.74%)`**
+- `intercept-same-document-history-back.html` **1/1** + `intercept-popstate.html` **1/1**：打通 `navigation.__nav_entries` 回退与 `__nhe_historyState`。
+- `fetch-event.https.html` **`29 -> 30/43`**：`history.go(0)` 转绿，发现 `frameHistory.go` `iframeEl is not defined` 阻塞后续 8 条 `isHistoryNavigation` 子测。

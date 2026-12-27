@@ -4476,9 +4476,11 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var resultingClientId = (req && req.resultingClientId !== undefined) ? String(req.resultingClientId) : '';\n" ++
     "    if (req && req.mode === 'navigate') clientId = '';\n" ++
     "    var isReloadNav = Boolean(req && req.isReloadNavigation);\n" ++
+    "    var isHistoryNav = Boolean(req && req.isHistoryNavigation);\n" ++
     "    if (typeof g.Request === 'function' && !(req instanceof g.Request)) {\n" ++
     "      req = new g.Request(req);\n" ++
     "      if (isReloadNav) { try { req.isReloadNavigation = true; } catch (e) {} }\n" ++
+    "      if (isHistoryNav) { try { req.isHistoryNavigation = true; } catch (e) {} }\n" ++
     "    }\n" ++
     "    var fe = new FetchEvent('fetch', {\n" ++
     "      request: req,\n" ++
@@ -5211,6 +5213,12 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
                     * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "isReloadNavigation", rnav_v) };
                 } else {
                     JS_FreeValue(w_ctx, rnav_v);
+                }
+                const hnav_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "isHistoryNavigation") };
+                if (hnav_v.tag == JS_TAG_BOOL) {
+                    * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "isHistoryNavigation", hnav_v) };
+                } else {
+                    JS_FreeValue(w_ctx, hnav_v);
                 }
                 const body_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "body") };
                 if (body_v.tag == JS_TAG_STRING) {

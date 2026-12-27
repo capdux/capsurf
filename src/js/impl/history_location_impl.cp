@@ -1887,6 +1887,30 @@ fn hlHistoryMutateState(ctx: *JSContext, nav: *NavState, argc: i32, argv: [*]con
             jsUndefined(),
             is_hash_change,
         );
+        // Store classic history state on the synced NavigationHistoryEntry so
+        // navigation.back()/forward()/traverseTo() deliver the right popstate
+        // event.state without polluting navigation.currentEntry.getState().
+        const nav_inst_hs = hlGetPropStr(ctx, global, "navigation");
+        if (nav_inst_hs.tag == JS_TAG_OBJECT) {
+            const hs_entries = hlGetPropStr(ctx, nav_inst_hs, "__nav_entries");
+            const hs_idx_v = hlGetPropStr(ctx, nav_inst_hs, "__nav_index");
+            if (JS_IsArray(hs_entries) && !jsIsUndefined(hs_idx_v) && !jsIsNull(hs_idx_v)) {
+                let hs_idx: i32 = -1;
+                * = JS_ToInt32(ctx, &hs_idx, hs_idx_v);
+                if (hs_idx >= 0) {
+                    const hs_entry = unsafe { JS_GetPropertyUint32(ctx, hs_entries, @as(u32, @intCast(hs_idx))) };
+                    if (hs_entry.tag == JS_TAG_OBJECT) {
+                        unsafe {
+                            * = JS_DefinePropertyValueStr(ctx, hs_entry, "__nhe_historyState", JS_DupValue(ctx, st), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                        }
+                    }
+                    JS_FreeValue(ctx, hs_entry);
+                }
+            }
+            JS_FreeValue(ctx, hs_idx_v);
+            JS_FreeValue(ctx, hs_entries);
+        }
+        JS_FreeValue(ctx, nav_inst_hs);
         if (std.mem.eql(u8, hlSplitBeforeHash(old_url), hlSplitBeforeHash(nav.current_href)) && hlHasHash(nav.current_href)) {
             hlScheduleHashChange(ctx, global, old_url, nav.current_href);
         }
@@ -1917,6 +1941,72 @@ fn hlAddPendingHistoryDelta(ctx: *JSContext, global: JSValue, delta: i32) {
 fn hlHistoryGoDelta(ctx: *JSContext, nav: *NavState, delta: i32) {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+
+    // If navigation.__nav_entries has entries that NavState.history_stack does not
+    // (e.g. from intercepted navigation.navigate()), traverse via Navigation API.
+    if (delta != 0) {
+        const nav_inst = hlGetPropStr(ctx, global, "navigation");
+        if (nav_inst.tag == JS_TAG_OBJECT) {
+            const entries = hlGetPropStr(ctx, nav_inst, "__nav_entries");
+            const cur_idx_v = hlGetPropStr(ctx, nav_inst, "__nav_index");
+            if (JS_IsArray(entries) && !jsIsUndefined(cur_idx_v) && !jsIsNull(cur_idx_v)) {
+                let cur_idx: i32 = 0;
+                * = JS_ToInt32(ctx, &cur_idx, cur_idx_v);
+                const len_v = hlGetPropStr(ctx, entries, "length");
+                let elen: i32 = 0;
+                * = JS_ToInt32(ctx, &elen, len_v);
+                JS_FreeValue(ctx, len_v);
+                if (elen > @as(i32, @intCast(nav.history_stack.items.len))) {
+                    const nt = cur_idx + delta;
+                    if (nt >= 0 && nt < elen) {
+                        const entry = unsafe { JS_GetPropertyUint32(ctx, entries, @as(u32, @intCast(nt))) };
+                        if (entry.tag == JS_TAG_OBJECT) {
+                            const sd_v = hlGetPropStr(ctx, entry, "__nhe_sameDocument");
+                            const is_sd = jsToBool(ctx, sd_v);
+                            JS_FreeValue(ctx, sd_v);
+                            if (is_sd) {
+                                const url_v = hlGetPropStr(ctx, entry, "__nhe_url");
+                                let ulen: usize = 0;
+                                const uptr = JS_ToCStringLen2(ctx, &ulen, url_v, 0);
+                                if (uptr != null) {
+                                    const url_s = unsafe { uptr.?[0..ulen] };
+                                    const old_url = dupBytes(nav.current_href);
+                                    defer freeBytes(old_url);
+                                    freeBytes(nav.current_href);
+                                    nav.current_href = dupBytes(url_s);
+                                    hlSyncDocumentUrl(ctx, global, nav.current_href);
+                                    const is_hc = std.mem.eql(u8, hlSplitBeforeHash(old_url), hlSplitBeforeHash(nav.current_href)) && !std.mem.eql(u8, old_url, nav.current_href);
+                                    let ps_state = jsNull();
+                                    let own_ps_state = false;
+                                    const hs_v = hlGetPropStr(ctx, entry, "__nhe_historyState");
+                                    if (jsIsException(hs_v)) {
+                                        JS_FreeValue(ctx, JS_GetException(ctx));
+                                    } else if (!jsIsUndefined(hs_v)) {
+                                        ps_state = hs_v;
+                                        own_ps_state = true;
+                                    }
+                                    hlSyncNavigationApi(ctx, global, "traverse", nav.current_href, @as(usize, @intCast(nt)), ps_state, is_hc);
+                                    if (own_ps_state) JS_FreeValue(ctx, ps_state);
+                                    JS_FreeCString(ctx, uptr);
+                                    JS_FreeValue(ctx, url_v);
+                                    JS_FreeValue(ctx, entry);
+                                    JS_FreeValue(ctx, cur_idx_v);
+                                    JS_FreeValue(ctx, entries);
+                                    JS_FreeValue(ctx, nav_inst);
+                                    return;
+                                }
+                                JS_FreeValue(ctx, url_v);
+                            }
+                        }
+                        JS_FreeValue(ctx, entry);
+                    }
+                }
+            }
+            JS_FreeValue(ctx, cur_idx_v);
+            JS_FreeValue(ctx, entries);
+        }
+        JS_FreeValue(ctx, nav_inst);
+    }
 
     const target: i64 = @as(i64, @intCast(nav.history_idx)) + @as(i64, @intCast(delta));
     if (target >= 0 && target < @as(i64, @intCast(nav.history_stack.items.len))) {

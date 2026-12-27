@@ -4041,14 +4041,24 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\      forward: function () { this.go(1); },
             \\      go: function (delta) {
             \\        var d = (typeof delta === "number" && !isNaN(delta)) ? (delta | 0) : 0;
-            \\        if (d === 0) return;
+            \\        if (d === 0) {
+            \\          if (win.location && typeof win.location.reload === "function") {
+            \\            win.location.reload();
+            \\          } else if (iframeEl && typeof globalThis.__capsurf_navigate_iframe === "function") {
+            \\            var reloadUrl = (win.location && win.location.href) || (frameHistoryEntries[frameHistoryIdx] && frameHistoryEntries[frameHistoryIdx].url) || "";
+            \\            if (reloadUrl) {
+            \\              globalThis.__capsurf_navigate_iframe(iframeEl, reloadUrl, { type: "reload", cache: "no-cache", isReloadNavigation: true });
+            \\            }
+            \\          }
+            \\          return;
+            \\        }
             \\        var nextIdx = frameHistoryIdx + d;
             \\        if (nextIdx < 0 || nextIdx >= frameHistoryEntries.length) return;
             \\        frameHistoryIdx = nextIdx;
             \\        var entry = frameHistoryEntries[frameHistoryIdx];
             \\        frameHistoryState = entry.state;
             \\        if (entry.docNav && iframeEl && typeof globalThis.__capsurf_navigate_iframe === "function") {
-            \\          globalThis.__capsurf_navigate_iframe(iframeEl, entry.url, { type: "back_forward" });
+            \\          globalThis.__capsurf_navigate_iframe(iframeEl, entry.url, { type: "back_forward", isHistoryNavigation: true });
             \\          return;
             \\        }
             \\        if (entry.url) applyFrameHistoryUrl(entry.url);
@@ -8184,6 +8194,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      if (navOpts && navOpts.cache) fetchInit.cache = navOpts.cache;
             \\      else if (navType === "reload") fetchInit.cache = "no-cache";
             \\      if (navType === "reload" || (navOpts && navOpts.isReloadNavigation)) fetchInit._isReloadNavigation = true;
+            \\      if (navType === "back_forward" || (navOpts && navOpts.isHistoryNavigation)) fetchInit._isHistoryNavigation = true;
             \\      loadPromise = nativeFetch(resolvedUrl, fetchInit).then(function (res) {
             \\        var finalResUrl = (res && res.url) ? String(res.url) : resolvedUrl;
             \\        var ct = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-type") : null;

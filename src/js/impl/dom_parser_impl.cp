@@ -21,6 +21,7 @@ import {
     JS_SetClassProto,
     JS_SetConstructor,
     JS_GetGlobalObject,
+    JS_GetException,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
     JS_GetPropertyUint32,
@@ -585,6 +586,39 @@ fn getArrayLength(ctx: *JSContext, arr: JSValue): u32 {
 fn serializeHtmlAttrs(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValue, out: *OwnedBytes): !void {
     const attrs_map = JS_GetPropertyStr(ctx, node, "_attrs");
     defer JS_FreeValue(ctx, attrs_map);
+    let has_is_attr = false;
+    if (jsIsObject(attrs_map)) {
+        const has_fn = JS_GetPropertyStr(ctx, attrs_map, "has");
+        defer JS_FreeValue(ctx, has_fn);
+        if (JS_IsFunction(ctx, has_fn)) {
+            const is_k = jsNewString(ctx, "is");
+            let hargs: [1]JSValue = [is_k];
+            const hr = JS_Call(ctx, has_fn, attrs_map, 1, unsafe { @ptrCast(&hargs[0]) });
+            if (jsIsException(hr)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else {
+                has_is_attr = jsToBool(ctx, hr);
+                JS_FreeValue(ctx, hr);
+            }
+            JS_FreeValue(ctx, is_k);
+        }
+    }
+    if (!has_is_attr) {
+        const is_v = JS_GetPropertyStr(ctx, node, "_isValue");
+        if (jsIsException(is_v)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            defer JS_FreeValue(ctx, is_v);
+            if (!jsIsUndefined(is_v) && !jsIsNull(is_v)) {
+                const is_s = jsValToOwnedBytes(ctx, alloc, is_v) catch OwnedBytes.init(alloc);
+                if (is_s.len > 0) {
+                    out.appendSlice(" is=\"")?;
+                    appendEscapedHtmlAttr(out, is_s.asSlice())?;
+                    out.appendByte('"')?;
+                }
+            }
+        }
+    }
     if (jsIsObject(attrs_map)) {
         const entries_fn = JS_GetPropertyStr(ctx, attrs_map, "entries");
         defer JS_FreeValue(ctx, entries_fn);

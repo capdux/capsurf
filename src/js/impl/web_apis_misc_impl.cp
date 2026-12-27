@@ -5743,7 +5743,12 @@ fn navPerformNavigationWithCaps(
                 navDispatchDisposeList(ctx, disposed_entries);
             }
             if (std.mem.eql(u8, nt_slice, "traverse")) {
-                const cloned_ps_state = navCloneState(ctx, state_val);
+                const hs_v = unsafe { JS_GetPropertyStr(ctx, committed_entry, "__nhe_historyState") };
+                const hs_exc = jsIsException(hs_v);
+                if (hs_exc) JS_FreeValue(ctx, JS_GetException(ctx));
+                const ps_src = if (!hs_exc && !jsIsUndefined(hs_v)) hs_v else state_val;
+                const cloned_ps_state = navCloneState(ctx, ps_src);
+                if (!hs_exc) JS_FreeValue(ctx, hs_v);
                 if (jsIsException(cloned_ps_state)) {
                     JS_FreeValue(ctx, JS_GetException(ctx));
                     navDispatchPopState(ctx, realm_g, jsUndefined());
@@ -6023,7 +6028,12 @@ fn navPerformNavigationWithCaps(
     }
     navDispatchCurrentEntryChange(ctx, nav_obj, nt_val, prev_entry);
     if (std.mem.eql(u8, nt_slice, "traverse")) {
-        const cloned_ps_state = navCloneState(ctx, state_val);
+        const hs_v = unsafe { JS_GetPropertyStr(ctx, committed_entry, "__nhe_historyState") };
+        const hs_exc = jsIsException(hs_v);
+        if (hs_exc) JS_FreeValue(ctx, JS_GetException(ctx));
+        const ps_src = if (!hs_exc && !jsIsUndefined(hs_v)) hs_v else state_val;
+        const cloned_ps_state = navCloneState(ctx, ps_src);
+        if (!hs_exc) JS_FreeValue(ctx, hs_v);
         if (jsIsException(cloned_ps_state)) {
             JS_FreeValue(ctx, JS_GetException(ctx));
             navDispatchPopState(ctx, realm_g, jsUndefined());
