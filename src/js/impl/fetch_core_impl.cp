@@ -2496,8 +2496,9 @@ fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncStat
     }
     JS_FreeValue(ctx, ka_v);
     const eff_sw_ref: []const u8 = if (std.mem.eql(u8, st.referrer, "about:client")) st.doc_url else if (std.mem.eql(u8, st.referrer, "no-referrer")) "" else st.referrer;
-    if (eff_sw_ref.len > 0) {
-        * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "referrer", jsNewString(ctx, eff_sw_ref)) };
+    * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "referrer", jsNewString(ctx, eff_sw_ref)) };
+    if (st.referrer_policy.len > 0) {
+        * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "referrerPolicy", jsNewString(ctx, st.referrer_policy)) };
     }
     if (st.is_navigation) {
         const alloc_cid_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_alloc_client_id") };

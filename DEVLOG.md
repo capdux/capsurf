@@ -2415,3 +2415,6 @@
 ### Phase 2969 (2026-12-28) — **🎉🎉 达成 `+200 PASS` 里程碑！`wpt-tier1` 达 `1,598 / 1,933 (82.67%)`（总计 `13,295 / 13,734 = 96.80%`）**
 - 6 处内部 `NavigateEvent` 构造全量补齐 `signal` 并收紧 `qjs_navigate_event_ctor` WebIDL 校验（`event-constructor` **6/6 PASS**）；`_collectIframeCspPolicies` 补 `<meta>` 与 `csp` 属性继承（`iframe-srcdoc-inheritance` **2/2 PASS**）；免费收割 +2（`script-src-wildcards-disallowed` **3/3**、`import-scripts-redirect` **3/3**）。
 - 本会话接手（`1,398`）至今净增 **`+200 PASS`**，**6/6 核心回归全绿**！
+
+### Phase 2970 (2026-12-28) — **🎉🎉 突破 `1,600`（`1,600 / 1,933 = 82.77%`），总计 `13,297 / 13,734 (96.82%)`！**
+- `wptApplySubVarsAlloc` 修复 `{{GET[csp]}}` 未 URL 解码的根因（秒杀 `javascript_src_denied_*` 2/2）；`fetch-core_impl.cp` + `session_hooks.cp` 补齐 `referrerPolicy` 转发与 Fetch 裁剪，推动 `fetch-event-referrer-policy.https.html` 单轮暴涨 **`5/42 -> 35/42`（累计 +34 子测试！）**。

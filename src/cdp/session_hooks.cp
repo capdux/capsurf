@@ -3101,7 +3101,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.colorSpace = 'srgb';\n" ++
     "  }\n" ++
     "  g.ImageData = ImageData;\n" ++
-    "  var _workerId = 0, _scriptUrl = '', _scriptSrc = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _isServiceWorker = false, _swScope = '', _swState = 'installing', _swEvalDone = false, _sharedPort = null;\n" ++
+    "  var _workerId = 0, _scriptUrl = '', _scriptSrc = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _isServiceWorker = false, _swScope = '', _swState = 'installing', _swEvalDone = false, _swActivatePromise = null, _sharedPort = null;\n" ++
     "  var _listeners = new Map(), _handlers = new Map();\n" ++
     "  var _timers = [], _nextTimerId = 1;\n" ++
     "  var _startHr = g.__capsurf_hr_now(), _timeOrigin = Date.now();\n" ++
@@ -4179,6 +4179,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        var res = Promise.resolve(undefined);\n" ++
     "        if (_swState === 'installed' && !_closing) {\n" ++
     "          _swState = 'activating';\n" ++
+    "          if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'activating');\n" ++
     "          var actObj = regObj.waiting || regObj.active || { scriptURL: loc.href, state: 'activating' };\n" ++
     "          actObj.state = 'activating';\n" ++
     "          regObj.waiting = null;\n" ++
@@ -4194,13 +4195,15 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "            ev._waitPromises.length = 0;\n" ++
     "            return Promise.all(batch).then(function() { return _waitSkip(ev); });\n" ++
     "          }\n" ++
-    "          res.then(function() {\n" ++
+    "          _swActivatePromise = res.then(function() {\n" ++
     "            return _waitSkip(ae);\n" ++
     "          }).then(function() {\n" ++
     "            if (!_closing) {\n" ++
     "              _swState = 'activated';\n" ++
     "              if (regObj.active) regObj.active.state = 'activated';\n" ++
+    "              if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'activated');\n" ++
     "            }\n" ++
+    "            _swActivatePromise = null;\n" ++
     "          });\n" ++
     "        }\n" ++
     "        return res;\n" ++
@@ -4680,8 +4683,33 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      }\n" ++
     "    }\n" ++
     "  };\n" ++
+    "  function _swApplyReferrerPolicy(refStr, policyStr, targetUrl) {\n" ++
+    "    var p = (policyStr === undefined || policyStr === null || String(policyStr) === '') ? 'strict-origin-when-cross-origin' : String(policyStr).trim().toLowerCase();\n" ++
+    "    if (p === 'no-referrer') return { referrer: '', policy: p };\n" ++
+    "    if (!refStr || refStr === 'no-referrer') return { referrer: '', policy: p };\n" ++
+    "    if (p === 'unsafe-url') return { referrer: String(refStr), policy: p };\n" ++
+    "    try {\n" ++
+    "      var ru = new URL(String(refStr));\n" ++
+    "      var tu = new URL(String(targetUrl));\n" ++
+    "      var isDowngrade = (ru.protocol === 'https:' && tu.protocol === 'http:');\n" ++
+    "      var sameOrig = (ru.origin === tu.origin);\n" ++
+    "      var origOnly = ru.origin + '/';\n" ++
+    "      if (p === 'same-origin') return { referrer: sameOrig ? ru.href : '', policy: p };\n" ++
+    "      if (p === 'origin') return { referrer: origOnly, policy: p };\n" ++
+    "      if (p === 'strict-origin') return { referrer: isDowngrade ? '' : origOnly, policy: p };\n" ++
+    "      if (p === 'no-referrer-when-downgrade') return { referrer: isDowngrade ? '' : ru.href, policy: p };\n" ++
+    "      if (p === 'origin-when-cross-origin') return { referrer: sameOrig ? ru.href : origOnly, policy: p };\n" ++
+    "      if (p === 'strict-origin-when-cross-origin') return { referrer: sameOrig ? ru.href : (isDowngrade ? '' : origOnly), policy: p };\n" ++
+    "      return { referrer: sameOrig ? ru.href : (isDowngrade ? '' : origOnly), policy: 'strict-origin-when-cross-origin' };\n" ++
+    "    } catch (e) {\n" ++
+    "      return { referrer: String(refStr), policy: p };\n" ++
+    "    }\n" ++
+    "  }\n" ++
     "  g.__capsurf_sw_dispatch_fetch = function(reqObj) {\n" ++
     "    if (!_isServiceWorker || _closing) return Promise.resolve({ responded: false, response: null });\n" ++
+    "    if (_swState === 'activating' && _swActivatePromise) {\n" ++
+    "      return _swActivatePromise.then(function() { return g.__capsurf_sw_dispatch_fetch(reqObj); });\n" ++
+    "    }\n" ++
     "    var req = (reqObj && typeof reqObj === 'object') ? reqObj : { url: String(reqObj || ''), method: 'GET', headers: {} };\n" ++
     "    var clientId = (req && req.clientId !== undefined) ? String(req.clientId) : '';\n" ++
     "    var resultingClientId = (req && req.resultingClientId !== undefined) ? String(req.resultingClientId) : '';\n" ++
@@ -4689,7 +4717,11 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var isReloadNav = Boolean(req && req.isReloadNavigation);\n" ++
     "    var isHistoryNav = Boolean(req && req.isHistoryNavigation);\n" ++
     "    if (typeof g.Request === 'function' && !(req instanceof g.Request)) {\n" ++
+    "      var rpIn = (req.referrerPolicy !== undefined) ? req.referrerPolicy : '';\n" ++
+    "      var refIn = (req.referrer !== undefined) ? String(req.referrer) : '';\n" ++
+    "      var normRef = _swApplyReferrerPolicy(refIn, rpIn, req.url);\n" ++
     "      req = new g.Request(req);\n" ++
+    "      try { req.referrer = normRef.referrer; req.referrerPolicy = normRef.policy; } catch (e) {}\n" ++
     "      if (isReloadNav) { try { req.isReloadNavigation = true; } catch (e) {} }\n" ++
     "      if (isHistoryNav) { try { req.isHistoryNavigation = true; } catch (e) {} }\n" ++
     "    }\n" ++
@@ -4782,11 +4814,17 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          return;\n" ++
     "        }\n" ++
     "        _swState = 'activating';\n" ++
+    "        if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'activating');\n" ++
     "        var ae = new ExtendableEvent('activate', { _trusted: true });\n" ++
     "        dispatchOnScope('activate', ae);\n" ++
-    "        return _waitAll(ae).then(function() {\n" ++
-    "          if (!_closing) _swState = 'activated';\n" ++
+    "        _swActivatePromise = _waitAll(ae).then(function() {\n" ++
+    "          if (!_closing) {\n" ++
+    "            _swState = 'activated';\n" ++
+    "            if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'activated');\n" ++
+    "          }\n" ++
+    "          _swActivatePromise = null;\n" ++
     "        });\n" ++
+    "        return _swActivatePromise;\n" ++
     "      }, function() {\n" ++
     "        _swState = 'redundant';\n" ++
     "        if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'redundant');\n" ++
@@ -4820,6 +4858,13 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "  var _nextCid = 1;\n" ++
     "  var _focusSeq = 0;\n" ++
     "  var _pendingResulting = Object.create(null);\n" ++
+    "  var _swActState = Object.create(null);\n" ++
+    "  var _swActWaiters = Object.create(null);\n" ++
+    "  function _onSwActivated(wid, fn) {\n" ++
+    "    if (_swActState[wid] !== 'activating') { fn(); return; }\n" ++
+    "    if (!_swActWaiters[wid]) _swActWaiters[wid] = [];\n" ++
+    "    _swActWaiters[wid].push(fn);\n" ++
+    "  }\n" ++
     "  function _originOf(urlStr) {\n" ++
     "    if (!urlStr) return 'null';\n" ++
     "    try { return new URL(urlStr).origin || 'null'; } catch (e) { return 'null'; }\n" ++
@@ -5143,12 +5188,15 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "              try { nextW.dispatchEvent(EvS ? new EvS('statechange') : { type: 'statechange' }); } catch (e) {}\n" ++
     "            }\n" ++
     "          }\n" ++
-    "          if (nextW.state !== 'activated') {\n" ++
-    "            nextW.state = 'activated';\n" ++
-    "            if (typeof nextW.dispatchEvent === 'function') {\n" ++
-    "              try { nextW.dispatchEvent(EvS ? new EvS('statechange') : { type: 'statechange' }); } catch (e) {}\n" ++
+    "          var finishPromote = function() {\n" ++
+    "            if (nextW.state !== 'activated') {\n" ++
+    "              nextW.state = 'activated';\n" ++
+    "              if (typeof nextW.dispatchEvent === 'function') {\n" ++
+    "                try { nextW.dispatchEvent(EvS ? new EvS('statechange') : { type: 'statechange' }); } catch (e) {}\n" ++
+    "              }\n" ++
     "            }\n" ++
-    "          }\n" ++
+    "          };\n" ++
+    "          _onSwActivated(pwid, finishPromote);\n" ++
     "        };\n" ++
     "        if (typeof g.setTimeout === 'function') g.setTimeout(promote, 0);\n" ++
     "        else Promise.resolve().then(promote);\n" ++
@@ -5223,7 +5271,9 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        }\n" ++
     "      }\n" ++
     "    };\n" ++
-    "    if (typeof g.setTimeout === 'function') g.setTimeout(finishAct, 0);\n" ++
+    "    if (_swActState[wid] === 'activating') {\n" ++
+    "      _onSwActivated(wid, finishAct);\n" ++
+    "    } else if (typeof g.setTimeout === 'function') g.setTimeout(finishAct, 0);\n" ++
     "    else Promise.resolve().then(finishAct);\n" ++
     "    return 'OK';\n" ++
     "  };\n" ++
@@ -5251,9 +5301,32 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    return 'OK';\n" ++
     "  };\n" ++
     "  g.__capsurf_sw_host_set_state = function(wid, newState) {\n" ++
+    "    var st = String(newState || '');\n" ++
+    "    if (st === 'activating') {\n" ++
+    "      _swActState[wid] = 'activating';\n" ++
+    "      return;\n" ++
+    "    }\n" ++
+    "    if (st === 'activated') {\n" ++
+    "      _swActState[wid] = 'activated';\n" ++
+    "      var waiters = _swActWaiters[wid];\n" ++
+    "      if (waiters) {\n" ++
+    "        delete _swActWaiters[wid];\n" ++
+    "        for (var wi = 0; wi < waiters.length; wi++) {\n" ++
+    "          try { waiters[wi](); } catch (e) {}\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      var foundAct = _findSwReg(wid);\n" ++
+    "      if (foundAct && foundAct.sw && foundAct.sw.state === 'activating') {\n" ++
+    "        foundAct.sw.state = 'activated';\n" ++
+    "        if (typeof foundAct.sw.dispatchEvent === 'function') {\n" ++
+    "          var EvA = (typeof g.Event === 'function') ? g.Event : null;\n" ++
+    "          try { foundAct.sw.dispatchEvent(EvA ? new EvA('statechange') : { type: 'statechange' }); } catch (e) {}\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      return;\n" ++
+    "    }\n" ++
     "    var found = _findSwReg(wid);\n" ++
     "    if (!found || !found.sw) return;\n" ++
-    "    var st = String(newState || '');\n" ++
     "    if (st === 'redundant' && found.sw.state !== 'redundant') {\n" ++
     "      var applyRedundant = function() {\n" ++
     "        if (found.sw.state === 'redundant') return;\n" ++
@@ -5683,6 +5756,12 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
                     * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "referrer", ref_v) };
                 } else {
                     JS_FreeValue(w_ctx, ref_v);
+                }
+                const rp_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "referrerPolicy") };
+                if (rp_v.tag == JS_TAG_STRING) {
+                    * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "referrerPolicy", rp_v) };
+                } else {
+                    JS_FreeValue(w_ctx, rp_v);
                 }
                 const rcid_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "resultingClientId") };
                 if (rcid_v.tag == JS_TAG_STRING) {

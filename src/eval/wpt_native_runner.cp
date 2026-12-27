@@ -3732,7 +3732,21 @@ const WPT_SHIM_P6: []const u8 =
     "                if (!(evD instanceof (root.SecurityPolicyViolationEvent || Object))) {\n" ++
     "                  for (var kd in initD) { try { evD[kd] = initD[kd]; } catch (_ekd) {} }\n" ++
     "                }\n" ++
-    "                if (typeof targetDoc.dispatchEvent === 'function') targetDoc.dispatchEvent(evD);\n" ++
+    "                if (typeof targetDoc.dispatchEvent === 'function') {\n" ++
+    "                  var targetWinD = targetDoc.defaultView || null;\n" ++
+    "                  var spvSeenD = false;\n" ++
+    "                  var spvProbeD = function() { spvSeenD = true; };\n" ++
+    "                  if (targetWinD && typeof targetWinD.addEventListener === 'function') {\n" ++
+    "                    try { targetWinD.addEventListener('securitypolicyviolation', spvProbeD); } catch (_ep1) {}\n" ++
+    "                  }\n" ++
+    "                  targetDoc.dispatchEvent(evD);\n" ++
+    "                  if (targetWinD && typeof targetWinD.removeEventListener === 'function') {\n" ++
+    "                    try { targetWinD.removeEventListener('securitypolicyviolation', spvProbeD); } catch (_ep2) {}\n" ++
+    "                  }\n" ++
+    "                  if (!spvSeenD && targetWinD && targetWinD !== targetDoc && typeof targetWinD.dispatchEvent === 'function') {\n" ++
+    "                    try { targetWinD.dispatchEvent(evD); } catch (_ewp) {}\n" ++
+    "                  }\n" ++
+    "                }\n" ++
     "              }\n" ++
     "            } catch (_eSpvD) {}\n" ++
     "            return false;\n" ++
@@ -3760,8 +3774,21 @@ const WPT_SHIM_P6: []const u8 =
     "          if (!(ev instanceof (root.SecurityPolicyViolationEvent || Object))) {\n" ++
     "            for (var k in init) { try { ev[k] = init[k]; } catch (_ek) {} }\n" ++
     "          }\n" ++
-    "          if (targetDoc && typeof targetDoc.dispatchEvent === 'function') targetDoc.dispatchEvent(ev);\n" ++
-    "          else if (typeof root.dispatchEvent === 'function') root.dispatchEvent(ev);\n" ++
+    "          if (targetDoc && typeof targetDoc.dispatchEvent === 'function') {\n" ++
+    "            var targetWinF = targetDoc.defaultView || null;\n" ++
+    "            var spvSeenF = false;\n" ++
+    "            var spvProbeF = function() { spvSeenF = true; };\n" ++
+    "            if (targetWinF && typeof targetWinF.addEventListener === 'function') {\n" ++
+    "              try { targetWinF.addEventListener('securitypolicyviolation', spvProbeF); } catch (_efp1) {}\n" ++
+    "            }\n" ++
+    "            targetDoc.dispatchEvent(ev);\n" ++
+    "            if (targetWinF && typeof targetWinF.removeEventListener === 'function') {\n" ++
+    "              try { targetWinF.removeEventListener('securitypolicyviolation', spvProbeF); } catch (_efp2) {}\n" ++
+    "            }\n" ++
+    "            if (!spvSeenF && targetWinF && targetWinF !== targetDoc && typeof targetWinF.dispatchEvent === 'function') {\n" ++
+    "              try { targetWinF.dispatchEvent(ev); } catch (_efwp) {}\n" ++
+    "            }\n" ++
+    "          } else if (typeof root.dispatchEvent === 'function') root.dispatchEvent(ev);\n" ++
     "        }\n" ++
     "      } catch (_eSpv) {}\n" ++
     "      return false;\n" ++
@@ -8874,11 +8901,17 @@ fn wptApplySubVarsAlloc(alloc: std.mem.Allocator, raw_url: []const u8, raw_body:
         while (pair := q_it.next()) {
             if (eq_idx := std.mem.indexOfScalar(u8, pair, '=')) {
                 const qk = pair[0..eq_idx];
-                const qv = pair[eq_idx + 1 ..];
+                const qv_raw = pair[eq_idx + 1 ..];
                 let pat_buf: [128]u8 = [0; 128];
                 if (qk.len + 9 <= pat_buf.len) {
                     const pat = std.fmt.bufPrint(&pat_buf, "{{{{GET[{s}]}}}}", .{qk}) catch "";
                     if (pat.len > 0 && std.mem.indexOf(u8, cur, pat) != null) {
+                        const qv_dec: ([]u8)? = if (std.mem.indexOfAny(u8, qv_raw, "%+") != null) (wptUrlDecodeAlloc(alloc, qv_raw) catch null) else null;
+                        defer {
+                            if (qd := qv_dec) unsafe { alloc.free(qd); }
+                        }
+                        let qv: []const u8 = qv_raw;
+                        if (qd := qv_dec) qv = qd;
                         if (rep := std.mem.replaceOwned(u8, alloc, cur, pat, qv) catch null) {
                             if (old := cur_buf) unsafe { alloc.free(old); }
                             cur_buf = rep;
@@ -14097,6 +14130,53 @@ fn wptHasActiveMutationObservers(ctx: *JsContext): bool {
     return has_mo;
 }
 
+fn wptHasDefinedCustomElementAfter(ctx: *JsContext, doc: *const Document, start_nid: usize, max_nid: usize): bool {
+    const limit = @min(max_nid, doc.nodes.items.len);
+    if (start_nid >= limit) return false;
+    let any_hyphen = false;
+    let si: usize = start_nid;
+    while (si < limit) : (si += 1) {
+        const n = &doc.nodes.items[si];
+        if (n.node_type == NodeType.Element && n.tag_name.len > 0 && n.tag_name.len <= 256 && std.mem.indexOfScalar(u8, n.tag_name, '-') != null) {
+            any_hyphen = true;
+            break;
+        }
+    }
+    if (!any_hyphen) return false;
+    const g = ctx.getGlobal();
+    defer ctx.freeValue(g);
+    const ce_reg = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "customElements") };
+    defer ctx.freeValue(ce_reg);
+    if (ce_reg.tag != JS_TAG_OBJECT) return false;
+    const get_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, ce_reg, "get") };
+    defer ctx.freeValue(get_fn);
+    if (!JS_IsFunction(ctx.raw_ctx, get_fn)) return false;
+    let tag_buf: [256]u8 = undefined;
+    let ni: usize = si;
+    while (ni < limit) : (ni += 1) {
+        const n = &doc.nodes.items[ni];
+        if (n.node_type != NodeType.Element) continue;
+        if (n.tag_name.len == 0 || n.tag_name.len > tag_buf.len) continue;
+        if (std.mem.indexOfScalar(u8, n.tag_name, '-') == null) continue;
+        let ti: usize = 0;
+        while (ti < n.tag_name.len) : (ti += 1) {
+            tag_buf[ti] = std.ascii.toLower(n.tag_name[ti]);
+        }
+        const lower_tag = tag_buf[0..n.tag_name.len];
+        const tag_js = JS_NewStringLen(ctx.raw_ctx, lower_tag.ptr, lower_tag.len);
+        defer ctx.freeValue(tag_js);
+        let gargs: [1]JSValue = [tag_js];
+        const ctor = unsafe { JS_Call(ctx.raw_ctx, get_fn, ce_reg, 1, @ptrCast(&gargs[0])) };
+        defer ctx.freeValue(ctor);
+        if (jsIsException(ctor)) {
+            ctx.freeValue(ctx.getException());
+            continue;
+        }
+        if (JS_IsFunction(ctx.raw_ctx, ctor)) return true;
+    }
+    return false;
+}
+
 fn wptEmitParserInsertions(ctx: *JsContext, doc: *Document, dom_ctx: *JsDomContext, start_nid: usize, end_nid: usize, max_nid: usize) {
     if (start_nid > end_nid) return;
     if (!wptHasActiveMutationObservers(ctx)) return;
@@ -18250,6 +18330,28 @@ pub struct WptNativeRunner {
                 }
                 ctx.drainJobs();
             }
+            if (!mo_stream_active && wptHasDefinedCustomElementAfter(&ctx, &doc, cur_script_end_nid + 1, initial_node_count)) {
+                let dk_ce: usize = cur_script_end_nid + 1;
+                while (dk_ce < initial_node_count && dk_ce < doc.nodes.items.len) : (dk_ce += 1) {
+                    const dparent_ce = doc.nodes.items[dk_ce].parent;
+                    if (dparent_ce != NULL_NODE && @as(usize, dparent_ce) < initial_node_count) {
+                        deferred_nodes.push(WptDeferredNode{
+                            nid: @as(NodeId, @intCast(dk_ce)),
+                            parent: dparent_ce,
+                        })?;
+                    }
+                }
+                let ri_ce: usize = deferred_nodes.items.len;
+                while (ri_ce > 0) {
+                    ri_ce -= 1;
+                    const dn_ce = deferred_nodes.items[ri_ce];
+                    doc.removeChild(dn_ce.nid);
+                    if (dc := dom_ctx) {
+                        wptInvalidateChildrenCache(&ctx, dc, dn_ce.parent);
+                    }
+                }
+                mo_stream_active = true;
+            }
         }
 
         if (mo_stream_active) {
@@ -18260,6 +18362,7 @@ pub struct WptNativeRunner {
                         doc.appendChild(dn.parent, dn.nid);
                         if (dc := dom_ctx) {
                             wptInvalidateChildrenCache(&ctx, dc, dn.parent);
+                            wptUpgradeParserCustomElement(&ctx, dc, &doc, dn.nid);
                         }
                     }
                 }
