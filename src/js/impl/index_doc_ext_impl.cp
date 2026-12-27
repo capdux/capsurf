@@ -918,12 +918,22 @@ fn deIsValidNamespacePrefix(s: []const u8): bool {
         defer arena_fb.free(qn_fb);
         if (colon_fb := deIndexOfByte(qn_fb, ':')) {
             const loc_fb = jsNewString(ctx, qn_fb[colon_fb + 1 .. qn_fb.len]);
-            let args: [1]JSValue = [loc_fb];
-            el = JS_Call(ctx, orig_ce, this_val, 1, &args);
+            if (argc >= 3) {
+                let args: [2]JSValue = [loc_fb, unsafe { argv[2] }];
+                el = JS_Call(ctx, orig_ce, this_val, 2, &args);
+            } else {
+                let args: [1]JSValue = [loc_fb];
+                el = JS_Call(ctx, orig_ce, this_val, 1, &args);
+            }
             JS_FreeValue(ctx, loc_fb);
         } else {
-            let args: [1]JSValue = [tag_arg];
-            el = JS_Call(ctx, orig_ce, this_val, 1, &args);
+            if (argc >= 3) {
+                let args: [2]JSValue = [tag_arg, unsafe { argv[2] }];
+                el = JS_Call(ctx, orig_ce, this_val, 2, &args);
+            } else {
+                let args: [1]JSValue = [tag_arg];
+                el = JS_Call(ctx, orig_ce, this_val, 1, &args);
+            }
         }
         if (jsIsException(el)) return el;
     }
@@ -1036,6 +1046,49 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
     return res;
 }
 
+struct DeOptCer {
+    ok: bool,
+    has_cer: bool,
+    cer: JSValue,
+}
+
+fn deExtractOptCustomElementRegistry(ctx: *JSContext, global: JSValue, opts_arg: JSValue): DeOptCer {
+    let res = DeOptCer{ ok: true, has_cer: false, cer: jsNull() };
+    if (!deIsObj(opts_arg)) return res;
+    const cer_v = JS_GetPropertyStr(ctx, opts_arg, "customElementRegistry");
+    if (jsIsException(cer_v)) {
+        res.ok = false;
+        return res;
+    }
+    if (!jsIsUndefined(cer_v)) {
+        if (jsIsNull(cer_v)) {
+            res.has_cer = true;
+            res.cer = jsNull();
+        } else if (!deIsObj(cer_v)) {
+            JS_FreeValue(ctx, cer_v);
+            * = webidlThrowTypeError(ctx, "Failed to execute 'createElementNS' on 'Document': Failed to read the 'customElementRegistry' property from 'ElementCreationOptions': Failed to convert value to 'CustomElementRegistry'.");
+            res.ok = false;
+            return res;
+        } else {
+            const cer_ctor = deGetGlobalOrFallback(ctx, global, "CustomElementRegistry");
+            const cer_proto = JS_GetPropertyStr(ctx, cer_ctor, "prototype");
+            const is_cer_inst = deIsInstanceOf(ctx, cer_proto, cer_v);
+            JS_FreeValue(ctx, cer_proto);
+            JS_FreeValue(ctx, cer_ctor);
+            if (!is_cer_inst) {
+                JS_FreeValue(ctx, cer_v);
+                * = webidlThrowTypeError(ctx, "Failed to execute 'createElementNS' on 'Document': Failed to read the 'customElementRegistry' property from 'ElementCreationOptions': Failed to convert value to 'CustomElementRegistry'.");
+                res.ok = false;
+                return res;
+            }
+            res.has_cer = true;
+            res.cer = JS_DupValue(ctx, cer_v);
+        }
+    }
+    JS_FreeValue(ctx, cer_v);
+    return res;
+}
+
 @c fn qjs_de_doc_create_element_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -1046,12 +1099,17 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
 
     const ns_arg = deGetArg(argc, argv, 0);
     const tag_arg = deGetArg(argc, argv, 1);
+    const opts_arg = deGetArg(argc, argv, 2);
 
     const arena = std.heap.c_allocator;
     const v = deValidateCreateElementNSArgs(ctx, this_val, arena, ns_arg, tag_arg);
     defer if (v.has_ns) unsafe { arena.free(v.ns_slice); }
     defer if (v.qname.len > 0) unsafe { arena.free(v.qname); }
     if (!v.ok) return jsException();
+
+    const opt_cer = deExtractOptCustomElementRegistry(ctx, global, opts_arg);
+    defer if (opt_cer.has_cer) JS_FreeValue(ctx, opt_cer.cer);
+    if (!opt_cer.ok) return jsException();
 
     const has_ns = v.has_ns;
     const ns_slice = v.ns_slice;
@@ -1066,8 +1124,14 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
     const is_svg_ns = has_ns && std.mem.eql(u8, ns_slice, DE_SVG_NS);
     const is_mathml_ns = has_ns && std.mem.eql(u8, ns_slice, "http://www.w3.org/1998/Math/MathML");
 
-    let ns_args: [2]JSValue = [ns_arg, tag_arg];
-    let el = JS_Call(ctx, orig_ns, this_val, 2, &ns_args);
+    let el = jsUndefined();
+    if (argc >= 3) {
+        let ns_args3: [3]JSValue = [ns_arg, tag_arg, opts_arg];
+        el = JS_Call(ctx, orig_ns, this_val, 3, &ns_args3);
+    } else {
+        let ns_args: [2]JSValue = [ns_arg, tag_arg];
+        el = JS_Call(ctx, orig_ns, this_val, 2, &ns_args);
+    }
     if (jsIsException(el)) return el;
 
     const gdoc = JS_GetPropertyStr(ctx, global, "document");
@@ -1075,7 +1139,13 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
     if (!jsToBool(ctx, el) && deIsObj(this_val)) {
         if (deIsObj(gdoc) && !deSameObj(this_val, gdoc)) {
             JS_FreeValue(ctx, el);
-            el = JS_Call(ctx, orig_ns, gdoc, 2, &ns_args);
+            if (argc >= 3) {
+                let ns_args3: [3]JSValue = [ns_arg, tag_arg, opts_arg];
+                el = JS_Call(ctx, orig_ns, gdoc, 3, &ns_args3);
+            } else {
+                let ns_args: [2]JSValue = [ns_arg, tag_arg];
+                el = JS_Call(ctx, orig_ns, gdoc, 2, &ns_args);
+            }
             if (jsIsException(el)) return el;
         }
     }
@@ -1084,6 +1154,10 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
     }
 
     if (deIsObj(el)) {
+        if (opt_cer.has_cer) {
+            * = JS_DefinePropertyValueStr(ctx, el, "_hasCustomElementRegistry", jsBool(true), DE_PROP_C_W);
+            * = JS_DefinePropertyValueStr(ctx, el, "_customElementRegistry", JS_DupValue(ctx, opt_cer.cer), DE_PROP_C_W);
+        }
         * = JS_SetPropertyStr(ctx, el, "_namespaceURI", JS_DupValue(ctx, ns_val));
         if (has_prefix) {
             * = JS_SetPropertyStr(ctx, el, "_prefix", jsNewString(ctx, prefix_slice));
@@ -1178,8 +1252,9 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
 
         if (is_html_ns && local_is_lower) {
             deWeakSetDelete(ctx, up_set, el);
-            const registry = deGetGlobalOrFallback(ctx, global, "customElements");
-            if (deIsObj(registry)) {
+            const skip_ce_lookup = opt_cer.has_cer && jsIsNull(opt_cer.cer);
+            const registry = if (skip_ce_lookup) jsNull() else if (opt_cer.has_cer) JS_DupValue(ctx, opt_cer.cer) else deGetGlobalOrFallback(ctx, global, "customElements");
+            if (!skip_ce_lookup && deIsObj(registry)) {
                 const get_fn = JS_GetPropertyStr(ctx, registry, "get");
                 if (JS_IsFunction(ctx, get_fn)) {
                     const tag_js = jsNewString(ctx, local_slice);
@@ -1251,6 +1326,7 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
 
     const ns_arg = deGetArg(argc, argv, 0);
     const tag_arg = deGetArg(argc, argv, 1);
+    const opts_arg = deGetArg(argc, argv, 2);
 
     const arena = std.heap.c_allocator;
     const v = deValidateCreateElementNSArgs(ctx, this_val, arena, ns_arg, tag_arg);
@@ -1258,12 +1334,27 @@ fn deValidateCreateElementNSArgs(ctx: *JSContext, doc: JSValue, arena: std.mem.A
     defer if (v.qname.len > 0) unsafe { arena.free(v.qname); }
     if (!v.ok) return jsException();
 
+    const opt_cer = deExtractOptCustomElementRegistry(ctx, global, opts_arg);
+    defer if (opt_cer.has_cer) JS_FreeValue(ctx, opt_cer.cer);
+    if (!opt_cer.ok) return jsException();
+
     const ns_val = if (v.has_ns) jsNewString(ctx, v.ns_slice) else jsNull();
     defer JS_FreeValue(ctx, ns_val);
 
-    let ns_args: [2]JSValue = [ns_arg, tag_arg];
-    const el = JS_Call(ctx, orig_pd_ns, this_val, 2, &ns_args);
+    let el = jsUndefined();
+    if (argc >= 3) {
+        let ns_args3: [3]JSValue = [ns_arg, tag_arg, opts_arg];
+        el = JS_Call(ctx, orig_pd_ns, this_val, 3, &ns_args3);
+    } else {
+        let ns_args: [2]JSValue = [ns_arg, tag_arg];
+        el = JS_Call(ctx, orig_pd_ns, this_val, 2, &ns_args);
+    }
     if (jsIsException(el) || !deIsObj(el)) return el;
+
+    if (opt_cer.has_cer) {
+        * = JS_DefinePropertyValueStr(ctx, el, "_hasCustomElementRegistry", jsBool(true), DE_PROP_C_W);
+        * = JS_DefinePropertyValueStr(ctx, el, "_customElementRegistry", JS_DupValue(ctx, opt_cer.cer), DE_PROP_C_W);
+    }
 
     const prefix_slice: []const u8 = if (v.has_prefix) v.qname[0..v.colon_idx] else "";
     const local_slice: []const u8 = if (v.has_prefix) v.qname[v.colon_idx + 1 .. v.qname.len] else v.qname;

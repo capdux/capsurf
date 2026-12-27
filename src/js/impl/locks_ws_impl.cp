@@ -1467,6 +1467,7 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
     let connect_blocked = false;
     let connect_report_only = false;
     let use_iframe_policy = false;
+    let iframe_win_obj = jsUndefined();
     let iframe_doc_obj = jsUndefined();
     let iframe_orig_pol = jsUndefined();
     let iframe_doc_uri = jsUndefined();
@@ -1521,6 +1522,7 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
                     }
                 }
                 if (use_iframe_policy) {
+                    iframe_win_obj = JS_DupValue(ctx, top_win);
                     iframe_doc_obj = unsafe { JS_GetPropertyStr(ctx, top_win, "document") };
                     if (!jsIsException(iframe_doc_obj) && iframe_doc_obj.tag == JS_TAG_OBJECT) {
                         iframe_doc_uri = unsafe { JS_GetPropertyStr(ctx, iframe_doc_obj, "_documentURI") };
@@ -1613,6 +1615,29 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
                     if (jsIsException(dres)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, dres);
                 }
                 JS_FreeValue(ctx, disp_fn);
+                // Iframe contentWindow.addEventListener stores listeners in a JS-side
+                // frameListeners Map rather than events_core_impl's native listener map,
+                // so native bubbling from iframe document -> contentWindow does not reach
+                // window listeners.
+                if (use_iframe_policy && iframe_win_obj.tag == JS_TAG_OBJECT) {
+                    let stopped = false;
+                    const cb_v = unsafe { JS_GetPropertyStr(ctx, ev, "cancelBubble") };
+                    if (!jsIsException(cb_v)) {
+                        stopped = jsToBool(ctx, cb_v);
+                        JS_FreeValue(ctx, cb_v);
+                    } else {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    }
+                    if (!stopped) {
+                        const wdisp_fn = unsafe { JS_GetPropertyStr(ctx, iframe_win_obj, "dispatchEvent") };
+                        if (JS_IsFunction(ctx, wdisp_fn)) {
+                            let wdargs: [1]JSValue = [ev];
+                            const wdres = unsafe { JS_Call(ctx, wdisp_fn, iframe_win_obj, 1, @ptrCast(&wdargs[0])) };
+                            if (jsIsException(wdres)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, wdres);
+                        }
+                        JS_FreeValue(ctx, wdisp_fn);
+                    }
+                }
                 JS_FreeValue(ctx, ev);
             } else {
                 JS_FreeValue(ctx, JS_GetException(ctx));
@@ -1622,6 +1647,7 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
         JS_FreeValue(ctx, doc_obj);
         JS_FreeValue(ctx, spv_ctor);
         if (use_iframe_policy) {
+            JS_FreeValue(ctx, iframe_win_obj);
             JS_FreeValue(ctx, iframe_doc_obj);
             JS_FreeValue(ctx, iframe_orig_pol);
             JS_FreeValue(ctx, iframe_doc_uri);
@@ -1632,6 +1658,7 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
             return webidlThrowDOMException(ctx, "Refused to connect to WebSocket because it violates the Content Security Policy.", "SecurityError");
         }
     } else if (use_iframe_policy) {
+        JS_FreeValue(ctx, iframe_win_obj);
         JS_FreeValue(ctx, iframe_doc_obj);
         JS_FreeValue(ctx, iframe_orig_pol);
         JS_FreeValue(ctx, iframe_doc_uri);

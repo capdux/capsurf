@@ -1407,6 +1407,7 @@ pub fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\    if (isNativeObjFn && isNativeObjFn(t)) return false;
         \\    var ntDesc = Object.getOwnPropertyDescriptor(t, "nodeType");
         \\    if (ntDesc && (ntDesc.value === 3 || ntDesc.value === 4 || ntDesc.value === 8)) return false;
+        \\    if (Object.prototype.hasOwnProperty.call(t, "_nid") || Object.prototype.hasOwnProperty.call(t, "_id") || Object.prototype.hasOwnProperty.call(t, "_data")) return false;
         \\    if (Object.getOwnPropertyNames(t).length === 0) return true;
         \\    return false;
         \\  }

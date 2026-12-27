@@ -206,6 +206,44 @@ fn hlSyncDocumentUrl(ctx: *JSContext, global: JSValue, href: []const u8) {
     }
 }
 
+fn hlIsDocumentStillLoading(ctx: *JSContext, global: JSValue): bool {
+    const doc = hlGetPropStr(ctx, global, "document");
+    defer JS_FreeValue(ctx, doc);
+    if (jsIsUndefined(doc) || jsIsNull(doc) || jsIsException(doc)) return false;
+    let rs = hlGetPropStr(ctx, doc, "_readyState");
+    if (jsIsUndefined(rs) || jsIsNull(rs) || jsIsException(rs)) {
+        JS_FreeValue(ctx, rs);
+        rs = hlGetPropStr(ctx, doc, "readyState");
+    }
+    defer JS_FreeValue(ctx, rs);
+    if (jsIsUndefined(rs) || jsIsNull(rs) || jsIsException(rs)) return false;
+    let rs_len: usize = 0;
+    const rs_ptr = unsafe { JS_ToCStringLen2(ctx, &rs_len, rs, 0) };
+    if (rs_ptr == null) return false;
+    defer unsafe { JS_FreeCString(ctx, rs_ptr); }
+    const rs_slice = unsafe { rs_ptr.?[0..rs_len] };
+    return std.mem.eql(u8, rs_slice, "loading") || std.mem.eql(u8, rs_slice, "interactive");
+}
+
+fn hlGetCurrentNavState(ctx: *JSContext, global: JSValue): JSValue {
+    const nav_inst = hlGetPropStr(ctx, global, "navigation");
+    defer JS_FreeValue(ctx, nav_inst);
+    if (jsIsUndefined(nav_inst) || jsIsNull(nav_inst) || jsIsException(nav_inst)) return jsUndefined();
+    const cur = hlGetPropStr(ctx, nav_inst, "currentEntry");
+    defer JS_FreeValue(ctx, cur);
+    if (jsIsUndefined(cur) || jsIsNull(cur) || jsIsException(cur)) return jsUndefined();
+    const gs = hlGetPropStr(ctx, cur, "getState");
+    defer JS_FreeValue(ctx, gs);
+    if (!JS_IsFunction(ctx, gs)) return jsUndefined();
+    let dummy = jsUndefined();
+    const res = hlClearException(ctx, JS_Call(ctx, gs, cur, 0, unsafe { @ptrCast(&dummy) }));
+    if (jsIsException(res)) {
+        JS_FreeValue(ctx, res);
+        return jsUndefined();
+    }
+    return res;
+}
+
 fn hlPushSameDocNav(ctx: *JSContext, global: JSValue, url: []const u8, nav_type: []const u8) {
     let arr = hlGetPropStr(ctx, global, "__capsurf_same_doc_nav");
     if (!JS_IsArray(arr)) {
@@ -1077,13 +1115,15 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
             hlPushHistoryEntry(ctx, nav, jsNull(), nav.current_href);
         }
         hlPushSameDocNav(ctx, global, nav.current_href, if (eff_replace) "replaceState" else "fragment");
+        const prev_nav_state = hlGetCurrentNavState(ctx, global);
+        defer JS_FreeValue(ctx, prev_nav_state);
         hlSyncNavigationApi(
             ctx,
             global,
             if (eff_replace) "replace" else "push",
             nav.current_href,
             nav.history_idx,
-            jsNull(),
+            prev_nav_state,
             !std.mem.eql(u8, prev_href, nav.current_href),
         );
         hlScheduleHashChange(ctx, global, prev_href, nav.current_href);
@@ -1378,22 +1418,28 @@ fn hlLocationSetUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8,
         defer freeBytes(prev_href);
         freeBytes(nav.current_href);
         nav.current_href = dupBytes(new_buf.items);
-        hlPushHistoryEntry(ctx, nav, jsNull(), nav.current_href);
-
         const global = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, global);
-        hlPushSameDocNav(ctx, global, nav.current_href, "fragment");
+        const eff_replace = hlIsDocumentStillLoading(ctx, global);
+        if (eff_replace) {
+            hlReplaceHistoryEntry(ctx, nav, nav.history_idx, jsNull(), nav.current_href);
+        } else {
+            hlPushHistoryEntry(ctx, nav, jsNull(), nav.current_href);
+        }
+        hlPushSameDocNav(ctx, global, nav.current_href, if (eff_replace) "replaceState" else "fragment");
         const skip_nav_v = hlGetPropStr(ctx, global, "__capsurf_skip_nav_sync");
         const skip_nav = jsToBool(ctx, skip_nav_v);
         JS_FreeValue(ctx, skip_nav_v);
         if (!skip_nav) {
+            const prev_nav_state = hlGetCurrentNavState(ctx, global);
+            defer JS_FreeValue(ctx, prev_nav_state);
             hlSyncNavigationApi(
                 ctx,
                 global,
-                "push",
+                if (eff_replace) "replace" else "push",
                 nav.current_href,
                 nav.history_idx,
-                jsNull(),
+                prev_nav_state,
                 true,
             );
             * = hlScrollToFragment(ctx, global, nav.current_href);
@@ -1805,7 +1851,7 @@ fn hlHistoryMutateState(ctx: *JSContext, nav: *NavState, argc: i32, argv: [*]con
             if (is_replace) "replace" else "push",
             nav.current_href,
             nav.history_idx,
-            st,
+            jsUndefined(),
             is_hash_change,
         );
         if (std.mem.eql(u8, hlSplitBeforeHash(old_url), hlSplitBeforeHash(nav.current_href)) && hlHasHash(nav.current_href)) {

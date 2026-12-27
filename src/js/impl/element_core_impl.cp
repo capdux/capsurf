@@ -2401,7 +2401,21 @@ fn isHtmlRawTextContextTag(tag_lower: []const u8): bool {
         defer JS_FreeValue(ctx, temp);
         if (temp.tag != JS_TAG_OBJECT) return jsUndefined();
 
-        * = JS_SetPropertyStr(ctx, temp, "innerHTML", JS_DupValue(ctx, html_js));
+        const raw_set = JS_GetPropertyStr(ctx, global, "__capsurf_raw_setInnerHTML");
+        defer JS_FreeValue(ctx, raw_set);
+        if (JS_IsFunction(ctx, raw_set)) {
+            let rargs: [1]JSValue = [html_js];
+            const raw_res = JS_Call(ctx, raw_set, temp, 1, unsafe { @ptrCast(&rargs[0]) });
+            if (jsIsException(raw_res)) {
+                clearPendingException(ctx);
+            } else {
+                JS_FreeValue(ctx, raw_res);
+            }
+        } else {
+            if (unsafe { JS_SetPropertyStr(ctx, temp, "innerHTML", JS_DupValue(ctx, html_js)) } < 0) {
+                clearPendingException(ctx);
+            }
+        }
         let ch = JS_GetPropertyStr(ctx, temp, "firstChild");
         while (ch.tag == JS_TAG_OBJECT) {
             const next = JS_GetPropertyStr(ctx, ch, "nextSibling");
