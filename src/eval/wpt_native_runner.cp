@@ -12944,6 +12944,116 @@ fn wptDirname(path: []const u8): []const u8 {
     return "";
 }
 
+fn wptIsSkippableRtUrl(url: []const u8): bool {
+    if (url.len == 0) return true;
+    if (std.ascii.startsWithIgnoreCase(url, "about:") ||
+        std.ascii.startsWithIgnoreCase(url, "data:") ||
+        std.ascii.startsWithIgnoreCase(url, "javascript:") ||
+        std.ascii.startsWithIgnoreCase(url, "blob:"))
+    {
+        return true;
+    }
+    return false;
+}
+
+fn wptLinkIsStylesheet(rel_attr: []const u8): bool {
+    let it = std.mem.tokenizeAny(u8, rel_attr, " \t\r\n");
+    let has_stylesheet = false;
+    while (tok := it.next()) {
+        if (std.ascii.eqlIgnoreCase(tok, "alternate")) return false;
+        if (std.ascii.eqlIgnoreCase(tok, "stylesheet")) has_stylesheet = true;
+    }
+    return has_stylesheet;
+}
+
+fn wptPerfHasResourceEntry(ctx: *JSContext, target_url: []const u8): bool {
+    if (target_url.len == 0) return false;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const perf = unsafe { JS_GetPropertyStr(ctx, global, "performance") };
+    defer JS_FreeValue(ctx, perf);
+    if (perf.tag != JS_TAG_OBJECT) return false;
+    const get_fn = unsafe { JS_GetPropertyStr(ctx, perf, "getEntriesByName") };
+    defer JS_FreeValue(ctx, get_fn);
+    if (!JS_IsFunction(ctx, get_fn)) return false;
+    const url_js = jsNewString(ctx, target_url);
+    defer JS_FreeValue(ctx, url_js);
+    const type_js = jsNewString(ctx, "resource");
+    defer JS_FreeValue(ctx, type_js);
+    let args: [2]JSValue = [url_js, type_js];
+    const arr = JS_Call(ctx, get_fn, perf, 2, unsafe { @ptrCast(&args[0]) });
+    defer JS_FreeValue(ctx, arr);
+    if (jsIsException(arr)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    const len_v = unsafe { JS_GetPropertyStr(ctx, arr, "length") };
+    defer JS_FreeValue(ctx, len_v);
+    let len_i: i32 = 0;
+    * = JS_ToInt32(ctx, &len_i, len_v);
+    return len_i > 0;
+}
+
+fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document) {
+    const base_url = wptDocBaseUrl();
+    const total = doc.nodeCount();
+    let url_buf: [1024]u8 = undefined;
+    let ni: usize = 1;
+    while (ni < total) : (ni += 1) {
+        const node = &doc.nodes.items[ni];
+        if (node.node_type != NodeType.Element) continue;
+        const nid = @as(NodeId, @intCast(ni));
+        if (std.ascii.eqlIgnoreCase(node.tag_name, "link")) {
+            if (doc.getAttribute(nid, "disabled") != null) continue;
+            const rel_attr = doc.getAttribute(nid, "rel") ?? "";
+            if (!wptLinkIsStylesheet(rel_attr)) continue;
+            const href_attr = doc.getAttribute(nid, "href") ?? "";
+            const href_trimmed = std.mem.trim(u8, href_attr, " \t\r\n");
+            if (href_trimmed.len == 0 || wptIsSlowPyUrl(href_trimmed)) continue;
+            const target_url = wptResolveUrlWithDots(base_url, href_trimmed, &url_buf);
+            if (!wptIsSkippableRtUrl(target_url)) {
+                recordResourceTiming(ctx, target_url, "link");
+            }
+        } else if (std.ascii.eqlIgnoreCase(node.tag_name, "img")) {
+            const src_attr = doc.getAttribute(nid, "src") ?? "";
+            const src_trimmed = std.mem.trim(u8, src_attr, " \t\r\n");
+            if (src_trimmed.len == 0 || wptIsSlowPyUrl(src_trimmed)) continue;
+            const target_url = wptResolveUrlWithDots(base_url, src_trimmed, &url_buf);
+            if (!wptIsSkippableRtUrl(target_url)) {
+                recordResourceTiming(ctx, target_url, "img");
+            }
+        } else if (std.ascii.eqlIgnoreCase(node.tag_name, "embed")) {
+            const src_attr = doc.getAttribute(nid, "src") ?? "";
+            const src_trimmed = std.mem.trim(u8, src_attr, " \t\r\n");
+            if (src_trimmed.len == 0 || wptIsSlowPyUrl(src_trimmed)) continue;
+            const target_url = wptResolveUrlWithDots(base_url, src_trimmed, &url_buf);
+            if (!wptIsSkippableRtUrl(target_url)) {
+                recordResourceTiming(ctx, target_url, "embed");
+            }
+        }
+    }
+}
+
+fn wptRecordParserIframeTimings(ctx: *JSContext, doc: *const Document) {
+    const base_url = wptDocBaseUrl();
+    const total = doc.nodeCount();
+    let url_buf: [1024]u8 = undefined;
+    let ni: usize = 1;
+    while (ni < total) : (ni += 1) {
+        const node = &doc.nodes.items[ni];
+        if (node.node_type != NodeType.Element) continue;
+        if (!std.ascii.eqlIgnoreCase(node.tag_name, "iframe")) continue;
+        const nid = @as(NodeId, @intCast(ni));
+        const src_attr = doc.getAttribute(nid, "src") ?? "";
+        const src_trimmed = std.mem.trim(u8, src_attr, " \t\r\n");
+        if (src_trimmed.len == 0 || wptIsSlowPyUrl(src_trimmed)) continue;
+        const target_url = wptResolveUrlWithDots(base_url, src_trimmed, &url_buf);
+        if (!wptIsSkippableRtUrl(target_url) && !wptPerfHasResourceEntry(ctx, target_url)) {
+            recordResourceTiming(ctx, target_url, "iframe");
+        }
+    }
+}
+
 fn wptIsBuiltinHarnessSrc(src_raw: []const u8): bool {
     const src = wptStripQueryAndHash(std.mem.trim(u8, src_raw, " \t\r\n"));
     return std.mem.endsWith(u8, src, "/resources/testharness.js") ||
@@ -14978,6 +15088,9 @@ pub struct WptNativeRunner {
                             continue;
                         }
                     }
+                    if (!wptIsSkippableRtUrl(target_url)) {
+                        recordResourceTiming(ctx.raw_ctx, target_url, "script");
+                    }
                     if (wptIsTestDriverVendorPath(src_trimmed)) {
                         code_to_eval = WPT_TESTDRIVER_VENDOR_JS;
                     } else if (std.ascii.startsWithIgnoreCase(src_trimmed, "data:")) {
@@ -15217,6 +15330,11 @@ pub struct WptNativeRunner {
             }
         }
 
+        // 2a-1. Record ResourceTiming entries for parser-inserted <link rel=stylesheet>, <img>, and <embed>
+        if (wpt_root.len > 0) {
+            wptRecordParserResourceTimings(ctx.raw_ctx, &doc);
+        }
+
         // 2a. Initialize any parser-inserted iframe/frame elements before DOMContentLoaded/load
         const dcl_val = ctx.eval(
             "(function() {\n" ++
@@ -15276,7 +15394,10 @@ pub struct WptNativeRunner {
         }
         ctx.drainJobs();
 
-        // 2b. Dispatch window load and pump pending async_test timers
+        // 2b. Record any parser-inserted <iframe> RT entry not yet emitted via nativeFetch, then dispatch window load
+        if (wpt_root.len > 0) {
+            wptRecordParserIframeTimings(ctx.raw_ctx, &doc);
+        }
         const load_val = ctx.eval(
             "if (typeof __capsurfDispatchWindowLoad === 'function') __capsurfDispatchWindowLoad();\n" ++
             "if (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList && document.documentElement.classList.contains('reftest-wait') && typeof document.documentElement.dispatchEvent === 'function' && typeof Event === 'function') {\n" ++

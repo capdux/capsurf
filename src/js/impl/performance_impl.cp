@@ -1150,11 +1150,32 @@ pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: [
 // PerformanceNavigationTiming
 // ---------------------------------------------------------------------------
 
-fn resolveNavTimingNameVal(ctx: *JSContext, data: *PerfEntryData): JSValue {
+fn readOwnerOrGlobalWindow(ctx: *JSContext, this_val: JSValue): JSValue {
+    if (this_val.tag == JS_TAG_OBJECT) {
+        const owner = unsafe { JS_GetPropertyStr(ctx, this_val, "__capsurf_ownerWindow") };
+        if (jsIsException(owner)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else if (owner.tag == JS_TAG_OBJECT) {
+            return owner;
+        } else {
+            JS_FreeValue(ctx, owner);
+        }
+    }
+    return JS_GetGlobalObject(ctx);
+}
+
+fn attachOwnerWindowProp(ctx: *JSContext, target: JSValue, owner_win: JSValue) {
+    if (target.tag != JS_TAG_OBJECT || owner_win.tag != JS_TAG_OBJECT) return;
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, target, "__capsurf_ownerWindow", JS_DupValue(ctx, owner_win), 0);
+    }
+}
+
+fn resolveNavTimingNameVal(ctx: *JSContext, this_val: JSValue, data: *PerfEntryData): JSValue {
     if (!data.has_custom_name) {
-        const global = JS_GetGlobalObject(ctx);
-        defer JS_FreeValue(ctx, global);
-        const loc = unsafe { JS_GetPropertyStr(ctx, global, "location") };
+        const win = readOwnerOrGlobalWindow(ctx, this_val);
+        defer JS_FreeValue(ctx, win);
+        const loc = unsafe { JS_GetPropertyStr(ctx, win, "location") };
         defer JS_FreeValue(ctx, loc);
         if (loc.tag == JS_TAG_OBJECT) {
             const href = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
@@ -1222,7 +1243,7 @@ fn makeNavigationTimingInstance(ctx: *JSContext, name: []const u8, nav_type: []c
 
 @c fn qjs_perf_nav_timing_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (d := getNavTimingPtr(ctx, this_val)) return resolveNavTimingNameVal(ctx, d);
+    if (d := getNavTimingPtr(ctx, this_val)) return resolveNavTimingNameVal(ctx, this_val, d);
     return jsException();
 }
 
@@ -1295,7 +1316,7 @@ fn makeNavigationTimingInstance(ctx: *JSContext, name: []const u8, nav_type: []c
         const obj = JS_NewObject(ctx);
         if (jsIsException(obj)) return obj;
         unsafe {
-            * = JS_SetPropertyStr(ctx, obj, "name", resolveNavTimingNameVal(ctx, d));
+            * = JS_SetPropertyStr(ctx, obj, "name", resolveNavTimingNameVal(ctx, this_val, d));
             * = JS_SetPropertyStr(ctx, obj, "entryType", jsNewString(ctx, d.entry_type));
             * = JS_SetPropertyStr(ctx, obj, "startTime", jsFloat(d.start_time));
             * = JS_SetPropertyStr(ctx, obj, "duration", jsFloat(d.duration));
@@ -1459,10 +1480,10 @@ fn makePerfTimingInstance(ctx: *JSContext, base: f64): JSValue {
     if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.dom_loading);
     return jsException();
 }
-fn isPerfDocLoading(ctx: *JSContext): bool {
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
-    const doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+fn isPerfDocLoading(ctx: *JSContext, this_val: JSValue): bool {
+    const win = readOwnerOrGlobalWindow(ctx, this_val);
+    defer JS_FreeValue(ctx, win);
+    const doc = unsafe { JS_GetPropertyStr(ctx, win, "document") };
     if (jsIsException(doc)) {
         const exc = JS_GetException(ctx);
         JS_FreeValue(ctx, exc);
@@ -1485,32 +1506,32 @@ fn isPerfDocLoading(ctx: *JSContext): bool {
 
 @c fn qjs_pt_dom_interactive(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx)) 0.0 else d.dom_interactive);
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx, this_val)) 0.0 else d.dom_interactive);
     return jsException();
 }
 @c fn qjs_pt_dcl_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx)) 0.0 else d.dom_content_loaded_event_start);
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx, this_val)) 0.0 else d.dom_content_loaded_event_start);
     return jsException();
 }
 @c fn qjs_pt_dcl_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx)) 0.0 else d.dom_content_loaded_event_end);
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx, this_val)) 0.0 else d.dom_content_loaded_event_end);
     return jsException();
 }
 @c fn qjs_pt_dom_complete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx)) 0.0 else d.dom_complete);
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx, this_val)) 0.0 else d.dom_complete);
     return jsException();
 }
 @c fn qjs_pt_load_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx)) 0.0 else d.load_event_start);
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx, this_val)) 0.0 else d.load_event_start);
     return jsException();
 }
 @c fn qjs_pt_load_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx)) 0.0 else d.load_event_end);
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(if (isPerfDocLoading(ctx, this_val)) 0.0 else d.load_event_end);
     return jsException();
 }
 
@@ -1520,7 +1541,7 @@ fn isPerfDocLoading(ctx: *JSContext): bool {
     if (d := getTimingPtr(ctx, this_val)) {
         const obj = JS_NewObject(ctx);
         if (jsIsException(obj)) return obj;
-        const loading = isPerfDocLoading(ctx);
+        const loading = isPerfDocLoading(ctx, this_val);
         unsafe {
             * = JS_SetPropertyStr(ctx, obj, "navigationStart", jsFloat(d.navigation_start));
             * = JS_SetPropertyStr(ctx, obj, "unloadEventStart", jsFloat(d.unload_event_start));
@@ -2191,6 +2212,45 @@ fn getPerfPtr(ctx: *JSContext, val: JSValue): (*PerfData)? {
                 const del = makePerformanceInstance(ctx, frame_mono, epoch_ms);
                 if (!jsIsException(del)) {
                     const dptr = JS_GetOpaque(del, g_perf_class_id);
+                    const owner_win = unsafe { JS_GetPropertyStr(ctx, val, "__capsurf_ownerWindow") };
+                    if (jsIsException(owner_win)) {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    } else {
+                        if (owner_win.tag == JS_TAG_OBJECT && dptr != null) {
+                            const pdata = unsafe { @as(*PerfData, @ptrCast(dptr.?)) };
+                            attachOwnerWindowProp(ctx, del, owner_win);
+                            attachOwnerWindowProp(ctx, pdata.timing, owner_win);
+                            attachOwnerWindowProp(ctx, pdata.navigation, owner_win);
+                            let init_href: ([]u8)? = null;
+                            const loc = unsafe { JS_GetPropertyStr(ctx, owner_win, "location") };
+                            if (loc.tag == JS_TAG_OBJECT) {
+                                const href_v = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
+                                if (href_v.tag == JS_TAG_STRING) {
+                                    const s = jsValToCAllocString(ctx, href_v);
+                                    if (s.len > 0) {
+                                        init_href = s;
+                                    } else {
+                                        freeBytesC(s);
+                                    }
+                                }
+                                JS_FreeValue(ctx, href_v);
+                            }
+                            JS_FreeValue(ctx, loc);
+                            for (ent of pdata.entries) {
+                                attachOwnerWindowProp(ctx, ent, owner_win);
+                                if (init_s := init_href) {
+                                    if (nd := getNavTimingPtr(ctx, ent)) {
+                                        if (!nd.has_custom_name) {
+                                            freeBytesC(nd.name);
+                                            nd.name = dupeBytesC(init_s);
+                                        }
+                                    }
+                                }
+                            }
+                            if (init_s := init_href) freeBytesC(init_s);
+                        }
+                        JS_FreeValue(ctx, owner_win);
+                    }
                     unsafe { * = JS_DefinePropertyValueStr(ctx, val, "__capsurf_perf_delegate", del, 0); }
                     if (dptr != null) return unsafe { @as(*PerfData, @ptrCast(dptr.?)) };
                 } else {
@@ -2755,6 +2815,56 @@ fn clearEntriesByTypeAndName(ctx: *JSContext, data: *PerfData, target_type: []co
     return jsBool(isCtxCrossOriginIsolated(ctx));
 }
 
+@c fn qjs_perf_mark_reload(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const perf_val = getArg(argc, argv, 0);
+    if (perf_val.tag != JS_TAG_OBJECT) return jsUndefined();
+    const data = getPerfPtr(ctx, perf_val) ?? return jsUndefined();
+    let new_base: f64 = @as(f64, @floatFromInt(getHostMilliTimestamp()));
+    if (td := getTimingPtr(ctx, data.timing)) {
+        if (new_base <= td.navigation_start) {
+            new_base = td.navigation_start + 1.0;
+        }
+        td.navigation_start = new_base;
+        td.unload_event_start = 0.0;
+        td.unload_event_end = 0.0;
+        td.redirect_start = 0.0;
+        td.redirect_end = 0.0;
+        td.fetch_start = new_base;
+        td.domain_lookup_start = new_base;
+        td.domain_lookup_end = new_base;
+        td.connect_start = new_base;
+        td.connect_end = new_base;
+        td.secure_connection_start = 0.0;
+        td.request_start = new_base + 1.0;
+        td.response_start = new_base + 2.0;
+        td.response_end = new_base + 3.0;
+        td.dom_loading = new_base + 3.0;
+        td.dom_interactive = new_base + 4.0;
+        td.dom_content_loaded_event_start = new_base + 4.0;
+        td.dom_content_loaded_event_end = new_base + 5.0;
+        td.dom_complete = new_base + 6.0;
+        td.load_event_start = new_base + 6.0;
+        td.load_event_end = new_base + 7.0;
+    }
+    data.time_origin = new_base;
+    data.origin_mono_ns = osMonotonicNs();
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, perf_val, "timeOrigin", jsFloat(new_base), JS_PROP_C_W_E);
+    }
+    if (nd := getNavPtr(ctx, data.navigation)) {
+        nd.nav_type = 1; // TYPE_RELOAD
+    }
+    for (ent of data.entries) {
+        if (nt := getNavTimingPtr(ctx, ent)) {
+            freeBytesC(nt.nav_type);
+            nt.nav_type = dupeBytesC("reload");
+        }
+    }
+    return jsUndefined();
+}
+
 pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     const ctx_origin_mono_ns = osMonotonicNs();
     const ctx_origin_epoch_ms = @as(f64, @floatFromInt(getHostMilliTimestamp()));
@@ -3040,7 +3150,11 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     unsafe { JS_FreeAtom(ctx, perf_atom); }
     JS_FreeValue(ctx, perf_instance);
 
-    // 12. Default crossOriginIsolated getter (false for non-isolated contexts) if unset
+    // 12. Internal reload hook for iframe/window location.reload()
+    const mark_reload_fn = unsafe { JS_NewCFunction2(ctx, qjs_perf_mark_reload, "__capsurf_perf_mark_reload", 1, 0, 0) };
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_perf_mark_reload", mark_reload_fn, JS_PROP_C_W_E); }
+
+    // 13. Default crossOriginIsolated getter (false for non-isolated contexts) if unset
     const existing_coi = unsafe { JS_GetPropertyStr(ctx, global_obj, "crossOriginIsolated") };
     if (jsIsUndefined(existing_coi)) {
         webidlDefineGetterSetter(ctx, global_obj, "crossOriginIsolated", qjs_global_get_cross_origin_isolated, null);

@@ -2768,7 +2768,7 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\    }
             \\    return sawSandbox && !allowTopNav;
             \\  }
-            \\  function resolveAndNavigate(v) {
+            \\  function resolveAndNavigate(v, navMode) {
             \\    var inputStr = locationInputString(v);
             \\    if (isCallerSandboxedAgainstTarget(contentWindow)) {
             \\      var SecErrCtor = (contentWindow && contentWindow.DOMException) ||
@@ -2893,7 +2893,11 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\    current = resolved;
             \\    try {
             \\      if (typeof globalThis.__capsurf_navigate_iframe === "function") {
-            \\        globalThis.__capsurf_navigate_iframe(iframeEl, resolved);
+            \\        if (navMode === "reload") {
+            \\          globalThis.__capsurf_navigate_iframe(iframeEl, resolved, { type: "reload" });
+            \\        } else {
+            \\          globalThis.__capsurf_navigate_iframe(iframeEl, resolved);
+            \\        }
             \\      }
             \\    } catch (e) {}
             \\  }
@@ -2929,7 +2933,7 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\    valueOf: function () { return current; },
             \\    assign: function (v) { resolveAndNavigate(v); },
             \\    replace: function (v) { resolveAndNavigate(v); },
-            \\    reload: function () { resolveAndNavigate(current); }
+            \\    reload: function () { resolveAndNavigate(current, "reload"); }
             \\  };
             \\  var parts = ["protocol", "host", "hostname", "port", "pathname", "search", "hash"];
             \\  for (var i = 0; i < parts.length; i++) {
@@ -4047,6 +4051,7 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\      var framePerf = Object.create(basePerf || Object.prototype);
             \\      Object.defineProperty(framePerf, "timeOrigin", { value: baseTimeOrigin + startPerfNow, enumerable: true, configurable: true });
             \\      Object.defineProperty(framePerf, "__capsurf_startPerfNow", { value: startPerfNow, enumerable: false, configurable: true });
+            \\      Object.defineProperty(framePerf, "__capsurf_ownerWindow", { value: win, enumerable: false, configurable: true });
             \\      framePerf.now = function now() {
             \\        var cur = (basePerf && typeof basePerf.now === "function") ? basePerf.now() : 0;
             \\        var diff = cur - startPerfNow;
@@ -7240,6 +7245,11 @@ fn iiHandleIframeSrcdocNavigation(ctx: *JSContext, iframe_el: JSValue, html: JSV
             \\  }
             \\  var seq = (iframeEl._navSeq = (iframeEl._navSeq || 0) + 1);
             \\  iframeEl._loadEventFired = false;
+            \\  if (navOpts && (navOpts === "reload" || navOpts.type === "reload")) {
+            \\    if (iframeEl._contentWindow && iframeEl._contentWindow.performance && typeof globalThis.__capsurf_perf_mark_reload === "function") {
+            \\      try { globalThis.__capsurf_perf_mark_reload(iframeEl._contentWindow.performance); } catch (_) {}
+            \\    }
+            \\  }
             \\  function _commitSrcdoc() {
             \\    if (iframeEl._navSeq !== seq) return;
             \\    Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, "about:srcdoc", String(html), { isSrcdoc: true })).then(function () {
@@ -7343,6 +7353,11 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  }
             \\  var seq = (iframeEl._navSeq = (iframeEl._navSeq || 0) + 1);
             \\  iframeEl._loadEventFired = false;
+            \\  if (navOpts && (navOpts === "reload" || navOpts.type === "reload")) {
+            \\    if (iframeEl._contentWindow && iframeEl._contentWindow.performance && typeof globalThis.__capsurf_perf_mark_reload === "function") {
+            \\      try { globalThis.__capsurf_perf_mark_reload(iframeEl._contentWindow.performance); } catch (_) {}
+            \\    }
+            \\  }
             \\  function decodeDataUrlInfo(urlStr) {
             \\    var hashIdx = urlStr.indexOf("#");
             \\    var noHash = hashIdx >= 0 ? urlStr.slice(0, hashIdx) : urlStr;

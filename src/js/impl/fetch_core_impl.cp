@@ -1351,6 +1351,10 @@ fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
     if (!st.is_navigation) {
         const init_type = if (st.initiator_type.len > 0) st.initiator_type else "fetch";
         recordResourceTiming(ctx, st.url, init_type);
+    } else if (std.mem.eql(u8, st.initiator_type, "iframe") || std.mem.eql(u8, st.initiator_type, "document")) {
+        if (st.url.len > 0 && !std.ascii.startsWithIgnoreCase(st.url, "about:") && !std.ascii.startsWithIgnoreCase(st.url, "data:")) {
+            recordResourceTiming(ctx, st.url, "iframe");
+        }
     }
     let args: [1]JSValue = [resp];
     const r = JS_Call(ctx, st.resolve_fn, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
@@ -1364,6 +1368,21 @@ fn fcRejectFetchState(ctx: *JSContext, st: *FetchAsyncState, err_val: JSValue) {
         return;
     }
     st.settled = true;
+    if (!st.is_navigation) {
+        if (std.mem.eql(u8, st.initiator_type, "script") ||
+            std.mem.eql(u8, st.initiator_type, "link") ||
+            std.mem.eql(u8, st.initiator_type, "img") ||
+            std.mem.eql(u8, st.initiator_type, "embed"))
+        {
+            if (st.url.len > 0 && !std.ascii.startsWithIgnoreCase(st.url, "about:") && !std.ascii.startsWithIgnoreCase(st.url, "data:")) {
+                recordResourceTiming(ctx, st.url, st.initiator_type);
+            }
+        }
+    } else if (std.mem.eql(u8, st.initiator_type, "iframe") || std.mem.eql(u8, st.initiator_type, "document")) {
+        if (st.url.len > 0 && !std.ascii.startsWithIgnoreCase(st.url, "about:") && !std.ascii.startsWithIgnoreCase(st.url, "data:")) {
+            recordResourceTiming(ctx, st.url, "iframe");
+        }
+    }
     let args: [1]JSValue = [err_val];
     const r = JS_Call(ctx, st.reject_fn, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
     JS_FreeValue(ctx, r);
