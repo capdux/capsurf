@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3011 (2026-12-28) — 🚀 `unregister-then-register-new-script` `3/3 PASS` + `fetch-request-redirect` `24/29`（iframe 重定向双全绿）！`wpt-tier1` **1,671 / 1,933 (86.45%)** | 子测试破 `76.0%`！
+- `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_reg_unregister` 在 `keep_alive == true` 时保留 `active` worker 及其状态（修复 `unregister-then-register-new-script.https.html` **`0/3 -> 3/3 PASS`**）；`magic==2` 消费 `reg._skip_waiting_pending`。
+- `src/js/impl/html_image_iframe_impl.cp`：`_isNavigation: true` 补齐 SW `redirected === true` 拒绝与 `opaqueredirect` 跟随，`__capsurf_fetchImageLoad` 收窄放行 `opaque` 图片；`fetch-request-redirect.https.html` **`22/29 -> 24/29`**（全部 2 条 iframe 重定向子测试转绿！）。
+- `src/js/impl/fetch_core_impl.cp`, `src/cdp/session_hooks.cp`：打通 `res.bodyBase64` 二进制 SW 响应编解码通道与 `g.__capsurf_sw_host_skip_waiting` pending 队列（全部 8/8 核心 SW 回归零回归）。
+- `test/stats.db`：`wpt-tier1` **1,671 / 1,933 (86.45%)** | 子测试 **6,817 / 8,966 (76.03%)** | `service-workers` **101 / 193 (52.3%)**（子测试 **405 / 700**）。
+
 ### Phase 3009-3010 (2026-12-28) — 🏆 **`SW` 破百 `100 / 193 (51.8%)`！`wpt-tier1` `1,670 / 1,933 (86.39%)` | 子测试破 `76%`！**
 - `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_container_register` 按 WebIDL `USVString` 转换 `options.scope === null` 为 `"null"`（`register-default-scope.https.html` **`2/3 -> 3/3 PASS`**），并在 `swUrlHasMatchingOrigin` 前前置 `http:`/`https:` scheme 校验返回 rejected `TypeError`（`registration-script-url.https.html` **`6/8 -> 8/8 PASS`**）；`magic==2` 补 `swIsHostWaiting` 检查。
 - `src/js/impl/fetch_core_impl.cp`：`fcTryDispatchSwFetch` 序列化 `hdrs_json` 时过滤 `"accept-encoding"` 头（保留网络层发送），`fetch-request-xhr.https.html` **`9/13 -> 13/13 PASS`**；`FetchAsyncState` 透传 `body_size`/`is_sw_response`。

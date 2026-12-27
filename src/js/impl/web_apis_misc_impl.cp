@@ -886,7 +886,19 @@ fn swNotifyWorkerUpdateFoundOnce(ctx: *JSContext, reg: JSValue, sw: JSValue) {
         swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 2);
     } else if (magic == 2) {
         if (!swStrPropEquals(ctx, sw, "state", "installed")) return jsUndefined();
-        if (swIsHostWaiting(ctx, reg, sw)) return jsUndefined();
+        const skip_v = unsafe { JS_GetPropertyStr(ctx, reg, "_skip_waiting_pending") };
+        let skip_pending = false;
+        if (jsIsException(skip_v)) {
+            swClearExc(ctx);
+        } else {
+            skip_pending = jsToBool(ctx, skip_v);
+            JS_FreeValue(ctx, skip_v);
+        }
+        if (skip_pending) {
+            unsafe { * = JS_SetPropertyStr(ctx, reg, "_skip_waiting_pending", jsBool(false)); }
+        } else if (swIsHostWaiting(ctx, reg, sw)) {
+            return jsUndefined();
+        }
         const old_active = unsafe { JS_GetPropertyStr(ctx, reg, "active") };
         unsafe {
             * = JS_SetPropertyStr(ctx, sw, "state", jsNewString(ctx, "activating"));
@@ -1140,9 +1152,9 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
         } else {
             swClearExc(ctx);
         }
+        let keep_alive = false;
         if (wid > 0) {
             const g = JS_GetGlobalObject(ctx);
-            let keep_alive = false;
             const hc_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_has_client") };
             if (JS_IsFunction(ctx, hc_fn)) {
                 let hargs: [1]JSValue = [jsInt(wid)];
@@ -1168,9 +1180,11 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
             unsafe { * = JS_SetPropertyStr(ctx, this_val, "_sw_worker_id", jsInt(0)); }
         }
         // Transition existing worker slots to "redundant" and fire statechange before clearing.
+        // Keep active worker and its state intact while controlled clients remain (keep_alive).
         const slots: [3][]const u8 = ["installing", "waiting", "active"];
         let si: usize = 0;
         while (si < slots.len) : (si += 1) {
+            if (keep_alive && si == 2) continue;
             const old_sw = unsafe { JS_GetPropertyStr(ctx, this_val, slots[si].ptr) };
             if (!jsIsException(old_sw) && old_sw.tag == JS_TAG_OBJECT && !jsIsNull(old_sw)) {
                 unsafe { * = JS_SetPropertyStr(ctx, old_sw, "state", jsNewString(ctx, "redundant")); }
@@ -1182,7 +1196,9 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
             * = JS_SetPropertyStr(ctx, this_val, "_sw_unregistered", jsBool(true));
             * = JS_SetPropertyStr(ctx, this_val, "installing", jsNull());
             * = JS_SetPropertyStr(ctx, this_val, "waiting", jsNull());
-            * = JS_SetPropertyStr(ctx, this_val, "active", jsNull());
+            if (!keep_alive) {
+                * = JS_SetPropertyStr(ctx, this_val, "active", jsNull());
+            }
         }
         const cont = unsafe { JS_GetPropertyStr(ctx, this_val, "_sw_container") };
         const sk = unsafe { JS_GetPropertyStr(ctx, this_val, "_sw_storage_key") };

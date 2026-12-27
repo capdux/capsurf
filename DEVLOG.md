@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3011 (2026-12-28) — `unregister-then-register-new-script` `3/3` & `fetch-request-redirect` `24/29`（`SW` 101/193）
+- **`qjs_sw_reg_unregister` 保留受控 `active`**：补齐 `if (!keep_alive)` 守卫后直接拿下 `unregister-then-register-new-script.https.html` **3/3 PASS**（且 `unregister-controller` 3/3、`unregister-then-register` 4/4 零回归）。
+- **SW 导航重定向闭环**：`_isNavigation` 拦截 SW `redirected === true` 并跟随 `opaqueredirect`，`fetch-request-redirect.https.html` 两个 iframe 重定向子测试全部转绿（`22/29 -> 24/29`）。
+- **二进制 SW Fetch 通道落地**：`session_hooks.cp` (`bodyBase64`) + `fetch_core_impl.cp` (`JS_NewUint8ArrayCopy`) 已就绪，下一轮排查 `fetch-request-redirect` 剩余 4 条 img 失败原因（可能响应头 `content-type` 缺失或大小写）。
+
 ### Phase 3009-3010 (2026-12-28) — `SW` 破百里程碑 (`100 / 193`) & 10/11 全绿验收
 - **3 处 1 行 SW 满分**：WebIDL `USVString` `scope: null -> "null"`（`register-default-scope` 3/3）、非 `http(s):` scheme 前置 reject `TypeError`（`registration-script-url` 8/8）、`fcTryDispatchSwFetch` 过滤forbidden `"accept-encoding"` 头（`fetch-request-xhr` 13/13）。
 - **媒体 `canplay`/`canplaythrough` 补齐**：`finishMediaLoadJS()` 长期只发 `loadeddata` 导致监听 `oncanplay` 的 WPT 永挂，补发 `canplay` + `canplaythrough` 后一次解封 `fetch-request-redirect` `9/13 -> 22/29`（+13 子测试）。

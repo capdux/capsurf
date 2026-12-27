@@ -2388,14 +2388,43 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                             }
                         }
                         * = unsafe { JS_SetPropertyStr(ctx, init_obj, "_allowAnyStatus", jsBool(true)) };
-                        const body_arg = if (is_sw_opaque_redirect || status_num == 204.0 || status_num == 205.0 || status_num == 304.0 || jsIsUndefined(body_v)) jsNull() else body_v;
-                        if (!is_sw_opaque_redirect && status_num != 204.0 && status_num != 205.0 && status_num != 304.0 && body_v.tag == JS_TAG_STRING) {
+                        const is_sw_null_body = is_sw_opaque_redirect || status_num == 204.0 || status_num == 205.0 || status_num == 304.0;
+                        let body_arg = if (is_sw_null_body || jsIsUndefined(body_v)) jsNull() else body_v;
+                        let owns_body_arg = false;
+                        const b64_v = unsafe { JS_GetPropertyStr(ctx, res, "bodyBase64") };
+                        if (!is_sw_null_body && b64_v.tag == JS_TAG_STRING) {
+                            const b64_s = fcJsStrDup(ctx, b64_v, alloc);
+                            if (b64_s.len > 0) {
+                                const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64_s) catch 0;
+                                if (dec_len > 0) {
+                                    let dec_buf = OwnedBytes.init(alloc);
+                                    dec_buf.reserve(dec_len) catch {};
+                                    if (dec_buf.capacity() >= dec_len) {
+                                        dec_buf.len = dec_len;
+                                        dec_buf.items = dec_buf.buf[0..dec_len];
+                                        let decode_ok = true;
+                                        std.base64.standard.Decoder.decode(dec_buf.asMutSlice(), b64_s) catch {
+                                            decode_ok = false;
+                                        };
+                                        if (decode_ok) {
+                                            st.body_size = dec_len;
+                                            body_arg = JS_NewUint8ArrayCopy(ctx, dec_buf.asSlice().ptr, dec_len);
+                                            owns_body_arg = true;
+                                        }
+                                    }
+                                }
+                            }
+                            fcFreeSlice(alloc, b64_s);
+                        }
+                        JS_FreeValue(ctx, b64_v);
+                        if (!owns_body_arg && !is_sw_null_body && body_v.tag == JS_TAG_STRING) {
                             const sw_b_s = fcJsStrDup(ctx, body_v, alloc);
                             st.body_size = sw_b_s.len;
                             fcFreeSlice(alloc, sw_b_s);
                         }
                         let rargs: [2]JSValue = [body_arg, init_obj];
                         const built = unsafe { JS_CallConstructor(ctx, resp_ctor, 2, @ptrCast(&rargs[0])) };
+                        if (owns_body_arg) JS_FreeValue(ctx, body_arg);
                         JS_FreeValue(ctx, body_v);
                         JS_FreeValue(ctx, init_obj);
                         if (jsIsException(built)) {

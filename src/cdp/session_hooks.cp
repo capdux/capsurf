@@ -4987,6 +4987,20 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (st === 204 || st === 205 || st === 304) {\n" ++
     "        return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null };\n" ++
     "      }\n" ++
+    "      var _ct = String(hdrs['content-type'] || '').toLowerCase();\n" ++
+    "      var _isBin = (_ct.indexOf('image/') === 0 || _ct.indexOf('audio/') === 0 || _ct.indexOf('video/') === 0 || _ct.indexOf('font/') === 0 || _ct.indexOf('application/octet-stream') === 0 || _ct.indexOf('application/wasm') === 0);\n" ++
+    "      if (_isBin && typeof resp.arrayBuffer === 'function' && typeof btoa === 'function') {\n" ++
+    "        return resp.arrayBuffer().then(function(ab) {\n" ++
+    "          var u8 = new Uint8Array(ab || 0);\n" ++
+    "          var bin = '';\n" ++
+    "          for (var bi = 0; bi < u8.length; bi += 32768) {\n" ++
+    "            bin += String.fromCharCode.apply(null, u8.subarray(bi, Math.min(bi + 32768, u8.length)));\n" ++
+    "          }\n" ++
+    "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null, bodyBase64: btoa(bin) };\n" ++
+    "        }, function(err) {\n" ++
+    "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: '', bodyError: String(err && err.message ? err.message : err) };\n" ++
+    "        });\n" ++
+    "      }\n" ++
     "      if (typeof resp.text === 'function') {\n" ++
     "        return resp.text().then(function(txt) {\n" ++
     "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: String(txt) };\n" ++
@@ -5539,7 +5553,13 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        }\n" ++
     "      }\n" ++
     "    }\n" ++
-    "    if (!found || !found.reg || !found.reg.waiting) return 'NO_WAITING';\n" ++
+    "    if (!found || !found.reg || !found.reg.waiting) {\n" ++
+    "      if (found && found.reg && (found.reg.installing || (wid && Number(found.reg._sw_worker_id || 0) === Number(wid)))) {\n" ++
+    "        found.reg._skip_waiting_pending = true;\n" ++
+    "        return 'PENDING';\n" ++
+    "      }\n" ++
+    "      return 'NO_WAITING';\n" ++
+    "    }\n" ++
     "    var oldActive = found.reg.active;\n" ++
     "    var oldWid = oldActive ? (oldActive._sw_worker_id || 0) : 0;\n" ++
     "    var nextSw = found.reg.waiting;\n" ++

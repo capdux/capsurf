@@ -9010,8 +9010,32 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      else if (navType === "reload") fetchInit.cache = "no-cache";
             \\      if (navType === "reload" || (navOpts && navOpts.isReloadNavigation)) fetchInit._isReloadNavigation = true;
             \\      if (navType === "back_forward" || (navOpts && navOpts.isHistoryNavigation)) fetchInit._isHistoryNavigation = true;
-            \\      loadPromise = nativeFetch(resolvedUrl, fetchInit).then(function (res) {
-            \\        var finalResUrl = (res && res.url) ? String(res.url) : resolvedUrl;
+            \\      var isSwControlledUrl = function (u) {
+            \\        return typeof globalThis.__capsurf_sw_find_controller_for_url === "function" && globalThis.__capsurf_sw_find_controller_for_url(u) > 0;
+            \\      };
+            \\      var navRedirLimit = 20;
+            \\      var processNavRes = function (res, curUrl, redirCount) {
+            \\        var finalResUrl = (res && res.url) ? String(res.url) : curUrl;
+            \\        if (res && res.type === "opaqueredirect") {
+            \\          var locHdr = (res.headers && typeof res.headers.get === "function") ? res.headers.get("location") : null;
+            \\          var nextUrl = null;
+            \\          if (locHdr) {
+            \\            try { nextUrl = new URL(String(locHdr), finalResUrl).href; } catch (_eLoc) { nextUrl = String(locHdr); }
+            \\          } else if (res.url && String(res.url) !== curUrl) {
+            \\            nextUrl = String(res.url);
+            \\          }
+            \\          if (nextUrl && redirCount < navRedirLimit) {
+            \\            var nextInit = Object.assign({}, fetchInit);
+            \\            return nativeFetch(nextUrl, nextInit).then(function (nextRes) {
+            \\              return processNavRes(nextRes, nextUrl, redirCount + 1);
+            \\            });
+            \\          }
+            \\        }
+            \\        if (isSwControlledUrl(curUrl) && res && res.redirected === true) {
+            \\          var swRedirErr = new TypeError("Failed to fetch: redirected response from service worker for navigation");
+            \\          swRedirErr._capsurf_no_fallback = true;
+            \\          throw swRedirErr;
+            \\        }
             \\        var ct = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-type") : null;
             \\        var rp = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("referrer-policy") : null;
             \\        var cspHdr = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-security-policy") : null;
@@ -9061,7 +9085,11 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\        return res.text().then(function (txt) {
             \\          return { html: txt, charset: headerCharset, mimeType: headerMime, referrerPolicy: rp, cspHeader: cspHdr, cspRoHeader: cspRoHdr, finalUrl: finalResUrl };
             \\        });
+            \\      };
+            \\      loadPromise = nativeFetch(resolvedUrl, fetchInit).then(function (res) {
+            \\        return processNavRes(res, resolvedUrl, 0);
             \\      }).catch(function (err) {
+            \\        if (err && err._capsurf_no_fallback) throw err;
             \\        var fallbackMethod = (navOpts && navOpts.method) ? String(navOpts.method) : "GET";
             \\        var fallbackBody = (navOpts && navOpts.body !== undefined) ? String(navOpts.body) : "";
             \\        var fallbackHdrs = (navOpts && navOpts.headers) ? JSON.stringify(navOpts.headers) : "{}";
@@ -11076,10 +11104,29 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\    var fetchOwnerWin = (img && img.ownerDocument && img.ownerDocument.defaultView) ? img.ownerDocument.defaultView : globalThis;
         \\    nativeFetch.call(fetchOwnerWin, resolvedSrc, { _resourceType: "img" }).then(function(resp) {
         \\      if (img._imgLoadSeq !== seq) return null;
-        \\      if (!resp || !resp.ok) throw new Error("http");
+        \\      if (!resp || (!resp.ok && resp.type !== "opaque")) throw new Error("http");
+        \\      if (resp.type === "opaque") {
+        \\        var opaqueBody = resp._capsurf_opaque_body;
+        \\        if (opaqueBody instanceof ArrayBuffer) return opaqueBody;
+        \\        if (opaqueBody && opaqueBody.buffer instanceof ArrayBuffer) {
+        \\          return opaqueBody.buffer.slice(opaqueBody.byteOffset, opaqueBody.byteOffset + opaqueBody.byteLength);
+        \\        }
+        \\        return resp.arrayBuffer().then(function(oab) {
+        \\          if (oab && oab.byteLength > 0) return oab;
+        \\          return { _capsurf_opaque_empty: true };
+        \\        });
+        \\      }
         \\      return resp.arrayBuffer();
         \\    }).then(function(ab) {
         \\      if (!ab || img._imgLoadSeq !== seq) return;
+        \\      if (ab._capsurf_opaque_empty) {
+        \\        img._imgComplete = true;
+        \\        img._imgError = false;
+        \\        img._lastCandidate = rawSrc;
+        \\        img._lastDims = { width: 0, height: 0 };
+        \\        img.dispatchEvent(new Event("load"));
+        \\        return;
+        \\      }
         \\      var b = new Uint8Array(ab);
         \\      var w = 0, h = 0, ok = false, isSvgNoNatW = false, isSvgNoNatH = false;
         \\      if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 &&
