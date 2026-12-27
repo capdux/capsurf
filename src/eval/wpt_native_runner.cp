@@ -15588,26 +15588,46 @@ fn wptUpgradeParserCustomElement(ctx: *JsContext, dc: *JsDomContext, doc: *Docum
         * = JS_ToInt32(ctx.raw_ctx, &after_attr_len, lv2);
         ctx.freeValue(lv2);
     }
-    if (after_attr_len > init_attr_len) {
-        // Remove newly added attributes so the element behaves like a fresh HTMLUnknownElement
-        const rem_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, el, "removeAttribute") };
-        if (JS_IsFunction(ctx.raw_ctx, rem_fn) && after_attrs_v.tag == JS_TAG_OBJECT) {
-            let ri: i32 = after_attr_len - 1;
-            while (ri >= init_attr_len) : (ri -= 1) {
-                const a_item = JS_GetPropertyUint32(ctx.raw_ctx, after_attrs_v, @as(u32, @intCast(ri)));
-                if (a_item.tag == JS_TAG_OBJECT) {
-                    const aname = unsafe { JS_GetPropertyStr(ctx.raw_ctx, a_item, "name") };
-                    if (aname.tag == JS_TAG_STRING) {
-                        let rargs: [1]JSValue = [aname];
-                        const rr = unsafe { JS_Call(ctx.raw_ctx, rem_fn, el, 1, @ptrCast(&rargs[0])) };
-                        if (jsIsException(rr)) ctx.freeValue(ctx.getException()) else ctx.freeValue(rr);
-                    }
-                    ctx.freeValue(aname);
+    let failed_state = false;
+    const ce_state_v = unsafe { JS_GetPropertyStr(ctx.raw_ctx, el, "_customElementState") };
+    if (jsIsException(ce_state_v)) {
+        ctx.freeValue(ctx.getException());
+    } else {
+        if (ce_state_v.tag == JS_TAG_STRING) {
+            let slen: usize = 0;
+            const sptr = JS_ToCStringLen2(ctx.raw_ctx, &slen, ce_state_v, 0);
+            if (sptr != null) {
+                if (slen == 6 && std.mem.eql(u8, unsafe { sptr.?[0..6] }, "failed")) {
+                    failed_state = true;
                 }
-                ctx.freeValue(a_item);
+                JS_FreeCString(ctx.raw_ctx, sptr);
             }
         }
-        ctx.freeValue(rem_fn);
+        ctx.freeValue(ce_state_v);
+    }
+
+    if (failed_state || after_attr_len > init_attr_len) {
+        if (after_attr_len > init_attr_len) {
+            // Remove newly added attributes so the element behaves like a fresh HTMLUnknownElement
+            const rem_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, el, "removeAttribute") };
+            if (JS_IsFunction(ctx.raw_ctx, rem_fn) && after_attrs_v.tag == JS_TAG_OBJECT) {
+                let ri: i32 = after_attr_len - 1;
+                while (ri >= init_attr_len) : (ri -= 1) {
+                    const a_item = JS_GetPropertyUint32(ctx.raw_ctx, after_attrs_v, @as(u32, @intCast(ri)));
+                    if (a_item.tag == JS_TAG_OBJECT) {
+                        const aname = unsafe { JS_GetPropertyStr(ctx.raw_ctx, a_item, "name") };
+                        if (aname.tag == JS_TAG_STRING) {
+                            let rargs: [1]JSValue = [aname];
+                            const rr = unsafe { JS_Call(ctx.raw_ctx, rem_fn, el, 1, @ptrCast(&rargs[0])) };
+                            if (jsIsException(rr)) ctx.freeValue(ctx.getException()) else ctx.freeValue(rr);
+                        }
+                        ctx.freeValue(aname);
+                    }
+                    ctx.freeValue(a_item);
+                }
+            }
+            ctx.freeValue(rem_fn);
+        }
         const failed_s = "failed";
         unsafe { * = JS_SetPropertyStr(ctx.raw_ctx, el, "_customElementState", JS_NewStringLen(ctx.raw_ctx, failed_s.ptr, failed_s.len)); }
         const uce_map = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "__capsurf_upgradedCustomNodeIds") };

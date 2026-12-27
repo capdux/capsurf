@@ -383,6 +383,37 @@ fn ttVecContainsBytes(vec: *ManagedVec<OwnedBytes>, needle: []const u8): bool {
     return false;
 }
 
+fn ttClipSampleByteLen(s: []const u8, max_utf16_units: usize): usize {
+    let i: usize = 0;
+    let units: usize = 0;
+    while (i < s.len) {
+        const b = s[i];
+        let seq_len: usize = 1;
+        let seq_units: usize = 1;
+        if (b < 0x80) {
+            seq_len = 1;
+            seq_units = 1;
+        } else if (b < 0xC0) {
+            seq_len = 1;
+            seq_units = 1;
+        } else if (b < 0xE0) {
+            seq_len = 2;
+            seq_units = 1;
+        } else if (b < 0xF0) {
+            seq_len = 3;
+            seq_units = 1;
+        } else {
+            seq_len = 4;
+            seq_units = 2;
+        }
+        if (i + seq_len > s.len) break;
+        if (units + seq_units > max_utf16_units) break;
+        i += seq_len;
+        units += seq_units;
+    }
+    return i;
+}
+
 fn ttFormatSample(ctx: *JSContext, sink_name: []const u8, input_val: JSValue, buf: *([512]u8)): []const u8 {
     let pos: usize = 0;
     const prefix_len = @min(sink_name.len, buf.len);
@@ -398,10 +429,22 @@ fn ttFormatSample(ctx: *JSContext, sink_name: []const u8, input_val: JSValue, bu
     let slen: usize = 0;
     const cstr = unsafe { JS_ToCStringLen2(ctx, &slen, input_val, 0) };
     if (cstr != null) {
-        const take = @min(@min(slen, 40), buf.len - pos);
+        let raw_slice = unsafe { cstr.?[0..slen] };
+        if (ttEql(sink_name, "Function")) {
+            if (ttHasPrefix(raw_slice, "function anonymous(")) {
+                raw_slice = raw_slice[18..];
+            } else if (ttHasPrefix(raw_slice, "async function anonymous(")) {
+                raw_slice = raw_slice[24..];
+            } else if (ttHasPrefix(raw_slice, "function* anonymous(")) {
+                raw_slice = raw_slice[19..];
+            } else if (ttHasPrefix(raw_slice, "async function* anonymous(")) {
+                raw_slice = raw_slice[25..];
+            }
+        }
+        const take = @min(ttClipSampleByteLen(raw_slice, 40), buf.len - pos);
         let j: usize = 0;
         while (j < take) : (j += 1) {
-            buf[pos] = unsafe { cstr.?[j] };
+            buf[pos] = raw_slice[j];
             pos += 1;
         }
         unsafe { JS_FreeCString(ctx, cstr); }
@@ -1219,7 +1262,7 @@ fn ttReadOptionalCallback(ctx: *JSContext, opts: JSValue, prop_name: [*:0]const 
         }
     }
 
-    const sample_len = @min(name_slice.len, 40);
+    const sample_len = ttClipSampleByteLen(name_slice, 40);
     const policy_sample = name_slice[0..sample_len];
     let blocked_by_name = false;
     let blocked_by_dup = false;

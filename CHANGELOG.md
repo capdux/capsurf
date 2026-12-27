@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3060 (2026-12-28) — 🏆 **七连满贯（`7/7 PASS`, `49/49` 子测试）！`wpt-tier1` 突破 `89.0%`（`1,724 / 1,935`）！**
+- `src/js/impl/trusted_types_impl.cp`：新增 `ttClipSampleByteLen` 按 UTF-16 码元安全截断 UTF-8 sample（不劈开多字节字符）；`ttFormatSample` 对 `sink == "Function"` 剥离 `anonymous(` 前缀（保护 `default-policy-callback-arguments.html` **5/5 PASS**）；**`trusted-types-reporting-for-Window-function-constructor.html`** **`8/12 -> 12/12 PASS`**、**`trusted-types-reporting-clipping-of-sample.html`** **`6/12 -> 12/12 PASS`**！
+- `src/eval/wpt_native_runner.cp`：`wptUpgradeParserCustomElement` 扩展回退条件为 `failed_state || after_attr_len > init_attr_len`（`_customElementState === "failed"` 时回退 `HTMLUnknownElement.prototype` 并移出 `__capsurf_upgradedCustomNodeIds`）；**`custom-elements/parser/parser-fallsback-to-unknown-element.html`** **`0/4 -> 4/4 PASS`**！
+- 4/4 回归全绿零回归（`default-policy-callback-arguments` **5/5**、`parser-sets-attributes-and-children` **5/5**、`parser-constructs-custom-element-synchronously` **1/1**、`parser-uses-registry-of-owner-document` **10/10**）。
+- `test/stats.db`：`wpt-tier1` **1,724 / 1,935 (89.10%)** | 子测试 **`7,705 / 9,085` (84.81%)** | `trusted-types` **188 / 213 (88.26%, 2,095/2,333)** | `custom-elements` **134 / 161 (83.23%, 3,678/4,307)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3059 (2026-12-28) — 🏆 **七连满贯（`7/7 PASS`, `647/647` 子测试）！`script-enforcement-003` `33/33` & `004` `31/31` 双满分！**
 - `src/js/dom_binding.cp`：`createJsElement` 在完成 `_namespaceURI` 解析后，为解析器创建的 SVG `<script>` 初始化 `_capsurf_tt_script_trusted_text` 为当前子节点文本快照（自然兼容 `splitText` / `normalize` 保持 trust 与 mutation/clone 丢失 trust）。
 - **`trusted-types/script-enforcement-003.html`** **`30/33 -> 33/33 PASS`**、**`script-enforcement-004.html`** **`29/31 -> 31/31 PASS`**；5/5 核心 TT 回归全绿（`script-enf-002` **33/33**、`createHTMLDocument` **13/13**、双 `set-attributes-require-trusted-types-*` **264/264**、`block-text-node-insertion-into-svg-script-element` **9/9**）。

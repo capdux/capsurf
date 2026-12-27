@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3060 (2026-12-28) — **`wpt-tier1` 突破 `89.0%`（`1,724 / 1,935`）：`7/7 PASS`（`49/49` 子测试！）**
+- `ttClipSampleByteLen` 对齐 UTF-16 sample 截断 + `Function` 前缀剥离 + `wptUpgradeParserCustomElement` 失败回退 `HTMLUnknownElement.prototype`，连续 3 个满分文件一次收官（`trusted-types` **`188/213, 88.26%`**、`custom-elements` **`134/161, 83.23%`**）。
+
 ### Phase 3059 (2026-12-28) — **`script-enforcement-003/004` 双满分（`7/7`, `647/647` 子测试！）**
 - `createJsElement` 为解析器创建的 SVG `<script>` 初始化 `_capsurf_tt_script_trusted_text` 快照，`wpt-tier1` 跃升至 **`1,721 / 1,935 (88.94%)`** / **`trusted-types` `186 / 213 (87.32%)`**。
 
