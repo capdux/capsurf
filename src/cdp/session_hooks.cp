@@ -3131,9 +3131,16 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  var _listeners = new Map(), _handlers = new Map();\n" ++
     "  var _timers = [], _nextTimerId = 1;\n" ++
     "  var _startHr = g.__capsurf_hr_now(), _timeOrigin = Date.now();\n" ++
+    "  var _perfEntries = [];\n" ++
+    "  function _recordWorkerResourceEntry(url, initiatorType, startTime, endTime) {\n" ++
+    "    _perfEntries.push({ name: String(url || ''), entryType: 'resource', startTime: startTime, duration: Math.max(0, endTime - startTime), initiatorType: initiatorType || 'other', nextHopProtocol: '', workerStart: 0, redirectStart: 0, redirectEnd: 0, fetchStart: startTime, domainLookupStart: startTime, domainLookupEnd: startTime, connectStart: startTime, secureConnectionStart: 0, connectEnd: startTime, requestStart: startTime, responseStart: endTime, responseEnd: endTime, transferSize: 0, encodedBodySize: 0, decodedBodySize: 0 });\n" ++
+    "  }\n" ++
     "  g.performance = {\n" ++
     "    get timeOrigin() { return _timeOrigin; },\n" ++
-    "    now: function() { return Math.max(0.01, g.__capsurf_hr_now() - _startHr); }\n" ++
+    "    now: function() { return Math.max(0.01, g.__capsurf_hr_now() - _startHr); },\n" ++
+    "    getEntries: function() { return _perfEntries.slice(); },\n" ++
+    "    getEntriesByType: function(t) { var ts = String(t); return _perfEntries.filter(function(e) { return e.entryType === ts; }); },\n" ++
+    "    getEntriesByName: function(n, t) { var ns = String(n); return _perfEntries.filter(function(e) { return e.name === ns && (t === undefined || e.entryType === String(t)); }); }\n" ++
     "  };\n" ++
     "  g.setTimeout = function(fn) {\n" ++
     "    var ms = arguments[1];\n" ++
@@ -4128,6 +4135,230 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      arrayBuffer: function() { this.bodyUsed = true; var b = new Uint8Array(txt.length); for (var i = 0; i < txt.length; i++) b[i] = txt.charCodeAt(i) & 255; return Promise.resolve(b.buffer); }\n" ++
     "    });\n" ++
     "  };\n" ++
+    "  function XMLHttpRequest() {\n" ++
+    "    this.readyState = 0;\n" ++
+    "    this.status = 0;\n" ++
+    "    this.statusText = '';\n" ++
+    "    this.responseText = '';\n" ++
+    "    this.response = '';\n" ++
+    "    this.responseType = '';\n" ++
+    "    this.responseURL = '';\n" ++
+    "    this.timeout = 0;\n" ++
+    "    this.withCredentials = false;\n" ++
+    "    this.onreadystatechange = null;\n" ++
+    "    this.onload = null;\n" ++
+    "    this.onerror = null;\n" ++
+    "    this.onloadend = null;\n" ++
+    "    this.onabort = null;\n" ++
+    "    this._method = '';\n" ++
+    "    this._url = '';\n" ++
+    "    this._async = true;\n" ++
+    "    this._headers = {};\n" ++
+    "    this._respHeaders = {};\n" ++
+    "    this._overrideMime = '';\n" ++
+    "    this._aborted = false;\n" ++
+    "    this._listeners = {};\n" ++
+    "    this._timerId = 0;\n" ++
+    "  }\n" ++
+    "  XMLHttpRequest.UNSENT = 0;\n" ++
+    "  XMLHttpRequest.OPENED = 1;\n" ++
+    "  XMLHttpRequest.HEADERS_RECEIVED = 2;\n" ++
+    "  XMLHttpRequest.LOADING = 3;\n" ++
+    "  XMLHttpRequest.DONE = 4;\n" ++
+    "  XMLHttpRequest.prototype.UNSENT = 0;\n" ++
+    "  XMLHttpRequest.prototype.OPENED = 1;\n" ++
+    "  XMLHttpRequest.prototype.HEADERS_RECEIVED = 2;\n" ++
+    "  XMLHttpRequest.prototype.LOADING = 3;\n" ++
+    "  XMLHttpRequest.prototype.DONE = 4;\n" ++
+    "  XMLHttpRequest.prototype.addEventListener = function(type, fn) {\n" ++
+    "    if (typeof fn !== 'function') return;\n" ++
+    "    var t = String(type);\n" ++
+    "    if (!this._listeners[t]) this._listeners[t] = [];\n" ++
+    "    if (this._listeners[t].indexOf(fn) === -1) this._listeners[t].push(fn);\n" ++
+    "  };\n" ++
+    "  XMLHttpRequest.prototype.removeEventListener = function(type, fn) {\n" ++
+    "    var t = String(type);\n" ++
+    "    var arr = this._listeners[t];\n" ++
+    "    if (!arr) return;\n" ++
+    "    var idx = arr.indexOf(fn);\n" ++
+    "    if (idx !== -1) arr.splice(idx, 1);\n" ++
+    "  };\n" ++
+    "  XMLHttpRequest.prototype._dispatch = function(type) {\n" ++
+    "    var ev = new Event(type);\n" ++
+    "    ev.target = this;\n" ++
+    "    ev.currentTarget = this;\n" ++
+    "    var handler = this['on' + type];\n" ++
+    "    if (typeof handler === 'function') handler.call(this, ev);\n" ++
+    "    var arr = this._listeners[type];\n" ++
+    "    if (arr) {\n" ++
+    "      var copy = arr.slice();\n" ++
+    "      for (var i = 0; i < copy.length; i++) copy[i].call(this, ev);\n" ++
+    "    }\n" ++
+    "  };\n" ++
+    "  XMLHttpRequest.prototype.open = function(method, url, async) {\n" ++
+    "    if (this._timerId) { g.clearTimeout(this._timerId); this._timerId = 0; }\n" ++
+    "    this._method = String(method || 'GET').toUpperCase();\n" ++
+    "    var rawUrl = String(url === undefined || url === null ? '' : url);\n" ++
+    "    var absUrl = rawUrl;\n" ++
+    "    try {\n" ++
+    "      var base = (g.location && g.location.href) ? g.location.href : (_scriptUrl || '');\n" ++
+    "      if (base) absUrl = new URL(rawUrl, base).href;\n" ++
+    "    } catch (e) {}\n" ++
+    "    this._url = absUrl;\n" ++
+    "    this._async = (async === undefined) ? true : Boolean(async);\n" ++
+    "    this._headers = {};\n" ++
+    "    this._respHeaders = {};\n" ++
+    "    this._aborted = false;\n" ++
+    "    this.status = 0;\n" ++
+    "    this.statusText = '';\n" ++
+    "    this.responseText = '';\n" ++
+    "    this.response = (this.responseType === '' || this.responseType === 'text') ? '' : null;\n" ++
+    "    this.responseURL = '';\n" ++
+    "    this.readyState = 1;\n" ++
+    "    this._dispatch('readystatechange');\n" ++
+    "  };\n" ++
+    "  XMLHttpRequest.prototype.setRequestHeader = function(k, v) {\n" ++
+    "    if (this.readyState !== 1) return;\n" ++
+    "    this._headers[String(k).toLowerCase()] = String(v);\n" ++
+    "  };\n" ++
+    "  XMLHttpRequest.prototype.getResponseHeader = function(k) {\n" ++
+    "    if (this.readyState < 2) return null;\n" ++
+    "    var lk = String(k).toLowerCase();\n" ++
+    "    return Object.prototype.hasOwnProperty.call(this._respHeaders, lk) ? this._respHeaders[lk] : null;\n" ++
+    "  };\n" ++
+    "  XMLHttpRequest.prototype.getAllResponseHeaders = function() {\n" ++
+    "    if (this.readyState < 2) return '';\n" ++
+    "    var ks = Object.keys(this._respHeaders);\n" ++
+    "    var out = '';\n" ++
+    "    for (var i = 0; i < ks.length; i++) out += ks[i] + ': ' + this._respHeaders[ks[i]] + '\\r\\n';\n" ++
+    "    return out;\n" ++
+    "  };\n" ++
+    "  XMLHttpRequest.prototype.overrideMimeType = function(mime) {\n" ++
+    "    this._overrideMime = String(mime || '');\n" ++
+    "  };\n" ++
+    "  XMLHttpRequest.prototype.abort = function() {\n" ++
+    "    if (this._timerId) { g.clearTimeout(this._timerId); this._timerId = 0; }\n" ++
+    "    this._aborted = true;\n" ++
+    "    this.status = 0;\n" ++
+    "    this.statusText = '';\n" ++
+    "    this.responseText = '';\n" ++
+    "    this.response = '';\n" ++
+    "    if (this.readyState !== 0 && this.readyState !== 4) {\n" ++
+    "      this.readyState = 4;\n" ++
+    "      this._dispatch('readystatechange');\n" ++
+    "      this._dispatch('abort');\n" ++
+    "      this._dispatch('loadend');\n" ++
+    "    }\n" ++
+    "    this.readyState = 0;\n" ++
+    "  };\n" ++
+    "  XMLHttpRequest.prototype._perform = function(body) {\n" ++
+    "    var selfXhr = this;\n" ++
+    "    if (selfXhr._aborted) return;\n" ++
+    "    var startTime = g.performance.now();\n" ++
+    "    var reqBody = (body !== undefined && body !== null) ? String(body) : '';\n" ++
+    "    var contentType = selfXhr._headers['content-type'] || '';\n" ++
+    "    var headersJson = '';\n" ++
+    "    try { headersJson = Object.keys(selfXhr._headers).length > 0 ? g.__capsurf_safe_stringify(selfXhr._headers) : ''; } catch (e) {}\n" ++
+    "    var rawResp = null;\n" ++
+    "    var isHttp = /^https?:/i.test(selfXhr._url);\n" ++
+    "    if (isHttp && typeof g.__capsurf_http_request === 'function') {\n" ++
+    "      rawResp = g.__capsurf_http_request(selfXhr._url, selfXhr._method, reqBody, contentType, headersJson);\n" ++
+    "    } else if (isHttp && typeof g.__capsurf_sync_xhr === 'function') {\n" ++
+    "      rawResp = g.__capsurf_sync_xhr(selfXhr._url, selfXhr._method, reqBody, contentType, headersJson);\n" ++
+    "    }\n" ++
+    "    if (selfXhr._aborted) return;\n" ++
+    "    var meta = null;\n" ++
+    "    if (typeof rawResp === 'string' && rawResp.length > 0 && rawResp.charAt(0) === '{') {\n" ++
+    "      try {\n" ++
+    "        var pm = JSON.parse(rawResp);\n" ++
+    "        if (pm && typeof pm === 'object' && typeof pm.status === 'number') meta = pm;\n" ++
+    "      } catch (e) {}\n" ++
+    "    }\n" ++
+    "    var endTime = g.performance.now();\n" ++
+    "    if (!meta && (rawResp === null || rawResp === undefined)) {\n" ++
+    "      selfXhr.status = 0;\n" ++
+    "      selfXhr.statusText = '';\n" ++
+    "      selfXhr.responseText = '';\n" ++
+    "      selfXhr.response = '';\n" ++
+    "      selfXhr.readyState = 4;\n" ++
+    "      selfXhr._dispatch('readystatechange');\n" ++
+    "      selfXhr._dispatch('error');\n" ++
+    "      selfXhr._dispatch('loadend');\n" ++
+    "      return;\n" ++
+    "    }\n" ++
+    "    var hdrMap = {};\n" ++
+    "    var u8 = null;\n" ++
+    "    var text = '';\n" ++
+    "    if (meta) {\n" ++
+    "      selfXhr.status = meta.status;\n" ++
+    "      selfXhr.statusText = typeof meta.statusText === 'string' ? meta.statusText : '';\n" ++
+    "      selfXhr.responseURL = (typeof meta.url === 'string' && meta.url) ? meta.url : selfXhr._url;\n" ++
+    "      if (meta.headers && typeof meta.headers === 'object') {\n" ++
+    "        var hk = Object.keys(meta.headers);\n" ++
+    "        for (var hi = 0; hi < hk.length; hi++) hdrMap[String(hk[hi]).toLowerCase()] = String(meta.headers[hk[hi]]);\n" ++
+    "      }\n" ++
+    "      if (typeof meta.bodyBase64 === 'string' && meta.bodyBase64.length > 0 && typeof atob === 'function') {\n" ++
+    "        try {\n" ++
+    "          var binStr = atob(meta.bodyBase64);\n" ++
+    "          u8 = new Uint8Array(binStr.length);\n" ++
+    "          for (var bi = 0; bi < binStr.length; bi++) u8[bi] = binStr.charCodeAt(bi) & 255;\n" ++
+    "          if (typeof TextDecoder === 'function') {\n" ++
+    "            try { text = new TextDecoder('utf-8').decode(u8); } catch (e) { text = binStr; }\n" ++
+    "          } else {\n" ++
+    "            text = binStr;\n" ++
+    "          }\n" ++
+    "        } catch (e) { u8 = new Uint8Array(0); text = ''; }\n" ++
+    "      } else if (typeof meta.body === 'string') {\n" ++
+    "        text = meta.body;\n" ++
+    "      }\n" ++
+    "    } else {\n" ++
+    "      selfXhr.status = 200;\n" ++
+    "      selfXhr.statusText = 'OK';\n" ++
+    "      selfXhr.responseURL = selfXhr._url;\n" ++
+    "      text = String(rawResp);\n" ++
+    "    }\n" ++
+    "    selfXhr._respHeaders = hdrMap;\n" ++
+    "    selfXhr.responseText = text;\n" ++
+    "    if (selfXhr.responseType === 'arraybuffer') {\n" ++
+    "      if (!u8) {\n" ++
+    "        u8 = new Uint8Array(text.length);\n" ++
+    "        for (var xi = 0; xi < text.length; xi++) u8[xi] = text.charCodeAt(xi) & 255;\n" ++
+    "      }\n" ++
+    "      selfXhr.response = u8.slice(0).buffer;\n" ++
+    "    } else if (selfXhr.responseType === 'blob') {\n" ++
+    "      var mime = selfXhr._overrideMime || hdrMap['content-type'] || '';\n" ++
+    "      var bsrc = u8 ? u8.slice(0) : text;\n" ++
+    "      selfXhr.response = typeof Blob !== 'undefined' ? new Blob([bsrc], { type: mime }) : bsrc;\n" ++
+    "    } else if (selfXhr.responseType === 'json') {\n" ++
+    "      try { selfXhr.response = JSON.parse(text); } catch (e) { selfXhr.response = null; }\n" ++
+    "    } else {\n" ++
+    "      selfXhr.response = text;\n" ++
+    "    }\n" ++
+    "    _recordWorkerResourceEntry(selfXhr.responseURL || selfXhr._url, 'xmlhttprequest', startTime, endTime);\n" ++
+    "    selfXhr.readyState = 2;\n" ++
+    "    selfXhr._dispatch('readystatechange');\n" ++
+    "    if (selfXhr._aborted) return;\n" ++
+    "    selfXhr.readyState = 3;\n" ++
+    "    selfXhr._dispatch('readystatechange');\n" ++
+    "    if (selfXhr._aborted) return;\n" ++
+    "    selfXhr.readyState = 4;\n" ++
+    "    selfXhr._dispatch('readystatechange');\n" ++
+    "    selfXhr._dispatch('load');\n" ++
+    "    selfXhr._dispatch('loadend');\n" ++
+    "  };\n" ++
+    "  XMLHttpRequest.prototype.send = function(body) {\n" ++
+    "    if (this.readyState !== 1) throw new DOMException(\"Failed to execute 'send' on 'XMLHttpRequest': The object's state must be OPENED.\", 'InvalidStateError');\n" ++
+    "    if (this._async) {\n" ++
+    "      var selfXhr = this;\n" ++
+    "      this._timerId = g.setTimeout(function() {\n" ++
+    "        selfXhr._timerId = 0;\n" ++
+    "        selfXhr._perform(body);\n" ++
+    "      }, 0);\n" ++
+    "    } else {\n" ++
+    "      this._perform(body);\n" ++
+    "    }\n" ++
+    "  };\n" ++
+    "  g.XMLHttpRequest = XMLHttpRequest;\n" ++
     "  if (typeof g.EventTarget !== 'function') {\n" ++
     "    function WorkerEventTarget() {}\n" ++
     "    g.EventTarget = WorkerEventTarget;\n" ++

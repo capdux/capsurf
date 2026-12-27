@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3078 (2026-12-28) — **`navigation-api` 突破 `94.0%`（`417/443`），`resource-timing` `87.01%`，`wpt-tier1` `1,747 / 1,936 (90.24%)`**
+- `WORKER_BOOTSTRAP_JS` 补齐 `XMLHttpRequest` + worker 独立 `performance` 收官 `resource_dedicated_worker.html` **`1/1 PASS`**；`wrapCrossOriginWin` 同源放行 `parent.navigation` 拿下 `sandboxing-navigate-parent.html` **`1/1 PASS`**。
+
 ### Phase 3077 (2026-12-28) — **`CSP strict_dynamic_parser_inserted` `10/10 PASS`，`wpt-tier1` `1,745 / 1,936 (90.13%)`**
 - `enforceScriptAttrCspOnSubtreeLocal` 改用 `attrs.length` 读取 `NamedNodeMap` 长度（规避 `JS_IsArray` 恒为 0），`content-security-policy` 跃升至 **`222 / 245 (90.61%)`**。
 

@@ -6560,7 +6560,8 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        if (prop === "__capsurf_raw_win") return t;
             \\        var stack = g.__capsurf_active_window_stack;
             \\        var callerWin = (Array.isArray(stack) && stack.length > 0) ? stack[stack.length - 1] : null;
-            \\        if (callerWin && isSameOriginDomainWin(callerWin, rawTargetWin)) {
+            \\        var effAccessCaller = callerWin || boundOwnerWin;
+            \\        if (effAccessCaller && isSameOriginDomainWin(effAccessCaller, rawTargetWin) && (callerWin || (prop !== "location" && !isOpaqueSandboxedFrame()))) {
             \\          var rv = t[prop];
             \\          if (prop === "location" && rv && typeof rv === "object" && (isOpaqueSandboxedFrame() || hasDisallowedSandboxTopNav())) {
             \\            return new Proxy(rv, {

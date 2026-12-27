@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3078 (2026-12-28) — 🏆 **2/2 满贯！`wpt-tier1` `1,747 / 1,936 (90.24%)`！`navigation-api` 破 `94.0%`！**
+- `src/cdp/session_hooks.cp`：`WORKER_BOOTSTRAP_JS` 补齐最小 `XMLHttpRequest` 实现与 worker 作用域独立 `performance` 资源条目（不写入主文档 `window.performance`）。
+- `src/js/impl/html_image_iframe_impl.cp`：`wrapCrossOriginWin` 在 `callerWin` 为空、`!isOpaqueSandboxedFrame()` 且 `isSameOriginDomainWin(boundOwnerWin, rawTargetWin)` 时对 `prop !== "location"`（如 `navigation`）放行同源访问，保留 `location` 的 sandbox top-nav 拦截。
+- **`resource-timing/resource_dedicated_worker.html`**：`0/1 -> 1/1 PASS`！
+- **`navigation-api/navigation-methods/sandboxing-navigate-parent.html`**：`0/1 -> 1/1 PASS`！
+- 3/3 回归全绿（`nested-context-navigations-iframe` **9/9**、`back-204-205-download` **3/3**、`navigate-from-initial-about-blank-same-doc` **1/1**）。
+- `test/stats.db`：`wpt-tier1` **`1,747 / 1,936 (90.24%)`** | 子测试 **`7,864 / 9,091` (86.50%)** | `navigation-api` **417 / 443 (94.13%, 474/493)** | `resource-timing` **67 / 77 (87.01%)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3077 (2026-12-28) — 🏆 **`CSP strict_dynamic_parser_inserted` `9/10 -> 10/10 PASS`！`wpt-tier1` `1,745 / 1,936 (90.13%)`！**
 - `src/js/impl/element_core_impl.cp`：`enforceScriptAttrCspOnSubtreeLocal` 改用 `attrs.length` 读取 `NamedNodeMap` 长度（原 `getArrayLen` 含 `JS_IsArray` 检查恒返回 0），修复 `insertAdjacentHTML` 的 `script-src-attr` CSP 检查。
 - **`content-security-policy/script-src/script-src-strict_dynamic_parser_inserted.html`**：`9/10 -> 10/10 PASS`！
