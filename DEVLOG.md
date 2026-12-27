@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3036 (2026-12-28) — **`element-mutation` `15/15` & `Document-importNode` `20/20`（`CE` 128/161, 79.5%）**
+- **`createElement` 固化创建期 registry**：防止后续 `append`/`prepend` 到 scoped ShadowRoot 时被错误继承，一次收复 `element-mutation.html` **15/15 PASS**。
+- **`ImportNodeOptions` & fallback registry 闭环**：完整对齐规范解析 `{ selfOnly, customElementRegistry }` 与 null-registry 子树回落重建，一次收复 `Document-importNode.html` **20/20 PASS**（**`P3030-P3036` 连续拿下 11 个 `CE` 满分文件！**）。
+
 ### Phase 3035 (2026-12-28) — **`customelementregistry` 属性全栈打通 (`23/23 PASS`, `11/11` 零回归)**
 - **三入口齐发**：一次性补齐 `innerHTML`/`setHTMLUnsafe`、主文档初始解析（`dom_binding.cp` + `wpt_native_runner.cp`）、`iframe.srcdoc` 的 `customelementregistry` 属性传播，**+16 子测试** 全满贯拿下 `scoped-custom-element-registry-customelementregistry-attribute.html` **23/23 PASS**！
 

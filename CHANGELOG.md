@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3036 (2026-12-28) — 🏆 **`12/13 PASS`（0 回归）！`element-mutation` `15/15` + `Document-importNode` `20/20` 双满分！`CE` `128 / 161 (79.5%)`！**
+- `src/js/impl/index_boot_impl.cp`：`document.createElement` 无 `options.customElementRegistry` 且 `doc` 关联非空 registry 时写入 `_hasCustomElementRegistry = true, _customElementRegistry = doc_cer`（避免插入带 scoped registry 的 ShadowRoot 后被动态覆盖）；**`custom-elements/registries/element-mutation.html`** **`6/15 -> 15/15 PASS`**！
+- `src/js/impl/node_core_impl.cp`：`qjs_nc_doc_import_node` 完整解析 `ImportNodeOptions`（`selfOnly` / `customElementRegistry`，显式 `null` 抛 `TypeError`），`ncImportElementWithTargetDoc` 保留后代已有非 null registry 并新增 `ncApplyFallbackRegistryRec` 重建 null-registry 子树；**`custom-elements/registries/Document-importNode.html`** **`11/20 -> 20/20 PASS`**！
+- 另：`reactions/HTMLSelectElement.html` 升至 **`5/7`**（全部 10/10 核心 CE 回归零回归）。
+- `test/stats.db`：`wpt-tier1` **1,694 / 1,933 (87.64%)** | 子测试 **`7,170 / 9,000` (79.67%)** | `custom-elements` **128 / 161 (79.5%)**（子测试 **`3,657 / 4,307`**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3035 (2026-12-28) — 🏆 **`11/11 PASS`（0 回归）！`customelementregistry` 属性 `7/23 -> 23/23 PASS`（+16 子测试）！`CE` `126 / 161 (78.3%)`！**
 - `src/js/impl/node_dom_core_impl.cp`：`stampNullCerAttrSubtree` 为 `innerHTML` / `setHTMLUnsafe` 解析出的带 `customelementregistry` 元素及后代打标 `null` registry，`upgradeTreeOnInnerHtml` 跳过 `null` registry 节点。
 - `src/js/dom_binding.cp`, `src/eval/wpt_native_runner.cp`, `src/js/impl/html_image_iframe_impl.cp`：`createJsElement` 沿 `parent` 链继承 `customelementregistry` 打标、`wptUpgradeParserCustomElement` 跳过升级、`iiApplyLoadedIframeHtml` 对 `iframe.srcdoc` 执行 DFS 打标。

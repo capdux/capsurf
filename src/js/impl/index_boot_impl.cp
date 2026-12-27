@@ -4336,6 +4336,32 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
                 * = JS_DefinePropertyValueStr(ctx, el, "_hasCustomElementRegistry", jsBool(true), IB_PROP_C_W);
                 * = JS_DefinePropertyValueStr(ctx, el, "_customElementRegistry", JS_DupValue(ctx, opt_cer), IB_PROP_C_W);
             }
+        } else {
+            let doc_cer = JS_GetPropertyStr(ctx, this_val, "customElementRegistry");
+            if (jsIsException(doc_cer)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                doc_cer = jsUndefined();
+            }
+            if (ibIsObj(doc_cer)) {
+                unsafe {
+                    * = JS_DefinePropertyValueStr(ctx, el, "_hasCustomElementRegistry", jsBool(true), IB_PROP_C_W);
+                    * = JS_DefinePropertyValueStr(ctx, el, "_customElementRegistry", doc_cer, IB_PROP_C_W);
+                }
+            } else {
+                const is_explicit_null = jsIsNull(doc_cer);
+                JS_FreeValue(ctx, doc_cer);
+                if (!is_explicit_null) {
+                    const fallback_cer = ibResolveDocCeRegistry(ctx, this_val);
+                    if (ibIsObj(fallback_cer)) {
+                        unsafe {
+                            * = JS_DefinePropertyValueStr(ctx, el, "_hasCustomElementRegistry", jsBool(true), IB_PROP_C_W);
+                            * = JS_DefinePropertyValueStr(ctx, el, "_customElementRegistry", fallback_cer, IB_PROP_C_W);
+                        }
+                    } else {
+                        JS_FreeValue(ctx, fallback_cer);
+                    }
+                }
+            }
         }
         const has_hyphen = std.mem.indexOfScalar(u8, lower_tag, '-') != null;
         unsafe { * = JS_DefinePropertyValueStr(ctx, el, "_isValue", if (!has_hyphen) JS_DupValue(ctx, is_opt) else jsNull(), IB_PROP_C_W); }
