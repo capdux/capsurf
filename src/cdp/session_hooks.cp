@@ -8740,6 +8740,20 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "            node._capsurfLinkMirror = st;\n" ++
     "            node.parentNode.insertBefore(st, node.nextSibling);\n" ++
     "          }\n" ++
+    "          var cssText = String(css || '');\n" ++
+    "          var cssBaseUrl = (res && res.url) ? String(res.url) : absUrl;\n" ++
+    "          var cssRefUrl = (res && res.type === 'opaqueredirect') ? absUrl : cssBaseUrl;\n" ++
+    "          var cssUrlRe = /url\\s*\\(\\s*(['\"]?)([^'\")]+)\\1\\s*\\)/gi;\n" ++
+    "          var cssUrlMatch;\n" ++
+    "          while ((cssUrlMatch = cssUrlRe.exec(cssText)) !== null) {\n" ++
+    "            var rawCssUrl = String(cssUrlMatch[2] || '').trim();\n" ++
+    "            var rawCssLower = rawCssUrl.toLowerCase();\n" ++
+    "            if (!rawCssUrl || rawCssLower.indexOf('data:') === 0 || rawCssLower.indexOf('blob:') === 0 || rawCssUrl.charAt(0) === '#') continue;\n" ++
+    "            try {\n" ++
+    "              var resolvedImgUrl = new URL(rawCssUrl, cssBaseUrl).href;\n" ++
+    "              g.fetch(resolvedImgUrl, { _resourceType: 'image', referrer: cssRefUrl, mode: 'no-cors' }).catch(function() {});\n" ++
+    "            } catch (e) {}\n" ++
+    "          }\n" ++
     "          fireScriptEvent(node, 'load');\n" ++
     "        });\n" ++
     "      }).catch(function() { fireScriptEvent(node, 'error'); });\n" ++

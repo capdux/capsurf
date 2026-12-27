@@ -6101,6 +6101,89 @@ fn crPercentDecodeAlloc(alloc: std.mem.Allocator, s: []const u8): []u8 {
     return out.toOwnedSlice() catch { return unsafe { alloc.alloc(u8, 0) } catch unreachable; };
 }
 
+@c fn crNoopCatch(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsUndefined();
+}
+
+fn sheetTriggerCssSubresourceFetches(ctx: *JSContext, g: JSValue, css_text: []const u8, css_base_url: []const u8, css_ref_url: []const u8) {
+    if (std.mem.indexOf(u8, css_text, "url(") == null && std.mem.indexOf(u8, css_text, "URL(") == null) return;
+    const url_ctor = unsafe { JS_GetPropertyStr(ctx, g, "URL") };
+    defer JS_FreeValue(ctx, url_ctor);
+    if (!JS_IsFunction(ctx, url_ctor)) return;
+    const fetch_fn = unsafe { JS_GetPropertyStr(ctx, g, "fetch") };
+    defer JS_FreeValue(ctx, fetch_fn);
+    if (!JS_IsFunction(ctx, fetch_fn)) return;
+
+    const base_js = jsNewString(ctx, css_base_url);
+    defer JS_FreeValue(ctx, base_js);
+
+    let i: usize = 0;
+    while (i < css_text.len) {
+        if (i + 4 <= css_text.len && std.ascii.startsWithIgnoreCase(css_text[i..], "url(")) {
+            const prev_ok = (i == 0) || (!std.ascii.isAlphanumeric(css_text[i - 1]) && css_text[i - 1] != '-' && css_text[i - 1] != '_');
+            if (prev_ok) {
+                if (close_p := crFindMatchingParen(css_text, i + 3)) {
+                    const raw_inner = trimAscii(css_text[(i + 4)..close_p]);
+                    const unquoted = crUnquoteTrim(raw_inner);
+                    if (unquoted.len > 0 &&
+                        !std.mem.startsWith(u8, unquoted, "#") &&
+                        !std.ascii.startsWithIgnoreCase(unquoted, "data:") &&
+                        !std.ascii.startsWithIgnoreCase(unquoted, "blob:"))
+                    {
+                        const rel_js = jsNewString(ctx, unquoted);
+                        let uargs: [2]JSValue = [rel_js, base_js];
+                        const u_obj = unsafe { JS_CallConstructor(ctx, url_ctor, 2, @ptrCast(&uargs[0])) };
+                        JS_FreeValue(ctx, rel_js);
+                        if (!jsIsException(u_obj)) {
+                            const href_v = unsafe { JS_GetPropertyStr(ctx, u_obj, "href") };
+                            if (href_v.tag == JS_TAG_STRING) {
+                                const opts = JS_NewObject(ctx);
+                                * = unsafe { JS_SetPropertyStr(ctx, opts, "_resourceType", jsNewString(ctx, "image")) };
+                                * = unsafe { JS_SetPropertyStr(ctx, opts, "mode", jsNewString(ctx, "no-cors")) };
+                                * = unsafe { JS_SetPropertyStr(ctx, opts, "referrer", jsNewString(ctx, css_ref_url)) };
+                                let fargs: [2]JSValue = [href_v, opts];
+                                const prom = unsafe { JS_Call(ctx, fetch_fn, g, 2, @ptrCast(&fargs[0])) };
+                                JS_FreeValue(ctx, opts);
+                                if (jsIsException(prom)) {
+                                    JS_FreeValue(ctx, JS_GetException(ctx));
+                                } else if (prom.tag == JS_TAG_OBJECT && !jsIsNull(prom)) {
+                                    const catch_fn = unsafe { JS_GetPropertyStr(ctx, prom, "catch") };
+                                    if (JS_IsFunction(ctx, catch_fn)) {
+                                        const noop = unsafe { JS_NewCFunction2(ctx, crNoopCatch, "", 0, JS_CFUNC_generic, 0) };
+                                        let cargs: [1]JSValue = [noop];
+                                        const cprom = unsafe { JS_Call(ctx, catch_fn, prom, 1, @ptrCast(&cargs[0])) };
+                                        JS_FreeValue(ctx, noop);
+                                        if (jsIsException(cprom)) {
+                                            JS_FreeValue(ctx, JS_GetException(ctx));
+                                        } else {
+                                            JS_FreeValue(ctx, cprom);
+                                        }
+                                    }
+                                    JS_FreeValue(ctx, catch_fn);
+                                    JS_FreeValue(ctx, prom);
+                                } else {
+                                    JS_FreeValue(ctx, prom);
+                                }
+                            }
+                            JS_FreeValue(ctx, href_v);
+                            JS_FreeValue(ctx, u_obj);
+                        } else {
+                            JS_FreeValue(ctx, JS_GetException(ctx));
+                        }
+                    }
+                    i = close_p + 1;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
 fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetData, href_s: []const u8): bool {
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
@@ -6269,6 +6352,12 @@ fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSS
                 defer freeSliceAlloc(body_s);
                 if (!is_opaque || body_s.len > 0) {
                     sheetReparseText(ctx, sheet_val, data, body_s);
+                    let css_base_url: []const u8 = href_s;
+                    if (fu := data.final_url) {
+                        if (fu.len > 0) css_base_url = fu;
+                    }
+                    const css_ref_url: []const u8 = if (is_opaque) href_s else css_base_url;
+                    sheetTriggerCssSubresourceFetches(ctx, g, body_s, css_base_url, css_ref_url);
                 }
             }
         }
