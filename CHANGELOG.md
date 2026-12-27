@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3034 (2026-12-28) — 🏆 **`9/9 PASS`（0 回归）！`reactions/Range.html` 恢复 `10/10 PASS`！`CE` `125 / 161 (77.6%)` | `wpt-tier1` `1,691 / 1,933 (87.48%)`！**
+- `src/js/impl/node_dom_core_impl.cp`：`notifyConnectedCustomElementsHelper` 尾部兜底由 `else if (has_cer)` 放宽为 `else`（凡 `_customElementState == "custom"` 的已升级元素跨文档插入无 `defaultView` 文档时仍派发 `connectedCallback`，仅跳过全局升级）；**`custom-elements/reactions/Range.html`** **`8/10 -> 10/10 PASS`**（全部 8/8 其他核心 CE 回归零回归）。
+- `test/stats.db`：`wpt-tier1` **1,691 / 1,933 (87.48%)** | 子测试 **7,135 / 9,000 (79.28%)** | `custom-elements` **125 / 161 (77.6%)**（子测试 **3,622 / 4,307**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3032-3033 (2026-12-28) — 🏆 **`CE` 五连满分！`wpt-tier1` 破 `1,690 / 1,933 (87.43%)`！`CE` `124 / 161 (77.0%)`！**
 - `src/js/impl/html_element_impl.cp`：`upgradeCustomElementInternal` 识别 `options.isScoped` 阻止 scoped 升级污染 `upgraded_node_ids`；`upgradeMatchingInShadowTreeDepth` 遍历同源 iframe 与 `window.open` popup。实测：**`scoped-registry-initialize-upgrades.html`** **`10/12 -> 12/12 PASS`**、**`scoped-registry-define-upgrade-criteria.html`** **`12/14 -> 14/14 PASS`**！
 - `src/js/impl/html_image_iframe_impl.cp`：`applyLoadedIframeHtmlImpl` 在非 `about:blank` 新文档提交时重建 `win.customElements`；实测：**`per-document.html`** **`2/4 -> 4/4 PASS`**！

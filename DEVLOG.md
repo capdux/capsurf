@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3034 (2026-12-28) — `reactions/Range.html` `10/10` 恢复（`CE` **125/161**, `9/9 PASS`）
+- **1 词恢复零回归**：`notifyConnectedCustomElementsHelper` 把 `else if (has_cer)` 放宽为 `else`，同时保留“无 registry 不做全局升级”与“已升级元素仍触发 `connectedCallback`”，`P3032-P3034` 累计净收 **+5 `CE` 满分** 且零回归。
+
 ### Phase 3032-3033 (2026-12-28) — **`CE` 五连满分（单批 `+5` 满分 / `13/14 PASS`！）**
 - **Scoped Registry 全链路闭环**：一次拿下 `scoped-registry-initialize-upgrades` **12/12**、`scoped-registry-define-upgrade-criteria` **14/14**、`per-document` **4/4**、`ShadowRoot-innerHTML` **4/4**、`Element-innerHTML` **12/12**，推动 `custom-elements` 从 `120 -> 124 / 161 (77.0%)`、`wpt-tier1` 跨过 **`1,690 / 1,933`**！
 - **待恢复回归**：`reactions/Range.html` 两条跨文档 `insertNode`/`surroundContents` 缺 `connected` 反应（`10/10 -> 8/10`），下轮 `P3034` 立即恢复。

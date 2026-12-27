@@ -2691,7 +2691,7 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
         }
         JS_FreeValue(ctx, ce_name);
         JS_FreeValue(ctx, ctor);
-    } else if (has_cer) {
+    } else {
         const st_v = JS_GetPropertyStr(ctx, node, "_customElementState");
         let is_custom = false;
         if (jsIsException(st_v)) {
