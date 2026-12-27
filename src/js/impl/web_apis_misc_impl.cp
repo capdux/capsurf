@@ -8347,7 +8347,19 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
         }
         if (!prev_is_initial_blank) {
             navDispatchCurrentEntryChange(ctx, nav_obj, effective_nt_val, prev_entry);
-            if (is_same_doc_sync) {
+            let is_cross_doc_iframe = false;
+            if (!is_same_doc_sync && last_doc_sync.tag != JS_TAG_OBJECT && prev_entry.tag == JS_TAG_OBJECT) {
+                let prev_url_cd = unsafe { JS_GetPropertyStr(ctx, prev_entry, "__nhe_url") };
+                if (jsIsException(prev_url_cd)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                    prev_url_cd = jsUndefined();
+                }
+                if (prev_url_cd.tag == JS_TAG_STRING && !navIsSameOriginUrl(ctx, prev_url_cd, url_val)) {
+                    is_cross_doc_iframe = true;
+                }
+                JS_FreeValue(ctx, prev_url_cd);
+            }
+            if (is_same_doc_sync || (last_doc_sync.tag != JS_TAG_OBJECT && !prev_is_initial_blank && !is_cross_doc_iframe)) {
                 const pending_seq = navSetPendingNonIntercepted(ctx, nav_obj, pending_non_intr_ev);
                 const glob_ns = JS_GetGlobalObject(ctx);
                 defer JS_FreeValue(ctx, glob_ns);

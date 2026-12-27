@@ -2620,7 +2620,7 @@ fn wcrMatchesSingleSelector(wctx: WcrCtx, el: JSValue, sel: []const u8, scope_el
     // (:link matches a[href]/area[href], :visited never matches). Delegate to
     // matchesElementSelector (selector_impl.cp) instead of el.matches (which uses
     // native Matcher.isVisitedLink for paint/reftest visited styling).
-    if ((wcrIndexOfIgnoreCase(s, ":visited") != null || wcrIndexOfIgnoreCase(s, ":link") != null || wcrIndexOfIgnoreCase(s, ":any-link") != null) && wcrHasGlobalFn(wctx, "matchesElementSelector")) {
+    if ((wcrIndexOfIgnoreCase(s, ":visited") != null || wcrIndexOfIgnoreCase(s, ":link") != null || wcrIndexOfIgnoreCase(s, ":any-link") != null || wcrIndexOfIgnoreCase(s, ":state(") != null) && wcrHasGlobalFn(wctx, "matchesElementSelector")) {
         const f = JS_GetPropertyStr(wctx.ctx, wctx.global_obj, "matchesElementSelector");
         defer JS_FreeValue(wctx.ctx, f);
         const js_s = jsNewString(wctx.ctx, s);

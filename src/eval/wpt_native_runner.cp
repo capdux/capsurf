@@ -14904,6 +14904,66 @@ fn wptUpgradeParserCustomElement(ctx: *JsContext, dc: *JsDomContext, doc: *const
     ctx.freeValue(after_attrs_v);
 }
 
+fn wptRecordParserBlockingLinkUrls(ctx: *JSContext, doc: *const Document, initial_node_count: usize) {
+    const base_url = wptDocBaseUrl();
+    const total = @min(initial_node_count, doc.nodeCount());
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const doc_js = JS_GetPropertyStr(ctx, global, "document");
+    defer JS_FreeValue(ctx, doc_js);
+    if (doc_js.tag != JS_TAG_OBJECT) return;
+    let pb_map = JS_GetPropertyStr(ctx, doc_js, "_capsurf_parser_blocking_links");
+    let map_created = false;
+    defer JS_FreeValue(ctx, pb_map);
+    let url_buf: [1024]u8 = undefined;
+    let key_buf: [1025]u8 = undefined;
+    let ni: usize = 1;
+    while (ni < total) : (ni += 1) {
+        const node = &doc.nodes.items[ni];
+        if (node.node_type != NodeType.Element) continue;
+        if (!std.ascii.eqlIgnoreCase(node.tag_name, "link")) continue;
+        const nid = @as(NodeId, @intCast(ni));
+        if (doc.getAttribute(nid, "disabled") != null) continue;
+        const rel_attr = doc.getAttribute(nid, "rel") ?? "";
+        if (!wptLinkIsStylesheet(rel_attr)) continue;
+        const href_attr = doc.getAttribute(nid, "href") ?? "";
+        const href_trimmed = std.mem.trim(u8, href_attr, " \t\r\n");
+        if (href_trimmed.len == 0) continue;
+        let in_head = false;
+        let pid = node.parent;
+        while (pid != NULL_NODE && @as(usize, pid) < total) {
+            const pn = &doc.nodes.items[@as(usize, pid)];
+            if (pn.node_type == NodeType.Element) {
+                if (std.ascii.eqlIgnoreCase(pn.tag_name, "body")) {
+                    in_head = false;
+                    break;
+                }
+                if (std.ascii.eqlIgnoreCase(pn.tag_name, "head")) {
+                    in_head = true;
+                    break;
+                }
+            }
+            pid = pn.parent;
+        }
+        if (!in_head) continue;
+        const media_attr = doc.getAttribute(nid, "media") ?? "";
+        if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, media_attr, " \t\r\n"), "print")) continue;
+        const target_url = wptResolveUrlWithDots(base_url, href_trimmed, &url_buf);
+        if (target_url.len == 0 || target_url.len >= key_buf.len) continue;
+        if (!map_created && pb_map.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, pb_map);
+            pb_map = JS_NewObject(ctx);
+            * = JS_SetPropertyStr(ctx, doc_js, "_capsurf_parser_blocking_links", JS_DupValue(ctx, pb_map));
+            map_created = true;
+        }
+        if (pb_map.tag == JS_TAG_OBJECT) {
+            @memcpy(key_buf[0..target_url.len], target_url);
+            key_buf[target_url.len] = 0;
+            * = JS_SetPropertyStr(ctx, pb_map, key_buf[0..target_url.len :0].ptr, jsBool(true));
+        }
+    }
+}
+
 fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document, initial_node_count: usize) {
     const base_url = wptDocBaseUrl();
     const total = doc.nodeCount();
@@ -14990,6 +15050,44 @@ fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document, initial
                             const s_src = std.mem.trim(u8, doc.getAttribute(snid, "src") ?? "", " \t\r\n");
                             if (s_src.len == 0) continue;
                             const s_url = wptResolveUrlWithDots(base_url, s_src, &s_url_buf);
+                            if (std.mem.eql(u8, s_url, target_url)) {
+                                is_render_blocking = true;
+                                break;
+                            }
+                        }
+                    } else if (std.ascii.eqlIgnoreCase(as_attr, "style")) {
+                        let s_url_buf: [1024]u8 = undefined;
+                        let si: usize = 1;
+                        while (si < total) : (si += 1) {
+                            const snode = &doc.nodes.items[si];
+                            if (snode.node_type != NodeType.Element) continue;
+                            if (!std.ascii.eqlIgnoreCase(snode.tag_name, "link")) continue;
+                            const snid = @as(NodeId, @intCast(si));
+                            if (doc.getAttribute(snid, "disabled") != null) continue;
+                            const s_rel = doc.getAttribute(snid, "rel") ?? "";
+                            if (!wptLinkIsStylesheet(s_rel)) continue;
+                            const s_media = doc.getAttribute(snid, "media") ?? "";
+                            if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, s_media, " \t\r\n"), "print")) continue;
+                            let s_in_head = false;
+                            let spid = snode.parent;
+                            while (spid != NULL_NODE && @as(usize, spid) < total) {
+                                const spn = &doc.nodes.items[@as(usize, spid)];
+                                if (spn.node_type == NodeType.Element) {
+                                    if (std.ascii.eqlIgnoreCase(spn.tag_name, "body")) {
+                                        s_in_head = false;
+                                        break;
+                                    }
+                                    if (std.ascii.eqlIgnoreCase(spn.tag_name, "head")) {
+                                        s_in_head = true;
+                                        break;
+                                    }
+                                }
+                                spid = spn.parent;
+                            }
+                            if (!s_in_head) continue;
+                            const s_href = std.mem.trim(u8, doc.getAttribute(snid, "href") ?? "", " \t\r\n");
+                            if (s_href.len == 0) continue;
+                            const s_url = wptResolveUrlWithDots(base_url, s_href, &s_url_buf);
                             if (std.mem.eql(u8, s_url, target_url)) {
                                 is_render_blocking = true;
                                 break;
@@ -17669,6 +17767,9 @@ pub struct WptNativeRunner {
         }
 
         const initial_node_count = doc.nodes.items.len;
+        if (wpt_root.len > 0) {
+            wptRecordParserBlockingLinkUrls(ctx.raw_ctx, &doc, initial_node_count);
+        }
         let prev_script_end_nid: usize = 0;
         let has_executed_parser_script = false;
         let mo_stream_active = false;

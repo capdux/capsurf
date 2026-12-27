@@ -2402,3 +2402,6 @@
 
 ### Phase 2964 (2026-12-28) — **🚀 `+1 PASS / 0 回归`，`service-workers/` 突破 `70/193`，`wpt-tier1` 达 `1,582 / 1,933 (81.84%)`**
 - `controller-with-no-fetch-event-handler.https.html` **5/5 PASS**（排除 `/cors-denied.txt` 默认 `ACAO: *`，`5/5` 回归全绿）；`render-blocking-status-link.html` 清除 `stylesheet-head-dynamic-dom`。
+
+### Phase 2965 (2026-12-28) — **🚀 `navigate-multiple-*` 3/3 满贯（`1,583 / 1,933 = 81.89%`，本会话 `+185 PASS`）**
+- 去除 `!jsIsUndefined(pending_non_intr_ev) &&` 恢复 `location.href` `navigatesuccess #2`（`626ms` 增量重编），`navigate-multiple-{navigation-navigate,history-pushState,location}` **3/3 全绿**，`navigation-api/` 达 **`383 / 443 = 86.5%`**。

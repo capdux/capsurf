@@ -1653,7 +1653,31 @@ fn ndcScriptTextSink(ctx: *JSContext, node: JSValue): []const u8 {
                         anc = next_anc;
                     }
                     JS_FreeValue(ctx, anc);
-                    const is_parser_inserted = getPropBool(ctx, node, "_isParserInserted");
+                    let is_parser_inserted = getPropBool(ctx, node, "_isParserInserted");
+                    if (!is_parser_inserted && in_head && !is_media_print && is_stylesheet) {
+                        const g_pi = JS_GetGlobalObject(ctx);
+                        let doc_pi = JS_GetPropertyStr(ctx, node, "ownerDocument");
+                        if (doc_pi.tag != JS_TAG_OBJECT) {
+                            JS_FreeValue(ctx, doc_pi);
+                            doc_pi = JS_GetPropertyStr(ctx, g_pi, "document");
+                        }
+                        if (doc_pi.tag == JS_TAG_OBJECT) {
+                            const pb_map = JS_GetPropertyStr(ctx, doc_pi, "_capsurf_parser_blocking_links");
+                            if (pb_map.tag == JS_TAG_OBJECT) {
+                                if (pb_key_z := ndcDupeZ(alloc, timing_url)) {
+                                    defer unsafe { alloc.free(pb_key_z); }
+                                    const pb_val = JS_GetPropertyStr(ctx, pb_map, pb_key_z.ptr);
+                                    if (jsToBool(ctx, pb_val)) {
+                                        is_parser_inserted = true;
+                                    }
+                                    JS_FreeValue(ctx, pb_val);
+                                }
+                            }
+                            JS_FreeValue(ctx, pb_map);
+                        }
+                        JS_FreeValue(ctx, doc_pi);
+                        JS_FreeValue(ctx, g_pi);
+                    }
                     const is_render_blocking = in_head && !is_media_print && (has_blocking_render || (is_stylesheet && is_parser_inserted));
                     let prefetch_body_size: usize = 0;
                     if (is_prefetch) {

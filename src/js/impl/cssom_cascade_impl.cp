@@ -109,6 +109,16 @@ fn ccContainsByte(s: []const u8, b: u8): bool {
     return std.mem.indexOfScalar(u8, s, b) != null;
 }
 
+fn ccContainsIgnoreCase(hay: []const u8, needle: []const u8): bool {
+    if (needle.len == 0) return true;
+    if (hay.len < needle.len) return false;
+    let i: usize = 0;
+    while (i + needle.len <= hay.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(hay[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
 fn ccContainsIgnoreCaseWord(hay: []const u8, word: []const u8): bool {
     if (word.len == 0 || hay.len < word.len) return false;
     let i: usize = 0;
@@ -1271,7 +1281,7 @@ fn calcMatchingSpecificityWithJsNs(
         if (s.len == 0) continue;
         let ok = false;
         const js_sel = jsNewString(cctx.ctx, s);
-        if (use_ns) {
+        if (use_ns || (has_match_ns_fn && ccContainsIgnoreCase(s, ":state("))) {
             let args: [5]JSValue = [el, js_sel, jsNull(), jsBool(true), js_ns_obj];
             const res = JS_Call(cctx.ctx, match_ns_fn, cctx.global_obj, 5, unsafe { @ptrCast(&args[0]) });
             if (jsIsException(res)) {
