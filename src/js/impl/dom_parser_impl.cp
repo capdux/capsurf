@@ -1921,10 +1921,8 @@ fn parseDocumentNative(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): JS
         return webidlThrowTypeError(ctx, msg_ob.asSlice());
     }
 
-    let raw_input_ob = OwnedBytes.init(alloc);
-    if (!jsIsNull(str_val) && !jsIsUndefined(str_val)) {
-        raw_input_ob = jsValToOwnedBytes(ctx, alloc, str_val) catch return jsException();
-    }
+    // Per WebIDL (TrustedHTML or DOMString), null -> "null" and undefined -> "undefined".
+    const raw_input_ob = jsValToOwnedBytes(ctx, alloc, str_val) catch return jsException();
 
     const input_ob = normalizeCrLfOwned(alloc, raw_input_ob.asSlice()) catch return jsException();
     const input = input_ob.asSlice();

@@ -3652,3 +3652,10 @@
 - [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)：`iiHandleIframeNavigation` 新增 CSP `frame-ancestors` 祖先链校验与阻断逻辑（置 `_cspFrameAncestorsBlocked` / `_opaqueSandbox`、`contentDocument = null`、仍派发 `load`）。
 - [wpt_native_runner.cp](file:///data/dev/capsurf/src/eval/wpt_native_runner.cp)：新增 `.sub.headers` sidecar 回退读取与 `{{GET[key]}}` 查询参数模板插值。
 - **回归门禁（`temp/wpt_dbg_p2855`, `2.56s`）**：`domparsing/` (`33/33`)、`custom-elements/` (`17/17`)、`html/dom/idlharness.any.html` (`1/1`)，合计 **`51/51 = 1,424/1,424` 零回归**。
+
+## Phase 2856 (2026-12-27) — 🚀 **单批 `+18 PASS`！`frame-ancestors/` 飙至 `29/30 (96.7%)`，`wpt-tier1` 达 `890 / 1,933 = 46.04%`**
+- [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)：在 iframe `__capsurf_native_load_fixture` 快路径守卫排除 `/content-security-policy/`，强制走 `nativeFetch()` → `.sub.headers` + `{{GET[policy]}}` + `faBlocked` 拦截。
+- [fetch_core_impl.cp](file:///data/dev/capsurf/src/js/impl/fetch_core_impl.cp)：导航请求（`st.is_navigation`）构造响应头改用 `"basic"` 过滤级别，避免跨域 `cors` 过滤剔除 `content-security-policy`（`content-security-policy/frame-ancestors/` **`12 -> 29/30 = 96.7%`, `+17 PASS`, 0 回归**）。
+- [dom_parser_impl.cp](file:///data/dev/capsurf/src/js/impl/dom_parser_impl.cp)：`parseDocumentNative` 对 `null`/`undefined` 按 WebIDL 转为 `"null"`/`"undefined"`（`trusted-types/DOMParser-parseFromString.html` **`1/2 -> 2/2 PASS`, `trusted-types/` `99/213`**）。
+- [html_element_impl.cp](file:///data/dev/capsurf/src/js/impl/html_element_impl.cp)：`qjs_builtin_html_element_ctor` 改为 `_constructionStacks` / `_upgradeTarget` 直接弹出模式（`customized-builtins` 12 例待进一步排查 `HTMLDetailsElement` 构造路径）。
+- **回归门禁（`temp/wpt_dbg_p2856`, `2.03s`）**：`domparsing/` (`33/33`)、`custom-elements/` (`17/17`)、`html/dom/idlharness.any.html` (`1/1`)，合计 **`51/51 = 1,424/1,424` 零回归**。

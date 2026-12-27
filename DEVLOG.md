@@ -2238,3 +2238,7 @@
 ### Phase 2855 (2026-12-27) — **`execCommand` TT Sink + `frame-ancestors` 底座（`wpt-tier1` `872 / 1,933 = 45.11%`）**
 - `editing_dispatch.cp` 前移 `ttRequireHtml` + `editing_insert_html_hr_lb.cp` 去二次校验，`block-Document-execCommand.html` 转绿（`trusted-types/` `97 -> 98/213`）。
 - 同步落地 `html_image_iframe_impl.cp` 的 `frame-ancestors` 阻断与 `wpt_native_runner.cp` 的 `.sub.headers` + `{{GET[key]}}` 插值；下一步定位 `frame-ancestors-none-block.html` 的响应头透传细节，并排查 `custom-elements/reactions/customized-builtins/` 12/14 失败簇。
+
+### Phase 2856 (2026-12-27) — 🚀 **`frame-ancestors/` `29/30 (96.7%)` + `DOMParser` null（`wpt-tier1` `890 / 1,933 = 46.04%`）**
+- `strace` 实锤 `html_image_iframe_impl.cp:7452` 快路径直接绕过 `nativeFetch` 与 `.sub.headers`；排除 `/content-security-policy/` 并让 `fetch_core_impl.cp` 对 `st.is_navigation` 保留 `basic` 响应头，一举翻盘 `17` 个 `frame-ancestors/` 用例（`29/30`, 0 回归，并触发 `content-security-policy/` 其他子目录连锁转绿）。
+- `dom_parser_impl.cp` 按 WebIDL 将 `null` 转为 `"null"`，`DOMParser-parseFromString.html` 转绿（`trusted-types/` `99/213`）。

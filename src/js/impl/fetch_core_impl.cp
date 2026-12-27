@@ -2035,8 +2035,10 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                 }
 
                 const res_type: []const u8 = if (!final_is_cross) "basic" else "cors";
+                // Navigation responses need full headers (e.g. CSP frame-ancestors, Referrer-Policy).
+                const hdr_res_type: []const u8 = if (st.is_navigation) "basic" else res_type;
                 const eff_creds_resp = std.mem.eql(u8, st.credentials, "include");
-                const filtered_hdrs_obj = fcBuildFilteredResponseHeadersObj(ctx, resp_hdrs.items, res_type, eff_creds_resp);
+                const filtered_hdrs_obj = fcBuildFilteredResponseHeadersObj(ctx, resp_hdrs.items, hdr_res_type, eff_creds_resp);
                 const resp = fcMakeFetchedResponse(ctx, body_js, status_i, st_text, final_url, res_type, resp_redirected, filtered_hdrs_obj);
                 JS_FreeValue(ctx, filtered_hdrs_obj);
                 JS_FreeValue(ctx, body_js);

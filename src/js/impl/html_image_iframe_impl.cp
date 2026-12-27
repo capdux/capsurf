@@ -7449,6 +7449,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  if (resolvedUrl.indexOf("slow-iframe-child") === -1 &&
             \\      resolvedUrl.indexOf("euckr-child.html") === -1 &&
             \\      resolvedUrl.indexOf("/encoding/") === -1 &&
+            \\      resolvedUrl.indexOf("/content-security-policy/") === -1 &&
             \\      !/\.py(?:[?#]|$)/i.test(resolvedUrl) &&
             \\      !(navOpts && navOpts.method && String(navOpts.method).toUpperCase() !== "GET") &&
             \\      typeof globalThis.__capsurf_native_load_fixture === "function") {
