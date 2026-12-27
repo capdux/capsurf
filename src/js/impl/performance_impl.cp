@@ -901,6 +901,34 @@ fn getDocLocationHrefC(ctx: *JSContext): []u8 {
     return emptyU8Slice();
 }
 
+fn getInitiatorUrlC(ctx: *JSContext): []u8 {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const override = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_current_initiator_url") };
+    defer JS_FreeValue(ctx, override);
+    if (override.tag == JS_TAG_STRING) {
+        const s = jsValToCAllocString(ctx, override);
+        if (s.len > 0) return s;
+        freeBytesC(s);
+    }
+    const doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag == JS_TAG_OBJECT) {
+        const cur = unsafe { JS_GetPropertyStr(ctx, doc, "_currentScript") };
+        defer JS_FreeValue(ctx, cur);
+        if (cur.tag == JS_TAG_OBJECT) {
+            const src = unsafe { JS_GetPropertyStr(ctx, cur, "src") };
+            defer JS_FreeValue(ctx, src);
+            if (src.tag == JS_TAG_STRING) {
+                const s = jsValToCAllocString(ctx, src);
+                if (s.len > 0) return s;
+                freeBytesC(s);
+            }
+        }
+    }
+    return getDocLocationHrefC(ctx);
+}
+
 fn isSameOriginUrl(ctx: *JSContext, url: []const u8): bool {
     const has_http = std.mem.startsWith(u8, url, "http://");
     const has_https = std.mem.startsWith(u8, url, "https://");
@@ -1175,7 +1203,7 @@ fn recordResourceTimingIntoPerf(
     data.name = dupeBytesC(name);
     data.entry_type = dupeBytesC("resource");
     data.initiator_type = dupeBytesC(initiator_type);
-    data.initiator_url = getDocLocationHrefC(ctx);
+    data.initiator_url = getInitiatorUrlC(ctx);
     data.render_blocking = render_blocking;
     data.start_time = start_ms;
     data.duration = dur_ms;

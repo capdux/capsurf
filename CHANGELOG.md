@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3019 (2026-12-28) — `RT` `initiatorUrl` 双破冰（`external-script` `0->2/4`, `external-script-in-posted-task` `0->2/4`）！`wpt-tier1` 子测试 **`6,857 / 8,973 (76.42%)`**
+- `src/js/impl/performance_impl.cp`：新增 `getInitiatorUrlC(ctx)`（优先读取 `globalThis.__capsurf_current_initiator_url`，其次 `document._currentScript.src`，均为空回退 `getDocLocationHrefC`）。
+- `src/js/impl/highlight_scheduler_impl.cp`：`SchedulerTask` 捕获 `initiator_url` 并在 `qjs_scheduler_drain_cb` 执行回调期间临时设置/恢复 `globalThis.__capsurf_current_initiator_url`。
+- 实测：`external-script.html` **`0/4 -> 2/4`**、`external-script-in-posted-task.html` **`0/4 -> 2/4`**（全部 4/4 核心回归零回归）。
+- `test/stats.db`：`wpt-tier1` **1,674 / 1,933 (86.60%)** | 子测试 **6,857 / 8,973 (76.42%)** | `resource-timing` **56 / 77**（子测试 **117 / 242**）。
+
 ### Phase 3018 (2026-12-28) — 🏆 **`resource-timing/iframe-sequence-of-events.html` `19/19 PASS`！`parser-sets-attributes-and-children` `3/5 -> 4/5`！**
 - `src/js/impl/html_image_iframe_impl.cp`：在 `__capsurf_recordIframeResourceTiming` 后同步推进未初始化 `framePerf.timeOrigin` / `__capsurf_startPerfNow`，并让 `framePerf.now()` 动态读取 `__capsurf_startPerfNow`；`resource-timing/iframe-sequence-of-events.html` **`18/19 -> 19/19 PASS`**！
 - `src/eval/wpt_native_runner.cp`, `src/js/impl/html_element_impl.cp`：HTML parser 同步创建路径传 `hideAttributesInConstructor: true`，构造器期间临时遮蔽 `element.attributes` 并在返回后立即删除恢复；`custom-elements/parser/parser-sets-attributes-and-children.html` **`3/5 -> 4/5`**（全部 5/5 核心回归零回归）。

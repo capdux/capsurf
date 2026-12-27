@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3019 (2026-12-28) — `initiatorUrl` 传播打通（`RT` 子测试 `113 -> 117`）
+- **`getInitiatorUrlC` + `scheduler.postTask` 传播**：同步资源（`empty.js` / `green.html`）在两份用例中全部转绿（双 `0/4 -> 2/4`）；剩余 `empty_style.css` / `blue.png` 属异步微任务/图片加载时 `_currentScript` 已清空（只需在 `<link>`/`<img>` 发起点快照 `initiatorUrl` 即可双双 `4/4 PASS`！）。
+
 ### Phase 3018 (2026-12-28) — `iframe-sequence-of-events` `19/19` & `parser-sets-attributes-and-children` `4/5`
 - **Iframe `timeOrigin` 对齐**：微任务阶段记录 RT 时同步推进 `framePerf.timeOrigin` / `__capsurf_startPerfNow`，消除 13ms `domContentLoadedEventStart` 倒挂，`iframe-sequence-of-events` 达成 **19/19 PASS**。
 - **Parser CE 构造期隐藏属性**：仅在 `hideAttributesInConstructor: true` 标志下以 `JS_DefinePropertyValueStr` 临时遮蔽 `attributes` 并零副作用恢复，`parser-sets-attributes-and-children` 升至 **`4/5`**（仅剩 `firstChild instanceof Text`）。

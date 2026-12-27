@@ -1983,9 +1983,41 @@ struct SchedulerTask {
     signal: JSValue,
     on_abort_fn: JSValue,
     delay_timer_id: JSValue,
+    initiator_url: JSValue,
     priority: u8,
     aborted: bool,
     is_yield: bool,
+}
+
+fn getCurrentInitiatorUrl(ctx: *JSContext): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag != JS_TAG_OBJECT) return jsUndefined();
+
+    const cur_script = unsafe { JS_GetPropertyStr(ctx, doc, "_currentScript") };
+    defer JS_FreeValue(ctx, cur_script);
+    if (cur_script.tag == JS_TAG_OBJECT) {
+        const src_val = unsafe { JS_GetPropertyStr(ctx, cur_script, "src") };
+        if (jsIsException(src_val)) {
+            clearPendingException(ctx);
+        } else if (!jsIsUndefined(src_val) && !jsIsNull(src_val)) {
+            let len: usize = 0;
+            const cstr = JS_ToCStringLen2(ctx, &len, src_val, 0);
+            if (cstr != null) {
+                const ok = len > 0;
+                JS_FreeCString(ctx, cstr);
+                if (ok) return src_val;
+            } else {
+                clearPendingException(ctx);
+            }
+            JS_FreeValue(ctx, src_val);
+        } else {
+            JS_FreeValue(ctx, src_val);
+        }
+    }
+    return jsUndefined();
 }
 
 struct SchedulerData {
@@ -2004,6 +2036,7 @@ fn freeSchedulerTaskRT(rt: *JSRuntime, task: *SchedulerTask!) {
     JS_FreeValueRT(rt, task.signal);
     JS_FreeValueRT(rt, task.on_abort_fn);
     JS_FreeValueRT(rt, task.delay_timer_id);
+    JS_FreeValueRT(rt, task.initiator_url);
     // SchedulerTask is heap-allocated for QuickJS async queue lifetime.
     unsafe { std.heap.c_allocator.destroy(task); }
 }
@@ -2015,6 +2048,7 @@ fn markSchedulerTask(rt: *JSRuntime, task: *SchedulerTask!, mark_func: (@c fn(rt
     JS_MarkValue(rt, task.signal, mark_func);
     JS_MarkValue(rt, task.on_abort_fn, mark_func);
     JS_MarkValue(rt, task.delay_timer_id, mark_func);
+    JS_MarkValue(rt, task.initiator_url, mark_func);
 }
 
 @c fn qjs_scheduler_finalizer(rt: *JSRuntime, val: JSValue) {
@@ -2118,6 +2152,7 @@ fn isSignalAborted(ctx: *JSContext, sig: JSValue): bool {
         JS_FreeValue(ctx, t.signal);
         JS_FreeValue(ctx, t.on_abort_fn);
         JS_FreeValue(ctx, t.delay_timer_id);
+        JS_FreeValue(ctx, t.initiator_url);
         unsafe { std.heap.c_allocator.destroy(t); }
     }
     if (next_task == null) {
@@ -2133,6 +2168,7 @@ fn isSignalAborted(ctx: *JSContext, sig: JSValue): bool {
             JS_FreeValue(ctx, t.signal);
             JS_FreeValue(ctx, t.on_abort_fn);
             JS_FreeValue(ctx, t.delay_timer_id);
+            JS_FreeValue(ctx, t.initiator_url);
             unsafe { std.heap.c_allocator.destroy(t); }
         }
     }
@@ -2149,6 +2185,7 @@ fn isSignalAborted(ctx: *JSContext, sig: JSValue): bool {
             JS_FreeValue(ctx, t.signal);
             JS_FreeValue(ctx, t.on_abort_fn);
             JS_FreeValue(ctx, t.delay_timer_id);
+            JS_FreeValue(ctx, t.initiator_url);
             unsafe { std.heap.c_allocator.destroy(t); }
         }
     }
@@ -2183,8 +2220,23 @@ fn isSignalAborted(ctx: *JSContext, sig: JSValue): bool {
         const r = unsafe { JS_Call(ctx, task.resolve, jsUndefined(), 1, @ptrCast(&res_args[0])) };
         if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
     } else {
+        const global = JS_GetGlobalObject(ctx);
+        const has_init = !jsIsUndefined(task.initiator_url) && !jsIsNull(task.initiator_url);
+        let prev_init = jsUndefined();
+        if (has_init) {
+            prev_init = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_current_initiator_url") };
+            if (jsIsException(prev_init)) {
+                clearPendingException(ctx);
+                prev_init = jsUndefined();
+            }
+            * = unsafe { JS_SetPropertyStr(ctx, global, "__capsurf_current_initiator_url", JS_DupValue(ctx, task.initiator_url)) };
+        }
         let dummy: [1]JSValue = [jsUndefined()];
         const cb_res = unsafe { JS_Call(ctx, task.cb, jsUndefined(), 0, @ptrCast(&dummy[0])) };
+        if (has_init) {
+            * = unsafe { JS_SetPropertyStr(ctx, global, "__capsurf_current_initiator_url", prev_init) };
+        }
+        JS_FreeValue(ctx, global);
         if (jsIsException(cb_res)) {
             const exc = JS_GetException(ctx);
             let rej_args: [1]JSValue = [exc];
@@ -2205,6 +2257,7 @@ fn isSignalAborted(ctx: *JSContext, sig: JSValue): bool {
     JS_FreeValue(ctx, task.signal);
     JS_FreeValue(ctx, task.on_abort_fn);
     JS_FreeValue(ctx, task.delay_timer_id);
+    JS_FreeValue(ctx, task.initiator_url);
     unsafe { std.heap.c_allocator.destroy(task); }
     return jsUndefined();
 }
@@ -2505,6 +2558,7 @@ fn rejectPromiseWithTypeError(ctx: *JSContext, resolving: *const [2]JSValue, msg
         signal: sig,
         on_abort_fn: jsUndefined(),
         delay_timer_id: jsInt(0),
+        initiator_url: getCurrentInitiatorUrl(ctx),
         priority: prio,
         aborted: false,
         is_yield: false,
@@ -2536,6 +2590,7 @@ fn rejectPromiseWithTypeError(ctx: *JSContext, resolving: *const [2]JSValue, msg
             JS_FreeValue(ctx, task.reject);
             JS_FreeValue(ctx, task.signal);
             JS_FreeValue(ctx, task.on_abort_fn);
+            JS_FreeValue(ctx, task.initiator_url);
             unsafe { std.heap.c_allocator.destroy(task); }
             JS_FreeValue(ctx, promise);
             return jsException();
@@ -2583,6 +2638,7 @@ fn rejectPromiseWithTypeError(ctx: *JSContext, resolving: *const [2]JSValue, msg
         signal: jsUndefined(),
         on_abort_fn: jsUndefined(),
         delay_timer_id: jsInt(0),
+        initiator_url: jsUndefined(),
         priority: 1,
         aborted: false,
         is_yield: true,
