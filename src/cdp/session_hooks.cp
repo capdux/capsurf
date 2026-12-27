@@ -3001,6 +3001,25 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    return Promise.resolve();\n" ++
     "  };\n" ++
     "  g.InstallEvent = InstallEvent;\n" ++
+    "  function FetchEvent(type, init) {\n" ++
+    "    ExtendableEvent.call(this, type, init);\n" ++
+    "    this.request = (init && init.request !== undefined) ? init.request : null;\n" ++
+    "    this.clientId = (init && init.clientId !== undefined) ? String(init.clientId) : '';\n" ++
+    "    this.resultingClientId = (init && init.resultingClientId !== undefined) ? String(init.resultingClientId) : '';\n" ++
+    "    this.preloadResponse = (init && init.preloadResponse !== undefined) ? init.preloadResponse : Promise.resolve(undefined);\n" ++
+    "    this.handled = Promise.resolve(undefined);\n" ++
+    "    this._respondWithCalled = false;\n" ++
+    "    this._responsePromise = null;\n" ++
+    "  }\n" ++
+    "  FetchEvent.prototype = Object.create(ExtendableEvent.prototype);\n" ++
+    "  FetchEvent.prototype.constructor = FetchEvent;\n" ++
+    "  FetchEvent.prototype.respondWith = function(r) {\n" ++
+    "    if (this._respondWithCalled) throw new DOMException(\"Failed to execute 'respondWith' on 'FetchEvent': The fetch event has already been responded to.\", 'InvalidStateError');\n" ++
+    "    this._respondWithCalled = true;\n" ++
+    "    var pr = Promise.resolve(r);\n" ++
+    "    this._responsePromise = pr;\n" ++
+    "    this.waitUntil(pr);\n" ++
+    "  };\n" ++
     "  function Blob(parts, opts) {\n" ++
     "    var chunks = []; var total = 0;\n" ++
     "    if (parts !== undefined && parts !== null) {\n" ++
@@ -3214,7 +3233,27 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    try { Object.defineProperty(ab, 'byteLength', { get: function() { return 0; }, configurable: true }); } catch (e) {}\n" ++
     "    return cp;\n" ++
     "  }\n" ++
-    "  function _encodePayload(value, transferOrOpts) {\n" ++
+    "  var _nextLocalPortId = 1;\n" ++
+    "  var _localPortMap = new Map();\n" ++
+    "  function _transferLocalPort(p) {\n" ++
+    "    if (p._bridgeId > 0) return p._bridgeId;\n" ++
+    "    var pid = -(_nextLocalPortId++);\n" ++
+    "    var np = Object.create(MessagePort.prototype);\n" ++
+    "    np._peer = p._peer;\n" ++
+    "    np._started = false;\n" ++
+    "    np._closed = false;\n" ++
+    "    np._queue = Array.isArray(p._queue) ? p._queue.slice() : [];\n" ++
+    "    np._listeners = new Map();\n" ++
+    "    np._onmessage = null;\n" ++
+    "    np._onmessageerror = null;\n" ++
+    "    if (p._peer) p._peer._peer = np;\n" ++
+    "    p._peer = null;\n" ++
+    "    p._queue = [];\n" ++
+    "    p._closed = true;\n" ++
+    "    _localPortMap.set(pid, np);\n" ++
+    "    return pid;\n" ++
+    "  }\n" ++
+    "  function _encodePayloadImpl(value, transferOrOpts) {\n" ++
     "    var transfer = [];\n" ++
     "    if (transferOrOpts !== undefined && transferOrOpts !== null) {\n" ++
     "      if (typeof transferOrOpts !== 'object') throw new TypeError('Transfer list must be an object');\n" ++
@@ -3227,8 +3266,19 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if ((typeof it !== 'object' && typeof it !== 'function') || it === null) throw new TypeError('Transfer list items must be objects');\n" ++
     "      if (seen.has(it)) throw new DOMException('Duplicate transferable', 'DataCloneError');\n" ++
     "      seen.add(it);\n" ++
-    "      if (!(it instanceof ArrayBuffer)) throw new DOMException('Only ArrayBuffers can be transferred', 'DataCloneError');\n" ++
-    "      if (it.detached) throw new DOMException('ArrayBuffer already detached', 'DataCloneError');\n" ++
+    "      var isPort = (typeof MessagePort === 'function' && it instanceof MessagePort);\n" ++
+    "      if (!(it instanceof ArrayBuffer) && !isPort) throw new DOMException('Only ArrayBuffers can be transferred', 'DataCloneError');\n" ++
+    "      if (it instanceof ArrayBuffer && it.detached) throw new DOMException('ArrayBuffer already detached', 'DataCloneError');\n" ++
+    "      if (isPort && it._closed) throw new DOMException('MessagePort is closed', 'DataCloneError');\n" ++
+    "    }\n" ++
+    "    var transferredPortIds = new Map();\n" ++
+    "    var portIds = [];\n" ++
+    "    function encPort(p) {\n" ++
+    "      if (transferredPortIds.has(p)) return { __t: 'port', id: transferredPortIds.get(p) };\n" ++
+    "      var pid = _transferLocalPort(p);\n" ++
+    "      transferredPortIds.set(p, pid);\n" ++
+    "      portIds.push(pid);\n" ++
+    "      return { __t: 'port', id: pid };\n" ++
     "    }\n" ++
     "    function enc(v) {\n" ++
     "      if (v === undefined) return { __t: 'undef' };\n" ++
@@ -3236,6 +3286,10 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (v === null || typeof v === 'boolean' || typeof v === 'string') return v;\n" ++
     "      if (typeof v === 'function' || typeof v === 'symbol') throw new DOMException('Cannot clone ' + typeof v, 'DataCloneError');\n" ++
     "      if (typeof SharedArrayBuffer !== 'undefined' && v instanceof SharedArrayBuffer) throw new DOMException('SharedArrayBuffer transfer requires self.crossOriginIsolated.', 'DataCloneError');\n" ++
+    "      if (typeof MessagePort === 'function' && v instanceof MessagePort) {\n" ++
+    "        if (!seen.has(v)) throw new DOMException('MessagePort must be listed in transfer list', 'DataCloneError');\n" ++
+    "        return encPort(v);\n" ++
+    "      }\n" ++
     "      if (v instanceof ArrayBuffer) {\n" ++
     "        var ab = seen.has(v) ? _detachAb(v) : v;\n" ++
     "        return { __t: 'ab', d: Array.from(new Uint8Array(ab)) };\n" ++
@@ -3257,12 +3311,19 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = enc(v[ks[j]]); return o;\n" ++
     "    }\n" ++
     "    var encoded = enc(value);\n" ++
-    "    transfer.forEach(function(ab) { if (!ab.detached) _detachAb(ab); });\n" ++
-    "    return JSON.stringify(encoded);\n" ++
+    "    transfer.forEach(function(item) {\n" ++
+    "      if (item instanceof ArrayBuffer) { if (!item.detached) _detachAb(item); }\n" ++
+    "      else if (typeof MessagePort === 'function' && item instanceof MessagePort) { encPort(item); }\n" ++
+    "    });\n" ++
+    "    return { data: JSON.stringify(encoded), portIds: portIds };\n" ++
     "  }\n" ++
-    "  function _decodePayload(jsonStr) {\n" ++
+    "  function _encodePayload(value, transferOrOpts) {\n" ++
+    "    return _encodePayloadImpl(value, transferOrOpts).data;\n" ++
+    "  }\n" ++
+    "  function _decodePayload(jsonStr, portCache) {\n" ++
     "    if (!jsonStr) return undefined;\n" ++
     "    var raw = JSON.parse(jsonStr);\n" ++
+    "    var decCache = portCache || new Map();\n" ++
     "    function dec(v) {\n" ++
     "      if (v === null || typeof v !== 'object') return v;\n" ++
     "      if (Array.isArray(v)) return v.map(dec);\n" ++
@@ -3274,7 +3335,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (v.__t === 'ta') { var buf = dec(v.b); var Ctor = g[v.c] || Uint8Array; return new Ctor(buf, v.o, v.l); }\n" ++
     "      if (v.__t === 'blob' && typeof Blob !== 'undefined') return new Blob([new Uint8Array(v.d || [])], { type: v.t || '' });\n" ++
     "      if (v.__t === 'wasm_mod' && typeof g.__capsurf_wasm_mod_decode === 'function') return g.__capsurf_wasm_mod_decode(v.id);\n" ++
-    "      if (v.__t === 'port') return _getOrCreateBridgePort(v.id);\n" ++
+    "      if (v.__t === 'port') return _getOrCreateBridgePort(v.id, decCache);\n" ++
     "      var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = dec(v[ks[j]]); return o;\n" ++
     "    }\n" ++
     "    return dec(raw);\n" ++
@@ -3539,12 +3600,19 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this._flush();\n" ++
     "  };\n" ++
     "  var _bridgePortMap = new Map();\n" ++
-    "  function _getOrCreateBridgePort(id) {\n" ++
+    "  function _getOrCreateBridgePort(id, portCache) {\n" ++
+    "    if (portCache && portCache.has(id)) return portCache.get(id);\n" ++
+    "    if (id < 0 && _localPortMap.has(id)) {\n" ++
+    "      var lp = _localPortMap.get(id);\n" ++
+    "      if (portCache) portCache.set(id, lp);\n" ++
+    "      return lp;\n" ++
+    "    }\n" ++
     "    var p = _bridgePortMap.get(id);\n" ++
-    "    if (p) return p;\n" ++
+    "    if (p) { if (portCache) portCache.set(id, p); return p; }\n" ++
     "    p = Object.create(MessagePort.prototype);\n" ++
     "    p._peer = null; p._bridgeId = id; p._started = false; p._closed = false; p._queue = []; p._listeners = new Map(); p._onmessage = null; p._onmessageerror = null;\n" ++
     "    _bridgePortMap.set(id, p);\n" ++
+    "    if (portCache) portCache.set(id, p);\n" ++
     "    return p;\n" ++
     "  }\n" ++
     "  g.__capsurf_port_deliver = function(id, jsonStr) {\n" ++
@@ -3797,6 +3865,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    g.location = Object.freeze({ href: loc.href, origin: loc.origin !== 'null' ? loc.origin : _creatorOrigin, protocol: loc.protocol, host: loc.host, hostname: loc.hostname, port: loc.port, pathname: loc.pathname, search: loc.search, hash: loc.hash, toString: function(){ return loc.href; } });\n" ++
     "    g.navigator = Object.freeze({ userAgent: ua || '', language: 'en-US', languages: Object.freeze(['en-US']), platform: 'Linux x86_64', onLine: true, hardwareConcurrency: 1 });\n" ++
     "    if (_isServiceWorker) {\n" ++
+    "      g.FetchEvent = FetchEvent;\n" ++
     "      g._swClose = g.close;\n" ++
     "      delete g.close;\n" ++
     "      function Client() { throw new TypeError('Illegal constructor'); }\n" ++
@@ -3872,15 +3941,22 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          state: 'activated',\n" ++
     "          postMessage: function(msg, transferOrOpts) {\n" ++
     "            if (arguments.length === 0) throw new TypeError(\"Failed to execute 'postMessage' on 'ServiceWorker': 1 argument required, but only 0 present.\");\n" ++
-    "            var enc = _encodePayload(msg, transferOrOpts);\n" ++
+    "            var encRes = _encodePayloadImpl(msg, transferOrOpts);\n" ++
     "            g.setTimeout(function() {\n" ++
     "              if (_closing) return;\n" ++
-    "              var data = _decodePayload(enc);\n" ++
+    "              var portCache = new Map();\n" ++
+    "              var data = _decodePayload(encRes.data, portCache);\n" ++
+    "              var decodedPorts = [];\n" ++
+    "              for (var pi = 0; pi < encRes.portIds.length; pi++) {\n" ++
+    "                var pid = encRes.portIds[pi];\n" ++
+    "                decodedPorts.push(_getOrCreateBridgePort(pid, portCache));\n" ++
+    "                if (pid < 0) _localPortMap.delete(pid);\n" ++
+    "              }\n" ++
     "              var ev = new ExtendableMessageEvent('message', {\n" ++
     "                data: data,\n" ++
     "                origin: (g.location && g.location.origin) ? g.location.origin : _creatorOrigin,\n" ++
     "                source: null,\n" ++
-    "                ports: [],\n" ++
+    "                ports: decodedPorts,\n" ++
     "                _trusted: true\n" ++
     "              });\n" ++
     "              dispatchOnScope('message', ev);\n" ++
@@ -3895,6 +3971,27 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      };\n" ++
     "      g.registration = regObj;\n" ++
     "    }\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_dispatch_fetch = function(reqObj) {\n" ++
+    "    if (!_isServiceWorker || _closing) return Promise.resolve({ responded: false, response: null });\n" ++
+    "    var req = (reqObj && typeof reqObj === 'object') ? reqObj : { url: String(reqObj || ''), method: 'GET', headers: {} };\n" ++
+    "    var clientId = (req && req.clientId !== undefined) ? String(req.clientId) : '';\n" ++
+    "    var resultingClientId = (req && req.resultingClientId !== undefined) ? String(req.resultingClientId) : '';\n" ++
+    "    var fe = new FetchEvent('fetch', {\n" ++
+    "      request: req,\n" ++
+    "      clientId: clientId,\n" ++
+    "      resultingClientId: resultingClientId,\n" ++
+    "      _trusted: true\n" ++
+    "    });\n" ++
+    "    dispatchOnScope('fetch', fe);\n" ++
+    "    if (!fe._respondWithCalled || !fe._responsePromise) {\n" ++
+    "      return Promise.resolve({ responded: false, response: null });\n" ++
+    "    }\n" ++
+    "    return fe._responsePromise.then(function(resp) {\n" ++
+    "      return { responded: true, response: resp };\n" ++
+    "    }, function(err) {\n" ++
+    "      return { responded: true, error: String(err && err.message ? err.message : err) };\n" ++
+    "    });\n" ++
     "  };\n" ++
     "  g.__capsurf_sw_lifecycle = function() {\n" ++
     "    if (!_isServiceWorker || _closing) return;\n" ++
@@ -3961,6 +4058,9 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    }\n" ++
     "    return win.__capsurf_sw_client_id;\n" ++
     "  }\n" ++
+    "  g.__capsurf_sw_init_focus_tracking = function(win) {\n" ++
+    "    return _ensureClient(win || g);\n" ++
+    "  };\n" ++
     "  function _collectWindows(rootWin) {\n" ++
     "    var list = [];\n" ++
     "    var seen = [];\n" ++

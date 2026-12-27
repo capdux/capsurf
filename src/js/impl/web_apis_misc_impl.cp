@@ -2847,6 +2847,70 @@ fn navUpdateLocationHash(ctx: *JSContext, target_url_val: JSValue) {
     }
 }
 
+fn navMaybeNavigateIframe(
+    ctx: *JSContext,
+    top_g: JSValue,
+    realm_g: JSValue,
+    target_url_val: JSValue,
+    nt_slice: []const u8,
+) {
+    if (realm_g.tag != JS_TAG_OBJECT || top_g.tag != JS_TAG_OBJECT) return;
+    let iframe_el = unsafe { JS_GetPropertyStr(ctx, realm_g, "_frameElement") };
+    if (jsIsException(iframe_el)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        iframe_el = jsUndefined();
+    }
+    if (iframe_el.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, iframe_el);
+        iframe_el = jsUndefined();
+        const doc = unsafe { JS_GetPropertyStr(ctx, realm_g, "document") };
+        if (jsIsException(doc)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else if (doc.tag == JS_TAG_OBJECT) {
+            iframe_el = unsafe { JS_GetPropertyStr(ctx, doc, "_iframeElement") };
+            if (jsIsException(iframe_el)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                iframe_el = jsUndefined();
+            }
+        }
+        JS_FreeValue(ctx, doc);
+    }
+    defer JS_FreeValue(ctx, iframe_el);
+    if (iframe_el.tag != JS_TAG_OBJECT) return;
+
+    const nav_iframe_fn = unsafe { JS_GetPropertyStr(ctx, top_g, "__capsurf_navigate_iframe") };
+    defer JS_FreeValue(ctx, nav_iframe_fn);
+    if (!JS_IsFunction(ctx, nav_iframe_fn)) return;
+
+    let opts_type: []const u8 = "";
+    if (std.mem.eql(u8, nt_slice, "reload")) {
+        opts_type = "reload";
+    } else if (std.mem.eql(u8, nt_slice, "replace")) {
+        opts_type = "replace";
+    } else if (std.mem.eql(u8, nt_slice, "traverse")) {
+        opts_type = "back_forward";
+    }
+
+    if (opts_type.len > 0) {
+        const opts = JS_NewObject(ctx);
+        if (jsIsException(opts)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            return;
+        }
+        defer JS_FreeValue(ctx, opts);
+        unsafe { * = JS_SetPropertyStr(ctx, opts, "type", jsNewString(ctx, opts_type)); }
+        let nargs: [3]JSValue = [iframe_el, target_url_val, opts];
+        const nr = unsafe { JS_Call(ctx, nav_iframe_fn, top_g, 3, @ptrCast(&nargs[0])) };
+        if (jsIsException(nr)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, nr);
+    } else {
+        let nargs: [2]JSValue = [iframe_el, target_url_val];
+        const nr = unsafe { JS_Call(ctx, nav_iframe_fn, top_g, 2, @ptrCast(&nargs[0])) };
+        if (jsIsException(nr)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, nr);
+    }
+}
+
 fn navPerformNavigation(
     ctx: *JSContext,
     nav_obj: JSValue,
@@ -3016,6 +3080,9 @@ fn navPerformNavigation(
     const committed_p = navMakeResolvedPromiseInRealm(ctx, realm_g, committed_entry);
 
     if (!intercepted) {
+        if (!same_doc) {
+            navMaybeNavigateIframe(ctx, g, realm_g, target_url_val, nt_slice);
+        }
         const finished_p = navMakeResolvedPromiseInRealm(ctx, realm_g, committed_entry);
         return navMakeResultPair(ctx, realm_g, committed_p, finished_p);
     }

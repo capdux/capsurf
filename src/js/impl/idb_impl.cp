@@ -168,6 +168,7 @@ struct TransactionData {
     pending_count: i32,
     finished: bool,
     aborted: bool,
+    owns_sqlite_tx: bool = true,
     error_val: JSValue,
     listeners: JSValue,
 }
@@ -1315,7 +1316,7 @@ fn scheduleRequestError(ctx: *JSContext, req_obj: JSValue, tx_data: (*Transactio
 // ---------------------------------------------------------------------------
 
 fn decUpgradeTxCount(data: *TransactionData) {
-    if (data.tx.mode == IDBTransactionMode.VersionChange && data.db_entry.active_upgrade_tx_count > 0) {
+    if (data.owns_sqlite_tx && data.tx.mode == IDBTransactionMode.VersionChange && data.db_entry.active_upgrade_tx_count > 0) {
         data.db_entry.active_upgrade_tx_count -= 1;
     }
 }
@@ -1323,7 +1324,7 @@ fn decUpgradeTxCount(data: *TransactionData) {
 @c fn qjs_idb_tx_finalizer(rt: *JSRuntime, val: JSValue) {
     if (ptr := JS_GetOpaque(val, g_idb_transaction_class_id)) {
         const data = unsafe { @as(*TransactionData, @ptrCast(ptr)) };
-        if (!data.finished && !data.aborted) {
+        if (data.owns_sqlite_tx && !data.finished && !data.aborted) {
             decUpgradeTxCount(data);
             * = data.tx.commit() catch {};
         }
@@ -1360,14 +1361,16 @@ fn decUpgradeTxCount(data: *TransactionData) {
 
     data.finished = true;
     decUpgradeTxCount(data);
-    data.tx.commit() catch |e| {
-        JS_FreeValue(ctx, data.error_val);
-        data.error_val = createDomExceptionVal(ctx, "Transaction commit failed", idbErrorToName(e));
-        const ev = createIdbEvent(ctx, "error", tx_obj);
-        dispatchEventOnObj(ctx, tx_obj, data.listeners, ev);
-        JS_FreeValue(ctx, ev);
-        return jsUndefined();
-    };
+    if (data.owns_sqlite_tx) {
+        data.tx.commit() catch |e| {
+            JS_FreeValue(ctx, data.error_val);
+            data.error_val = createDomExceptionVal(ctx, "Transaction commit failed", idbErrorToName(e));
+            const ev = createIdbEvent(ctx, "error", tx_obj);
+            dispatchEventOnObj(ctx, tx_obj, data.listeners, ev);
+            JS_FreeValue(ctx, ev);
+            return jsUndefined();
+        };
+    }
     const ev = createIdbEvent(ctx, "complete", tx_obj);
     dispatchEventOnObj(ctx, tx_obj, data.listeners, ev);
     JS_FreeValue(ctx, ev);
@@ -1417,7 +1420,9 @@ fn txHasStoreScope(data: *const TransactionData, store_name: []const u8): bool {
     tx_data.aborted = true;
     tx_data.finished = true;
     decUpgradeTxCount(tx_data);
-    * = tx_data.tx.abort() catch {};
+    if (tx_data.owns_sqlite_tx) {
+        * = tx_data.tx.abort() catch {};
+    }
     const ev = createIdbEvent(ctx, "abort", this_val);
     dispatchEventOnObj(ctx, this_val, tx_data.listeners, ev);
     JS_FreeValue(ctx, ev);
@@ -1432,9 +1437,11 @@ fn txHasStoreScope(data: *const TransactionData, store_name: []const u8): bool {
     if (tx_data.finished || tx_data.aborted) return jsUndefined();
     tx_data.finished = true;
     decUpgradeTxCount(tx_data);
-    tx_data.tx.commit() catch |e| {
-        return throwIdbError(ctx, e, "Failed to commit transaction.");
-    };
+    if (tx_data.owns_sqlite_tx) {
+        tx_data.tx.commit() catch |e| {
+            return throwIdbError(ctx, e, "Failed to commit transaction.");
+        };
+    }
     const ev = createIdbEvent(ctx, "complete", this_val);
     dispatchEventOnObj(ctx, this_val, tx_data.listeners, ev);
     JS_FreeValue(ctx, ev);
@@ -2739,11 +2746,26 @@ fn wrapDatabase(ctx: *JSContext, entry: *DbEntry): JSValue {
         return throwIdbError(ctx, e, "Failed to create object store.");
     };
 
-    // Wrap in an ephemeral VersionChange TransactionData for direct usage
+    // Wrap in an ephemeral VersionChange TransactionData for direct usage.
+    // When an outer upgrade transaction is already active, reuse its SQLite tx
+    // without starting a nested BEGIN IMMEDIATE.
     const alloc = std.heap.c_allocator;
-    const tx = IDBTransaction.begin(&ddata.entry.db.db, IDBTransactionMode.VersionChange) catch |e| {
-        return throwIdbError(ctx, e, "Failed to start versionchange transaction.");
+    const owns_sqlite_tx = ddata.entry.active_upgrade_tx_count == 0;
+    let tx = IDBTransaction {
+        db: &ddata.entry.db.db,
+        mode: IDBTransactionMode.VersionChange,
+        state: IDBTransactionState.Active,
+        active: true,
+        committed: false,
+        aborted: false,
+        auto_commit: false,
+        alloc: std.heap.page_allocator,
     };
+    if (owns_sqlite_tx) {
+        tx = IDBTransaction.begin(&ddata.entry.db.db, IDBTransactionMode.VersionChange) catch |e| {
+            return throwIdbError(ctx, e, "Failed to start versionchange transaction.");
+        };
+    }
     const mode_copy = dupSlice(alloc, "versionchange") ?? return jsException();
     const sname_copy = dupSlice(alloc, s_name) ?? return jsException();
     // QuickJS opaque state freed by qjs_idb_tx_finalizer
@@ -2760,16 +2782,18 @@ fn wrapDatabase(ctx: *JSContext, entry: *DbEntry): JSValue {
         pending_count: 0,
         finished: false,
         aborted: false,
+        owns_sqlite_tx: owns_sqlite_tx,
         error_val: jsNull(),
         listeners: JS_NewObject(ctx),
     };
     const tx_obj = JS_NewObjectClass(ctx, g_idb_transaction_class_id);
     if (jsIsException(tx_obj)) return jsException();
     unsafe { * = JS_SetOpaque(tx_obj, @ptrCast(tx_data)); }
-    ddata.entry.active_upgrade_tx_count += 1;
-
-    let job_args: [1]JSValue = [tx_obj];
-    * = unsafe { JS_EnqueueJob(ctx, qjs_idb_tx_autocommit_job, 1, @ptrCast(&job_args)) };
+    if (owns_sqlite_tx) {
+        ddata.entry.active_upgrade_tx_count += 1;
+        let job_args: [1]JSValue = [tx_obj];
+        * = unsafe { JS_EnqueueJob(ctx, qjs_idb_tx_autocommit_job, 1, @ptrCast(&job_args)) };
+    }
 
     const res_store = wrapObjectStore(ctx, store, s_name, tx_obj, tx_data);
     JS_FreeValue(ctx, tx_obj);
@@ -3119,9 +3143,21 @@ fn removeDbEntry(alloc: std.mem.Allocator, origin: []const u8, name: []const u8)
     req_data.result = JS_DupValue(ctx, db_js);
 
     if (is_upgrade) {
+        const upg_tx_obj = createUpgradeTxObj(ctx, entry, db_js);
+        const has_upg_tx = upg_tx_obj.tag == JS_TAG_OBJECT;
+        if (has_upg_tx) {
+            JS_FreeValue(ctx, req_data.transaction);
+            req_data.transaction = JS_DupValue(ctx, upg_tx_obj);
+        }
+
         const ev = createVersionChangeEvent(ctx, "upgradeneeded", old_ver, entry.db.getVersion(), true, req_obj);
         dispatchEventOnObj(ctx, req_obj, req_data.listeners, ev);
         JS_FreeValue(ctx, ev);
+        if (has_upg_tx) {
+            let targs: [1]JSValue = [upg_tx_obj];
+            * = unsafe { JS_EnqueueJob(ctx, qjs_idb_tx_autocommit_job, 1, @ptrCast(&targs[0])) };
+            JS_FreeValue(ctx, upg_tx_obj);
+        }
         // Defer 'success' to a microtask so any versionchange autocommit job queued in upgradeneeded commits first.
         let sargs: [1]JSValue = [req_obj];
         * = unsafe { JS_EnqueueJob(ctx, qjs_idb_open_success_job, 1, @ptrCast(&sargs[0])) };
@@ -3134,6 +3170,50 @@ fn removeDbEntry(alloc: std.mem.Allocator, origin: []const u8, name: []const u8)
     JS_FreeValue(ctx, sev);
     JS_FreeValue(ctx, db_js);
     return jsUndefined();
+}
+
+let g_empty_idb_slices: [0][]u8 = [];
+
+fn createUpgradeTxObj(ctx: *JSContext, entry: *DbEntry, db_js: JSValue): JSValue {
+    const tx_res = IDBTransaction.begin(&entry.db.db, IDBTransactionMode.VersionChange) catch {
+        return jsNull();
+    };
+    const tx_alloc = std.heap.c_allocator;
+    const mode_copy = dupSlice(tx_alloc, "versionchange") ?? {
+        return jsNull();
+    };
+    let upg_snames: [][]u8 = g_empty_idb_slices[0..0];
+    let tx_data = unsafe { tx_alloc.create(TransactionData) } catch {
+        unsafe { tx_alloc.free(mode_copy); }
+        return jsNull();
+    };
+    tx_data.* = TransactionData {
+        tx: tx_res,
+        db_entry: entry,
+        db_js: JS_DupValue(ctx, db_js),
+        mode_str: mode_copy,
+        store_names: upg_snames,
+        pending_count: 0,
+        finished: false,
+        aborted: false,
+        owns_sqlite_tx: true,
+        error_val: jsNull(),
+        listeners: JS_NewObject(ctx),
+    };
+    const candidate = JS_NewObjectClass(ctx, g_idb_transaction_class_id);
+    if (jsIsException(candidate)) {
+        unsafe { tx_alloc.free(mode_copy); }
+        JS_FreeValue(ctx, tx_data.db_js);
+        JS_FreeValue(ctx, tx_data.listeners);
+        unsafe { tx_alloc.destroy(tx_data); }
+        return jsNull();
+    }
+    unsafe { * = JS_SetOpaque(candidate, @ptrCast(tx_data)); }
+    * = unsafe { JS_DefinePropertyValueStr(ctx, candidate, "oncomplete", jsNull(), JS_PROP_C_W_E) };
+    * = unsafe { JS_DefinePropertyValueStr(ctx, candidate, "onerror", jsNull(), JS_PROP_C_W_E) };
+    * = unsafe { JS_DefinePropertyValueStr(ctx, candidate, "onabort", jsNull(), JS_PROP_C_W_E) };
+    entry.active_upgrade_tx_count += 1;
+    return candidate;
 }
 
 @c fn qjs_idb_open_success_job(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3154,6 +3234,8 @@ fn removeDbEntry(alloc: std.mem.Allocator, origin: []const u8, name: []const u8)
             }
         }
     }
+    JS_FreeValue(ctx, req_data.transaction);
+    req_data.transaction = jsNull();
     const sev = createIdbEvent(ctx, "success", req_obj);
     dispatchEventOnObj(ctx, req_obj, req_data.listeners, sev);
     JS_FreeValue(ctx, sev);
