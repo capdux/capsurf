@@ -7283,7 +7283,7 @@ fn iiHandleIframeSrcdocNavigation(ctx: *JSContext, iframe_el: JSValue, html: JSV
     if (!JS_IsFunction(ctx, helper)) {
         JS_FreeValue(ctx, helper);
         const js_src =
-            \\(function(iframeEl, html) {
+            \\(function(iframeEl, html, navOpts) {
             \\  if (!iframeEl) return;
             \\  if (!iframeEl._contentWindow) {
             \\    globalThis.__capsurf_getOrCreateIframeWindow(iframeEl, { skipInitialNavigation: true });

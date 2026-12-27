@@ -5029,19 +5029,49 @@ fn wptCollectCssFromDocFiltered(
             if (std.ascii.eqlIgnoreCase(node.tag_name, "style")) {
                 const style_disabled = doc.getAttribute(nid, "data-capsurf-style-disabled") != null;
                 if (include_style_tags && !style_disabled) {
-                    if (node.text_content.len > 0) {
-                        out_css.appendSlice(node.text_content)?;
+                    if (g_wpt_csp_count > 0) {
+                        let tmp_style = OwnedBytes.init(allocator);
+                        defer tmp_style.deinit();
+                        if (node.text_content.len > 0) {
+                            tmp_style.appendSlice(node.text_content)?;
+                        }
+                        let child = node.first_child;
+                        while (child != NULL_NODE && @as(usize, child) < total) {
+                            const cn = &doc.nodes.items[@as(usize, child)];
+                            if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
+                                tmp_style.appendSlice(cn.text_content)?;
+                            }
+                            child = cn.next_sibling;
+                        }
+                        const st_nonce = doc.getCryptographicNonce(nid);
+                        let style_ok = true;
+                        let spi: usize = 0;
+                        while (spi < g_wpt_csp_count) : (spi += 1) {
+                            if (!isInlineStyleAllowed(&g_wpt_csp_policies[spi], st_nonce, tmp_style.items)) {
+                                style_ok = false;
+                                break;
+                            }
+                        }
+                        if (!style_ok) continue;
+                        if (tmp_style.items.len > 0) {
+                            out_css.appendSlice(tmp_style.items)?;
+                        }
+                        out_css.appendByte('\n')?;
+                    } else {
+                        if (node.text_content.len > 0) {
+                            out_css.appendSlice(node.text_content)?;
+                            out_css.appendByte('\n')?;
+                        }
+                        let child = node.first_child;
+                        while (child != NULL_NODE && @as(usize, child) < total) {
+                            const cn = &doc.nodes.items[@as(usize, child)];
+                            if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
+                                out_css.appendSlice(cn.text_content)?;
+                            }
+                            child = cn.next_sibling;
+                        }
                         out_css.appendByte('\n')?;
                     }
-                    let child = node.first_child;
-                    while (child != NULL_NODE && @as(usize, child) < total) {
-                        const cn = &doc.nodes.items[@as(usize, child)];
-                        if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
-                            out_css.appendSlice(cn.text_content)?;
-                        }
-                        child = cn.next_sibling;
-                    }
-                    out_css.appendByte('\n')?;
                 }
                 continue;
             } else if (std.ascii.eqlIgnoreCase(node.tag_name, "link") && wpt_root.len > 0) {
@@ -13204,6 +13234,146 @@ fn wptScanCssSubresources(ctx: *JSContext, css: []const u8, css_base_url: []cons
     }
 }
 
+fn wptLocalAssetExists(
+    allocator: std.mem.Allocator,
+    wpt_root: []const u8,
+    rel_path: []const u8,
+    raw_src: []const u8,
+): bool {
+    if (wpt_root.len == 0 || raw_src.len == 0) return false;
+    let rel_owned: ([]u8)? = null;
+    defer {
+        if (ro := rel_owned) {
+            unsafe { allocator.free(ro); }
+        }
+    }
+    let rel: []const u8 = "";
+    if (std.mem.indexOf(u8, raw_src, "://") != null) {
+        if (stripped := wptStripWptOriginPrefix(raw_src)) {
+            rel = wptStripQueryAndHash(stripped);
+            while (rel.len > 0 && rel[0] == '/') rel = rel[1..];
+        } else {
+            return false;
+        }
+    } else {
+        const resolved = wptResolveRelPath(allocator, rel_path, raw_src) catch return false;
+        rel_owned = resolved;
+        rel = resolved;
+    }
+    if (rel.len == 0) return false;
+    const full_path = wptJoinPath(allocator, wpt_root, rel) catch return false;
+    defer unsafe { allocator.free(full_path); }
+    if (full_path.len == 0 || full_path.len >= 4095) return false;
+    let path_buf: [4096]u8 = [0; 4096];
+    std.mem.copyForwards(u8, path_buf[0..full_path.len], full_path);
+    path_buf[full_path.len] = 0;
+    const path_ptr = unsafe { @as([*:0]const u8, @ptrCast(&path_buf)) };
+    const fd = std.c.open(path_ptr, .{});
+    if (fd < 0) return false;
+    * = std.c.close(fd);
+    return true;
+}
+
+fn wptDispatchParserImgLoadEvents(
+    allocator: std.mem.Allocator,
+    raw_ctx: *JSContext,
+    dom_ctx: *JsDomContext,
+    doc: *const Document,
+    wpt_root: []const u8,
+    rel_path: []const u8,
+    pending_csp_events: []const PendingCspEvent,
+) {
+    if (wpt_root.len == 0) return;
+    const total = doc.nodeCount();
+    let resolved_buf: [2048]u8 = undefined;
+    let ni: usize = 1;
+    while (ni < total) : (ni += 1) {
+        const node = &doc.nodes.items[ni];
+        if (node.node_type != NodeType.Element) continue;
+        if (!std.ascii.eqlIgnoreCase(node.tag_name, "img")) continue;
+        const nid = @as(NodeId, @intCast(ni));
+
+        let blocked = false;
+        let ei: usize = 0;
+        while (ei < pending_csp_events.len) : (ei += 1) {
+            if (pending_csp_events[ei].is_img_error && pending_csp_events[ei].node_id == nid) {
+                blocked = true;
+                break;
+            }
+        }
+        if (blocked) continue;
+
+        const raw_src = doc.getAttribute(nid, "src") ?? continue;
+        const trimmed = std.mem.trim(u8, raw_src, " \t\r\n");
+        if (trimmed.len == 0) continue;
+
+        if (g_wpt_csp_count > 0) {
+            const resolved = wptCspResolveUrl(wptDocBaseUrl(), trimmed, &resolved_buf);
+            let img_allowed = true;
+            let ipi: usize = 0;
+            while (ipi < g_wpt_csp_count) : (ipi += 1) {
+                if (!isImageAllowed(&g_wpt_csp_policies[ipi], wptDocOrigin(), resolved)) {
+                    img_allowed = false;
+                    break;
+                }
+            }
+            if (!img_allowed) continue;
+        }
+
+        if (!wptLocalAssetExists(allocator, wpt_root, rel_path, trimmed)) continue;
+
+        const el_js = createJsElement(raw_ctx, dom_ctx, nid);
+        if (el_js.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(raw_ctx, el_js);
+            continue;
+        }
+        const g_obj = JS_GetGlobalObject(raw_ctx);
+        * = JS_SetPropertyStr(raw_ctx, g_obj, "__capsurf_load_img", el_js);
+        const js_code =
+            "(function(g) {\n" ++
+            "  try {\n" ++
+            "    var el = g.__capsurf_load_img;\n" ++
+            "    if (!el || el.__capsurf_img_load_fired || el.__capsurf_img_error_fired) return;\n" ++
+            "    el.__capsurf_img_load_fired = true;\n" ++
+            "    var ev = (typeof g.Event === 'function') ? new g.Event('load', { bubbles: false, cancelable: false }) : { type: 'load', target: el };\n" ++
+            "    if (typeof el.onload === 'function') {\n" ++
+            "      var called = false;\n" ++
+            "      var origOnLoad = el.onload;\n" ++
+            "      el.onload = function(e) { called = true; return origOnLoad.call(this, e); };\n" ++
+            "      if (typeof el.dispatchEvent === 'function') {\n" ++
+            "        try { el.dispatchEvent(ev); } catch (_e) {}\n" ++
+            "      }\n" ++
+            "      el.onload = origOnLoad;\n" ++
+            "      if (!called) {\n" ++
+            "        try { origOnLoad.call(el, ev); } catch (_e) {}\n" ++
+            "      }\n" ++
+            "    } else {\n" ++
+            "      if (typeof el.dispatchEvent === 'function') {\n" ++
+            "        try { el.dispatchEvent(ev); } catch (_e) {}\n" ++
+            "      }\n" ++
+            "      if (typeof el.getAttribute === 'function') {\n" ++
+            "        var h = el.getAttribute('onload');\n" ++
+            "        if (h) {\n" ++
+            "          var fnCtor = (typeof g.__capsurf_orig_Function === 'function') ? g.__capsurf_orig_Function : g.Function;\n" ++
+            "          try { (new fnCtor('event', h)).call(el, ev); } catch (_e) {}\n" ++
+            "        }\n" ++
+            "      }\n" ++
+            "    }\n" ++
+            "  } catch (_e2) {} finally {\n" ++
+            "    delete g.__capsurf_load_img;\n" ++
+            "  }\n" ++
+            "})(globalThis);\n";
+        const res = JS_Eval(raw_ctx, js_code, js_code.len, "<wpt-img-load>", 0);
+        if (jsIsException(res)) {
+            const exc = JS_GetException(raw_ctx);
+            JS_FreeValue(raw_ctx, exc);
+        } else {
+            JS_FreeValue(raw_ctx, res);
+        }
+        JS_FreeValue(raw_ctx, g_obj);
+    }
+}
+
 fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document) {
     const base_url = wptDocBaseUrl();
     const total = doc.nodeCount();
@@ -14229,6 +14399,43 @@ pub struct WptNativeRunner {
             doc.in_quirks_mode = false;
         }
 
+        // Initialize document base URL and CSP policies before initial CSS collection/layout
+        // so blocked <style> and <link rel="stylesheet"> are never baked into computed styles.
+        let csp_hdr_pool = OwnedBytes.init(allocator);
+        defer csp_hdr_pool.deinit();
+        wptResetImportMapAndCsp();
+        defer wptResetImportMapAndCsp();
+        if (wpt_root.len > 0) {
+            let early_base_buf = OwnedBytes.init(allocator);
+            defer early_base_buf.deinit();
+            let early_trimmed_name = name;
+            while (early_trimmed_name.len > 0 && early_trimmed_name[0] == '/') {
+                early_trimmed_name = early_trimmed_name[1..];
+            }
+            const early_base_origin = if (std.mem.indexOf(u8, early_trimmed_name, ".https.") != null) "https://web-platform.test:8443/" else "http://web-platform.test:8000/";
+            early_base_buf.appendSlice(early_base_origin)?;
+            early_base_buf.appendSlice(early_trimmed_name)?;
+            wptSetDocBaseUrl(early_base_buf.items);
+        }
+        {
+            const total_nodes_early = doc.nodeCount();
+            let emi: usize = 1;
+            while (emi < total_nodes_early && g_wpt_csp_count < g_wpt_csp_policies.len) : (emi += 1) {
+                const emn = &doc.nodes.items[emi];
+                if (emn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(emn.tag_name, "meta")) {
+                    if (he := doc.getAttribute(@as(NodeId, @intCast(emi)), "http-equiv")) {
+                        if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, he, " \t\r\n"), "content-security-policy")) {
+                            if (c_attr := doc.getAttribute(@as(NodeId, @intCast(emi)), "content")) {
+                                g_wpt_csp_policies[g_wpt_csp_count] = parseCsp(c_attr);
+                                g_wpt_csp_count += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        wptLoadCspFromHeaders(allocator, wpt_root, name, &csp_hdr_pool);
+
         let layout = LayoutTree.init(allocator, _.viewport_width, _.viewport_height)?;
         defer layout.deinit();
 
@@ -14320,8 +14527,6 @@ pub struct WptNativeRunner {
             }
         }
 
-        wptResetImportMapAndCsp();
-        defer wptResetImportMapAndCsp();
         g_wpt_fixture_root = wpt_root;
         g_wpt_fixture_rel = name;
         defer {
@@ -14534,20 +14739,18 @@ pub struct WptNativeRunner {
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurfWptBaseUrl", base_js_val);
         }
 
-        // Collect <meta http-equiv="Content-Security-Policy"> policies
+        // Propagate <meta http-equiv="Content-Security-Policy"> policies to Trusted Types and JS runtime
         {
             const total_nodes = doc.nodeCount();
             let doc_csp_buf = OwnedBytes.init(allocator);
             defer doc_csp_buf.deinit();
             let mi: usize = 1;
-            while (mi < total_nodes && g_wpt_csp_count < g_wpt_csp_policies.len) : (mi += 1) {
+            while (mi < total_nodes) : (mi += 1) {
                 const mn = &doc.nodes.items[mi];
                 if (mn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(mn.tag_name, "meta")) {
                     if (he := doc.getAttribute(@as(NodeId, @intCast(mi)), "http-equiv")) {
                         if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, he, " \t\r\n"), "content-security-policy")) {
                             if (c_attr := doc.getAttribute(@as(NodeId, @intCast(mi)), "content")) {
-                                g_wpt_csp_policies[g_wpt_csp_count] = parseCsp(c_attr);
-                                g_wpt_csp_count += 1;
                                 ttConfigureCspFromHeader(ctx.raw_ctx, c_attr);
                                 if (doc_csp_buf.items.len > 0) {
                                     doc_csp_buf.appendSlice(", ")?;
@@ -14664,9 +14867,6 @@ pub struct WptNativeRunner {
         // 1c. Enforce CSP style-src-elem, script-src-attr, style-src-attr, and img-src on parser-inserted elements.
         // Block disallowed styles/handlers immediately before layout & scripts; queue violation/error events
         // so listeners registered by inline <script> tags receive them right before DOMContentLoaded/load.
-        let csp_hdr_pool = OwnedBytes.init(allocator);
-        defer csp_hdr_pool.deinit();
-        wptLoadCspFromHeaders(allocator, wpt_root, name, &csp_hdr_pool);
         let pending_csp_events = ManagedVec<PendingCspEvent>.init(allocator);
         defer pending_csp_events.deinit();
         let pending_csp_pool = OwnedBytes.init(allocator);
@@ -15613,6 +15813,14 @@ pub struct WptNativeRunner {
                         wptDispatchPendingImgError(ctx.raw_ctx, dc, ev.node_id);
                     }
                 }
+            }
+        }
+
+        // 2a-0b. Dispatch load events on parser-inserted <img> elements whose src resolves to a valid local asset
+        // and were not blocked by img-src CSP (or already errored).
+        if (wpt_root.len > 0) {
+            if (dc := dom_ctx) {
+                wptDispatchParserImgLoadEvents(allocator, ctx.raw_ctx, dc, &doc, wpt_root, name, pending_csp_events.items);
             }
         }
 
