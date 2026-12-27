@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3008 (2026-12-28) — `extendable-event-async-waituntil` 14/14 & `update.https.html` 1/1（`SW` 97/193）
+- **`ExtendableEvent.waitUntil` 规范微任务时序**：通过 `_swDispatching`（`finally` 双微任务复位）与 `_swPendingPromises`（`.then` 内再排一轮微任务递减），同时满足微任务检查点内合法扩展与下一宏任务/脚本自建事件/respondWith 异步微任务抛 `InvalidStateError`（`extendable-event-async-waituntil` **14/14 PASS**）。
+- **`updatefound` 双端时机拆分**：页面 `reg.onupdatefound` 必须异步派发（否则先于 `wait_for_update()` 挂监听器导致永久挂起），而 Worker `self.registration.onupdatefound` 必须先于 `activate` 触发；拆分 `swNotifyWorkerUpdateFoundOnce` 后一次打通 `ServiceWorkerGlobalScope/update.https.html` **1/1 PASS**。
+- **零重编 SW 扫描闭环**：98 条陈旧 SW FAIL 全扫完，白捡 `2 PASS` + `38 subtests`，并完成 `skip-waiting` 与 `timing` 簇聚类进入 `P3009`。
+
 ### Phase 3005-3006 (2026-12-28) — `focus/` **36/36 (100.0%)** & `_ref/moli` vs `_ref/obscura` 对标定策
 - **Focus 满分闭环**：加 `WPT_FULL_MSG=1` 发现此前 `"willfocusiframe"` 截断系 `wpt_native_cli.cp:287` 的 240B 截断假象，实际仅末尾多出 `innerbodyfocus,`。抽取 `heIsOwnerDocLoading` 拦截 loading 期 `__capsurf_switchFocusedWindow`，同时收复 `same-site`/`different-site` 两条用例（`focus/` **36/36 = 100.0%**，6/6 兄弟零回归）。
 - **DCE 符号缺失根因**：`registerWorkerHooksOnly`（`session_hooks.cp:1788`）漏注册 `__capsurf_sw_host_dispatch_updatefound`，导致冷编后仍被 Zig 裁剪。补 1 行后 `nm` 确认链接且 `ServiceWorkerGlobalScope/update.https.html` 从 `"activate,fetch,message,fetch"` 进至 `"activate,updatefound,fetch,message,updatefound,fetch"`。

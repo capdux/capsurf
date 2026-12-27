@@ -2148,8 +2148,16 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                             if (!has_cross) {
                                 * = JS_SetPropertyStr(ctx, opts, "mode", jsNewString(ctx, "no-cors"));
                             }
+                            let fetch_owner_win = jsUndefined();
+                            const owner_doc_f = JS_GetPropertyStr(ctx, node, "ownerDocument");
+                            if (owner_doc_f.tag == JS_TAG_OBJECT) {
+                                fetch_owner_win = JS_GetPropertyStr(ctx, owner_doc_f, "defaultView");
+                            }
+                            JS_FreeValue(ctx, owner_doc_f);
+                            const fetch_this = if (fetch_owner_win.tag == JS_TAG_OBJECT) fetch_owner_win else g;
                             let fargs: [2]JSValue = [resolved_src_val, opts];
-                            const prom = unsafe { JS_Call(ctx, native_fetch, g, 2, @ptrCast(&fargs[0])) };
+                            const prom = unsafe { JS_Call(ctx, native_fetch, fetch_this, 2, @ptrCast(&fargs[0])) };
+                            JS_FreeValue(ctx, fetch_owner_win);
                             JS_FreeValue(ctx, opts);
                             if (!jsIsException(prom) && prom.tag == JS_TAG_OBJECT) {
                                 let d0: [1]JSValue = [resolved_src_val];

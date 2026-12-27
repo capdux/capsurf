@@ -2996,14 +2996,26 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  function ExtendableEvent(type, init) {\n" ++
     "    Event.call(this, type, init);\n" ++
     "    this._waitPromises = [];\n" ++
+    "    this._swPendingPromises = 0;\n" ++
+    "    this._swDispatching = false;\n" ++
     "  }\n" ++
     "  ExtendableEvent.prototype = Object.create(Event.prototype);\n" ++
     "  ExtendableEvent.prototype.constructor = ExtendableEvent;\n" ++
     "  ExtendableEvent.prototype.waitUntil = function(p) {\n" ++
+    "    if (!this._swDispatching && !(this._swPendingPromises > 0)) {\n" ++
+    "      throw new DOMException(\"Failed to execute 'waitUntil' on 'ExtendableEvent': The event handler is already finished.\", 'InvalidStateError');\n" ++
+    "    }\n" ++
     "    if (!this._waitPromises) this._waitPromises = [];\n" ++
     "    var pr = Promise.resolve(p);\n" ++
     "    this._waitPromises.push(pr);\n" ++
-    "    if (typeof pr.then === 'function') pr.then(function() {}, function() {});\n" ++
+    "    var selfEv = this;\n" ++
+    "    selfEv._swPendingPromises = (selfEv._swPendingPromises || 0) + 1;\n" ++
+    "    var decPending = function() {\n" ++
+    "      Promise.resolve().then(function() {\n" ++
+    "        if (selfEv._swPendingPromises > 0) selfEv._swPendingPromises -= 1;\n" ++
+    "      });\n" ++
+    "    };\n" ++
+    "    if (typeof pr.then === 'function') pr.then(decPending, decPending);\n" ++
     "  };\n" ++
     "  g.ExtendableEvent = ExtendableEvent;\n" ++
     "  function ExtendableMessageEvent(type, init) {\n" ++
@@ -3441,19 +3453,31 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  function dispatchOnScope(t, ev) {\n" ++
     "    ev.target = g; ev.currentTarget = g; ev.srcElement = g;\n" ++
     "    var handled = false;\n" ++
-    "    var h = _handlers.get(t);\n" ++
-    "    var list = (_listeners.get(t) || []).slice();\n" ++
-    "    if (h) {\n" ++
-    "      try {\n" ++
-    "        if (t === 'error' && ev instanceof ErrorEvent) { if (h.call(g, ev.message, ev.filename, ev.lineno, ev.colno, ev.error) === true) handled = true; }\n" ++
-    "        else h.call(g, ev);\n" ++
-    "      } catch (e) { if (t !== 'error') reportException(e); }\n" ++
-    "    }\n" ++
-    "    if (!ev._stopImmediatePropagation) {\n" ++
-    "      for (var i = 0; i < list.length; i++) {\n" ++
-    "        var r = list[i]; if (r.once) remL(t, r.src);\n" ++
-    "        try { r.fn.call(g, ev); } catch (e) { if (t !== 'error') reportException(e); }\n" ++
-    "        if (ev._stopImmediatePropagation) break;\n" ++
+    "    var isSwExt = (typeof ExtendableEvent === 'function') && (ev instanceof ExtendableEvent) && Boolean(ev._trusted);\n" ++
+    "    if (isSwExt) ev._swDispatching = true;\n" ++
+    "    try {\n" ++
+    "      var h = _handlers.get(t);\n" ++
+    "      var list = (_listeners.get(t) || []).slice();\n" ++
+    "      if (h) {\n" ++
+    "        try {\n" ++
+    "          if (t === 'error' && ev instanceof ErrorEvent) { if (h.call(g, ev.message, ev.filename, ev.lineno, ev.colno, ev.error) === true) handled = true; }\n" ++
+    "          else h.call(g, ev);\n" ++
+    "        } catch (e) { if (t !== 'error') reportException(e); }\n" ++
+    "      }\n" ++
+    "      if (!ev._stopImmediatePropagation) {\n" ++
+    "        for (var i = 0; i < list.length; i++) {\n" ++
+    "          var r = list[i]; if (r.once) remL(t, r.src);\n" ++
+    "          try { r.fn.call(g, ev); } catch (e) { if (t !== 'error') reportException(e); }\n" ++
+    "          if (ev._stopImmediatePropagation) break;\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    } finally {\n" ++
+    "      if (isSwExt) {\n" ++
+    "        Promise.resolve().then(function() {\n" ++
+    "          Promise.resolve().then(function() {\n" ++
+    "            ev._swDispatching = false;\n" ++
+    "          });\n" ++
+    "        });\n" ++
     "      }\n" ++
     "    }\n" ++
     "    return handled || ev.defaultPrevented;\n" ++

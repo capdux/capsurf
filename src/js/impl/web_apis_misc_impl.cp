@@ -837,6 +837,19 @@ fn swNotifyWorkerUpdateFound(ctx: *JSContext, reg: JSValue) {
     }
 }
 
+fn swNotifyWorkerUpdateFoundOnce(ctx: *JSContext, reg: JSValue, sw: JSValue) {
+    const sent_v = unsafe { JS_GetPropertyStr(ctx, sw, "_sw_w_updatefound_sent") };
+    if (jsIsException(sent_v)) {
+        swClearExc(ctx);
+    } else {
+        const already_sent = jsToBool(ctx, sent_v);
+        JS_FreeValue(ctx, sent_v);
+        if (already_sent) return;
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, sw, "_sw_w_updatefound_sent", jsBool(true)); }
+    swNotifyWorkerUpdateFound(ctx, reg);
+}
+
 @c fn qjs_sw_state_advance_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = argc;
@@ -860,7 +873,7 @@ fn swNotifyWorkerUpdateFound(ctx: *JSContext, reg: JSValue) {
     if (magic == 0) {
         if (!swStrPropEquals(ctx, sw, "state", "installing")) return jsUndefined();
         * = cwDispatchEvent(ctx, reg, "updatefound", false);
-        swNotifyWorkerUpdateFound(ctx, reg);
+        swNotifyWorkerUpdateFoundOnce(ctx, reg, sw);
         swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 1);
     } else if (magic == 1) {
         if (!swStrPropEquals(ctx, sw, "state", "installing")) return jsUndefined();
@@ -1355,6 +1368,7 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
         }
     }
 
+    swNotifyWorkerUpdateFoundOnce(ctx, this_val, sw);
     swScheduleStateAdvance(ctx, this_val, sw, eff_store, eff_sk_v, 0);
     JS_FreeValue(ctx, sw);
     return csResolveValue(ctx, this_val);
@@ -2497,6 +2511,7 @@ fn swUrlHasMatchingOrigin(url_s: []const u8, creator_origin: []const u8): bool {
         JS_FreeValue(ctx, regs);
     }
 
+    swNotifyWorkerUpdateFoundOnce(ctx, reg, sw);
     swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 0);
     JS_FreeValue(ctx, sw);
 

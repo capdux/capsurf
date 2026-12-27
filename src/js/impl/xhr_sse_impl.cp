@@ -29,7 +29,7 @@ import {
 import {
     encodeBlobToPayloadJS,
 } from "./blob_file_impl.cp";
-import { recordResourceTiming } from "./performance_impl.cp";
+import { recordResourceTimingForWindow } from "./performance_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -2102,7 +2102,9 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
 
     if (d.status > 0) {
         const rt_url = if (d.response_url.len > 0) d.response_url else d.url;
-        recordResourceTiming(ctx, rt_url, "xmlhttprequest");
+        const rt_owner = unsafe { JS_GetPropertyStr(ctx, xhr_obj, "_ownerWindow") };
+        defer JS_FreeValue(ctx, rt_owner);
+        recordResourceTimingForWindow(ctx, rt_owner, rt_url, "xmlhttprequest", 0);
     }
 
     if (std.mem.eql(u8, d.response_type, "arraybuffer") ||

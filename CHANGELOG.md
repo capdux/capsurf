@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3008 (2026-12-28) — 🚀 SW 双满分 (`extendable-event-async-waituntil` 14/14, `ServiceWorkerGlobalScope/update` 1/1) + 零重编收割 `+2 PASS / +38 subtests`！`wpt-tier1` **1,667 / 1,933 (86.24%)**
+- `src/cdp/session_hooks.cp`：为 `ExtendableEvent` 补齐 `_swDispatching` 与 `_swPendingPromises` 过期校验（`finally` 双微任务清空 dispatch flag，`.then` 二次微任务递减 pending count）；`extendable-event-async-waituntil.https.html` **`0/14 -> 14/14 PASS`**（`extendable-event-waituntil` 6/6、`fetch-event` 43/43 零回归）。
+- `src/js/impl/web_apis_misc_impl.cp`：新增 `swNotifyWorkerUpdateFoundOnce`，保持页面 `registration` 的 `updatefound` 在 `magic==0` 异步派发以被 `wait_for_update()` 捕获，同时提前 Worker 侧 `self.registration` `updatefound` 到 `sw` 创建后；`ServiceWorkerGlobalScope/update.https.html` **`0/1 -> 1/1 PASS`**。
+- `src/js/impl/xhr_sse_impl.cp`, `src/js/impl/node_dom_core_impl.cp`：同步 XHR 改调 `recordResourceTimingForWindow(ctx, xhr._ownerWindow, ...)`；动态 `<script>` 调 `fetch` 时传入 `node.ownerDocument.defaultView` 作为接收者。
+- 零重编全量复测全部 98 条陈旧 SW FAIL：收割 `client-url-of-blob-url-worker` `1/1 PASS`、`navigation-timing` `3/3 PASS` 及 `+38` 子测试。
+- `test/stats.db`：`wpt-tier1` **1,667 / 1,933 (86.24%)** | 子测试 **6,792 / 8,950 (75.89%)** | `service-workers` **97 / 193**（子测试 **380 / 684**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3005-3006 (2026-12-28) — 🏆 `focus/` **36/36 (100.0%)** 全绿里程碑！`wpt-tier1` **1,662 / 1,933 (85.98%)**
 - `src/js/impl/html_element_impl.cp`：抽取 `heIsOwnerDocLoading` 并在 `qjs_he_focus` 切换 iframe `_contentWindow` 前守卫 `!heIsOwnerDocLoading(ctx, this_val)`，消除 `outer.html` loading 期多余的 `innerbodyfocus,`；**`focus/activeelement-after-immediately-focusing-{same,different}-site-iframe.html`** 双双 `1/1 PASS`（6/6 `focus/` 兄弟回归全绿），**`focus/` 正式达成 `36/36 (100.0%)`**（第 5 个满分 `wpt-tier1` 目录）！
 - `src/cdp/session_hooks.cp`：在 `wpt_native_cli` 实际调用的 `registerWorkerHooksOnly` 中补齐 `__capsurf_sw_host_dispatch_updatefound` 注册（修正被 DCE 剪枝的符号）；`ServiceWorkerGlobalScope/update.https.html` 现已正确触发全部 2 次 `updatefound`（仅剩首次 `updatefound` 与 `activate` 顺序）。
