@@ -6884,7 +6884,15 @@ fn getOwnDataPropAtom(ctx: *JSContext, obj: JSValue, atom: u32): JSValue {
     }
     const clone_id = el.dom_ctx.doc.cloneNode(el.node_id, deep) catch return jsNull();
     if (clone_id == NULL_NODE) return jsNull();
-    return createJsElement(ctx, el.dom_ctx, clone_id);
+    const clone_js = createJsElement(ctx, el.dom_ctx, clone_id);
+    if (clone_js.tag == JS_TAG_OBJECT) {
+        const cn = el.dom_ctx.doc.nodes.items[@as(usize, clone_id)].cryptographic_nonce;
+        if (cn.len > 0) {
+            const cn_js = jsNewString(ctx, cn);
+            * = JS_DefinePropertyValueStr(ctx, clone_js, "_cryptographicNonce", cn_js, 3);
+        }
+    }
+    return clone_js;
 }
 
 @c fn js_element_get_attribute_names(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

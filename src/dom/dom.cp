@@ -1112,6 +1112,7 @@ pub struct Document {
             class_count: src.class_count,
             attrs: src.attrs,
             attr_count: src.attr_count,
+            cryptographic_nonce: src.cryptographic_nonce,
             is_display_none: src.is_display_none,
             popover_open: false,
             overlay_transition_in: false,

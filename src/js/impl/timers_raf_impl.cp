@@ -893,6 +893,42 @@ fn pumpRafImpl(ctx: *JSContext, state: *TimerRafState, has_ts: bool, ts_arg: f64
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
+    // HTML §6.6.7: One-shot autofocus flush before running animation frame callbacks.
+    {
+        const doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+        if (doc.tag == JS_TAG_OBJECT) {
+            const done_v = unsafe { JS_GetPropertyStr(ctx, doc, "_autofocusProcessed") };
+            const already = jsToBool(ctx, done_v);
+            JS_FreeValue(ctx, done_v);
+            if (!already) {
+                unsafe { * = JS_SetPropertyStr(ctx, doc, "_autofocusProcessed", jsBool(true)); }
+                const qs_fn = unsafe { JS_GetPropertyStr(ctx, doc, "querySelector") };
+                if (JS_IsFunction(ctx, qs_fn)) {
+                    const sel_s = "[autofocus]:not([disabled])";
+                    const sel = JS_NewStringLen(ctx, sel_s.ptr, sel_s.len);
+                    let qargs: [1]JSValue = [sel];
+                    const el = unsafe { JS_Call(ctx, qs_fn, doc, 1, @ptrCast(&qargs[0])) };
+                    JS_FreeValue(ctx, sel);
+                    if (el.tag == JS_TAG_OBJECT) {
+                        const focus_fn = unsafe { JS_GetPropertyStr(ctx, el, "focus") };
+                        if (JS_IsFunction(ctx, focus_fn)) {
+                            let fargs: [1]JSValue = [jsUndefined()];
+                            const fr = unsafe { JS_Call(ctx, focus_fn, el, 0, @ptrCast(&fargs[0])) };
+                            if (jsIsException(fr)) JS_FreeValue(ctx, JS_GetException(ctx));
+                            JS_FreeValue(ctx, fr);
+                        }
+                        JS_FreeValue(ctx, focus_fn);
+                    } else if (jsIsException(el)) {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    }
+                    JS_FreeValue(ctx, el);
+                }
+                JS_FreeValue(ctx, qs_fn);
+            }
+        }
+        JS_FreeValue(ctx, doc);
+    }
+
     let ts: f64 = 0.0;
     if (has_ts && std.math.isFinite(ts_arg)) {
         ts = ts_arg;

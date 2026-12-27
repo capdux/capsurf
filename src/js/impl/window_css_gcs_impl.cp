@@ -6029,6 +6029,7 @@ fn gcsGetComputedDefaultValue(
 ): []const u8 {
     let ctx: *JSContext = unsafe { @ptrFromInt(@intFromPtr(ctx_raw)) };
     if (std.mem.eql(u8, lower, "filter") || std.mem.eql(u8, lower, "backdrop-filter") ||
+        std.mem.eql(u8, lower, "background-image") ||
         std.mem.eql(u8, lower, "contain") || std.mem.eql(u8, lower, "anchor-name") || std.mem.eql(u8, lower, "position-area") ||
         std.mem.eql(u8, lower, "text-combine-upright") || std.mem.eql(u8, lower, "bookmark-level") ||
         std.mem.eql(u8, lower, "scroll-snap-type") || std.mem.eql(u8, lower, "scroll-snap-align") ||
