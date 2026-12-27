@@ -71,7 +71,9 @@ import {
     wptAreAllPoliciesAllowEval,
     wptAreAllPoliciesAllowJsUrl,
     wptAreAllPoliciesAllowJsUrlWithTarget,
+    wptIsExternalScriptIntegrityAllowed,
     wptIsExternalStyleAllowed,
+    wptCspResolveUrl,
     wptQueueCspEvent,
     wptEnforceAndCollectCspAttrs,
     wptDispatchPendingImgError,
@@ -5060,11 +5062,13 @@ fn wptCollectCssFromDocFiltered(
                             const href_trimmed = std.mem.trim(u8, href_attr, " \t\r\n");
                             if (href_trimmed.len > 0) {
                                 if (g_wpt_csp_count > 0) {
+                                    let link_resolved_buf: [2048]u8 = undefined;
+                                    const link_resolved = wptCspResolveUrl(wptDocBaseUrl(), href_trimmed, &link_resolved_buf);
                                     const link_nonce = doc.getCryptographicNonce(nid);
                                     let style_allowed = true;
                                     let lpi: usize = 0;
                                     while (lpi < g_wpt_csp_count) : (lpi += 1) {
-                                        if (!wptIsExternalStyleAllowed(&g_wpt_csp_policies[lpi], wptDocOrigin(), href_trimmed, link_nonce)) {
+                                        if (!wptIsExternalStyleAllowed(&g_wpt_csp_policies[lpi], wptDocOrigin(), link_resolved, link_nonce)) {
                                             style_allowed = false;
                                             break;
                                         }
@@ -6101,6 +6105,97 @@ fn wptHeadersHasOpaqueSandbox(
         }
     }
     return false;
+}
+
+fn wptLoadCspFromHeaders(
+    allocator: std.mem.Allocator,
+    wpt_root: []const u8,
+    rel_path: []const u8,
+    out_pool: *OwnedBytes,
+) {
+    if (wpt_root.len == 0 || rel_path.len == 0) return;
+    let clean_rel = rel_path;
+    if (qpos := std.mem.indexOfScalar(u8, clean_rel, '?')) {
+        clean_rel = clean_rel[0..qpos];
+    }
+    if (hpos := std.mem.indexOfScalar(u8, clean_rel, '#')) {
+        clean_rel = clean_rel[0..hpos];
+    }
+    if (clean_rel.len == 0) return;
+
+    const full_path = wptJoinPath(allocator, wpt_root, clean_rel) catch return;
+    defer unsafe { allocator.free(full_path); }
+    const hdr_path = std.fmt.allocPrint(allocator, "{s}.headers", .{full_path}) catch return;
+    defer unsafe { allocator.free(hdr_path); }
+    const hdr_bytes = wptReadFileAlloc(allocator, hdr_path) catch return;
+    defer unsafe { allocator.free(hdr_bytes); }
+
+    if (hdr_bytes.len == 0) return;
+    out_pool.clearRetainingCapacity();
+    out_pool.appendSlice(hdr_bytes) catch return;
+
+    let it = std.mem.splitScalar(u8, out_pool.items, '\n');
+    while (line_raw := it.next()) {
+        const line = std.mem.trim(u8, line_raw, " \t\r");
+        if (line.len >= 24 && std.ascii.startsWithIgnoreCase(line, "content-security-policy:")) {
+            const raw_val = std.mem.trim(u8, line[24..], " \t\r\n");
+            let pit = std.mem.splitScalar(u8, raw_val, ',');
+            while (part_raw := pit.next()) {
+                const part = std.mem.trim(u8, part_raw, " \t\r\n");
+                if (part.len == 0) continue;
+                if (g_wpt_csp_count < g_wpt_csp_policies.len) {
+                    g_wpt_csp_policies[g_wpt_csp_count] = parseCsp(part);
+                    g_wpt_csp_count += 1;
+                }
+            }
+        }
+    }
+}
+
+fn wptDecodeDataScriptInto(allocator: std.mem.Allocator, data_url: []const u8, out_buf: *OwnedBytes): bool {
+    if (!std.ascii.startsWithIgnoreCase(data_url, "data:")) return false;
+    const comma_pos = std.mem.indexOfScalar(u8, data_url, ',') ?? return false;
+    if (comma_pos < 5) return false;
+    const header = std.mem.trim(u8, data_url[5..comma_pos], " \t\r\n");
+    let is_base64 = false;
+    if (semi_pos := std.mem.indexOfScalar(u8, header, ';')) {
+        let rest = header[semi_pos + 1 ..];
+        while (rest.len > 0) {
+            const next_semi = std.mem.indexOfScalar(u8, rest, ';') ?? rest.len;
+            const param = std.mem.trim(u8, rest[0..next_semi], " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(param, "base64")) {
+                is_base64 = true;
+                break;
+            }
+            if (next_semi >= rest.len) break;
+            rest = rest[next_semi + 1 ..];
+        }
+    }
+    const payload = data_url[comma_pos + 1 ..];
+    out_buf.clearRetainingCapacity();
+    if (is_base64) {
+        const dec_len = std.base64.standard.Decoder.calcSizeForSlice(payload) catch return false;
+        const tmp = unsafe { allocator.alloc(u8, dec_len) } catch return false;
+        defer unsafe { allocator.free(tmp); }
+        * = std.base64.standard.Decoder.decode(tmp, payload) catch return false;
+        out_buf.appendSlice(tmp) catch return false;
+        return true;
+    }
+    let i: usize = 0;
+    while (i < payload.len) {
+        if (payload[i] == '%' && i + 2 < payload.len) {
+            if (h1 := wptHexNibble(payload[i + 1])) {
+                if (h2 := wptHexNibble(payload[i + 2])) {
+                    out_buf.appendByte((h1 << 4) | h2) catch return false;
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out_buf.appendByte(payload[i]) catch return false;
+        i += 1;
+    }
+    return true;
 }
 
 fn wptConfigureTrustedTypesFromHeaders(
@@ -14148,6 +14243,9 @@ pub struct WptNativeRunner {
         // 1c. Enforce CSP style-src-elem, script-src-attr, style-src-attr, and img-src on parser-inserted elements.
         // Block disallowed styles/handlers immediately before layout & scripts; queue violation/error events
         // so listeners registered by inline <script> tags receive them right before DOMContentLoaded/load.
+        let csp_hdr_pool = OwnedBytes.init(allocator);
+        defer csp_hdr_pool.deinit();
+        wptLoadCspFromHeaders(allocator, wpt_root, name, &csp_hdr_pool);
         let pending_csp_events = ManagedVec<PendingCspEvent>.init(allocator);
         defer pending_csp_events.deinit();
         let pending_csp_pool = OwnedBytes.init(allocator);
@@ -14264,8 +14362,27 @@ pub struct WptNativeRunner {
                     "      }\n" ++
                     "    } catch (_e) {}\n" ++
                     "  }\n" ++
+                    "  var docWriteDepth = 0;\n" ++
+                    "  function wrapWriteMethod(obj, name) {\n" ++
+                    "    if (!obj || typeof obj[name] !== 'function' || obj[name].__capsurf_csp_write_wrapped) return;\n" ++
+                    "    var orig = obj[name];\n" ++
+                    "    var w = function() {\n" ++
+                    "      docWriteDepth++;\n" ++
+                    "      try { return orig.apply(this, arguments); } finally { docWriteDepth--; }\n" ++
+                    "    };\n" ++
+                    "    w.__capsurf_csp_write_wrapped = true;\n" ++
+                    "    try { obj[name] = w; } catch (_ew) {}\n" ++
+                    "  }\n" ++
+                    "  if (typeof g.Document === 'function' && g.Document.prototype) {\n" ++
+                    "    wrapWriteMethod(g.Document.prototype, 'write');\n" ++
+                    "    wrapWriteMethod(g.Document.prototype, 'writeln');\n" ++
+                    "  }\n" ++
+                    "  if (typeof g.document !== 'undefined' && g.document) {\n" ++
+                    "    if (Object.prototype.hasOwnProperty.call(g.document, 'write')) wrapWriteMethod(g.document, 'write');\n" ++
+                    "    if (Object.prototype.hasOwnProperty.call(g.document, 'writeln')) wrapWriteMethod(g.document, 'writeln');\n" ++
+                    "  }\n" ++
                     "  g.eval = function(code) {\n" ++
-                    "    if (isChildWindowActive() && typeof origEval === 'function') return origEval.apply(this, arguments);\n" ++
+                    "    if ((isChildWindowActive() || docWriteDepth > 0) && typeof origEval === 'function') return origEval.apply(this, arguments);\n" ++
                     "    fireEvalSpv(code);\n" ++
                     "    throw new g.EvalError(msg);\n" ++
                     "  };\n" ++
@@ -14818,10 +14935,13 @@ pub struct WptNativeRunner {
                     let target_url_buf: [1024]u8 = undefined;
                     const target_url = wptResolveUrlWithDots(wptDocBaseUrl(), src_trimmed, &target_url_buf);
                     if (g_wpt_csp_count > 0) {
+                        const integrity_attr = doc.getAttribute(sid, "integrity") ?? "";
                         let csp_ok = true;
                         let pi: usize = 0;
                         while (pi < g_wpt_csp_count) : (pi += 1) {
-                            if (!isExternalScriptAllowed(&g_wpt_csp_policies[pi], wptDocOrigin(), target_url, nonce_attr, false, true)) {
+                            if (!isExternalScriptAllowed(&g_wpt_csp_policies[pi], wptDocOrigin(), target_url, nonce_attr, false, true) &&
+                                !wptIsExternalScriptIntegrityAllowed(&g_wpt_csp_policies[pi], integrity_attr))
+                            {
                                 csp_ok = false;
                                 break;
                             }
@@ -14833,6 +14953,10 @@ pub struct WptNativeRunner {
                     }
                     if (wptIsTestDriverVendorPath(src_trimmed)) {
                         code_to_eval = WPT_TESTDRIVER_VENDOR_JS;
+                    } else if (std.ascii.startsWithIgnoreCase(src_trimmed, "data:")) {
+                        if (!wptDecodeDataScriptInto(allocator, src_trimmed, &script_buf)) continue;
+                        if (script_buf.items.len == 0) continue;
+                        code_to_eval = script_buf.items;
                     } else {
                         const resolved = wptResolveScriptPath(allocator, wpt_root, name, src_trimmed)?;
                         defer unsafe { allocator.free(resolved); }

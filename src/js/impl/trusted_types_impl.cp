@@ -30,7 +30,11 @@ import {
     JS_Eval,
     JS_GetException,
     JS_Call,
+    JS_CallConstructor,
+    JS_Throw,
+    JS_SetPropertyStr,
     JS_ToCStringLen2,
+    JS_ToInt32,
     JS_FreeCString,
     JS_FreeValue,
     JS_FreeValueRT,
@@ -42,6 +46,7 @@ import {
     JS_PROP_CONFIGURABLE,
     JS_PROP_WRITABLE,
     jsBool,
+    jsInt,
     jsNewString,
     jsUndefined,
     jsNull,
@@ -54,6 +59,7 @@ import {
 import {
     webidlRegisterDescriptor,
     webidlCheckBrand,
+    webidlThrowError,
     webidlThrowTypeError,
     webidlDefineMethod,
     webidlDefineGetterSetter,
@@ -74,6 +80,7 @@ let g_trusted_script_class_id: u32 = 0;
 let g_trusted_script_url_class_id: u32 = 0;
 let g_trusted_type_policy_class_id: u32 = 0;
 let g_trusted_type_policy_factory_class_id: u32 = 0;
+@tls let g_tt_bypass_mode: i32 = 0;
 
 struct TrustedValueData {
     value: JSValue;
@@ -94,6 +101,7 @@ struct TrustedTypesCspState {
     allow_wildcard: bool;
     report_only: bool;
     allowed_policies: ManagedVec<OwnedBytes>;
+    original_policy: OwnedBytes;
 }
 
 struct TrustedTypePolicyFactoryData {
@@ -253,6 +261,116 @@ fn ttVecContainsBytes(vec: *ManagedVec<OwnedBytes>, needle: []const u8): bool {
         if (ttEql(ob.asSlice(), needle)) return true;
     }
     return false;
+}
+
+fn ttFormatSample(ctx: *JSContext, sink_name: []const u8, input_val: JSValue, buf: *([512]u8)): []const u8 {
+    let pos: usize = 0;
+    const prefix_len = @min(sink_name.len, buf.len);
+    let i: usize = 0;
+    while (i < prefix_len) : (i += 1) {
+        buf[pos] = sink_name[i];
+        pos += 1;
+    }
+    if (pos < buf.len) {
+        buf[pos] = '|';
+        pos += 1;
+    }
+    let slen: usize = 0;
+    const cstr = unsafe { JS_ToCStringLen2(ctx, &slen, input_val, 0) };
+    if (cstr != null) {
+        const take = @min(@min(slen, 40), buf.len - pos);
+        let j: usize = 0;
+        while (j < take) : (j += 1) {
+            buf[pos] = unsafe { cstr.?[j] };
+            pos += 1;
+        }
+        unsafe { JS_FreeCString(ctx, cstr); }
+    }
+    return buf[0..pos];
+}
+
+fn ttDispatchViolation(
+    ctx: *JSContext,
+    blocked_uri: []const u8,
+    effective_directive: []const u8,
+    original_policy: []const u8,
+    sample: []const u8,
+    report_only: bool,
+) {
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+
+    const spv_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "SecurityPolicyViolationEvent") };
+    defer JS_FreeValue(ctx, spv_ctor);
+    if (!JS_IsFunction(ctx, spv_ctor)) return;
+
+    const doc_obj = unsafe { JS_GetPropertyStr(ctx, global_obj, "document") };
+    defer JS_FreeValue(ctx, doc_obj);
+    if (doc_obj.tag != JS_TAG_OBJECT) return;
+
+    let doc_uri = unsafe { JS_GetPropertyStr(ctx, doc_obj, "documentURI") };
+    if (jsIsException(doc_uri)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        doc_uri = jsNewString(ctx, "");
+    } else if (jsIsUndefined(doc_uri) || jsIsNull(doc_uri)) {
+        JS_FreeValue(ctx, doc_uri);
+        doc_uri = unsafe { JS_GetPropertyStr(ctx, doc_obj, "URL") };
+        if (jsIsException(doc_uri)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+            doc_uri = jsNewString(ctx, "");
+        } else if (jsIsUndefined(doc_uri) || jsIsNull(doc_uri)) {
+            JS_FreeValue(ctx, doc_uri);
+            doc_uri = jsNewString(ctx, "");
+        }
+    }
+
+    const init_obj = JS_NewObject(ctx);
+    if (jsIsException(init_obj)) {
+        JS_FreeValue(ctx, doc_uri);
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return;
+    }
+    defer JS_FreeValue(ctx, init_obj);
+
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true)) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(false)) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "composed", jsBool(true)) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "documentURI", doc_uri) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "blockedURI", jsNewString(ctx, blocked_uri)) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "effectiveDirective", jsNewString(ctx, effective_directive)) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "violatedDirective", jsNewString(ctx, effective_directive)) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "originalPolicy", jsNewString(ctx, original_policy)) };
+    const disp: []const u8 = if (report_only) "report" else "enforce";
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "disposition", jsNewString(ctx, disp)) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "sample", jsNewString(ctx, sample)) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "statusCode", jsInt(200)) };
+
+    const ev_type = jsNewString(ctx, "securitypolicyviolation");
+    let ctor_args: [2]JSValue = [ ev_type, init_obj ];
+    const ev = unsafe { JS_CallConstructor(ctx, spv_ctor, 2, @ptrCast(&ctor_args)) };
+    JS_FreeValue(ctx, ev_type);
+    if (jsIsException(ev)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return;
+    }
+    defer JS_FreeValue(ctx, ev);
+
+    const dispatch_fn = unsafe { JS_GetPropertyStr(ctx, doc_obj, "dispatchEvent") };
+    defer JS_FreeValue(ctx, dispatch_fn);
+    if (JS_IsFunction(ctx, dispatch_fn)) {
+        let dargs: [1]JSValue = [ ev ];
+        const dres = JS_Call(ctx, dispatch_fn, doc_obj, 1, unsafe { @ptrCast(&dargs) });
+        if (jsIsException(dres)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        } else {
+            JS_FreeValue(ctx, dres);
+        }
+    }
 }
 
 fn ttPolicyNameAllowedByCsp(csp: *TrustedTypesCspState, name: []const u8): bool {
@@ -568,6 +686,7 @@ fn ttInvokePolicyCallback(
         JS_FreeValueRT(rt, d.default_policy);
         ttFreeOwnedBytesVec(&d.created_policy_names);
         ttFreeOwnedBytesVec(&d.csp_state.allowed_policies);
+        d.csp_state.original_policy.deinit();
         unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
@@ -648,14 +767,35 @@ fn ttReadOptionalCallback(ctx: *JSContext, opts: JSValue, prop_name: [*:0]const 
 
     const is_default = (name_len == 7) && ttEql(name_slice, "default");
 
-    if (factory.csp_state.has_tt_directive && !factory.csp_state.report_only) {
+    if (factory.csp_state.has_tt_directive) {
+        const sample_len = @min(name_slice.len, 40);
+        const policy_sample = name_slice[0..sample_len];
         if (!ttPolicyNameAllowedByCsp(&factory.csp_state, name_slice)) {
-            JS_FreeValue(ctx, name_val);
-            return webidlThrowTypeError(ctx, "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Content Security Policy disallows creating a policy with the given name.");
-        }
-        if (!factory.csp_state.allow_duplicates && ttVecContainsBytes(&factory.created_policy_names, name_slice)) {
-            JS_FreeValue(ctx, name_val);
-            return webidlThrowTypeError(ctx, "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with the given name already exists.");
+            ttDispatchViolation(
+                ctx,
+                "trusted-types-policy",
+                "trusted-types",
+                factory.csp_state.original_policy.asSlice(),
+                policy_sample,
+                factory.csp_state.report_only,
+            );
+            if (!factory.csp_state.report_only) {
+                JS_FreeValue(ctx, name_val);
+                return webidlThrowTypeError(ctx, "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Content Security Policy disallows creating a policy with the given name.");
+            }
+        } else if (!factory.csp_state.allow_duplicates && ttVecContainsBytes(&factory.created_policy_names, name_slice)) {
+            ttDispatchViolation(
+                ctx,
+                "trusted-types-policy",
+                "trusted-types",
+                factory.csp_state.original_policy.asSlice(),
+                policy_sample,
+                factory.csp_state.report_only,
+            );
+            if (!factory.csp_state.report_only) {
+                JS_FreeValue(ctx, name_val);
+                return webidlThrowTypeError(ctx, "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with the given name already exists.");
+            }
         }
     }
 
@@ -766,6 +906,58 @@ fn ttSliceToAsciiLower(src: []const u8, buf: *([256]u8)): []const u8 {
         buf[i] = ttAsciiLower(src[i]);
     }
     return buf[0..copy_len];
+}
+
+fn ttBuildSinkName(prefix: []const u8, attr: []const u8, buf: *([300]u8)): []const u8 {
+    let pos: usize = 0;
+    const p_len = @min(prefix.len, buf.len);
+    let i: usize = 0;
+    while (i < p_len) : (i += 1) {
+        buf[pos] = prefix[i];
+        pos += 1;
+    }
+    const a_len = @min(attr.len, buf.len - pos);
+    let j: usize = 0;
+    while (j < a_len) : (j += 1) {
+        buf[pos] = attr[j];
+        pos += 1;
+    }
+    return buf[0..pos];
+}
+
+fn ttLookupAttributeSinkName(
+    tag: []const u8,
+    attr: []const u8,
+    is_html: bool,
+    is_svg: bool,
+    is_mathml: bool,
+    attr_ns_is_empty: bool,
+    attr_ns_is_xlink: bool,
+    buf: *([300]u8),
+): []const u8 {
+    if (is_html) {
+        if (attr_ns_is_empty && ttIsEventHandlerAttr(attr)) {
+            return ttBuildSinkName("Element ", attr, buf);
+        }
+        if (attr_ns_is_empty && ttEql(tag, "iframe") && ttEql(attr, "srcdoc")) {
+            return "HTMLIFrameElement srcdoc";
+        }
+        if (attr_ns_is_empty && ttEql(tag, "script") && ttEql(attr, "src")) {
+            return "HTMLScriptElement src";
+        }
+    } else if (is_svg) {
+        if (attr_ns_is_empty && ttIsEventHandlerAttr(attr)) {
+            return ttBuildSinkName("Element ", attr, buf);
+        }
+        if ((attr_ns_is_empty || attr_ns_is_xlink) && ttEql(tag, "script") && ttEql(attr, "href")) {
+            return "SVGScriptElement href";
+        }
+    } else if (is_mathml) {
+        if (attr_ns_is_empty && ttIsEventHandlerAttr(attr)) {
+            return ttBuildSinkName("Element ", attr, buf);
+        }
+    }
+    return "Element setAttribute";
 }
 
 fn ttLookupAttributeType(
@@ -1051,6 +1243,15 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
         JS_FreeValue(ctx, empty_str);
 
         if (fdata := unsafe { std.heap.c_allocator.create(TrustedTypePolicyFactoryData) } catch null) {
+            const orig_pol = OwnedBytes.fromSlice(std.heap.c_allocator, "") catch {
+                unsafe { std.heap.c_allocator.destroy(fdata); }
+                JS_FreeValue(ctx, empty_html);
+                JS_FreeValue(ctx, empty_script);
+                JS_FreeValue(ctx, factory_inst);
+                JS_FreeValue(ctx, factory_ctor);
+                JS_FreeValue(ctx, factory_proto);
+                return;
+            };
             fdata.* = TrustedTypePolicyFactoryData{
                 empty_html: empty_html,
                 empty_script: empty_script,
@@ -1064,6 +1265,7 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
                     allow_wildcard: false,
                     report_only: false,
                     allowed_policies: ManagedVec<OwnedBytes>.init(std.heap.c_allocator),
+                    original_policy: move orig_pol,
                 },
             };
             * = JS_SetOpaque(factory_inst, fdata);
@@ -1078,19 +1280,89 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
     JS_FreeValue(ctx, factory_ctor);
     JS_FreeValue(ctx, factory_proto);
 
-    // Wrap global eval() so TrustedScript values are evaluated as code per W3C Trusted Types spec.
+    // Expose temporary native helpers for eval/Function/toggleAttribute/srcdoc enforcement wrappers.
+    const req_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_require_script_eval, "__capsurf_tt_require_script_eval", 2, JS_CFUNC_generic, 0) };
+    * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_tt_require_script_eval", req_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
+    const bypass_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_set_bypass, "__capsurf_tt_set_bypass", 1, JS_CFUNC_generic, 0) };
+    * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_tt_set_bypass", bypass_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
+
+    // Wrap global eval(), Function, AsyncFunction, GeneratorFunction, AsyncGeneratorFunction,
+    // Element.prototype.toggleAttribute, and HTMLIFrameElement.prototype.srcdoc setter
+    // per W3C Trusted Types spec.
     const eval_wrap_js: []const u8 =
         "(function(g){" ++
-        "var orig=g.eval;" ++
-        "if(typeof orig!=='function'||orig.__capsurf_tt_wrapped)return;" ++
+        "var req=g.__capsurf_tt_require_script_eval;" ++
+        "var bypass=g.__capsurf_tt_set_bypass;" ++
+        "try{delete g.__capsurf_tt_require_script_eval;}catch(_){}" ++
+        "try{delete g.__capsurf_tt_set_bypass;}catch(_){}" ++
+        "if(typeof req!=='function')return;" ++
         "var tt=g.trustedTypes;" ++
         "if(!tt)return;" ++
-        "var w=function eval(x){" ++
-        "if(tt.isScript(x))return orig.call(this,x.toString());" ++
-        "return orig.apply(this,arguments);" ++
+        "if(typeof g.__capsurf_orig_eval!=='function'&&typeof g.eval==='function')g.__capsurf_orig_eval=g.eval;" ++
+        "if(typeof g.__capsurf_orig_Function!=='function'&&typeof g.Function==='function')g.__capsurf_orig_Function=g.Function;" ++
+        "var origEval=g.__capsurf_orig_eval||g.eval;" ++
+        "if(typeof origEval==='function'&&!g.eval.__capsurf_tt_wrapped){" ++
+        "var wEval=function eval(x){" ++
+        "if(tt.isScript(x))return origEval.call(this,x.toString());" ++
+        "if(typeof x==='string'){var checked=req(x,'eval');return origEval.call(this,checked);}" ++
+        "return origEval.apply(this,arguments);" ++
+        "};" ++
+        "wEval.__capsurf_tt_wrapped=true;" ++
+        "try{Object.defineProperty(g,'eval',{value:wEval,writable:true,configurable:true,enumerable:false});}catch(_){g.eval=wEval;}" ++
+        "}" ++
+        "function wrapFnCtor(origCtor,fnPrefix){" ++
+        "if(typeof origCtor!=='function'||origCtor.__capsurf_tt_wrapped)return origCtor;" ++
+        "var w=function(){" ++
+        "var len=arguments.length;" ++
+        "if(len>0){" ++
+        "var rawArgs=new Array(len);" ++
+        "var allTrusted=true;" ++
+        "for(var i=0;i<len;i++){" ++
+        "var a=arguments[i];" ++
+        "if(tt.isScript(a)){rawArgs[i]=a.toString();}else{allTrusted=false;rawArgs[i]=String(a);}" ++
+        "}" ++
+        "if(!allTrusted){" ++
+        "var params=len>1?rawArgs.slice(0,len-1).join(','):'';" ++
+        "var body=rawArgs[len-1];" ++
+        "var fullSrc=fnPrefix+params+'\\n) {\\n'+body+'\\n}';" ++
+        "var checked=req(fullSrc,'Function');" ++
+        "if(checked!==fullSrc)return origEval('('+checked+')');" ++
+        "}" ++
+        "return origCtor.apply(this,rawArgs);" ++
+        "}" ++
+        "return origCtor.apply(this,arguments);" ++
         "};" ++
         "w.__capsurf_tt_wrapped=true;" ++
-        "try{Object.defineProperty(g,'eval',{value:w,writable:true,configurable:true,enumerable:false});}catch(_){g.eval=w;}" ++
+        "try{Object.defineProperty(w,'name',{value:origCtor.name||'Function',configurable:true});" ++
+        "Object.defineProperty(w,'length',{value:origCtor.length,configurable:true});}catch(_){}" ++
+        "w.prototype=origCtor.prototype;" ++
+        "try{Object.defineProperty(origCtor.prototype,'constructor',{value:w,writable:true,configurable:true,enumerable:false});}catch(_){}" ++
+        "return w;" ++
+        "}" ++
+        "var origFn=g.__capsurf_orig_Function||g.Function;" ++
+        "if(typeof origFn==='function'&&!g.Function.__capsurf_tt_wrapped){" ++
+        "var wFn=wrapFnCtor(origFn,'function anonymous(');" ++
+        "try{Object.defineProperty(g,'Function',{value:wFn,writable:true,configurable:true,enumerable:false});}catch(_){g.Function=wFn;}" ++
+        "}" ++
+        "try{wrapFnCtor((async function(){}).constructor,'async function anonymous(');}catch(_){}" ++
+        "try{wrapFnCtor((function*(){}).constructor,'function* anonymous(');}catch(_){}" ++
+        "try{wrapFnCtor((async function*(){}).constructor,'async function* anonymous(');}catch(_){}" ++
+        "if(typeof bypass==='function'){" ++
+        "var origToggle=g.Element&&g.Element.prototype&&g.Element.prototype.toggleAttribute;" ++
+        "if(typeof origToggle==='function'&&!origToggle.__capsurf_tt_wrapped){" ++
+        "var wToggle=function toggleAttribute(){var prev=bypass(1);try{return origToggle.apply(this,arguments);}finally{bypass(prev);}};" ++
+        "wToggle.__capsurf_tt_wrapped=true;" ++
+        "try{Object.defineProperty(wToggle,'length',{value:origToggle.length,configurable:true});}catch(_){}" ++
+        "try{Object.defineProperty(g.Element.prototype,'toggleAttribute',{value:wToggle,writable:true,configurable:true,enumerable:false});}catch(_){}" ++
+        "}" ++
+        "var sd=g.HTMLIFrameElement&&g.HTMLIFrameElement.prototype&&Object.getOwnPropertyDescriptor(g.HTMLIFrameElement.prototype,'srcdoc');" ++
+        "if(sd&&typeof sd.set==='function'&&!sd.set.__capsurf_tt_wrapped){" ++
+        "var origSdSet=sd.set;" ++
+        "var wSdSet=function set(v){var prev=bypass(3);try{return origSdSet.call(this,v);}finally{bypass(prev);}};" ++
+        "wSdSet.__capsurf_tt_wrapped=true;" ++
+        "try{Object.defineProperty(g.HTMLIFrameElement.prototype,'srcdoc',{get:sd.get,set:wSdSet,enumerable:sd.enumerable,configurable:sd.configurable});}catch(_){}" ++
+        "}" ++
+        "}" ++
         "})(globalThis);";
     const ew_res = unsafe { JS_Eval(ctx, eval_wrap_js.ptr, eval_wrap_js.len, "<tt-eval-wrap>", 0) };
     if (jsIsException(ew_res)) {
@@ -1099,6 +1371,75 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
     } else {
         JS_FreeValue(ctx, ew_res);
     }
+}
+
+@c fn qjs_tt_set_bypass(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const prev = g_tt_bypass_mode;
+    let mode: i32 = 0;
+    if (argc >= 1) {
+        if (unsafe { JS_ToInt32(ctx, &mode, argv[0]) } < 0) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+            mode = 0;
+        }
+    }
+    g_tt_bypass_mode = mode;
+    return jsInt(prev);
+}
+
+@c fn qjs_tt_require_script_eval(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const val = unsafe { argv[0] };
+    let sink_buf: [64]u8 = [0; 64];
+    let sink_name: []const u8 = "eval";
+    if (argc >= 2) {
+        const sarg = unsafe { argv[1] };
+        if (!jsIsUndefined(sarg) && !jsIsNull(sarg)) {
+            let slen: usize = 0;
+            const scstr = unsafe { JS_ToCStringLen2(ctx, &slen, sarg, 0) };
+            if (scstr != null) {
+                const copy_len = @min(slen, sink_buf.len);
+                let i: usize = 0;
+                while (i < copy_len) : (i += 1) {
+                    sink_buf[i] = unsafe { scstr.?[i] };
+                }
+                unsafe { JS_FreeCString(ctx, scstr); }
+                if (copy_len > 0) sink_name = sink_buf[0..copy_len];
+            }
+        }
+    }
+
+    const res = ttRequireScript(ctx, val, sink_name);
+    if (!jsIsException(res)) return res;
+
+    const exc = JS_GetException(ctx);
+    const name_val = unsafe { JS_GetPropertyStr(ctx, exc, "name") };
+    let is_type_error = false;
+    if (!jsIsException(name_val) && !jsIsUndefined(name_val) && !jsIsNull(name_val)) {
+        let nbuf: [256]u8 = [0; 256];
+        if (ns := ttReadExactSlice(ctx, name_val, &nbuf)) {
+            is_type_error = ttEql(ns, "TypeError");
+        }
+    }
+    JS_FreeValue(ctx, name_val);
+
+    if (is_type_error) {
+        let msg_buf: [256]u8 = [0; 256];
+        let msg: []const u8 = "Refused to evaluate a string as JavaScript because 'require-trusted-types-for' requires a TrustedScript.";
+        const msg_val = unsafe { JS_GetPropertyStr(ctx, exc, "message") };
+        if (!jsIsException(msg_val) && !jsIsUndefined(msg_val) && !jsIsNull(msg_val)) {
+            if (ms := ttReadExactSlice(ctx, msg_val, &msg_buf)) {
+                if (ms.len > 0) msg = ms;
+            }
+        }
+        JS_FreeValue(ctx, msg_val);
+        JS_FreeValue(ctx, exc);
+        return webidlThrowError(ctx, "EvalError", msg);
+    }
+
+    return unsafe { JS_Throw(ctx, exc) };
 }
 
 pub fn ttIsHtml(ctx: *JSContext, val: JSValue): bool {
@@ -1186,6 +1527,13 @@ fn ttParseCspPolicyIntoState(csp: *TrustedTypesCspState, policy_text: []const u8
             }
         }
     }
+
+    if (seen_req_directive || seen_tt_directive || csp.original_policy.asSlice().len == 0) {
+        if (ob := OwnedBytes.fromSlice(std.heap.c_allocator, policy_text) catch null) {
+            csp.original_policy.deinit();
+            csp.original_policy = move ob;
+        }
+    }
 }
 
 pub fn ttConfigureCspFromHeader(ctx: *JSContext, header_val: []const u8) {
@@ -1212,7 +1560,11 @@ pub fn ttConfigureCspFromHeader(ctx: *JSContext, header_val: []const u8) {
 }
 
 pub fn ttRequireHtml(ctx: *JSContext, val: JSValue, sink_name: []const u8): JSValue {
+    const is_iframe_srcdoc = ttEql(sink_name, "HTMLIFrameElement srcdoc");
     if (ttIsClassInstance(val, g_trusted_html_class_id)) {
+        if (g_tt_bypass_mode == 3 && is_iframe_srcdoc) {
+            g_tt_bypass_mode = 2;
+        }
         return ttExtractHtmlValue(ctx, val);
     }
     if (g_trusted_type_policy_factory_class_id == 0) {
@@ -1228,6 +1580,9 @@ pub fn ttRequireHtml(ctx: *JSContext, val: JSValue, sink_name: []const u8): JSVa
     const ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id) ?? return JS_DupValue(ctx, val);
     const factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
     if (!factory.csp_state.require_tt_for_script) {
+        if (g_tt_bypass_mode == 3 && is_iframe_srcdoc) {
+            g_tt_bypass_mode = 2;
+        }
         return JS_DupValue(ctx, val);
     }
 
@@ -1248,20 +1603,49 @@ pub fn ttRequireHtml(ctx: *JSContext, val: JSValue, sink_name: []const u8): JSVa
                 if (jsIsException(res)) return jsException();
                 if (jsIsNull(res) || jsIsUndefined(res)) {
                     JS_FreeValue(ctx, res);
+                    let sample_buf: [512]u8 = [0; 512];
+                    const sample = ttFormatSample(ctx, sink_name, val, &sample_buf);
+                    ttDispatchViolation(
+                        ctx,
+                        "trusted-types-sink",
+                        "require-trusted-types-for",
+                        factory.csp_state.original_policy.asSlice(),
+                        sample,
+                        factory.csp_state.report_only,
+                    );
                     if (factory.csp_state.report_only) {
+                        if (g_tt_bypass_mode == 3 && is_iframe_srcdoc) {
+                            g_tt_bypass_mode = 2;
+                        }
                         return JS_DupValue(ctx, val);
                     }
                     return webidlThrowTypeError(ctx, "Trusted Types default policy did not return a TrustedHTML value.");
                 }
                 const out_str = JS_ToString(ctx, res);
                 JS_FreeValue(ctx, res);
+                if (!jsIsException(out_str) && g_tt_bypass_mode == 3 && is_iframe_srcdoc) {
+                    g_tt_bypass_mode = 2;
+                }
                 return out_str;
             }
         }
     }
 
+    let sample_buf: [512]u8 = [0; 512];
+    const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
+    ttDispatchViolation(
+        ctx,
+        "trusted-types-sink",
+        "require-trusted-types-for",
+        factory.csp_state.original_policy.asSlice(),
+        sample,
+        factory.csp_state.report_only,
+    );
     JS_FreeValue(ctx, input_str);
     if (factory.csp_state.report_only) {
+        if (g_tt_bypass_mode == 3 && is_iframe_srcdoc) {
+            g_tt_bypass_mode = 2;
+        }
         return JS_DupValue(ctx, val);
     }
     return webidlThrowTypeError(ctx, "This document requires 'TrustedHTML' assignment.");
@@ -1304,6 +1688,16 @@ pub fn ttRequireScriptUrl(ctx: *JSContext, val: JSValue, sink_name: []const u8):
                 if (jsIsException(res)) return jsException();
                 if (jsIsNull(res) || jsIsUndefined(res)) {
                     JS_FreeValue(ctx, res);
+                    let sample_buf: [512]u8 = [0; 512];
+                    const sample = ttFormatSample(ctx, sink_name, val, &sample_buf);
+                    ttDispatchViolation(
+                        ctx,
+                        "trusted-types-sink",
+                        "require-trusted-types-for",
+                        factory.csp_state.original_policy.asSlice(),
+                        sample,
+                        factory.csp_state.report_only,
+                    );
                     if (factory.csp_state.report_only) {
                         return JS_DupValue(ctx, val);
                     }
@@ -1316,6 +1710,16 @@ pub fn ttRequireScriptUrl(ctx: *JSContext, val: JSValue, sink_name: []const u8):
         }
     }
 
+    let sample_buf: [512]u8 = [0; 512];
+    const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
+    ttDispatchViolation(
+        ctx,
+        "trusted-types-sink",
+        "require-trusted-types-for",
+        factory.csp_state.original_policy.asSlice(),
+        sample,
+        factory.csp_state.report_only,
+    );
     JS_FreeValue(ctx, input_str);
     if (factory.csp_state.report_only) {
         return JS_DupValue(ctx, val);
@@ -1360,6 +1764,16 @@ pub fn ttRequireScript(ctx: *JSContext, val: JSValue, sink_name: []const u8): JS
                 if (jsIsException(res)) return jsException();
                 if (jsIsNull(res) || jsIsUndefined(res)) {
                     JS_FreeValue(ctx, res);
+                    let sample_buf: [512]u8 = [0; 512];
+                    const sample = ttFormatSample(ctx, sink_name, val, &sample_buf);
+                    ttDispatchViolation(
+                        ctx,
+                        "trusted-types-sink",
+                        "require-trusted-types-for",
+                        factory.csp_state.original_policy.asSlice(),
+                        sample,
+                        factory.csp_state.report_only,
+                    );
                     if (factory.csp_state.report_only) {
                         return JS_DupValue(ctx, val);
                     }
@@ -1372,6 +1786,16 @@ pub fn ttRequireScript(ctx: *JSContext, val: JSValue, sink_name: []const u8): JS
         }
     }
 
+    let sample_buf: [512]u8 = [0; 512];
+    const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
+    ttDispatchViolation(
+        ctx,
+        "trusted-types-sink",
+        "require-trusted-types-for",
+        factory.csp_state.original_policy.asSlice(),
+        sample,
+        factory.csp_state.report_only,
+    );
     JS_FreeValue(ctx, input_str);
     if (factory.csp_state.report_only) {
         return JS_DupValue(ctx, val);
@@ -1404,6 +1828,24 @@ pub fn ttRequireAttrValueNS(ctx: *JSContext, elem_tag: []const u8, elem_ns: []co
     const attr = ttSliceToAsciiLower(attr_name, &attr_buf);
 
     const expected_type = ttLookupAttributeType(tag, attr, is_html, is_svg, is_mathml, attr_ns_is_empty, attr_ns_is_xlink) ?? return JS_DupValue(ctx, val);
+
+    if (g_tt_bypass_mode == 1) {
+        if (val.tag == JS_TAG_STRING) {
+            let slen: usize = 0;
+            const cstr = unsafe { JS_ToCStringLen2(ctx, &slen, val, 0) };
+            if (cstr != null) {
+                unsafe { JS_FreeCString(ctx, cstr); }
+                if (slen == 0) return JS_DupValue(ctx, val);
+            }
+        }
+    } else if (g_tt_bypass_mode == 2) {
+        if (is_html && attr_ns_is_empty && ttEql(tag, "iframe") && ttEql(attr, "srcdoc")) {
+            return JS_DupValue(ctx, val);
+        }
+    }
+
+    let sink_buf: [300]u8 = [0; 300];
+    const sink_name = ttLookupAttributeSinkName(tag, attr, is_html, is_svg, is_mathml, attr_ns_is_empty, attr_ns_is_xlink, &sink_buf);
 
     if (g_trusted_type_policy_factory_class_id == 0) {
         return JS_DupValue(ctx, val);
@@ -1455,7 +1897,7 @@ pub fn ttRequireAttrValueNS(ctx: *JSContext, elem_tag: []const u8, elem_ns: []co
             }
             if (!jsIsUndefined(cb) && !jsIsNull(cb) && JS_IsFunction(ctx, cb)) {
                 const type_name_val = jsNewString(ctx, expected_type);
-                const sink_name_val = jsNewString(ctx, "Element setAttribute");
+                const sink_name_val = jsNewString(ctx, sink_name);
                 let call_args: [3]JSValue = [ input_str, type_name_val, sink_name_val ];
                 const res = JS_Call(ctx, cb, jsUndefined(), 3, unsafe { @ptrCast(&call_args) });
                 JS_FreeValue(ctx, input_str);
@@ -1464,6 +1906,16 @@ pub fn ttRequireAttrValueNS(ctx: *JSContext, elem_tag: []const u8, elem_ns: []co
                 if (jsIsException(res)) return jsException();
                 if (jsIsNull(res) || jsIsUndefined(res)) {
                     JS_FreeValue(ctx, res);
+                    let sample_buf: [512]u8 = [0; 512];
+                    const sample = ttFormatSample(ctx, sink_name, val, &sample_buf);
+                    ttDispatchViolation(
+                        ctx,
+                        "trusted-types-sink",
+                        "require-trusted-types-for",
+                        factory.csp_state.original_policy.asSlice(),
+                        sample,
+                        factory.csp_state.report_only,
+                    );
                     if (factory.csp_state.report_only) {
                         return JS_DupValue(ctx, val);
                     }
@@ -1476,6 +1928,16 @@ pub fn ttRequireAttrValueNS(ctx: *JSContext, elem_tag: []const u8, elem_ns: []co
         }
     }
 
+    let sample_buf: [512]u8 = [0; 512];
+    const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
+    ttDispatchViolation(
+        ctx,
+        "trusted-types-sink",
+        "require-trusted-types-for",
+        factory.csp_state.original_policy.asSlice(),
+        sample,
+        factory.csp_state.report_only,
+    );
     JS_FreeValue(ctx, input_str);
     if (factory.csp_state.report_only) {
         return JS_DupValue(ctx, val);

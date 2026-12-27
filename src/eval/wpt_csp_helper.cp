@@ -40,12 +40,113 @@ pub struct PendingCspEvent {
     is_img_error: bool = false;
 }
 
+fn wptPolicyHasRequireTrustedTypesScript(policy: *const CspPolicy): bool {
+    let i: usize = 0;
+    while (i < policy.directive_count) : (i += 1) {
+        const dir = &policy.directives[i];
+        if (std.ascii.eqlIgnoreCase(dir.name, "require-trusted-types-for")) {
+            let j: usize = 0;
+            while (j < dir.count) : (j += 1) {
+                if (std.ascii.eqlIgnoreCase(dir.values[j], "'script'")) return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn wptPolicyHasScriptKeyword(policy: *const CspPolicy, keyword: []const u8): bool {
+    let primary_idx: usize? = null;
+    let fallback_idx: usize? = null;
+    let di: usize = 0;
+    while (di < policy.directive_count) : (di += 1) {
+        const dname = policy.directives[di].name;
+        if (std.ascii.eqlIgnoreCase(dname, "script-src")) {
+            primary_idx = di;
+            break;
+        } else if (std.ascii.eqlIgnoreCase(dname, "default-src")) {
+            fallback_idx = di;
+        }
+    }
+    const dir_idx_opt: usize? = primary_idx ?? fallback_idx;
+    if (dir_idx_opt == null) return false;
+    const dir = &policy.directives[dir_idx_opt.?];
+    let i: usize = 0;
+    while (i < dir.count) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(dir.values[i], keyword)) return true;
+    }
+    return false;
+}
+
 pub fn wptAreAllPoliciesAllowEval(policies: []const CspPolicy): bool {
+    let any_require_tt_script = false;
     let i: usize = 0;
     while (i < policies.len) : (i += 1) {
-        if (!isEvalAllowed(&policies[i])) return false;
+        if (wptPolicyHasRequireTrustedTypesScript(&policies[i])) {
+            any_require_tt_script = true;
+            break;
+        }
+    }
+    i = 0;
+    while (i < policies.len) : (i += 1) {
+        if (!isEvalAllowed(&policies[i])) {
+            if (!(any_require_tt_script && wptPolicyHasScriptKeyword(&policies[i], "'trusted-types-eval'"))) {
+                return false;
+            }
+        }
     }
     return true;
+}
+
+pub fn wptIsExternalScriptIntegrityAllowed(policy: *const CspPolicy, integrity_attr: []const u8): bool {
+    const trimmed = std.mem.trim(u8, integrity_attr, " \t\r\n");
+    if (trimmed.len == 0) return false;
+
+    let primary_idx: usize? = null;
+    let fallback1_idx: usize? = null;
+    let fallback2_idx: usize? = null;
+    let di: usize = 0;
+    while (di < policy.directive_count) : (di += 1) {
+        const dname = policy.directives[di].name;
+        if (std.ascii.eqlIgnoreCase(dname, "script-src-elem")) {
+            primary_idx = di;
+            break;
+        } else if (std.ascii.eqlIgnoreCase(dname, "script-src")) {
+            fallback1_idx = di;
+        } else if (std.ascii.eqlIgnoreCase(dname, "default-src")) {
+            fallback2_idx = di;
+        }
+    }
+    const dir_idx_opt: usize? = primary_idx ?? fallback1_idx ?? fallback2_idx;
+    if (dir_idx_opt == null) return true;
+    const dir = &policy.directives[dir_idx_opt.?];
+    if (dir.count == 0) return false;
+
+    let it = std.mem.tokenizeAny(u8, trimmed, " \t\r\n");
+    while (tok := it.next()) {
+        if (!(tok.len > 7 && (std.ascii.eqlIgnoreCase(tok[0..7], "sha256-") ||
+            std.ascii.eqlIgnoreCase(tok[0..7], "sha384-") ||
+            std.ascii.eqlIgnoreCase(tok[0..7], "sha512-"))))
+        {
+            continue;
+        }
+        const tok_algo = tok[0..7];
+        const tok_digest = tok[7..];
+        let si: usize = 0;
+        while (si < dir.count) : (si += 1) {
+            const src = dir.values[si];
+            const inner = if (src.len >= 2 && src[0] == '\'' && src[src.len - 1] == '\'')
+                src[1 .. src.len - 1]
+            else
+                src;
+            if (inner.len > 7 &&
+                std.ascii.eqlIgnoreCase(inner[0..7], tok_algo) &&
+                std.mem.eql(u8, inner[7..], tok_digest))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 pub fn wptAreAllPoliciesAllowJsUrl(policies: []const CspPolicy): bool {
@@ -216,7 +317,7 @@ pub fn wptQueueCspEvent(
     })?;
 }
 
-fn wptCspResolveUrl(base_url: []const u8, rel_in: []const u8, out_buf: []u8): []const u8 {
+pub fn wptCspResolveUrl(base_url: []const u8, rel_in: []const u8, out_buf: []u8): []const u8 {
     const rel = std.mem.trim(u8, rel_in, " \t\r\n");
     if (rel.len == 0) return "";
     if (std.mem.indexOf(u8, rel, "://") != null ||
@@ -335,6 +436,69 @@ fn wptCspResolveUrl(base_url: []const u8, rel_in: []const u8, out_buf: []u8): []
     return out_buf[0..pos];
 }
 
+fn wptIsAttrHashAllowed(
+    policy: *const CspPolicy,
+    primary: []const u8,
+    fallback1: []const u8,
+    fallback2: []const u8,
+    attr_value: []const u8,
+): bool {
+    let primary_idx: usize? = null;
+    let fallback1_idx: usize? = null;
+    let fallback2_idx: usize? = null;
+    let di: usize = 0;
+    while (di < policy.directive_count) : (di += 1) {
+        const dname = policy.directives[di].name;
+        if (std.ascii.eqlIgnoreCase(dname, primary)) {
+            primary_idx = di;
+            break;
+        } else if (fallback1.len > 0 && std.ascii.eqlIgnoreCase(dname, fallback1)) {
+            fallback1_idx = di;
+        } else if (fallback2.len > 0 && std.ascii.eqlIgnoreCase(dname, fallback2)) {
+            fallback2_idx = di;
+        }
+    }
+    const dir_idx_opt: usize? = primary_idx ?? fallback1_idx ?? fallback2_idx;
+    if (dir_idx_opt == null) return true;
+    const dir = &policy.directives[dir_idx_opt.?];
+    if (dir.count == 0) return false;
+
+    let has_unsafe_hashes = false;
+    let matched_hash = false;
+    let b64_buf: [128]u8 = [0; 128];
+
+    let i: usize = 0;
+    while (i < dir.count) : (i += 1) {
+        const src = dir.values[i];
+        if (std.ascii.eqlIgnoreCase(src, "'unsafe-hashes'")) {
+            has_unsafe_hashes = true;
+        } else {
+            const inner = if (src.len >= 2 && src[0] == '\'' && src[src.len - 1] == '\'')
+                src[1 .. src.len - 1]
+            else
+                src;
+            if ((inner.len > 7 && std.ascii.eqlIgnoreCase(inner[0..7], "sha256-")) ||
+                (inner.len > 7 && std.ascii.eqlIgnoreCase(inner[0..7], "sha384-")) ||
+                (inner.len > 7 && std.ascii.eqlIgnoreCase(inner[0..7], "sha512-")))
+            {
+                if (!matched_hash) {
+                    if (dash := std.mem.indexOfScalar(u8, inner, '-')) {
+                        const algo = inner[0..dash];
+                        const expected = inner[dash + 1 ..];
+                        if (actual := computeHashBase64(algo, attr_value, &b64_buf)) {
+                            if (std.mem.eql(u8, actual, expected)) {
+                                matched_hash = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return has_unsafe_hashes && matched_hash;
+}
+
 pub fn wptEnforceAndCollectCspAttrs(
     doc: *Document,
     policies: []const CspPolicy,
@@ -374,9 +538,22 @@ pub fn wptEnforceAndCollectCspAttrs(
             while (ai < ac) : (ai += 1) {
                 const an = doc.nodes.items[ni].attrs[ai].name;
                 if (an.len > 2 && std.ascii.startsWithIgnoreCase(an, "on")) {
-                    blocked_names[blocked_count] = an;
-                    blocked_vals[blocked_count] = doc.nodes.items[ni].attrs[ai].value;
-                    blocked_count += 1;
+                    const av = doc.nodes.items[ni].attrs[ai].value;
+                    let ev_ok = true;
+                    let epi: usize = 0;
+                    while (epi < policies.len) : (epi += 1) {
+                        if (!isInlineEventHandlerAllowed(&policies[epi]) &&
+                            !wptIsAttrHashAllowed(&policies[epi], "script-src-attr", "script-src", "default-src", av))
+                        {
+                            ev_ok = false;
+                            break;
+                        }
+                    }
+                    if (!ev_ok) {
+                        blocked_names[blocked_count] = an;
+                        blocked_vals[blocked_count] = av;
+                        blocked_count += 1;
+                    }
                 }
             }
             let bi: usize = 0;
@@ -399,18 +576,30 @@ pub fn wptEnforceAndCollectCspAttrs(
         if (!style_attr_allowed) {
             const style_val = doc.getAttribute(nid, "style") ?? doc.nodes.items[ni].inline_style;
             if (style_val.len > 0) {
-                doc.nodes.items[ni].inline_style = "";
-                * = doc.removeAttribute(nid, "style");
-                wptQueueCspEvent(
-                    events,
-                    pool,
-                    nid,
-                    "inline",
-                    "style-src-attr",
-                    "style-src-attr",
-                    style_val,
-                    false,
-                )?;
+                let st_ok = true;
+                let spi: usize = 0;
+                while (spi < policies.len) : (spi += 1) {
+                    if (!isStyleAttrAllowed(&policies[spi]) &&
+                        !wptIsAttrHashAllowed(&policies[spi], "style-src-attr", "style-src", "default-src", style_val))
+                    {
+                        st_ok = false;
+                        break;
+                    }
+                }
+                if (!st_ok) {
+                    doc.nodes.items[ni].inline_style = "";
+                    * = doc.removeAttribute(nid, "style");
+                    wptQueueCspEvent(
+                        events,
+                        pool,
+                        nid,
+                        "inline",
+                        "style-src-attr",
+                        "style-src-attr",
+                        style_val,
+                        false,
+                    )?;
+                }
             }
         }
 

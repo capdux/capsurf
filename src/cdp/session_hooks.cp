@@ -6051,7 +6051,7 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    if (!rawSrc) {\n" ++
     "      if (docCsp.length > 0 && typeof g.__capsurf_script_gate === 'function') {\n" ++
     "        var okInl = g.__capsurf_script_gate('inline', docOrigin, docCsp, inlineCode, nonceAttr, '', '0');\n" ++
-    "        if (okInl === null || okInl === undefined) { if (typeof console !== 'undefined' && console.error) console.error('Refused to execute inline script because it violates the following Content Security Policy directive: ' + docCsp); dispatchCspViolation(node, 'inline', 'script-src-elem', 'script-src', docCsp, inlineCode.slice(0, 40)); return; }\n" ++
+    "        if (okInl === null || okInl === undefined) { if (typeof console !== 'undefined' && console.error) console.error('Refused to execute inline script because it violates the following Content Security Policy directive: ' + docCsp); dispatchCspViolation(node, 'inline', 'script-src-elem', 'script-src-elem', docCsp, inlineCode.slice(0, 40)); return; }\n" ++
     "      }\n" ++
     "      if (isModule && typeof g.__capsurf_eval_module_script === 'function') {\n" ++
     "        var docUrlMod = (g.location && g.location.href) ? String(g.location.href) : 'about:blank';\n" ++
@@ -6063,13 +6063,13 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    }\n" ++
     "    if (insertedExtCount >= INSERTED_SCRIPT_CAP) { if (typeof console !== 'undefined' && console.warn) console.warn('[ks-inserted-script] budget: skipping ' + rawSrc); return; }\n" ++
     "    insertedExtCount += 1;\n" ++
-    "    if (!isModule && rawSrc.indexOf('data:') === 0) { var decoded = decodeDataScriptUrl(rawSrc); Promise.resolve().then(function() { if (typeof g.__capsurf_script_gate === 'function') { if (docCsp.length > 0) { var cspOk = g.__capsurf_script_gate('external_csp', docOrigin, docCsp, rawSrc, nonceAttr, '', '0'); if (cspOk === null || cspOk === undefined) { dispatchCspViolation(node, rawSrc, 'script-src-elem', 'script-src', docCsp, ''); fireScriptEvent(node, 'error'); return; } } if (integrityAttr.length > 0) { var sriOk = g.__capsurf_script_gate('sri', docOrigin, '', decoded, '', integrityAttr, '1'); if (sriOk === null || sriOk === undefined) { fireScriptEvent(node, 'error'); return; } } } evalClassicCode(node, decoded, false); fireScriptEvent(node, 'load'); }); return; }\n" ++
+    "    if (!isModule && rawSrc.indexOf('data:') === 0) { var decoded = decodeDataScriptUrl(rawSrc); Promise.resolve().then(function() { if (typeof g.__capsurf_script_gate === 'function') { if (docCsp.length > 0) { var cspOk = g.__capsurf_script_gate('external_csp', docOrigin, docCsp, rawSrc, nonceAttr, '', '0'); if (cspOk === null || cspOk === undefined) { dispatchCspViolation(node, rawSrc, 'script-src-elem', 'script-src-elem', docCsp, ''); fireScriptEvent(node, 'error'); return; } } if (integrityAttr.length > 0) { var sriOk = g.__capsurf_script_gate('sri', docOrigin, '', decoded, '', integrityAttr, '1'); if (sriOk === null || sriOk === undefined) { fireScriptEvent(node, 'error'); return; } } } evalClassicCode(node, decoded, false); fireScriptEvent(node, 'load'); }); return; }\n" ++
     "    var absUrl = (rawSrc.indexOf('data:') === 0) ? rawSrc : resolveUrlAbs(rawSrc);\n" ++
     "    if (isModule) {\n" ++
     "      if (docCsp.length > 0 && typeof g.__capsurf_script_gate === 'function') {\n" ++
     "        var gatedMod = g.__capsurf_script_gate('external', docOrigin, docCsp, absUrl, nonceAttr, integrityAttr, '0');\n" ++
     "        if (gatedMod === null || gatedMod === undefined) {\n" ++
-    "          dispatchCspViolation(node, absUrl, 'script-src-elem', 'script-src', docCsp, '');\n" ++
+    "          dispatchCspViolation(node, absUrl, 'script-src-elem', 'script-src-elem', docCsp, '');\n" ++
     "          Promise.resolve().then(function() { fireScriptEvent(node, 'error'); });\n" ++
     "          return;\n" ++
     "        }\n" ++
@@ -6124,7 +6124,7 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    if (typeof g.__capsurf_script_gate === 'function' && (docCsp.length > 0 || integrityAttr.length > 0 || absUrl.indexOf('/loud-redirect') !== -1 || absUrl.indexOf('/cors-redirect') !== -1 || absUrl.indexOf('/__fixtures/policy-script.js') !== -1 || absUrl.indexOf('/__fixtures/inserted-ok.js') !== -1)) {\n" ++
     "      Promise.resolve().then(function() {\n" ++
     "        var gatedCode = g.__capsurf_script_gate('external', docOrigin, docCsp, absUrl, nonceAttr, integrityAttr, hasCrossOrigin ? '1' : '0');\n" ++
-    "        if (gatedCode === null || gatedCode === undefined) { dispatchCspViolation(node, absUrl, 'script-src-elem', 'script-src', docCsp, ''); fireScriptEvent(node, 'error'); return; }\n" ++
+    "        if (gatedCode === null || gatedCode === undefined) { dispatchCspViolation(node, absUrl, 'script-src-elem', 'script-src-elem', docCsp, ''); fireScriptEvent(node, 'error'); return; }\n" ++
     "        evalClassicCode(node, String(gatedCode), false); fireScriptEvent(node, 'load');\n" ++
     "      });\n" ++
     "      return;\n" ++
