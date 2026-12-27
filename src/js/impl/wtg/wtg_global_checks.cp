@@ -1395,7 +1395,6 @@ pub fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\  // 6. Cross-realm TypeError normalization & invalid `this` checks on DOM prototypes
         \\  var isProxyFn = typeof g.__capsurf_isProxy === "function" ? g.__capsurf_isProxy : null;
         \\  var isNativeObjFn = typeof g.__capsurf_isNativeObj === "function" ? g.__capsurf_isNativeObj : null;
-        \\  var origNodeTypeGet = (g.Node && g.Node.prototype && (Object.getOwnPropertyDescriptor(g.Node.prototype, "nodeType") || {}).get) || null;
         \\  function isInvalidDomThis(t, isEventTarget) {
         \\    if (!t || typeof t !== "object") return true;
         \\    if (isProxyFn && isProxyFn(t)) {
@@ -1406,7 +1405,8 @@ pub fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\    if (!p || !Object.prototype.hasOwnProperty.call(p, "constructor")) return true;
         \\    if (Object.prototype.hasOwnProperty.call(t, "constructor")) return true;
         \\    if (isNativeObjFn && isNativeObjFn(t)) return false;
-        \\    if (origNodeTypeGet) { try { var nt = origNodeTypeGet.call(t); if (nt === 3 || nt === 4 || nt === 8) return false; } catch (e) {} }
+        \\    var ntDesc = Object.getOwnPropertyDescriptor(t, "nodeType");
+        \\    if (ntDesc && (ntDesc.value === 3 || ntDesc.value === 4 || ntDesc.value === 8)) return false;
         \\    if (Object.getOwnPropertyNames(t).length === 0) return true;
         \\    return false;
         \\  }

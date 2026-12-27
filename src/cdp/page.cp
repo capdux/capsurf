@@ -2807,7 +2807,7 @@ fn navigateChildFrame(
             "try{if(typeof input==='string'&&iWin.location&&iWin.location.href){input=new URL(input,iWin.location.href).toString();}}catch(e){}" ++
             "var nextInit=init?Object.assign({},init):{};" ++
             "if(!nextInit._frameId&&iWin.__capsurf_frame_id)nextInit._frameId=iWin.__capsurf_frame_id;" ++
-            "return origFetch.call(this,input,nextInit);" ++
+            "return origFetch.call(this||iWin,input,nextInit);" ++
             "};" ++
             "iWin._capsurf_base_fetch_patched=true;" ++
             "}" ++

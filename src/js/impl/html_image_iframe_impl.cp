@@ -3564,6 +3564,7 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    "performance", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure",
             \\    "PerformanceResourceTiming", "PerformanceNavigationTiming", "PerformanceTiming", "PerformanceNavigation",
             \\    "Worker", "SharedWorker", "ErrorEvent",
+    \\    "ServiceWorker", "ServiceWorkerContainer", "ServiceWorkerRegistration",
             \\    "getComputedStyle", "CSS", "CSSStyleSheet", "matchMedia",
             \\    "navigator", "crypto", "btoa", "atob", "queueMicrotask", "structuredClone",
             \\    "TextEncoder", "TextDecoder", "TextDecoderStream", "TextEncoderStream", "CompressionStream", "DecompressionStream", "EventTarget", "MutationObserver", "ResizeObserver",
@@ -3816,6 +3817,50 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\      var frameSW = Object.create(baseNav.serviceWorker);
             \\      Object.defineProperty(frameSW, "_ownerWin", { value: win, writable: true, enumerable: false, configurable: true });
             \\      Object.defineProperty(frameSW, "_sharedContainer", { value: baseNav.serviceWorker, writable: true, enumerable: false, configurable: true });
+            \\      var BaseET = getPg("EventTarget");
+            \\      if (typeof BaseET === "function") {
+            \\        var frameSWET = new BaseET();
+            \\        var _swListenerMap = typeof WeakMap === "function" ? new WeakMap() : null;
+            \\        Object.defineProperty(frameSW, "_eventTarget", { value: frameSWET, writable: true, enumerable: false, configurable: true });
+            \\        Object.defineProperty(frameSW, "addEventListener", {
+            \\          value: function(type, listener, options) {
+            \\            if (typeof listener === "function" && _swListenerMap) {
+            \\              var wrapped = _swListenerMap.get(listener);
+            \\              if (!wrapped) {
+            \\                wrapped = function(ev) { return listener.call(frameSW, ev); };
+            \\                _swListenerMap.set(listener, wrapped);
+            \\              }
+            \\              return frameSWET.addEventListener(type, wrapped, options);
+            \\            }
+            \\            return frameSWET.addEventListener(type, listener, options);
+            \\          },
+            \\          writable: true,
+            \\          enumerable: true,
+            \\          configurable: true
+            \\        });
+            \\        Object.defineProperty(frameSW, "removeEventListener", {
+            \\          value: function(type, listener, options) {
+            \\            var target = (typeof listener === "function" && _swListenerMap && _swListenerMap.get(listener)) || listener;
+            \\            return frameSWET.removeEventListener(type, target, options);
+            \\          },
+            \\          writable: true,
+            \\          enumerable: true,
+            \\          configurable: true
+            \\        });
+            \\        Object.defineProperty(frameSW, "dispatchEvent", {
+            \\          value: function(ev) {
+            \\            if (ev && typeof ev === "object") {
+            \\              try { Object.defineProperty(ev, "target", { value: frameSW, configurable: true, enumerable: true }); } catch (_tErr) {}
+            \\              try { Object.defineProperty(ev, "currentTarget", { value: frameSW, configurable: true, enumerable: true }); } catch (_ctErr) {}
+            \\              try { Object.defineProperty(ev, "srcElement", { value: frameSW, configurable: true, enumerable: true }); } catch (_seErr) {}
+            \\            }
+            \\            return frameSWET.dispatchEvent(ev);
+            \\          },
+            \\          writable: true,
+            \\          enumerable: true,
+            \\          configurable: true
+            \\        });
+            \\      }
             \\      try {
             \\        Object.defineProperty(frameNav, "serviceWorker", { value: frameSW, writable: true, enumerable: true, configurable: true });
             \\      } catch (_swDef) {
@@ -4216,9 +4261,11 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\          }
             \\        } catch (_eFu) {}
             \\      }
-            \\      if (arguments.length === 0) return pageGlobal.fetch.call(pageGlobal);
-            \\      if (arguments.length === 1) return pageGlobal.fetch.call(pageGlobal, resolvedRes);
-            \\      return pageGlobal.fetch.call(pageGlobal, resolvedRes, init);
+            \\      var _ff = pageGlobal.__capsurf_native_fetch || pageGlobal.fetch;
+            \\      var _ft = (_ff === pageGlobal.__capsurf_native_fetch) ? win : pageGlobal;
+            \\      if (arguments.length === 0) return _ff.call(_ft);
+            \\      if (arguments.length === 1) return _ff.call(_ft, resolvedRes);
+            \\      return _ff.call(_ft, resolvedRes, init);
             \\    };
             \\  }
             \\  if (win.eval === undefined) {
