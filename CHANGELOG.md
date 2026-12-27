@@ -3948,3 +3948,16 @@
 - **免费收割（+1 PASS）**：`service-workers/service-worker/skip-waiting.https.html` **1/1 PASS**。
 - [session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp)：`__capsurf_sw_dispatch_fetch` 剔除默认 `user-agent` header（**`service-workers/service-worker/request-end-to-end.https.html` 1/1 PASS**！）；`__capsurf_sw_host_client_post_message` 改为 `setTimeout(0)` 宏任务派发并显式触发 `curNavSw.onmessage`（**`postmessage-to-client.https.html` 1/1 PASS**、**`postmessage-msgport-to-client.https.html` 1/1 PASS**！）。
 - **兄弟回归（5/5 全绿）**：`fetch-event` **43/43**、`fetch-event-redirect` **56/56**、`fetch-event-referrer-policy` **42/42**、`fetch-event-handled` **8/8**、`fetch-waits-for-activate` **2/2**。
+
+## Phase 2975 (2026-12-28) — **🚀 `+2 PASS / 0 回归`！`service-workers/` 达 `82/193 (42.5%)`，`wpt-tier1` 达 `1,615 / 1,933 (83.55%)`！**
+- **免费收割（+1 PASS）**：`service-workers/service-worker/ServiceWorkerGlobalScope/message-event-ports.https.html` **1/1 PASS**。
+- [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp)：`qjs_sw_container_register` 补默认最大 scope 前缀校验（reject `SecurityError`）与脚本加载失败 reject `TypeError`（**`service-workers/service-worker/registration-iframe.https.html` 3/3 PASS**！）。
+- [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp) + [performance_impl.cp](file:///data/dev/capsurf/src/js/impl/performance_impl.cp)：opaque sandbox iframe 暴露异步 reject `SecurityError` 的 `caches` 代理（`sandboxed-iframes` `0/2 -> 1/2`）；`syncNavTimingWorkerStart`。
+- **兄弟回归（5/5 全绿）**：`fetch-event` **43/43**、`fetch-event-redirect` **56/56**、`fetch-event-referrer-policy` **42/42**、`request-end-to-end` **1/1**、`postmessage-to-client` **1/1**。
+
+## Phase 2976-2977 (2026-12-28) — **🏆 `service-workers/` 三连满绿（`+3 PASS / 0 回归`）！`service-workers/` 达 `85/193 (44.0%)`，`wpt-tier1` 达 `1,618 / 1,933 (83.70%)`！**
+- [session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp) + [window_hit_pointer_impl.cp](file:///data/dev/capsurf/src/js/impl/window_hit_pointer_impl.cp) + [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp)：
+  - 修复 `_encodePayloadImpl` 与 `whpEncodeVal` 在 `ArrayBuffer.isView` 分支中先 `enc(v.buffer)`（detach）再读取 `v.byteOffset`/`v.length`（变 `0`）的求值顺序 Bug，并补齐 `_decSw` 的 `ab`/`ta` 解码（**`service-workers/service-worker/postmessage.https.html` 1/5 -> 5/5 满绿**！）；
+  - `qjs_sw_post_message` 忽略 `"redundant"`；`qjs_sw_container_get_controller` 按 `doc_gen` 在 `owner_win` 快照 `__capsurf_sw_active_controller`；新增 `g.__capsurf_sw_has_client(wid)`，`unregister()` 在仍有受控客户端窗口时不立即 terminate worker（**`service-workers/service-worker/unregister-controller.https.html` 2/3 -> 3/3 满绿**！）。
+- [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp) + [wtg_cache_popup.cp](file:///data/dev/capsurf/src/js/impl/wtg/wtg_cache_popup.cp)：补齐 `HTMLIFrameElement.prototype.sandbox` 反射属性兜底、自有属性双通道判定及 `wtgCacheStorage*` 入口 `_opaqueSandbox` 拦截（**`service-workers/cache-storage/sandboxed-iframes.https.html` 1/2 -> 2/2 满绿**！）。
+- **兄弟回归（6/6 全绿）**：`fetch-event` **43/43**、`fetch-event-redirect` **56/56**、`fetch-event-referrer-policy` **42/42**、`request-end-to-end` **1/1**、`postmessage-to-client` **1/1**、`registration-iframe` **3/3**；`postmessage-msgport-to-client` **1/1**。

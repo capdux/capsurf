@@ -3338,7 +3338,11 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      }\n" ++
     "      if (ArrayBuffer.isView(v)) {\n" ++
     "        if (typeof SharedArrayBuffer !== 'undefined' && v.buffer instanceof SharedArrayBuffer) throw new DOMException('SharedArrayBuffer transfer requires self.crossOriginIsolated.', 'DataCloneError');\n" ++
-    "        return { __t: 'ta', c: v.constructor ? v.constructor.name : 'Uint8Array', b: enc(v.buffer), o: v.byteOffset, l: v.length };\n" ++
+    "        var _taC = v.constructor ? v.constructor.name : 'Uint8Array';\n" ++
+    "        var _taO = v.byteOffset;\n" ++
+    "        var _taL = v.length;\n" ++
+    "        var _taB = enc(v.buffer);\n" ++
+    "        return { __t: 'ta', c: _taC, b: _taB, o: _taO, l: _taL };\n" ++
     "      }\n" ++
     "      if (v instanceof Date) { var t = v.getTime(); return { __t: 'date', v: Number.isNaN(t) ? null : t }; }\n" ++
     "      if (v instanceof RegExp) return { __t: 're', s: v.source, f: v.flags };\n" ++
@@ -4992,6 +4996,20 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    }\n" ++
     "    return bestWid;\n" ++
     "  };\n" ++
+    "  g.__capsurf_sw_has_client = function(wid) {\n" ++
+    "    if (!wid || wid <= 0) return false;\n" ++
+    "    var wins = _collectWindows(g);\n" ++
+    "    for (var i = 0; i < wins.length; i++) {\n" ++
+    "      var w = wins[i].win;\n" ++
+    "      if (!w) continue;\n" ++
+    "      if (w.__capsurf_sw_controller_wid === wid) return true;\n" ++
+    "      try {\n" ++
+    "        var c = w.navigator && w.navigator.serviceWorker && w.navigator.serviceWorker.controller;\n" ++
+    "        if (c && c._sw_worker_id === wid) return true;\n" ++
+    "      } catch (_eHc) {}\n" ++
+    "    }\n" ++
+    "    return false;\n" ++
+    "  };\n" ++
     "  function _entryUrl(entry) {\n" ++
     "    var w = entry.win;\n" ++
     "    var frameEl = entry.frameEl || null;\n" ++
@@ -5447,6 +5465,8 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "          if (Array.isArray(v)) return v.map(_decSw);\n" ++
     "          if (v.__capsurf_undef === true || v.__t === 'undef') return undefined;\n" ++
     "          if (v.__t === 'num') { if (v.v === 'NaN') return NaN; if (v.v === 'Inf') return Infinity; if (v.v === '-Inf') return -Infinity; if (v.v === '-0') return -0; }\n" ++
+    "          if (v.__t === 'ab') { var AbCtor = (typeof w.ArrayBuffer === 'function') ? w.ArrayBuffer : g.ArrayBuffer; var U8Ctor = (typeof w.Uint8Array === 'function') ? w.Uint8Array : g.Uint8Array; var ab = new AbCtor((v.d && v.d.length) || 0); if (v.d) new U8Ctor(ab).set(v.d); return ab; }\n" ++
+    "          if (v.__t === 'ta') { var buf = v.b ? _decSw(v.b) : null; var tn = v.c || v.n || 'Uint8Array'; var Ctor = (typeof w[tn] === 'function') ? w[tn] : ((typeof g[tn] === 'function') ? g[tn] : ((typeof w.Uint8Array === 'function') ? w.Uint8Array : g.Uint8Array)); if (buf && typeof buf.byteLength === 'number') return (typeof v.l === 'number') ? new Ctor(buf, v.o || 0, v.l) : new Ctor(buf, v.o || 0); if (v.d) return new Ctor(v.d); return new Ctor(0); }\n" ++
     "          if (v.__t === 'port') return _getHostBridgePort(v.id);\n" ++
     "          if (v.__t === 'domex') return (typeof g.DOMException !== 'undefined') ? new g.DOMException(v.m || '', v.n || 'Error') : Object.assign(new g.Error(v.m || ''), { name: v.n || 'Error' });\n" ++
     "          if (v.__t === 'err') { var EC = (v.n && typeof g[v.n] === 'function' && (g[v.n] === g.Error || g[v.n].prototype instanceof g.Error)) ? g[v.n] : g.Error; var eo = new EC(v.m || ''); if (v.n && eo.name !== v.n) eo.name = v.n; return eo; }\n" ++

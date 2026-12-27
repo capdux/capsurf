@@ -4043,6 +4043,60 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\      }
             \\    }
             \\  }
+            \\  var baseCaches = getPg("caches");
+            \\  if (baseCaches) {
+            \\    var _csSandboxOpaque = false;
+            \\    try {
+            \\      var _csOwnerIframe = win.frameElement || win._frameElement;
+            \\      if (win._opaqueSandbox) {
+            \\        _csSandboxOpaque = true;
+            \\      } else if (_csOwnerIframe) {
+            \\        var _csHasSb = false;
+            \\        var _csSbVal = "";
+            \\        if (_csOwnerIframe.hasAttribute && _csOwnerIframe.hasAttribute("sandbox")) {
+            \\          _csHasSb = true;
+            \\          _csSbVal = String(_csOwnerIframe.getAttribute("sandbox") || "").trim().toLowerCase();
+            \\        } else if (Object.prototype.hasOwnProperty.call(_csOwnerIframe, "sandbox") && _csOwnerIframe.sandbox !== undefined && _csOwnerIframe.sandbox !== null) {
+            \\          _csHasSb = true;
+            \\          _csSbVal = String(_csOwnerIframe.sandbox).trim().toLowerCase();
+            \\        }
+            \\        if (_csHasSb && (!_csSbVal || _csSbVal.split(/\s+/).indexOf("allow-same-origin") === -1)) {
+            \\          _csSandboxOpaque = true;
+            \\        }
+            \\      }
+            \\    } catch (_eCsSb) {}
+            \\    if (_csSandboxOpaque) {
+            \\      var _makeOpaqueCacheReject = function(methodName) {
+            \\        return function() {
+            \\          var FrameDOMEx = (win && win.DOMException) || getPg("DOMException") || DOMException;
+            \\          return Promise.reject(new FrameDOMEx("Failed to execute '" + methodName + "' on 'CacheStorage': An attempt was made to break through the security policy of the user agent.", "SecurityError"));
+            \\        };
+            \\      };
+            \\      var opaqueCaches = Object.create(baseCaches);
+            \\      var _cacheMethods = ["open", "has", "delete", "match", "keys"];
+            \\      for (var _cmi = 0; _cmi < _cacheMethods.length; _cmi++) {
+            \\        (function(mn) {
+            \\          Object.defineProperty(opaqueCaches, mn, {
+            \\            value: _makeOpaqueCacheReject(mn),
+            \\            writable: true,
+            \\            enumerable: true,
+            \\            configurable: true
+            \\          });
+            \\        })(_cacheMethods[_cmi]);
+            \\      }
+            \\      try {
+            \\        Object.defineProperty(win, "caches", { value: opaqueCaches, writable: true, enumerable: true, configurable: true });
+            \\      } catch (_csDef) {
+            \\        win.caches = opaqueCaches;
+            \\      }
+            \\    } else if (!win.caches || win.caches === baseCaches) {
+            \\      try {
+            \\        Object.defineProperty(win, "caches", { value: baseCaches, writable: true, enumerable: true, configurable: true });
+            \\      } catch (_csDefOk) {
+            \\        win.caches = baseCaches;
+            \\      }
+            \\    }
+            \\  }
             \\  if (!Object.getOwnPropertyDescriptor(win, "test_driver_internal")) {
             \\    var _tdi = undefined;
             \\    var _patchFrameTestDriver = function(tdObj, tdiObj) {
@@ -7137,6 +7191,19 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
                 }
             }
         }
+    } else if (iiHasOwnPropStr(ctx, iframe_el, "sandbox")) {
+        has_opaque_init = true;
+        is_opaque_init = true;
+        if (sb_prop := iiGetPropStrSlice(ctx, iframe_el, "sandbox", alloc)) {
+            defer unsafe { alloc.free(sb_prop); }
+            let it_p = std.mem.tokenizeAny(u8, sb_prop, " \t\r\n\x0c");
+            while (tok_p := it_p.next()) {
+                if (std.ascii.eqlIgnoreCase(tok_p, "allow-same-origin")) {
+                    is_opaque_init = false;
+                    break;
+                }
+            }
+        }
     }
     const own_csp = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_cspSandbox") };
     if (!jsIsUndefined(own_csp) && !jsIsNull(own_csp)) {
@@ -7277,7 +7344,7 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\    if (iframeEl && iframeEl._initialHasSandbox !== undefined) {
             \\      hasSandbox = Boolean(iframeEl._initialHasSandbox);
             \\    } else {
-            \\      hasSandbox = Boolean(iframeEl && iframeEl.hasAttribute && iframeEl.hasAttribute("sandbox"));
+            \\      hasSandbox = Boolean(iframeEl && ((iframeEl.hasAttribute && iframeEl.hasAttribute("sandbox")) || (Object.prototype.hasOwnProperty.call(iframeEl, "sandbox") && iframeEl.sandbox !== undefined && iframeEl.sandbox !== null)));
             \\    }
             \\  } catch (e) {}
             \\  var hasCspSandbox = Boolean(iframeEl && iframeEl._cspSandbox !== undefined && iframeEl._cspSandbox !== null);
@@ -7285,7 +7352,9 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\  if (hasSandbox) {
             \\    var rawSb = (iframeEl && iframeEl._initialHasSandbox !== undefined && iframeEl._initialSandboxTokens !== undefined && iframeEl._initialSandboxTokens !== null)
             \\      ? iframeEl._initialSandboxTokens
-            \\      : ((iframeEl.getAttribute && iframeEl.getAttribute("sandbox")) || "");
+            \\      : ((iframeEl.hasAttribute && iframeEl.hasAttribute("sandbox") && iframeEl.getAttribute)
+            \\        ? (iframeEl.getAttribute("sandbox") || "")
+            \\        : (iframeEl.sandbox !== undefined && iframeEl.sandbox !== null ? String(iframeEl.sandbox) : ""));
             \\    sandboxTokens = new Set(String(rawSb).trim().toLowerCase().split(/\s+/).filter(Boolean));
             \\  } else if (hasCspSandbox) {
             \\    var rawCspSb = String(iframeEl._cspSandbox || "").trim().toLowerCase();
@@ -7526,9 +7595,9 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\      iframeEl._contentWindow._opaqueSandbox = iframeEl._opaqueSandbox;
             \\      if (iframeEl._opaqueSandbox) {
             \\        try {
+            \\          var _sbDomExCtor = iframeEl._contentWindow.DOMException || globalThis.DOMException;
             \\          var _sbNav = iframeEl._contentWindow.navigator;
             \\          if (_sbNav && typeof _sbNav === "object" && _sbNav !== globalThis.navigator) {
-            \\            var _sbDomExCtor = iframeEl._contentWindow.DOMException || globalThis.DOMException;
             \\            Object.defineProperty(_sbNav, "serviceWorker", {
             \\              configurable: true,
             \\              enumerable: true,
@@ -7536,6 +7605,30 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\                throw new _sbDomExCtor("Failed to read the 'serviceWorker' property from 'Navigator': Service worker is restricted because the document is sandboxed and lacks the 'allow-same-origin' flag.", "SecurityError");
             \\              }
             \\            });
+            \\          }
+            \\          var _sbBaseCaches = iframeEl._contentWindow.caches || globalThis.caches;
+            \\          if (_sbBaseCaches && !_sbBaseCaches._opaqueSandbox) {
+            \\            var _sbOpaqueCaches = Object.create(_sbBaseCaches);
+            \\            _sbOpaqueCaches._opaqueSandbox = true;
+            \\            var _sbCacheMethods = ["open", "has", "delete", "match", "keys"];
+            \\            for (var _scmi = 0; _scmi < _sbCacheMethods.length; _scmi++) {
+            \\              (function(mn) {
+            \\                Object.defineProperty(_sbOpaqueCaches, mn, {
+            \\                  value: function() {
+            \\                    var DomEx = (iframeEl._contentWindow && iframeEl._contentWindow.DOMException) || globalThis.DOMException;
+            \\                    return Promise.reject(new DomEx("Failed to execute '" + mn + "' on 'CacheStorage': An attempt was made to break through the security policy of the user agent.", "SecurityError"));
+            \\                  },
+            \\                  writable: true,
+            \\                  enumerable: true,
+            \\                  configurable: true
+            \\                });
+            \\              })(_sbCacheMethods[_scmi]);
+            \\            }
+            \\            try {
+            \\              Object.defineProperty(iframeEl._contentWindow, "caches", { value: _sbOpaqueCaches, writable: true, enumerable: true, configurable: true });
+            \\            } catch (_eSbCsDef) {
+            \\              iframeEl._contentWindow.caches = _sbOpaqueCaches;
+            \\            }
             \\          }
             \\        } catch (_eSbSw) {}
             \\      }
@@ -10232,8 +10325,18 @@ const FRAME_REFLECT_ATTRS: [10][]const u8 = [
     * = magic;
     if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const orig_get = unsafe { func_data[0] };
-    if (!JS_IsFunction(ctx, orig_get)) return jsUndefined();
-    return iiCall0(ctx, orig_get, this_val);
+    if (JS_IsFunction(ctx, orig_get)) {
+        return iiCall0(ctx, orig_get, this_val);
+    }
+    const v = iiGetAttribute(ctx, this_val, "sandbox");
+    defer JS_FreeValue(ctx, v);
+    if (jsIsNull(v) || jsIsUndefined(v)) return jsNewString(ctx, "");
+    const alloc = std.heap.c_allocator;
+    if (s := iiToSliceAlloc(ctx, v, alloc)) {
+        defer unsafe { alloc.free(s); }
+        return iiJsNewStringSlice(ctx, s);
+    }
+    return jsNewString(ctx, "");
 }
 
 @c fn qjs_iframe_sandbox_set(
@@ -10247,9 +10350,21 @@ const FRAME_REFLECT_ATTRS: [10][]const u8 = [
     * = magic;
     if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const orig_set = unsafe { func_data[0] };
-    if (!JS_IsFunction(ctx, orig_set)) return jsUndefined();
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    return iiCall1(ctx, orig_set, this_val, val);
+    if (JS_IsFunction(ctx, orig_set)) {
+        return iiCall1(ctx, orig_set, this_val, val);
+    }
+    const alloc = std.heap.c_allocator;
+    const s = iiToSliceAlloc(ctx, val, alloc) orelse return jsException();
+    defer unsafe { alloc.free(s); }
+    const str_v = iiJsNewStringSlice(ctx, s);
+    defer JS_FreeValue(ctx, str_v);
+    const attr_name = jsNewString(ctx, "sandbox");
+    defer JS_FreeValue(ctx, attr_name);
+    const res = iiCallMethod2(ctx, this_val, "setAttribute", attr_name, str_v);
+    if (jsIsException(res)) return res;
+    JS_FreeValue(ctx, res);
+    return jsUndefined();
 }
 
 fn iiDefineReflectStrBranded(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, attr_idx: i32, brand: i32) {
@@ -10333,7 +10448,16 @@ fn iiInitHtmlElementSubclass(
 fn iiInstallSandboxTokenList(ctx: *JSContext, global_obj: JSValue, iframe_proto: JSValue) {
     const dtl_fn = unsafe { JS_GetPropertyStr(ctx, global_obj, "__capsurf_defineAttrTokenList") };
     defer JS_FreeValue(ctx, dtl_fn);
-    if (!JS_IsFunction(ctx, dtl_fn)) return;
+    if (!JS_IsFunction(ctx, dtl_fn)) {
+        let fb_g_data: [1]JSValue = [jsUndefined()];
+        let fb_s_data: [1]JSValue = [jsUndefined()];
+        const fb_atom = unsafe { JS_NewAtom(ctx, "sandbox") };
+        defer JS_FreeAtom(ctx, fb_atom);
+        const fb_g = unsafe { JS_NewCFunctionData2(ctx, qjs_iframe_sandbox_get, "get sandbox", 0, 0, 1, @ptrCast(&fb_g_data[0])) };
+        const fb_s = unsafe { JS_NewCFunctionData2(ctx, qjs_iframe_sandbox_set, "set sandbox", 1, 0, 1, @ptrCast(&fb_s_data[0])) };
+        * = JS_DefinePropertyGetSet(ctx, iframe_proto, fb_atom, fb_g, fb_s, JS_PROP_C_W_E);
+        return;
+    }
 
     const set_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "Set") };
     defer JS_FreeValue(ctx, set_ctor);

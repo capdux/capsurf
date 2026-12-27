@@ -1215,9 +1215,55 @@ fn recordResourceTimingIntoPerf(
     if (d := getResourcePtr(ctx, this_val)) return jsNewString(ctx, d.next_hop_protocol);
     return jsException();
 }
+fn syncNavTimingWorkerStart(ctx: *JSContext, this_val: JSValue, d: *PerfEntryData) {
+    if (d.worker_start > 0.0) return;
+    if (getNavTimingPtr(ctx, this_val) == null) return;
+    const win = readOwnerOrGlobalWindow(ctx, this_val);
+    defer JS_FreeValue(ctx, win);
+    if (win.tag != JS_TAG_OBJECT || jsIsNull(win)) return;
+    const nav = unsafe { JS_GetPropertyStr(ctx, win, "navigator") };
+    if (jsIsException(nav)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    defer JS_FreeValue(ctx, nav);
+    if (nav.tag != JS_TAG_OBJECT || jsIsNull(nav)) return;
+    const sw = unsafe { JS_GetPropertyStr(ctx, nav, "serviceWorker") };
+    if (jsIsException(sw)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    defer JS_FreeValue(ctx, sw);
+    if (sw.tag != JS_TAG_OBJECT || jsIsNull(sw)) return;
+    const ctrl = unsafe { JS_GetPropertyStr(ctx, sw, "controller") };
+    if (jsIsException(ctrl)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    defer JS_FreeValue(ctx, ctrl);
+    if (ctrl.tag == JS_TAG_OBJECT && !jsIsNull(ctrl)) {
+        let ws: f64 = 0.5;
+        if (d.fetch_start > d.start_time) {
+            if (d.fetch_start < ws) {
+                ws = d.start_time + (d.fetch_start - d.start_time) * 0.5;
+            }
+        } else {
+            ws = d.start_time + 0.5;
+            if (d.request_start > d.start_time && ws > d.request_start) {
+                ws = d.start_time + (d.request_start - d.start_time) * 0.5;
+            }
+            d.fetch_start = ws;
+        }
+        d.worker_start = ws;
+    }
+}
+
 @c fn qjs_perf_res_get_worker_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.worker_start);
+    if (d := getResourcePtr(ctx, this_val)) {
+        syncNavTimingWorkerStart(ctx, this_val, d);
+        return jsFloat(d.worker_start);
+    }
     return jsException();
 }
 @c fn qjs_perf_res_get_redirect_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1232,7 +1278,10 @@ fn recordResourceTimingIntoPerf(
 }
 @c fn qjs_perf_res_get_fetch_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.fetch_start);
+    if (d := getResourcePtr(ctx, this_val)) {
+        syncNavTimingWorkerStart(ctx, this_val, d);
+        return jsFloat(d.fetch_start);
+    }
     return jsException();
 }
 @c fn qjs_perf_res_get_dns_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

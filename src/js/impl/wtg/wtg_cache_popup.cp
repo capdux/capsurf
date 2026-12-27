@@ -64,6 +64,7 @@ import {
     wtgGetInternalFrameElement,
     wtgIsObj,
     wtgMarkNative,
+    wtgPromiseReject,
     wtgPromiseResolve,
     wtgSameObj,
     wtgSetGlobalAll,
@@ -760,11 +761,65 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
     return wtgNewInstanceFromTarget(ctx, this_val);
 }
 
+fn wtgIsOpaqueSandboxContext(ctx: *JSContext, global: JSValue, this_val: JSValue): bool {
+    if (wtgIsObj(this_val)) {
+        const osb_t = unsafe { JS_GetPropertyStr(ctx, this_val, "_opaqueSandbox") };
+        const is_t = jsToBool(ctx, osb_t);
+        JS_FreeValue(ctx, osb_t);
+        if (is_t) return true;
+    }
+    const osb_g = unsafe { JS_GetPropertyStr(ctx, global, "_opaqueSandbox") };
+    const is_g = jsToBool(ctx, osb_g);
+    JS_FreeValue(ctx, osb_g);
+    if (is_g) return true;
+
+    const win = unsafe { JS_GetPropertyStr(ctx, global, "window") };
+    defer JS_FreeValue(ctx, win);
+    if (wtgIsObj(win)) {
+        const osb_w = unsafe { JS_GetPropertyStr(ctx, win, "_opaqueSandbox") };
+        const is_w = jsToBool(ctx, osb_w);
+        JS_FreeValue(ctx, osb_w);
+        if (is_w) return true;
+    }
+
+    const origin = wtgCacheOrigin(ctx, global);
+    defer JS_FreeValue(ctx, origin);
+    const alloc = std.heap.c_allocator;
+    const orig_s = wtgToSlice(ctx, alloc, origin);
+    defer unsafe { alloc.free(orig_s); }
+    if (std.mem.eql(u8, orig_s, "null")) return true;
+
+    return false;
+}
+
+fn wtgRejectCacheStorageSecurityError(ctx: *JSContext, global: JSValue, method_name: []const u8): JSValue {
+    const de_ctor = unsafe { JS_GetPropertyStr(ctx, global, "DOMException") };
+    defer JS_FreeValue(ctx, de_ctor);
+    let msg_buf: [192]u8 = undefined;
+    const msg = std.fmt.bufPrint(&msg_buf, "Failed to execute '{s}' on 'CacheStorage': An attempt was made to break through the security policy of the user agent.", .{method_name}) catch "CacheStorage access is denied in a sandboxed context.";
+    const msg_js = jsNewString(ctx, msg);
+    defer JS_FreeValue(ctx, msg_js);
+    if (JS_IsFunction(ctx, de_ctor)) {
+        const name_js = jsNewString(ctx, "SecurityError");
+        defer JS_FreeValue(ctx, name_js);
+        const args: [2]JSValue = [ msg_js, name_js ];
+        const ex = unsafe { JS_CallConstructor(ctx, de_ctor, 2, @ptrCast(&args[0])) };
+        if (!jsIsException(ex)) {
+            defer JS_FreeValue(ctx, ex);
+            return wtgPromiseReject(ctx, global, ex);
+        }
+        wtgClearExc(ctx);
+    }
+    return wtgPromiseReject(ctx, global, msg_js);
+}
+
 @c fn wtgCacheStorageOpen(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val;
     * = magic;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+    if (wtgIsOpaqueSandboxContext(ctx, global, this_val)) {
+        return wtgRejectCacheStorageSecurityError(ctx, global, "open");
+    }
     const cache_ctor = unsafe { func_data[0] };
     const name_s = wtgToJsString(ctx, wtgGetArg(argc, argv, 0));
     if (jsIsException(name_s)) return name_s;
@@ -777,10 +832,12 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
 }
 
 @c fn wtgCacheStorageHas(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val;
     * = magic;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+    if (wtgIsOpaqueSandboxContext(ctx, global, this_val)) {
+        return wtgRejectCacheStorageSecurityError(ctx, global, "has");
+    }
     const mem_caches = unsafe { func_data[0] };
     const origin = wtgCacheOrigin(ctx, global);
     defer JS_FreeValue(ctx, origin);
@@ -810,10 +867,12 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
 }
 
 @c fn wtgCacheStorageDelete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val;
     * = magic;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+    if (wtgIsOpaqueSandboxContext(ctx, global, this_val)) {
+        return wtgRejectCacheStorageSecurityError(ctx, global, "delete");
+    }
     const mem_caches = unsafe { func_data[0] };
     const origin = wtgCacheOrigin(ctx, global);
     defer JS_FreeValue(ctx, origin);
@@ -848,9 +907,11 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
 }
 
 @c fn wtgCacheStorageMatch(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+    if (wtgIsOpaqueSandboxContext(ctx, global, this_val)) {
+        return wtgRejectCacheStorageSecurityError(ctx, global, "match");
+    }
     const req = wtgGetArg(argc, argv, 0);
     const origin = wtgCacheOrigin(ctx, global);
     defer JS_FreeValue(ctx, origin);

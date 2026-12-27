@@ -969,6 +969,9 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'postMessage' on 'ServiceWorker': 1 argument required, but only 0 present.");
     }
+    if (swStrPropEquals(ctx, this_val, "state", "redundant")) {
+        return jsUndefined();
+    }
     const wid_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_sw_worker_id") };
     let wid: i32 = 0;
     if (!jsIsException(wid_v)) {
@@ -1041,13 +1044,28 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
         }
         if (wid > 0) {
             const g = JS_GetGlobalObject(ctx);
-            const term_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_worker_terminate") };
-            if (JS_IsFunction(ctx, term_fn)) {
-                let targs: [1]JSValue = [jsInt(wid)];
-                const tr = unsafe { JS_Call(ctx, term_fn, g, 1, @ptrCast(&targs[0])) };
-                if (jsIsException(tr)) swClearExc(ctx) else JS_FreeValue(ctx, tr);
+            let keep_alive = false;
+            const hc_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_has_client") };
+            if (JS_IsFunction(ctx, hc_fn)) {
+                let hargs: [1]JSValue = [jsInt(wid)];
+                const hr = unsafe { JS_Call(ctx, hc_fn, g, 1, @ptrCast(&hargs[0])) };
+                if (jsIsException(hr)) {
+                    swClearExc(ctx);
+                } else {
+                    keep_alive = jsToBool(ctx, hr);
+                    JS_FreeValue(ctx, hr);
+                }
             }
-            JS_FreeValue(ctx, term_fn);
+            if (jsIsException(hc_fn)) swClearExc(ctx) else JS_FreeValue(ctx, hc_fn);
+            if (!keep_alive) {
+                const term_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_worker_terminate") };
+                if (JS_IsFunction(ctx, term_fn)) {
+                    let targs: [1]JSValue = [jsInt(wid)];
+                    const tr = unsafe { JS_Call(ctx, term_fn, g, 1, @ptrCast(&targs[0])) };
+                    if (jsIsException(tr)) swClearExc(ctx) else JS_FreeValue(ctx, tr);
+                }
+                if (jsIsException(term_fn)) swClearExc(ctx) else JS_FreeValue(ctx, term_fn);
+            }
             JS_FreeValue(ctx, g);
             unsafe { * = JS_SetPropertyStr(ctx, this_val, "_sw_worker_id", jsInt(0)); }
         }
@@ -1963,6 +1981,12 @@ fn swIsOwnerWindowDetached(ctx: *JSContext, owner_win: JSValue): bool {
                         }
                     }
                     const wrapped_act = swGetOrCreateRealmWorker(ctx, g, owner_win, doc_gen, best_act);
+                    if (owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win) && wrapped_act.tag == JS_TAG_OBJECT && !jsIsNull(wrapped_act)) {
+                        unsafe {
+                            * = JS_SetPropertyStr(ctx, owner_win, "__capsurf_sw_active_controller", JS_DupValue(ctx, wrapped_act));
+                            * = JS_SetPropertyStr(ctx, owner_win, "__capsurf_sw_active_controller_gen", jsInt(doc_gen));
+                        }
+                    }
                     JS_FreeValue(ctx, best_act);
                     return wrapped_act;
                 }
@@ -1970,6 +1994,16 @@ fn swIsOwnerWindowDetached(ctx: *JSContext, owner_win: JSValue): bool {
             }
         } else {
             if (jsIsException(regs)) swClearExc(ctx) else JS_FreeValue(ctx, regs);
+        }
+        if (owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) {
+            const snap_gen = swGetGenProp(ctx, owner_win, "__capsurf_sw_active_controller_gen");
+            if (snap_gen == doc_gen) {
+                const snap_ctrl = unsafe { JS_GetPropertyStr(ctx, owner_win, "__capsurf_sw_active_controller") };
+                if (!jsIsException(snap_ctrl) && snap_ctrl.tag == JS_TAG_OBJECT && !jsIsNull(snap_ctrl)) {
+                    return snap_ctrl;
+                }
+                if (jsIsException(snap_ctrl)) swClearExc(ctx) else JS_FreeValue(ctx, snap_ctrl);
+            }
         }
     }
     return jsNull();
@@ -2095,6 +2129,49 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
         }
     }
     defer JS_FreeValue(ctx, scope_v);
+
+    // Enforce default max scope per ServiceWorker spec: scope must start with script directory
+    // (unless overridden by Service-Worker-Allowed response header, not yet plumbed here).
+    let chk_script_len: usize = 0;
+    const chk_script_ptr = wmToStringSlice(ctx, abs_url_v, &chk_script_len);
+    let chk_scope_len: usize = 0;
+    const chk_scope_ptr = wmToStringSlice(ctx, scope_v, &chk_scope_len);
+    if (chk_script_ptr != null && chk_scope_ptr != null) {
+        const script_s = unsafe { chk_script_ptr.?[0..chk_script_len] };
+        const scope_s = unsafe { chk_scope_ptr.?[0..chk_scope_len] };
+        let path_end: usize = script_s.len;
+        if (q_pos := std.mem.indexOfScalar(u8, script_s, '?')) {
+            if (q_pos < path_end) path_end = q_pos;
+        }
+        if (h_pos := std.mem.indexOfScalar(u8, script_s, '#')) {
+            if (h_pos < path_end) path_end = h_pos;
+        }
+        const script_no_q = script_s[0..path_end];
+        let scope_allowed = true;
+        if (scheme_pos := std.mem.indexOf(u8, script_no_q, "://")) {
+            const after_scheme = scheme_pos + 3;
+            if (rel_slash := std.mem.indexOfScalar(u8, script_no_q[after_scheme..], '/')) {
+                const host_slash = after_scheme + rel_slash;
+                if (last_slash := std.mem.lastIndexOfScalar(u8, script_no_q, '/')) {
+                    if (last_slash >= host_slash) {
+                        const script_dir = script_no_q[0 .. last_slash + 1];
+                        if (!std.mem.startsWith(u8, scope_s, script_dir)) {
+                            scope_allowed = false;
+                        }
+                    }
+                }
+            }
+        }
+        JS_FreeCString(ctx, chk_script_ptr);
+        JS_FreeCString(ctx, chk_scope_ptr);
+        if (!scope_allowed) {
+            * = webidlThrowDOMException(ctx, "Failed to register a ServiceWorker: The path of the provided scope is not under the max scope allowed.", "SecurityError");
+            return swRejectCurrentException(ctx);
+        }
+    } else {
+        if (chk_script_ptr != null) JS_FreeCString(ctx, chk_script_ptr);
+        if (chk_scope_ptr != null) JS_FreeCString(ctx, chk_scope_ptr);
+    }
 
     let key_buf: [512]u8 = [0; 512];
     const storage_key = computeWindowStorageKey(ctx, owner_win, key_buf[0..]);
@@ -2224,6 +2301,9 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
     }
 
     const reusing = reuse_reg.tag == JS_TAG_OBJECT && !jsIsNull(reuse_reg);
+    if (!reusing && src_v.tag != JS_TAG_STRING) {
+        return csRejectTypeError(ctx, "Failed to register a ServiceWorker: A bad HTTP response code (404) was received when fetching the script.");
+    }
     const reg = if (reusing) JS_DupValue(ctx, reuse_reg) else JS_NewObjectClass(ctx, g_sw_reg_class_id);
     if (jsIsException(reg)) return reg;
     const sw = JS_NewObjectClass(ctx, g_sw_class_id);

@@ -2431,3 +2431,12 @@
 
 ### Phase 2974 (2026-12-28) — **🏆 `8/8` 满分全扫（+4 PASS / 0 回归），`wpt-tier1` 达 `1,613 / 1,933 (83.45%)`（本会话 `+215 PASS`）**
 - `service-workers/` 单轮 **+4 PASS**（`request-end-to-end` **1/1**、`postmessage-to-client` **1/1**、`postmessage-msgport-to-client` **1/1** + 免费收割 `skip-waiting` **1/1**），跃至 **`79 / 193 (40.9%)`**！
+
+### Phase 2975 (2026-12-28) — **🚀 `+2 PASS / 0 回归`，`service-workers/` 达 `82/193 (42.5%)`，`wpt-tier1` 达 `1,615 / 1,933 (83.55%)`**
+- `registration-iframe.https.html` **3/3 PASS**（默认最大 scope 前缀校验 + 404 reject `TypeError`）+ 免费收割 `message-event-ports.https.html` **1/1 PASS**；`sandboxed-iframes` `0/2 -> 1/2`；**5/5 SW 核心回归全绿**。
+
+### Phase 2976-2977 (2026-12-28) — **🏆 `service-workers/` 三连满绿（`+3 PASS / 0 回归`），`wpt-tier1` 达 `1,618 / 1,933 (83.70%)`（总计 `13,315 / 13,734 = 96.95%`）**
+- **TypedArray 可转移对象求值顺序双重修复**：`_encodePayloadImpl`（`session_hooks.cp`）与 `whpEncodeVal`（`window_hit_pointer_impl.cp`）均先调用 `enc(v.buffer)`（触发 detach）再读取 `v.byteOffset`/`v.length`，导致视图长度归零；改为先缓存 `byteOffset`/`length` 再编码 `buffer`，一举拿下 `postmessage.https.html` **5/5 满绿**！
+- **In-use ServiceWorker 注销保活**：`qjs_sw_container_get_controller` 按 `doc_gen` 快照 controller，`g.__capsurf_sw_has_client(wid)` 使 `unregister()` 在仍有受控客户端时不立即 `__capsurf_worker_terminate(wid)`，拿下 `unregister-controller.https.html` **3/3 满绿**！
+- **Opaque Sandbox `caches` 双层兜底**：补齐 `iframe.sandbox` 反射属性兜底、自有属性双通道判定及 `wtgCacheStorage*` 入口 `_opaqueSandbox` reject `SecurityError`，拿下 `sandboxed-iframes.https.html` **2/2 满绿**！
+- 清理 `test/stats.db` 中 2 条 `dir='/service-workers/service-worker/'` 重复行，恢复规范总数 `1,933`；**6/6 SW 核心回归全绿**。

@@ -2062,8 +2062,14 @@ fn whpEncodeVal(
             const de = whpNewDOMException(ctx, global, "Failed to execute 'postMessage' on 'Worker': SharedArrayBuffer transfer requires self.crossOriginIsolated.", "DataCloneError");
             return JS_Throw(ctx, de);
         }
+        const bo = unsafe { JS_GetPropertyStr(ctx, v, "byteOffset") };
+        const ln = unsafe { JS_GetPropertyStr(ctx, v, "length") };
         const enc_buf = whpEncodeVal(ctx, global, buf, seen_abs, seen_ports, port_ids);
-        if (jsIsException(enc_buf)) return enc_buf;
+        if (jsIsException(enc_buf)) {
+            JS_FreeValue(ctx, bo);
+            JS_FreeValue(ctx, ln);
+            return enc_buf;
+        }
         const ctor_v = unsafe { JS_GetPropertyStr(ctx, v, "constructor") };
         let cname = jsNewString(ctx, "Uint8Array");
         if (whpIsObj(ctor_v)) {
@@ -2077,8 +2083,6 @@ fn whpEncodeVal(
         }
         JS_FreeValue(ctx, ctor_v);
 
-        const bo = unsafe { JS_GetPropertyStr(ctx, v, "byteOffset") };
-        const ln = unsafe { JS_GetPropertyStr(ctx, v, "length") };
         const o = JS_NewObject(ctx);
         unsafe {
             * = JS_SetPropertyStr(ctx, o, "__t", jsNewString(ctx, "ta"));
