@@ -2418,3 +2418,7 @@
 
 ### Phase 2970 (2026-12-28) — **🎉🎉 突破 `1,600`（`1,600 / 1,933 = 82.77%`），总计 `13,297 / 13,734 (96.82%)`！**
 - `wptApplySubVarsAlloc` 修复 `{{GET[csp]}}` 未 URL 解码的根因（秒杀 `javascript_src_denied_*` 2/2）；`fetch-core_impl.cp` + `session_hooks.cp` 补齐 `referrerPolicy` 转发与 Fetch 裁剪，推动 `fetch-event-referrer-policy.https.html` 单轮暴涨 **`5/42 -> 35/42`（累计 +34 子测试！）**。
+
+### Phase 2971 (2026-12-28) — **🎉🎉 `fetch-event-referrer-policy` `42/42` 满绿！总计突破 `13,300`（`13,301 / 13,734 = 96.85%`）！**
+- `qjs_fetch` 按 `this_val.location.href` 解析相对 `init.referrer` 一举清零最后 7 条子测试（`fetch-event-referrer-policy` **42/42**、`fetch-event` **43/43**、`fetch-event-redirect` **56/56** 三大 SW 测试全部满绿！）。
+- 同步收官 `non-nonceable-elements` **10/10**、`iframe-csp-attribute` **4/4** 与免费收割 `service-worker-sandbox` **8/8**（`content-security-policy/` 达 **`213 / 245 = 86.9%`**！）。

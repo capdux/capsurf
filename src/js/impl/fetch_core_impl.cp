@@ -2852,30 +2852,77 @@ fn fcExecuteHttpFetch(
     const init_val = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
     let resolved_input_val = jsUndefined();
     let owns_resolved_input = false;
-    if (input_val.tag == JS_TAG_STRING && this_val.tag == JS_TAG_OBJECT) {
+    let resolved_init_val = jsUndefined();
+    let owns_resolved_init = false;
+    if (this_val.tag == JS_TAG_OBJECT) {
         const this_loc = unsafe { JS_GetPropertyStr(ctx, this_val, "location") };
         if (this_loc.tag == JS_TAG_OBJECT) {
             const base_href = fcGetPropStrDup(ctx, this_loc, "href", alloc);
             if (base_href.len > 0) {
-                const raw_s = fcJsStrDup(ctx, input_val, alloc);
-                if (std.mem.indexOf(u8, raw_s, "://") == null) {
-                    if (abs_u := fcResolveUrl(ctx, raw_s, base_href, alloc)) {
-                        resolved_input_val = jsNewString(ctx, abs_u);
-                        owns_resolved_input = true;
-                        fcFreeSlice(alloc, abs_u);
+                if (input_val.tag == JS_TAG_STRING) {
+                    const raw_s = fcJsStrDup(ctx, input_val, alloc);
+                    if (std.mem.indexOf(u8, raw_s, "://") == null) {
+                        if (abs_u := fcResolveUrl(ctx, raw_s, base_href, alloc)) {
+                            resolved_input_val = jsNewString(ctx, abs_u);
+                            owns_resolved_input = true;
+                            fcFreeSlice(alloc, abs_u);
+                        }
                     }
+                    fcFreeSlice(alloc, raw_s);
                 }
-                fcFreeSlice(alloc, raw_s);
+                if (init_val.tag == JS_TAG_OBJECT) {
+                    const init_ref_val = unsafe { JS_GetPropertyStr(ctx, init_val, "referrer") };
+                    if (init_ref_val.tag == JS_TAG_STRING) {
+                        const raw_ref = fcJsStrDup(ctx, init_ref_val, alloc);
+                        const is_special_ref = raw_ref.len == 0 ||
+                            std.mem.eql(u8, raw_ref, "no-referrer") ||
+                            std.mem.eql(u8, raw_ref, "client") ||
+                            std.mem.eql(u8, raw_ref, "about:client") ||
+                            std.mem.indexOf(u8, raw_ref, "://") != null ||
+                            std.mem.startsWith(u8, raw_ref, "about:") ||
+                            std.mem.startsWith(u8, raw_ref, "data:") ||
+                            std.mem.startsWith(u8, raw_ref, "blob:");
+                        if (!is_special_ref) {
+                            if (abs_ref := fcResolveUrl(ctx, raw_ref, base_href, alloc)) {
+                                const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Object") };
+                                const assign_fn = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "assign") };
+                                if (JS_IsFunction(ctx, assign_fn)) {
+                                    const cloned = JS_NewObject(ctx);
+                                    let assign_args: [2]JSValue = [cloned, init_val];
+                                    const assign_res = unsafe { JS_Call(ctx, assign_fn, obj_ctor, 2, @ptrCast(&assign_args[0])) };
+                                    if (jsIsException(assign_res)) {
+                                        const exc = JS_GetException(ctx);
+                                        JS_FreeValue(ctx, exc);
+                                        JS_FreeValue(ctx, assign_res);
+                                        JS_FreeValue(ctx, cloned);
+                                    } else {
+                                        JS_FreeValue(ctx, assign_res);
+                                        * = unsafe { JS_SetPropertyStr(ctx, cloned, "referrer", jsNewString(ctx, abs_ref)) };
+                                        resolved_init_val = cloned;
+                                        owns_resolved_init = true;
+                                    }
+                                }
+                                JS_FreeValue(ctx, assign_fn);
+                                JS_FreeValue(ctx, obj_ctor);
+                                fcFreeSlice(alloc, abs_ref);
+                            }
+                        }
+                        fcFreeSlice(alloc, raw_ref);
+                    }
+                    JS_FreeValue(ctx, init_ref_val);
+                }
             }
             fcFreeSlice(alloc, base_href);
         }
         JS_FreeValue(ctx, this_loc);
     }
     const ctor_input = if (owns_resolved_input) resolved_input_val else input_val;
-    let ctor_args: [2]JSValue = [ctor_input, init_val];
-    const ctor_argc: i32 = if (argc >= 2 && !jsIsUndefined(init_val)) 2 else 1;
+    const ctor_init = if (owns_resolved_init) resolved_init_val else init_val;
+    let ctor_args: [2]JSValue = [ctor_input, ctor_init];
+    const ctor_argc: i32 = if (argc >= 2 && !jsIsUndefined(ctor_init)) 2 else 1;
     const req_obj = unsafe { JS_CallConstructor(ctx, req_ctor, ctor_argc, @ptrCast(&ctor_args[0])) };
     if (owns_resolved_input) JS_FreeValue(ctx, resolved_input_val);
+    if (owns_resolved_init) JS_FreeValue(ctx, resolved_init_val);
     JS_FreeValue(ctx, req_ctor);
     if (jsIsException(req_obj)) {
         const exc = JS_GetException(ctx);

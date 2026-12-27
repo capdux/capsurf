@@ -10043,7 +10043,7 @@ fn iiFrameContentDocCommon(ctx: *JSContext, this_val: JSValue, check_disc: bool)
     return iiFrameContentDocCommon(ctx, this_val, false);
 }
 
-const FRAME_REFLECT_ATTRS: [9][]const u8 = [
+const FRAME_REFLECT_ATTRS: [10][]const u8 = [
     "name",
     "scrolling",
     "frameborder",
@@ -10053,6 +10053,7 @@ const FRAME_REFLECT_ATTRS: [9][]const u8 = [
     "width",
     "height",
     "align",
+    "csp",
 ];
 
 @c fn qjs_ii_reflect_str_get(
@@ -10070,7 +10071,7 @@ const FRAME_REFLECT_ATTRS: [9][]const u8 = [
     const idx = magic & 0xFF;
     if (brand == 1 && !iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (brand == 2 && !iiRequireFrameBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (idx < 0 || idx >= 9) return jsNewString(ctx, "");
+    if (idx < 0 || idx >= 10) return jsNewString(ctx, "");
     if (idx == 5) {
         // HTMLFrameElement.longDesc reflects as a URL
         if (!iiIsObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -10106,7 +10107,7 @@ const FRAME_REFLECT_ATTRS: [9][]const u8 = [
     const idx = magic & 0xFF;
     if (brand == 1 && !iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (brand == 2 && !iiRequireFrameBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (idx < 0 || idx >= 9) return jsUndefined();
+    if (idx < 0 || idx >= 10) return jsUndefined();
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     // Only marginHeight (3) and marginWidth (4) have [LegacyNullToEmptyString]
     if ((idx == 3 || idx == 4) && jsIsNull(val)) {
@@ -10956,6 +10957,7 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     iiDefineReflectStrIframe(ctx, iframe_proto, "width", 6);
     iiDefineReflectStrIframe(ctx, iframe_proto, "height", 7);
     iiDefineReflectStrIframe(ctx, iframe_proto, "align", 8);
+    iiDefineReflectStrIframe(ctx, iframe_proto, "csp", 9);
     webidlDefineGetterSetter(ctx, iframe_proto, "allow", qjs_iframe_allow_get, qjs_iframe_allow_set);
     webidlDefineGetterSetter(ctx, iframe_proto, "allowFullscreen", qjs_iframe_allow_fullscreen_get, qjs_iframe_allow_fullscreen_set);
     webidlDefineGetterSetter(ctx, iframe_proto, "allowPaymentRequest", qjs_iframe_allow_payment_request_get, qjs_iframe_allow_payment_request_set);

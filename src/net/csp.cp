@@ -15,14 +15,14 @@ pub struct CspPolicy {
 fn nextToken(s: []const u8, start_idx: *usize): ([]const u8)? {
     while (start_idx.* < s.len) {
         const c = s[start_idx.*];
-        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') break;
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n' && c != 0x0C) break;
         start_idx.* += 1;
     }
     if (start_idx.* >= s.len) return null;
     const token_start = start_idx.*;
     while (start_idx.* < s.len) {
         const c = s[start_idx.*];
-        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') break;
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0x0C) break;
         start_idx.* += 1;
     }
     return s[token_start .. start_idx.*];
@@ -47,8 +47,17 @@ pub fn parseCsp(raw_header: []const u8): CspPolicy {
     };
     let chunk_it = std.mem.splitScalar(u8, raw_header, ';');
     while (chunk_opt := chunk_it.next()) {
-        const chunk = std.mem.trim(u8, chunk_opt, " \t\r\n");
+        const chunk = std.mem.trim(u8, chunk_opt, " \t\r\n\x0C");
         if (chunk.len == 0) continue;
+
+        let has_invalid = false;
+        for (b of chunk) {
+            if (b == 0x0B || b >= 0x80) {
+                has_invalid = true;
+                break;
+            }
+        }
+        if (has_invalid) continue;
 
         let start_idx: usize = 0;
         const name_opt = nextToken(chunk, &start_idx);

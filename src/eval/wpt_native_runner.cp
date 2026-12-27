@@ -14701,12 +14701,13 @@ fn wptLocalAssetExists(
 }
 
 fn wptHasSuspiciousCspSubstr(s: []const u8): bool {
-    if (s.len < 6) return false;
+    if (s.len < 5) return false;
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
         if (s[i] == '<') {
             if (i + 7 <= s.len && std.ascii.eqlIgnoreCase(s[i .. i + 7], "<script")) return true;
             if (i + 6 <= s.len && std.ascii.eqlIgnoreCase(s[i .. i + 6], "<style")) return true;
+            if (i + 5 <= s.len && std.ascii.eqlIgnoreCase(s[i .. i + 5], "<link")) return true;
         }
     }
     return false;
