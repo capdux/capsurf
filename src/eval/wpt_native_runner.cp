@@ -4088,7 +4088,7 @@ const WPT_SHIM_P7: []const u8 =
     "      }\n" ++
     "      var retProm = Promise.resolve();\n" ++
     "      if (inlineScripts.length > 0) {\n" ++
-    "        retProm = Promise.resolve(_origExecIframeScripts(win, doc, { scripts: inlineScripts, syncInline: opts.syncInline, cspHeader: opts.cspHeader, _capsurf_internal_exec: true }));\n" ++
+    "        retProm = Promise.resolve(_origExecIframeScripts(win, doc, { scripts: inlineScripts, syncInline: opts.syncInline, cspHeader: opts.cspHeader, cspRoHeader: opts.cspRoHeader, _capsurf_internal_exec: true }));\n" ++
     "      }\n" ++
     "      if (extScripts.length > 0) {\n" ++
     "        var scheduleFn = (typeof root.setTimeout === 'function')\n" ++
@@ -8162,7 +8162,24 @@ fn wptStripWptOriginPrefix(raw_url: []const u8): ([]const u8)? {
             return raw_url[p.len..];
         }
     }
-    if (std.mem.indexOf(u8, raw_url, "://") != null) return null;
+    if (scheme_end := std.mem.indexOf(u8, raw_url, "://")) {
+        const after_scheme = raw_url[scheme_end + 3 ..];
+        const auth_len = std.mem.indexOfAny(u8, after_scheme, "/?#") ?? after_scheme.len;
+        const authority = after_scheme[0..auth_len];
+        if (at_idx := std.mem.lastIndexOfScalar(u8, authority, '@')) {
+            const scheme_prefix = raw_url[0 .. scheme_end + 3];
+            const host_port = authority[at_idx + 1 ..];
+            for (p of wpt_hosts) {
+                if (std.mem.startsWith(u8, p, scheme_prefix)) {
+                    const p_host_port = p[scheme_prefix.len..];
+                    if (std.mem.eql(u8, host_port, p_host_port)) {
+                        return raw_url[scheme_end + 3 + auth_len ..];
+                    }
+                }
+            }
+        }
+        return null;
+    }
     return raw_url;
 }
 

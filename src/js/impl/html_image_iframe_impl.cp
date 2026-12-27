@@ -3664,6 +3664,22 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    FrameXHR.UNSENT = 0; FrameXHR.OPENED = 1; FrameXHR.HEADERS_RECEIVED = 2; FrameXHR.LOADING = 3; FrameXHR.DONE = 4;
             \\    win.XMLHttpRequest = FrameXHR;
             \\  }
+            \\  if (typeof pageGlobal.WebSocket === "function" && (!win.WebSocket || win.WebSocket === pageGlobal.WebSocket)) {
+            \\    var BaseWS = pageGlobal.WebSocket;
+            \\    var FrameWebSocket = function WebSocket() {
+            \\      var stk = globalThis.__capsurf_active_window_stack;
+            \\      if (Array.isArray(stk)) stk.push(win);
+            \\      try {
+            \\        return Reflect.construct(BaseWS, arguments, new.target || FrameWebSocket);
+            \\      } finally {
+            \\        if (Array.isArray(stk) && stk[stk.length - 1] === win) stk.pop();
+            \\      }
+            \\    };
+            \\    FrameWebSocket.prototype = BaseWS.prototype;
+            \\    Object.setPrototypeOf(FrameWebSocket, BaseWS);
+            \\    markNativeFn(FrameWebSocket, "WebSocket");
+            \\    win.WebSocket = FrameWebSocket;
+            \\  }
             \\  if (typeof pageGlobal.Uint8Array === "function" && (!win.Uint8Array || win.Uint8Array === pageGlobal.Uint8Array)) {
             \\    var BaseU8 = pageGlobal.Uint8Array;
             \\    var TypedArrayProto = Object.getPrototypeOf(BaseU8.prototype);
@@ -5089,6 +5105,10 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\          } catch (_synErr) {
             \\            var fallbackCode = "with(__capsurf_scope){\n" + code + exportTail + "\n}";
             \\            fn = new _iframeFnCtor("window", "document", "location", "fetch", "self", "globalThis", "addEventListener", "removeEventListener", "postMessage", "parent", "top", "frames", "frameElement", "origin", "localStorage", "sessionStorage", "__capsurf_export_fn", "__capsurf_scope", "__capsurf_wrap_eval", fallbackCode);
+            \\          }
+            \\          if (!win._ttCspConfigured && (win._cspHdr || win._cspRoHdr) && typeof globalThis.__capsurf_configure_iframe_tt_csp === "function") {
+            \\            win._ttCspConfigured = true;
+            \\            try { globalThis.__capsurf_configure_iframe_tt_csp(win._cspHdr || "", win._cspRoHdr || ""); } catch (e) {}
             \\          }
             \\          fn.call(win, win, doc, win.location, win.fetch, win, win, win.addEventListener.bind(win), win.removeEventListener.bind(win), win.postMessage.bind(win), win.parent, win.top, win.frames, win.frameElement, win.origin, lsVal, ssVal, globalThis.__capsurf_export_iframe_fn, scopeWin, wrapEval);
             \\          for (var vi2 = 0; vi2 < allTopVars.length; vi2++) {

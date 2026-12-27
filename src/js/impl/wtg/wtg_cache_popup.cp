@@ -3033,6 +3033,13 @@ fn wtgIsNamedBrowsingContextTarget(target_name: []const u8): bool {
         webidlDefineMethod(ctx, popup_win, "focus", wtgPopupNoop, 0);
     }
     JS_FreeValue(ctx, g_focus_fn);
+    const g_stop_fn = unsafe { JS_GetPropertyStr(ctx, global, "stop") };
+    if (JS_IsFunction(ctx, g_stop_fn)) {
+        * = JS_SetPropertyStr(ctx, popup_win, "stop", JS_DupValue(ctx, g_stop_fn));
+    } else {
+        webidlDefineMethod(ctx, popup_win, "stop", wtgPopupNoop, 0);
+    }
+    JS_FreeValue(ctx, g_stop_fn);
     webidlDefineMethod(ctx, popup_win, "blur", wtgPopupNoop, 0);
     webidlDefineMethod(ctx, popup_win, "alert", wtgPopupAlert, 0);
     webidlDefineMethod(ctx, popup_win, "confirm", wtgPopupConfirm, 0);

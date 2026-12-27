@@ -3956,6 +3956,7 @@ fn navPerformNavigationWithCaps(
                 return navMakeResultPair(ctx, realm_g, pending_committed, pending_finished);
             }
             JS_FreeValue(ctx, nt_val);
+            navDispatchSimpleEvent(ctx, realm_g, "pagehide");
             navMaybeNavigateIframe(ctx, g, realm_g, target_url_val, nt_slice);
             if (has_outer) return jsUndefined();
             const pending_committed = navMakePendingPromiseInRealm(ctx, realm_g);
@@ -4776,7 +4777,7 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
         if (nav_obj.tag == JS_TAG_OBJECT) JS_FreeValue(ctx, JS_GetException(ctx));
         return jsUndefined();
     }
-    const entries = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_entries") };
+    const entries = navEnsureEntries(ctx, nav_obj);
     if (jsIsException(entries) || !JS_IsArray(entries)) {
         if (jsIsException(entries)) JS_FreeValue(ctx, JS_GetException(ctx));
         JS_FreeValue(ctx, entries);
@@ -6668,7 +6669,25 @@ fn wmCallDialogOpen(ctx: *JSContext, kind: [*:0]const u8, msg_val: JSValue, def_
 @c fn qjs_window_stop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!wmCheckGlobalThis(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!wmCheckGlobalThis(ctx, this_val)) {
+        if (this_val.tag == JS_TAG_OBJECT) {
+            const p_nav = unsafe { JS_GetPropertyStr(ctx, this_val, "navigation") };
+            if (!jsIsException(p_nav) && p_nav.tag == JS_TAG_OBJECT) {
+                if (webidlCheckBrand(ctx, p_nav, g_navigation_class_id) != null) {
+                    * = unsafe { JS_SetPropertyStr(ctx, this_val, "__capsurf_pending_navigation", jsNewString(ctx, "")) };
+                    * = unsafe { JS_SetPropertyStr(ctx, this_val, "__capsurf_window_stopped", jsBool(true)) };
+                    navAbortOngoing(ctx, p_nav);
+                    JS_FreeValue(ctx, p_nav);
+                    return jsUndefined();
+                }
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else if (jsIsException(p_nav)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+            JS_FreeValue(ctx, p_nav);
+        }
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     * = unsafe { JS_SetPropertyStr(ctx, g, "__capsurf_pending_navigation", jsNewString(ctx, "")) };

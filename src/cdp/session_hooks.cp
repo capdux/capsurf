@@ -3817,7 +3817,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      var reqMode = (init && init.mode) ? String(init.mode) : ((resource && typeof resource === 'object' && resource.mode) ? String(resource.mode) : 'cors');\n" ++
     "      var redirectMode = (init && init.redirect) ? String(init.redirect) : ((resource && typeof resource === 'object' && resource.redirect) ? String(resource.redirect) : 'follow');\n" ++
     "      var isRedirStatus = (st === 301 || st === 302 || st === 303 || st === 307 || st === 308);\n" ++
-    "      var didRedir = Boolean(meta.redirected);\n" ++
+    "      var didRedir = Boolean(meta.redirected) || Boolean(init && init._redirected);\n" ++
     "      if (isRedirStatus || didRedir) {\n" ++
     "        if (redirectMode === 'error') {\n" ++
     "          return Promise.reject(new TypeError('Failed to fetch: redirect mode is error'));\n" ++
@@ -3840,6 +3840,32 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          return Promise.resolve(opResp);\n" ++
     "        }\n" ++
     "      }\n" ++
+    "      if (isRedirStatus && redirectMode === 'follow' && hdrMap['location']) {\n" ++
+    "        var redirCount = (init && typeof init._redirectCount === 'number') ? init._redirectCount : 0;\n" ++
+    "        if (redirCount >= 20) {\n" ++
+    "          return Promise.reject(new TypeError('Failed to fetch: too many redirects'));\n" ++
+    "        }\n" ++
+    "        var parsedNext = null;\n" ++
+    "        try {\n" ++
+    "          parsedNext = new URL(hdrMap['location'], finalUrl);\n" ++
+    "        } catch (e) {\n" ++
+    "          return Promise.reject(new TypeError('Failed to fetch: invalid redirect URL'));\n" ++
+    "        }\n" ++
+    "        if (parsedNext.protocol !== 'http:' && parsedNext.protocol !== 'https:') {\n" ++
+    "          return Promise.reject(new TypeError('Failed to fetch: unsupported redirect protocol'));\n" ++
+    "        }\n" ++
+    "        if (reqMode === 'cors' && (parsedNext.username || parsedNext.password)) {\n" ++
+    "          return Promise.reject(new TypeError('Failed to fetch: redirect URL contains credentials in cors mode'));\n" ++
+    "        }\n" ++
+    "        var nextUrl = parsedNext.href;\n" ++
+    "        var upperMethod = String(method || 'GET').toUpperCase();\n" ++
+    "        var nextMethod = (st === 303 || ((st === 301 || st === 302) && upperMethod === 'POST')) ? 'GET' : method;\n" ++
+    "        var nextInit = Object.assign({}, init || {}, { method: nextMethod, mode: reqMode, redirect: redirectMode, _redirected: true, _redirectCount: redirCount + 1 });\n" ++
+    "        if (nextMethod === 'GET' && upperMethod !== 'GET') {\n" ++
+    "          delete nextInit.body;\n" ++
+    "        }\n" ++
+    "        return g.fetch(nextUrl, nextInit);\n" ++
+    "      }\n" ++
     "      var finalSameOrig = sameOrig;\n" ++
     "      try { finalSameOrig = (_creatorOrigin !== 'null' && new URL(finalUrl).origin === _creatorOrigin); } catch (e) {}\n" ++
     "      if (reqMode === 'same-origin' && !finalSameOrig) {\n" ++
@@ -3861,6 +3887,13 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          clone: function() { return Object.assign({}, opaqueResp); }\n" ++
     "        };\n" ++
     "        return Promise.resolve(opaqueResp);\n" ++
+    "      }\n" ++
+    "      var reqCreds = (init && init.credentials) ? String(init.credentials) : ((resource && typeof resource === 'object' && resource.credentials) ? String(resource.credentials) : 'same-origin');\n" ++
+    "      if (reqMode === 'cors' && !finalSameOrig) {\n" ++
+    "        var acao = hdrMap['access-control-allow-origin'];\n" ++
+    "        if (!acao || (acao !== _creatorOrigin && !(acao === '*' && reqCreds !== 'include'))) {\n" ++
+    "          return Promise.reject(new TypeError('Failed to fetch: CORS header missing'));\n" ++
+    "        }\n" ++
     "      }\n" ++
     "      return Promise.resolve({\n" ++
     "        ok: st >= 200 && st < 300,\n" ++
@@ -4345,6 +4378,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      }\n" ++
     "      if (rtype === 'opaqueredirect') {\n" ++
     "        return { responded: true, status: 0, statusText: '', url: rurl, type: 'opaqueredirect', redirected: false, headers: {}, body: null };\n" ++
+    "      }\n" ++
+    "      if (rtype === 'opaque') {\n" ++
+    "        return { responded: true, status: 0, statusText: '', url: '', type: 'opaque', redirected: false, headers: {}, body: null };\n" ++
     "      }\n" ++
     "      if (st === 204 || st === 205 || st === 304) {\n" ++
     "        return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null };\n" ++
