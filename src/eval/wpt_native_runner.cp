@@ -10178,6 +10178,7 @@ fn wptMakeHttpMetaJson(
     defer JS_FreeCString(raw_ctx, u_ptr);
     const raw_url = std.mem.trim(u8, unsafe { u_ptr.?[0..u_len] }, " \t\r\n");
     if (raw_url.len == 0) return jsBool(true);
+    const skip_dispatch = argc >= 2 && unsafe { jsToBool(raw_ctx, argv[1]) };
 
     let resolved_buf: [1024]u8 = undefined;
     const resolved = wptCspResolveUrl(wptDocBaseUrl(), raw_url, &resolved_buf);
@@ -10189,13 +10190,17 @@ fn wptMakeHttpMetaJson(
     while (pi < g_wpt_csp_count) : (pi += 1) {
         if (!isImageAllowed(&g_wpt_csp_policies[pi], wptDocOrigin(), resolved)) {
             allowed = false;
-            wptDispatchCspViolationEx(raw_ctx, report_url, "img-src", "img-src", "", g_wpt_csp_policies[pi].raw_text, false);
+            if (!skip_dispatch) {
+                wptDispatchCspViolationEx(raw_ctx, report_url, "img-src", "img-src", "", g_wpt_csp_policies[pi].raw_text, false);
+            }
         }
     }
     let rpi: usize = 0;
     while (rpi < g_wpt_csp_ro_count) : (rpi += 1) {
         if (!isImageAllowed(&g_wpt_csp_ro_policies[rpi], wptDocOrigin(), resolved)) {
-            wptDispatchCspViolationEx(raw_ctx, report_url, "img-src", "img-src", "", g_wpt_csp_ro_policies[rpi].raw_text, true);
+            if (!skip_dispatch) {
+                wptDispatchCspViolationEx(raw_ctx, report_url, "img-src", "img-src", "", g_wpt_csp_ro_policies[rpi].raw_text, true);
+            }
         }
     }
     return jsBool(allowed);
@@ -13887,6 +13892,123 @@ fn wptLocalAssetExists(
     return true;
 }
 
+fn wptHasSuspiciousCspSubstr(s: []const u8): bool {
+    if (s.len < 6) return false;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '<') {
+            if (i + 7 <= s.len && std.ascii.eqlIgnoreCase(s[i .. i + 7], "<script")) return true;
+            if (i + 6 <= s.len && std.ascii.eqlIgnoreCase(s[i .. i + 6], "<style")) return true;
+        }
+    }
+    return false;
+}
+
+fn wptScriptStartTagIsSuspicious(tag_attrs: []const u8): bool {
+    if (wptHasSuspiciousCspSubstr(tag_attrs)) return true;
+    let seen_names: [16][]const u8 = [""; 16];
+    let seen_count: usize = 0;
+    let i: usize = 0;
+    while (i < tag_attrs.len) {
+        while (i < tag_attrs.len && (tag_attrs[i] == ' ' || tag_attrs[i] == '\t' || tag_attrs[i] == '\r' || tag_attrs[i] == '\n' || tag_attrs[i] == '/')) : (i += 1) {}
+        if (i >= tag_attrs.len) break;
+        const name_start = i;
+        while (i < tag_attrs.len && tag_attrs[i] != '=' && tag_attrs[i] != ' ' && tag_attrs[i] != '\t' && tag_attrs[i] != '\r' && tag_attrs[i] != '\n' && tag_attrs[i] != '/') : (i += 1) {}
+        const attr_name = tag_attrs[name_start..i];
+        if (attr_name.len > 0) {
+            let si: usize = 0;
+            while (si < seen_count) : (si += 1) {
+                if (std.ascii.eqlIgnoreCase(seen_names[si], attr_name)) return true;
+            }
+            if (seen_count < seen_names.len) {
+                seen_names[seen_count] = attr_name;
+                seen_count += 1;
+            }
+        }
+        while (i < tag_attrs.len && (tag_attrs[i] == ' ' || tag_attrs[i] == '\t' || tag_attrs[i] == '\r' || tag_attrs[i] == '\n')) : (i += 1) {}
+        if (i < tag_attrs.len && tag_attrs[i] == '=') {
+            i += 1;
+            while (i < tag_attrs.len && (tag_attrs[i] == ' ' || tag_attrs[i] == '\t' || tag_attrs[i] == '\r' || tag_attrs[i] == '\n')) : (i += 1) {}
+            if (i < tag_attrs.len && (tag_attrs[i] == '"' || tag_attrs[i] == '\'')) {
+                const quote = tag_attrs[i];
+                i += 1;
+                while (i < tag_attrs.len && tag_attrs[i] != quote) : (i += 1) {}
+                if (i < tag_attrs.len) i += 1;
+            } else {
+                while (i < tag_attrs.len && tag_attrs[i] != ' ' && tag_attrs[i] != '\t' && tag_attrs[i] != '\r' && tag_attrs[i] != '\n') : (i += 1) {}
+            }
+        }
+    }
+    return false;
+}
+
+fn wptStripSuspiciousScriptNonces(html: []const u8, doc: *Document) {
+    let i: usize = 0;
+    let line_0: u32 = 0;
+    while (i < html.len) {
+        if (i + 4 <= html.len && std.mem.eql(u8, html[i .. i + 4], "<!--")) {
+            i += 4;
+            while (i + 3 <= html.len && !std.mem.eql(u8, html[i .. i + 3], "-->")) : (i += 1) {
+                if (html[i] == '\n') line_0 += 1;
+            }
+            if (i + 3 <= html.len) i += 3;
+            continue;
+        }
+        if (html[i] == '<' && i + 7 <= html.len && std.ascii.eqlIgnoreCase(html[i .. i + 7], "<script")) {
+            const after = html[i + 7];
+            if (after == '>' || after == ' ' || after == '\t' || after == '\r' || after == '\n' || after == '/') {
+                const tag_line = line_0;
+                const attrs_start = i + 7;
+                let j = attrs_start;
+                let quote: u8 = 0;
+                while (j < html.len) : (j += 1) {
+                    const ch = html[j];
+                    if (ch == '\n') line_0 += 1;
+                    if (quote != 0) {
+                        if (ch == quote) quote = 0;
+                    } else if (ch == '"' || ch == '\'') {
+                        quote = ch;
+                    } else if (ch == '>') {
+                        break;
+                    }
+                }
+                const attrs_slice = html[attrs_start..j];
+                if (wptScriptStartTagIsSuspicious(attrs_slice)) {
+                    const total = doc.nodeCount();
+                    let ni: usize = 1;
+                    while (ni < total) : (ni += 1) {
+                        const node = &doc.nodes.items[ni];
+                        if (node.node_type == NodeType.Element &&
+                            std.ascii.eqlIgnoreCase(node.tag_name, "script") &&
+                            node.source_line == tag_line)
+                        {
+                            const nid = @as(NodeId, @intCast(ni));
+                            * = doc.removeAttribute(nid, "nonce");
+                            doc.nodes.items[ni].cryptographic_nonce = "";
+                        }
+                    }
+                }
+                if (j < html.len) {
+                    i = j + 1;
+                    // Skip raw script text until </script>
+                    while (i + 9 <= html.len) {
+                        if (html[i] == '<' && std.ascii.eqlIgnoreCase(html[i .. i + 9], "</script>")) {
+                            i += 9;
+                            break;
+                        }
+                        if (html[i] == '\n') line_0 += 1;
+                        i += 1;
+                    }
+                    continue;
+                }
+                break;
+            }
+        }
+        if (html[i] == '\n') line_0 += 1;
+        i += 1;
+    }
+}
+
 fn wptDispatchParserImgLoadEvents(
     allocator: std.mem.Allocator,
     raw_ctx: *JSContext,
@@ -13949,9 +14071,18 @@ fn wptDispatchParserImgLoadEvents(
             "    if (!el || el.__capsurf_img_load_fired || el.__capsurf_img_error_fired) return;\n" ++
             "    el.__capsurf_img_load_fired = true;\n" ++
             "    var ev = (typeof g.Event === 'function') ? new g.Event('load', { bubbles: false, cancelable: false }) : { type: 'load', target: el };\n" ++
-            "    if (typeof el.onload === 'function') {\n" ++
+            "    var savedFn = g.Function;\n" ++
+            "    var hasOrigFn = (typeof g.__capsurf_orig_Function === 'function');\n" ++
+            "    var elOnLoad;\n" ++
+            "    try {\n" ++
+            "      if (hasOrigFn) g.Function = g.__capsurf_orig_Function;\n" ++
+            "      elOnLoad = el.onload;\n" ++
+            "    } finally {\n" ++
+            "      if (hasOrigFn) g.Function = savedFn;\n" ++
+            "    }\n" ++
+            "    if (typeof elOnLoad === 'function') {\n" ++
             "      var called = false;\n" ++
-            "      var origOnLoad = el.onload;\n" ++
+            "      var origOnLoad = elOnLoad;\n" ++
             "      el.onload = function(e) { called = true; return origOnLoad.call(this, e); };\n" ++
             "      if (typeof el.dispatchEvent === 'function') {\n" ++
             "        try { el.dispatchEvent(ev); } catch (_e) {}\n" ++
@@ -15158,6 +15289,51 @@ pub struct WptNativeRunner {
                 &pending_csp_events,
                 &pending_csp_pool,
             )?;
+            // Enforce CSP3 object-src on parser-inserted <object> and <embed> elements.
+            {
+                const total_obj_nodes = doc.nodeCount();
+                let obj_resolved_buf: [2048]u8 = undefined;
+                let oi: usize = 1;
+                while (oi < total_obj_nodes) : (oi += 1) {
+                    const onode = &doc.nodes.items[oi];
+                    if (onode.node_type != NodeType.Element) continue;
+                    const is_object = std.ascii.eqlIgnoreCase(onode.tag_name, "object");
+                    const is_embed = std.ascii.eqlIgnoreCase(onode.tag_name, "embed");
+                    if (!is_object && !is_embed) continue;
+                    const onid = @as(NodeId, @intCast(oi));
+                    const raw_obj_url = if (is_object)
+                        (doc.getAttribute(onid, "data") ?? "")
+                    else
+                        (doc.getAttribute(onid, "src") ?? "");
+                    const trimmed_obj = std.mem.trim(u8, raw_obj_url, " \t\r\n");
+                    const obj_resolved: []const u8 = if (trimmed_obj.len > 0)
+                        wptCspResolveUrl(wptDocBaseUrl(), trimmed_obj, &obj_resolved_buf)
+                    else
+                        "";
+                    let obj_allowed = true;
+                    let opi: usize = 0;
+                    while (opi < g_wpt_csp_count) : (opi += 1) {
+                        if (!isSourceAllowed(&g_wpt_csp_policies[opi], "object-src", obj_resolved)) {
+                            obj_allowed = false;
+                            break;
+                        }
+                    }
+                    if (!obj_allowed) {
+                        wptQueueCspEvent(
+                            &pending_csp_events,
+                            &pending_csp_pool,
+                            onid,
+                            obj_resolved,
+                            "object-src",
+                            "object-src",
+                            "",
+                            false,
+                        )?;
+                    }
+                }
+            }
+            // CSP3 dangling markup / duplicate attribute check on parser-inserted <script> tags.
+            wptStripSuspiciousScriptNonces(html, &doc);
         }
 
         let layout = LayoutTree.init(allocator, _.viewport_width, _.viewport_height)?;
@@ -15608,7 +15784,7 @@ pub struct WptNativeRunner {
             * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_hooks, "__capsurf_native_check_script_csp", script_csp_fn);
             const link_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckLinkCsp, "__capsurf_native_check_link_csp", 2, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_hooks, "__capsurf_native_check_link_csp", link_csp_fn);
-            const img_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckImgCsp, "__capsurf_native_check_img_csp", 1, JS_CFUNC_generic, 0);
+            const img_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckImgCsp, "__capsurf_native_check_img_csp", 2, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_hooks, "__capsurf_native_check_img_csp", img_csp_fn);
             const img_wrap_js =
                 "(function(g) {\n" ++
@@ -15620,11 +15796,12 @@ pub struct WptNativeRunner {
                 "  var origGet = desc.get;\n" ++
                 "  var wrappedSet = function(val) {\n" ++
                 "    var s = String(val == null ? '' : val);\n" ++
-                "    if (s && typeof g.__capsurf_native_check_img_csp === 'function' && !g.__capsurf_native_check_img_csp(s)) {\n" ++
+                "    if (s && typeof g.__capsurf_native_check_img_csp === 'function' && !g.__capsurf_native_check_img_csp(s, true)) {\n" ++
                 "      this._capsurf_img_csp_blocked = true;\n" ++
                 "      try { this._capsurf_img_blocked_src = s; } catch (_e) {}\n" ++
                 "      var self = this;\n" ++
                 "      var fireErr = function() {\n" ++
+                "        try { g.__capsurf_native_check_img_csp(s, false); } catch (_es) {}\n" ++
                 "        try {\n" ++
                 "          var ev = (typeof g.Event === 'function') ? new g.Event('error', { bubbles: false, cancelable: false }) : { type: 'error' };\n" ++
                 "          if (typeof self.dispatchEvent === 'function') self.dispatchEvent(ev);\n" ++
@@ -15706,7 +15883,7 @@ pub struct WptNativeRunner {
                     "        var st = String((new g.Error()).stack || '').split('\\n');\n" ++
                     "        for (var si = 0; si < st.length; si++) {\n" ++
                     "          var ln = st[si];\n" ++
-                    "          if (si < 2 || ln.indexOf('fireEvalSpv') !== -1) continue;\n" ++
+                    "          if (si < 2 || ln.indexOf('fireEvalSpv') !== -1 || ln.indexOf('<wpt-csp-eval-guard>') !== -1) continue;\n" ++
                     "          var m = ln.match(/:(\\d+):(\\d+)\\)?\\s*$/);\n" ++
                     "          if (m) {\n" ++
                     "            lineNo = parseInt(m[1], 10) || 0;\n" ++

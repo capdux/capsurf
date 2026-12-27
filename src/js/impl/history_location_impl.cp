@@ -2077,6 +2077,38 @@ fn hlDispatchWindowFocusEvent(ctx: *JSContext, global: JSValue, target: JSValue,
     }
 }
 
+fn hlIsAncestorWindow(ctx: *JSContext, candidate: JSValue, win: JSValue): bool {
+    if (candidate.tag != JS_TAG_OBJECT || jsIsNull(candidate)) return false;
+    if (win.tag != JS_TAG_OBJECT || jsIsNull(win)) return false;
+    let cur = hlGetPropStr(ctx, win, "parent");
+    if (jsIsException(cur)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    let prev_id = win.u.uint64;
+    let depth: i32 = 0;
+    while (cur.tag == JS_TAG_OBJECT && !jsIsNull(cur) && depth < 16) : (depth += 1) {
+        if (cur.u.uint64 == prev_id) {
+            JS_FreeValue(ctx, cur);
+            return false;
+        }
+        if (cur.tag == candidate.tag && cur.u.uint64 == candidate.u.uint64) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        prev_id = cur.u.uint64;
+        const next = hlGetPropStr(ctx, cur, "parent");
+        JS_FreeValue(ctx, cur);
+        if (jsIsException(next)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            return false;
+        }
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
 fn hlSwitchFocusedWindow(ctx: *JSContext, global: JSValue, target: JSValue) {
     if (target.tag != JS_TAG_OBJECT || jsIsNull(target)) return;
     let prev = hlGetPropStr(ctx, global, "__capsurf_focused_window");
@@ -2112,7 +2144,9 @@ fn hlSwitchFocusedWindow(ctx: *JSContext, global: JSValue, target: JSValue) {
     unsafe {
         * = JS_SetPropertyStr(ctx, global, "__capsurf_focused_window", JS_DupValue(ctx, target));
     }
-    hlDispatchWindowFocusEvent(ctx, global, prev, "blur");
+    if (!hlIsAncestorWindow(ctx, prev, target)) {
+        hlDispatchWindowFocusEvent(ctx, global, prev, "blur");
+    }
     hlDispatchWindowFocusEvent(ctx, global, target, "focus");
 }
 

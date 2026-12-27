@@ -4905,13 +4905,73 @@ fn heCheckIsContentEditable(ctx: *JSContext, el: JSValue): bool {
     JS_FreeValue(ctx, act_handled);
 
     if (!is_prev && !is_act) {
-        const act_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_activate_clicked_element") };
-        defer JS_FreeValue(ctx, act_fn);
-        if (JS_IsFunction(ctx, act_fn)) {
-            let act_args: [5]JSValue = [this_val, jsBool(false), jsInt(0), jsInt(0), jsInt(1)];
-            const act_res = unsafe { JS_Call(ctx, act_fn, global, 5, @ptrCast(&act_args)) };
-            if (jsIsException(act_res)) return act_res;
-            JS_FreeValue(ctx, act_res);
+        let handled_iframe_anchor = false;
+        if (anchor_tag := heElGetTagNameFirstLower(ctx, this_val, alloc)) {
+            const is_anchor = std.mem.eql(u8, anchor_tag, "a") || std.mem.eql(u8, anchor_tag, "area");
+            heFree(alloc, anchor_tag);
+            if (is_anchor && !heElHasAttr(ctx, this_val, "download")) {
+                const od = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+                if (isObjectOrFunction(od)) {
+                    const dv = unsafe { JS_GetPropertyStr(ctx, od, "defaultView") };
+                    if (isObjectOrFunction(dv) && !heIsSameObj(dv, global)) {
+                        const tgt_v = heElGetAttr(ctx, this_val, "target");
+                        let is_blank = false;
+                        if (!jsIsNull(tgt_v) && !jsIsUndefined(tgt_v)) {
+                            let tlen: usize = 0;
+                            const tptr = JS_ToCStringLen2(ctx, &tlen, tgt_v, 0);
+                            if (tptr != null) {
+                                is_blank = std.ascii.eqlIgnoreCase(unsafe { tptr.?[0..tlen] }, "_blank");
+                                JS_FreeCString(ctx, tptr);
+                            }
+                        }
+                        JS_FreeValue(ctx, tgt_v);
+                        if (!is_blank) {
+                            const href_attr = heElGetAttr(ctx, this_val, "href");
+                            let has_non_hash = false;
+                            if (!jsIsNull(href_attr) && !jsIsUndefined(href_attr)) {
+                                let alen: usize = 0;
+                                const aptr = JS_ToCStringLen2(ctx, &alen, href_attr, 0);
+                                if (aptr != null) {
+                                    const aslice = unsafe { aptr.?[0..alen] };
+                                    has_non_hash = aslice.len > 0 && aslice[0] != '#';
+                                    JS_FreeCString(ctx, aptr);
+                                }
+                            }
+                            if (has_non_hash) {
+                                const loc = unsafe { JS_GetPropertyStr(ctx, dv, "location") };
+                                if (isObjectOrFunction(loc)) {
+                                    let nav_href = unsafe { JS_GetPropertyStr(ctx, this_val, "href") };
+                                    if (jsIsException(nav_href)) {
+                                        heClearExc(ctx);
+                                        nav_href = JS_DupValue(ctx, href_attr);
+                                    } else if (nav_href.tag != JS_TAG_STRING) {
+                                        JS_FreeValue(ctx, nav_href);
+                                        nav_href = JS_DupValue(ctx, href_attr);
+                                    }
+                                    unsafe {
+                                        * = JS_SetPropertyStr(ctx, loc, "href", nav_href);
+                                    }
+                                    handled_iframe_anchor = true;
+                                }
+                                JS_FreeValue(ctx, loc);
+                            }
+                            JS_FreeValue(ctx, href_attr);
+                        }
+                    }
+                    JS_FreeValue(ctx, dv);
+                }
+                JS_FreeValue(ctx, od);
+            }
+        }
+        if (!handled_iframe_anchor) {
+            const act_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_activate_clicked_element") };
+            defer JS_FreeValue(ctx, act_fn);
+            if (JS_IsFunction(ctx, act_fn)) {
+                let act_args: [5]JSValue = [this_val, jsBool(false), jsInt(0), jsInt(0), jsInt(1)];
+                const act_res = unsafe { JS_Call(ctx, act_fn, global, 5, @ptrCast(&act_args)) };
+                if (jsIsException(act_res)) return act_res;
+                JS_FreeValue(ctx, act_res);
+            }
         }
     }
     return jsUndefined();
@@ -5914,6 +5974,55 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
                     JS_FreeValue(ctx, opt);
                 }
                 JS_FreeValue(ctx, siv);
+            }
+            // If this element lives inside a frame/iframe, scroll ancestor frame elements into view too.
+            if (isObjectOrFunction(doc)) {
+                let cur_doc = JS_DupValue(ctx, doc);
+                let sdepth: usize = 0;
+                while (isObjectOrFunction(cur_doc) && sdepth < 16) : (sdepth += 1) {
+                    const dv = unsafe { JS_GetPropertyStr(ctx, cur_doc, "defaultView") };
+                    if (jsIsException(dv)) {
+                        heClearExc(ctx);
+                        break;
+                    }
+                    if (!isObjectOrFunction(dv)) {
+                        JS_FreeValue(ctx, dv);
+                        break;
+                    }
+                    let fe = unsafe { JS_GetPropertyStr(ctx, dv, "frameElement") };
+                    JS_FreeValue(ctx, dv);
+                    if (jsIsException(fe)) {
+                        heClearExc(ctx);
+                        break;
+                    }
+                    if (!isObjectOrFunction(fe)) {
+                        JS_FreeValue(ctx, fe);
+                        break;
+                    }
+                    const fe_siv = unsafe { JS_GetPropertyStr(ctx, fe, "scrollIntoView") };
+                    if (JS_IsFunction(ctx, fe_siv)) {
+                        const fe_opt = JS_NewObject(ctx);
+                        unsafe {
+                            * = JS_SetPropertyStr(ctx, fe_opt, "block", jsNewString(ctx, "center"));
+                            * = JS_SetPropertyStr(ctx, fe_opt, "inline", jsNewString(ctx, "center"));
+                        }
+                        const fe_sres = jsCall1(ctx, fe_siv, fe, fe_opt);
+                        if (jsIsException(fe_sres)) heClearExc(ctx);
+                        JS_FreeValue(ctx, fe_sres);
+                        JS_FreeValue(ctx, fe_opt);
+                    }
+                    JS_FreeValue(ctx, fe_siv);
+                    const next_doc = unsafe { JS_GetPropertyStr(ctx, fe, "ownerDocument") };
+                    JS_FreeValue(ctx, fe);
+                    JS_FreeValue(ctx, cur_doc);
+                    if (jsIsException(next_doc)) {
+                        heClearExc(ctx);
+                        cur_doc = jsNull();
+                        break;
+                    }
+                    cur_doc = next_doc;
+                }
+                JS_FreeValue(ctx, cur_doc);
             }
         }
     }

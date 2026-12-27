@@ -7453,7 +7453,7 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\          if (tagLower === "link") {
             \\            var lnkHref = el.getAttribute("href");
             \\            var lnkRel = String(el.getAttribute("rel") || "").toLowerCase().split(/\s+/);
-            \\            if (lnkHref && (lnkRel.indexOf("preload") !== -1 || lnkRel.indexOf("modulepreload") !== -1 || lnkRel.indexOf("stylesheet") !== -1)) {
+            \\            if (lnkHref && (lnkRel.indexOf("preload") !== -1 || lnkRel.indexOf("modulepreload") !== -1 || lnkRel.indexOf("prefetch") !== -1 || lnkRel.indexOf("stylesheet") !== -1)) {
             \\              (function (targetEl) {
             \\                var fireLnk = function () {
             \\                  try {

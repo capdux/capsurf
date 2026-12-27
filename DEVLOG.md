@@ -2312,3 +2312,7 @@
   2. SW polyfill `g.Response.prototype.formData()`（`session_hooks.cp`）补齐，一举收官 `fetch-event-respond-with-custom-response.https.html` **11/11**。
   3. `wpt_native_runner.cp` `wptCspStripUrlForReport` + 动态 `img.src` CSP setter 拦截 + 内联脚本行号 `\n` 填充，一举拿下 **6 条** CSP `rem 1`。
 - **备忘**：`cap:col.OwnedBytes` 方法为 `reserve` / `appendByte` / `appendSlice` / `asSlice`（无 `ensureTotalCapacity`/`append`）。
+
+### Phase 2941 (2026-12-28) — **单轮 `+11 PASS / 0 回归`，`wpt-tier1` 达 `1,430 / 1,933 (73.98%)`，总计 `13,127 / 13,734 (95.58%)`**
+- **CSP `rem 1` Wave 3 7/7 全绿**：`eval_guard_js` 跳过 wrapper 栈帧、`wptStripSuspiciousScriptNonces`、解析期 `<object>`/`<embed>` `object-src`、`img.src` `queueMicrotask` 派发、`el.onload` 临时恢复 `g.Function`。
+- **CE / Focus / NavTiming +4 PASS**：`Document-createElementNS` 10/10（防 scoped 升级被覆盖回 `HTMLElement`）、`element-internals-shadowroot` 7/7（`_preDefinition`）、`focus-restoration-in-same-site-iframes-window` 1/1（`hlIsAncestorWindow`）、`prefetch-transfer-size-iframe` 1/1（`<link rel="prefetch">`）。

@@ -3464,6 +3464,38 @@ fn isValidShadowHostName(local_name: []const u8): bool {
         * = JS_SetPropertyStr(ctx, shadow, "_customElementRegistry", if (jsIsNull(cer_v)) jsNull() else JS_DupValue(ctx, cer_v));
     }
 
+    // Per HTML spec: ShadowRoot's "available to element internals" is false when attached
+    // to a custom element candidate before it has been defined/upgraded.
+    if (std.mem.indexOfScalar(u8, host_local, '-') != null) {
+        let is_upgraded_ce = false;
+        const has_own_cer_v = JS_GetPropertyStr(ctx, this_val, "_hasCustomElementRegistry");
+        const has_own_cer = JS_ToBool(ctx, has_own_cer_v) > 0;
+        JS_FreeValue(ctx, has_own_cer_v);
+        const reg = if (has_own_cer) JS_GetPropertyStr(ctx, this_val, "_customElementRegistry") else JS_GetPropertyStr(ctx, global, "customElements");
+        if (reg.tag == JS_TAG_OBJECT) {
+            const get_fn = JS_GetPropertyStr(ctx, reg, "get");
+            if (JS_IsFunction(ctx, get_fn)) {
+                const name_v = jsNewString(ctx, host_local);
+                let gargs: [1]JSValue = [name_v];
+                const ctor = unsafe { JS_Call(ctx, get_fn, reg, 1, @ptrCast(&gargs[0])) };
+                JS_FreeValue(ctx, name_v);
+                if (jsIsException(ctor)) {
+                    clearPendingException(ctx);
+                } else {
+                    if (JS_IsFunction(ctx, ctor)) {
+                        is_upgraded_ce = unsafe { JS_IsInstanceOf(ctx, this_val, ctor) } > 0;
+                    }
+                    JS_FreeValue(ctx, ctor);
+                }
+            }
+            JS_FreeValue(ctx, get_fn);
+        }
+        JS_FreeValue(ctx, reg);
+        if (!is_upgraded_ce) {
+            * = JS_SetPropertyStr(ctx, shadow, "_preDefinition", jsBool(true));
+        }
+    }
+
     let wm_set_args: [2]JSValue = [this_val, shadow];
     const s_res = unsafe { JS_Call(ctx, core.wm_set, core.shadow_root_wm, 2, @ptrCast(&wm_set_args[0])) };
     JS_FreeValue(ctx, s_res);

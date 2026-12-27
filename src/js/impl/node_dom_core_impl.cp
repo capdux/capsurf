@@ -2062,6 +2062,7 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
             let has_stylesheet = false;
             let has_preload = false;
             let has_modulepreload = false;
+            let has_prefetch = false;
             if (rs := rel_s) {
                 asciiLowerInPlace(rs);
                 let it = std.mem.tokenizeAny(u8, rs, " \t\n\r\x0c");
@@ -2072,6 +2073,8 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                         has_preload = true;
                     } else if (std.mem.eql(u8, tok, "modulepreload")) {
                         has_modulepreload = true;
+                    } else if (std.mem.eql(u8, tok, "prefetch")) {
+                        has_prefetch = true;
                     }
                 }
                 unsafe { alloc.free(rs); }
@@ -2094,7 +2097,7 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                     }
                 }
             }
-            if (has_modulepreload && !has_stylesheet && !has_supported_preload) {
+            if ((has_modulepreload || has_prefetch) && !has_stylesheet && !has_supported_preload) {
                 has_supported_preload = true;
             }
             let href_val = nodeGetAttr(ctx, node, "href");
