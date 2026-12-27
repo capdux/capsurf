@@ -8169,12 +8169,28 @@ fn crGetFloatProp(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, fallback: 
         JS_FreeValue(ctx, tag_v);
 
         if (is_style || (is_link && crIsLinkStylesheet(ctx, el))) {
-            const sh = unsafe { JS_GetPropertyStr(ctx, el, "sheet") };
-            if (!jsIsUndefined(sh) && !jsIsNull(sh) && jsToBool(ctx, sh)) {
-                * = unsafe { JS_SetPropertyUint32(ctx, sheets, out_idx, sh) };
-                out_idx += 1;
-            } else {
-                JS_FreeValue(ctx, sh);
+            let csp_blocked = false;
+            const ha = unsafe { JS_GetPropertyStr(ctx, el, "hasAttribute") };
+            if (JS_IsFunction(ctx, ha)) {
+                let dargs: [1]JSValue = [jsNewString(ctx, "data-capsurf-style-disabled")];
+                const hr = unsafe { JS_Call(ctx, ha, el, 1, @ptrCast(&dargs[0])) };
+                JS_FreeValue(ctx, dargs[0]);
+                if (jsIsException(hr)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else {
+                    csp_blocked = jsToBool(ctx, hr);
+                    JS_FreeValue(ctx, hr);
+                }
+            }
+            JS_FreeValue(ctx, ha);
+            if (!csp_blocked) {
+                const sh = unsafe { JS_GetPropertyStr(ctx, el, "sheet") };
+                if (!jsIsUndefined(sh) && !jsIsNull(sh) && jsToBool(ctx, sh)) {
+                    * = unsafe { JS_SetPropertyUint32(ctx, sheets, out_idx, sh) };
+                    out_idx += 1;
+                } else {
+                    JS_FreeValue(ctx, sh);
+                }
             }
         }
         JS_FreeValue(ctx, el);

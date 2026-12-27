@@ -4228,15 +4228,47 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "  g.__capsurf_sw_init_focus_tracking = function(win) {\n" ++
     "    return _ensureClient(win || g);\n" ++
     "  };\n" ++
+    "  function _entryUrl(entry) {\n" ++
+    "    var w = entry.win;\n" ++
+    "    var frameEl = entry.frameEl || null;\n" ++
+    "    var parentUrl = entry.parentUrl || ((g.location && g.location.href) ? String(g.location.href) : '');\n" ++
+    "    var docUrl = '';\n" ++
+    "    var locUrl = '';\n" ++
+    "    try { if (w && w.document && w.document.URL) docUrl = String(w.document.URL); } catch (e) {}\n" ++
+    "    try { if (w && w.location && w.location.href) locUrl = String(w.location.href); } catch (e) {}\n" ++
+    "    if (!frameEl) return locUrl || docUrl || '';\n" ++
+    "    if (docUrl && docUrl !== 'about:blank' && docUrl !== parentUrl) return docUrl;\n" ++
+    "    if (locUrl && locUrl !== 'about:blank' && locUrl !== parentUrl) return locUrl;\n" ++
+    "    var raw = '';\n" ++
+    "    try { if (frameEl._currentUrl) raw = String(frameEl._currentUrl); } catch (e) {}\n" ++
+    "    if (!raw || raw === 'about:blank') {\n" ++
+    "      try { raw = (typeof frameEl.getAttribute === 'function' ? frameEl.getAttribute('src') : '') || ''; } catch (e) {}\n" ++
+    "    }\n" ++
+    "    if (!raw || raw === 'about:blank') {\n" ++
+    "      try { raw = frameEl.src ? String(frameEl.src) : ''; } catch (e) {}\n" ++
+    "    }\n" ++
+    "    if (raw && raw !== 'about:blank') {\n" ++
+    "      var base = '';\n" ++
+    "      try { base = (frameEl.ownerDocument && frameEl.ownerDocument.baseURI) ? String(frameEl.ownerDocument.baseURI) : ''; } catch (e) {}\n" ++
+    "      if (!base || base === 'about:blank') base = parentUrl;\n" ++
+    "      if (typeof g.URL === 'function' && base) {\n" ++
+    "        try { return new g.URL(raw, base).href; } catch (e) {}\n" ++
+    "      }\n" ++
+    "      return raw;\n" ++
+    "    }\n" ++
+    "    return docUrl || locUrl || '';\n" ++
+    "  }\n" ++
     "  function _collectWindows(rootWin) {\n" ++
     "    var list = [];\n" ++
     "    var seen = [];\n" ++
-    "    function visit(w, frameType) {\n" ++
+    "    function visit(w, frameType, frameEl, parentUrl) {\n" ++
     "      if (!w || typeof w !== 'object') return;\n" ++
     "      for (var si = 0; si < seen.length; si++) if (seen[si] === w) return;\n" ++
     "      seen.push(w);\n" ++
     "      _ensureClient(w);\n" ++
-    "      list.push({ win: w, frameType: frameType, order: list.length });\n" ++
+    "      var entry = { win: w, frameType: frameType, frameEl: frameEl || null, parentUrl: parentUrl || '', order: list.length };\n" ++
+    "      list.push(entry);\n" ++
+    "      var curUrl = _entryUrl(entry);\n" ++
     "      try {\n" ++
     "        var doc = w.document;\n" ++
     "        if (doc && typeof doc.querySelectorAll === 'function') {\n" ++
@@ -4244,12 +4276,12 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "          for (var fi = 0; fi < frames.length; fi++) {\n" ++
     "            var cw = null;\n" ++
     "            try { cw = frames[fi].contentWindow; } catch (e) {}\n" ++
-    "            if (cw) visit(cw, 'nested');\n" ++
+    "            if (cw) visit(cw, 'nested', frames[fi], curUrl);\n" ++
     "          }\n" ++
     "        }\n" ++
     "      } catch (e) {}\n" ++
     "    }\n" ++
-    "    visit(rootWin, rootWin.opener ? 'auxiliary' : 'top-level');\n" ++
+    "    visit(rootWin, rootWin.opener ? 'auxiliary' : 'top-level', null, '');\n" ++
     "    return list;\n" ++
     "  }\n" ++
     "  function _findSwReg(wid) {\n" ++
@@ -4271,8 +4303,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "  }\n" ++
     "  function _winInfo(entry) {\n" ++
     "    var w = entry.win;\n" ++
-    "    var url = '';\n" ++
-    "    try { url = (w.location && w.location.href) ? String(w.location.href) : ''; } catch (e) {}\n" ++
+    "    var url = _entryUrl(entry);\n" ++
     "    var vis = 'visible';\n" ++
     "    var focused = false;\n" ++
     "    try {\n" ++
@@ -4298,8 +4329,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    for (var i = 0; i < wins.length; i++) {\n" ++
     "      var entry = wins[i];\n" ++
     "      var w = entry.win;\n" ++
-    "      var url = '';\n" ++
-    "      try { url = (w.location && w.location.href) ? String(w.location.href) : ''; } catch (e) {}\n" ++
+    "      var url = _entryUrl(entry);\n" ++
     "      if (swOrig !== 'null' && _originOf(url) !== swOrig) continue;\n" ++
     "      if (!includeUncontrolled) {\n" ++
     "        var cwid = w.__capsurf_sw_controller_wid || 0;\n" ++
@@ -4339,8 +4369,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    var wins = _collectWindows(g);\n" ++
     "    for (var i = 0; i < wins.length; i++) {\n" ++
     "      var w = wins[i].win;\n" ++
-    "      var url = '';\n" ++
-    "      try { url = (w.location && w.location.href) ? String(w.location.href) : ''; } catch (e) {}\n" ++
+    "      var url = _entryUrl(wins[i]);\n" ++
     "      if (swOrig !== 'null' && _originOf(url) !== swOrig) continue;\n" ++
     "      if (effScope && url.indexOf(effScope) !== 0) continue;\n" ++
     "      var prevWid = w.__capsurf_sw_controller_wid || 0;\n" ++
@@ -4353,7 +4382,8 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      }\n" ++
     "      var navSw = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : null;\n" ++
     "      if (prevWid !== wid && navSw) {\n" ++
-    "        var ev = (typeof g.Event === 'function') ? new g.Event('controllerchange') : { type: 'controllerchange' };\n" ++
+    "        var EvCtor = (typeof w.Event === 'function') ? w.Event : g.Event;\n" ++
+    "        var ev = (typeof EvCtor === 'function') ? new EvCtor('controllerchange') : { type: 'controllerchange' };\n" ++
     "        if (typeof navSw.dispatchEvent === 'function') {\n" ++
     "          try { navSw.dispatchEvent(ev); } catch (e) {}\n" ++
     "        }\n" ++

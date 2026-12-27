@@ -3022,6 +3022,12 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
 
 fn getSheetForElement(ctx: *JSContext, el: JSValue): JSValue {
     if (!isObjectOrFunction(el)) return jsNull();
+    const csp_dis = callGetAttribute(ctx, el, "data-capsurf-style-disabled");
+    defer JS_FreeValue(ctx, csp_dis);
+    if (!jsIsNull(csp_dis) && !jsIsUndefined(csp_dis)) {
+        unsafe { * = JS_SetPropertyStr(ctx, el, "_sheet", jsNull()); }
+        return jsNull();
+    }
     const conn = unsafe { JS_GetPropertyStr(ctx, el, "isConnected") };
     const is_conn = JS_ToBool(ctx, conn) > 0;
     JS_FreeValue(ctx, conn);

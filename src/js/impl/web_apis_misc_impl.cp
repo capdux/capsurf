@@ -2328,6 +2328,127 @@ fn navClearTransition(ctx: *JSContext, nav_obj: JSValue) {
     }
 }
 
+fn navClearOngoing(ctx: *JSContext, nav_obj: JSValue) {
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_ongoing_ev", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_ongoing_state", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_ongoing_reject_finished", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    }
+}
+
+fn navSetOngoing(ctx: *JSContext, nav_obj: JSValue, ev: JSValue, state_obj: JSValue, reject_finished: JSValue) {
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_ongoing_ev", JS_DupValue(ctx, ev), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_ongoing_state", JS_DupValue(ctx, state_obj), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_ongoing_reject_finished", JS_DupValue(ctx, reject_finished), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    }
+}
+
+fn navStateIsFailed(ctx: *JSContext, state_obj: JSValue): bool {
+    const done_v = unsafe { JS_GetPropertyStr(ctx, state_obj, "failed") };
+    const failed = jsToBool(ctx, done_v);
+    JS_FreeValue(ctx, done_v);
+    return failed;
+}
+
+fn navAbortOngoing(ctx: *JSContext, nav_obj: JSValue) {
+    const old_ev = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_ongoing_ev") };
+    if (jsIsException(old_ev)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    if (old_ev.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, old_ev);
+        return;
+    }
+    defer JS_FreeValue(ctx, old_ev);
+
+    const old_state = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_ongoing_state") };
+    const old_reject_fin = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_ongoing_reject_finished") };
+    defer {
+        if (jsIsException(old_state)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            JS_FreeValue(ctx, old_state);
+        }
+        if (jsIsException(old_reject_fin)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            JS_FreeValue(ctx, old_reject_fin);
+        }
+    }
+
+    // Clear slots first to prevent re-entrant double-abort.
+    navClearOngoing(ctx, nav_obj);
+
+    if (!jsIsException(old_state) && old_state.tag == JS_TAG_OBJECT) {
+        unsafe { * = JS_SetPropertyStr(ctx, old_state, "failed", jsBool(true)); }
+    }
+
+    const realm_g = navGetRealmGlobal(ctx, nav_obj);
+    defer JS_FreeValue(ctx, realm_g);
+    const abort_err = navMakeDOMExceptionInRealm(ctx, realm_g, "Navigation was aborted.", "AbortError");
+    defer JS_FreeValue(ctx, abort_err);
+
+    navAbortEventSignal(ctx, old_ev, abort_err);
+    navDispatchErrorEvent(ctx, nav_obj, abort_err);
+    navClearTransition(ctx, nav_obj);
+
+    if (!jsIsException(old_reject_fin) && JS_IsFunction(ctx, old_reject_fin)) {
+        let a: [1]JSValue = [abort_err];
+        const r = unsafe { JS_Call(ctx, old_reject_fin, jsUndefined(), 1, @ptrCast(&a[0])) };
+        if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r);
+    }
+}
+
+fn navIsIframeRealm(ctx: *JSContext, realm_g: JSValue): bool {
+    if (realm_g.tag != JS_TAG_OBJECT) return false;
+    let fe = unsafe { JS_GetPropertyStr(ctx, realm_g, "_frameElement") };
+    if (jsIsException(fe)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        fe = jsUndefined();
+    }
+    if (fe.tag == JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, fe);
+        return true;
+    }
+    JS_FreeValue(ctx, fe);
+    const doc = unsafe { JS_GetPropertyStr(ctx, realm_g, "document") };
+    if (jsIsException(doc)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag != JS_TAG_OBJECT) return false;
+    let ife = unsafe { JS_GetPropertyStr(ctx, doc, "_iframeElement") };
+    if (jsIsException(ife)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    const is_ifr = ife.tag == JS_TAG_OBJECT;
+    JS_FreeValue(ctx, ife);
+    return is_ifr;
+}
+
+fn navBumpJointHistoryExtra(ctx: *JSContext, top_g: JSValue, realm_g: JSValue) {
+    if (!navIsIframeRealm(ctx, realm_g)) return;
+    if (top_g.tag != JS_TAG_OBJECT) return;
+    let extra: i32 = 0;
+    const ev = unsafe { JS_GetPropertyStr(ctx, top_g, "__capsurf_joint_history_extra") };
+    if (!jsIsException(ev) && !jsIsUndefined(ev) && !jsIsNull(ev)) {
+        * = unsafe { JS_ToInt32(ctx, &extra, ev) };
+    }
+    if (jsIsException(ev)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else {
+        JS_FreeValue(ctx, ev);
+    }
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, top_g, "__capsurf_joint_history_extra", jsInt(extra + 1), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    }
+}
+
 fn navAbortEventSignal(ctx: *JSContext, ev: JSValue, reason: JSValue) {
     const ac = unsafe { JS_GetPropertyStr(ctx, ev, "__ne_abort_controller") };
     if (ac.tag == JS_TAG_OBJECT) {
@@ -2831,9 +2952,15 @@ fn navMaybeResetFocus(ctx: *JSContext, nav_obj: JSValue, state_obj: JSValue) {
 }
 
 @c fn qjs_nav_resolve_delayed_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val; * = argc; * = argv; * = magic;
+    * = this_val; * = argc; * = argv;
     const resolve_fn = unsafe { func_data[0] };
     const entry_val = unsafe { func_data[1] };
+    if (magic == 1) {
+        const nav_obj = unsafe { func_data[2] };
+        if (nav_obj.tag == JS_TAG_OBJECT) {
+            navDispatchSimpleEvent(ctx, nav_obj, "navigatesuccess");
+        }
+    }
     let a: [1]JSValue = [entry_val];
     const r = unsafe { JS_Call(ctx, resolve_fn, jsUndefined(), 1, @ptrCast(&a[0])) };
     if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
@@ -2847,10 +2974,7 @@ fn navMaybeResetFocus(ctx: *JSContext, nav_obj: JSValue, state_obj: JSValue) {
     const resolve_fn = unsafe { func_data[1] };
     const state_obj = unsafe { func_data[2] };
     const entry_val = unsafe { func_data[3] };
-    const done_v = unsafe { JS_GetPropertyStr(ctx, state_obj, "failed") };
-    const failed = jsToBool(ctx, done_v);
-    JS_FreeValue(ctx, done_v);
-    if (failed) return jsUndefined();
+    if (navStateIsFailed(ctx, state_obj)) return jsUndefined();
     const pv = unsafe { JS_GetPropertyStr(ctx, state_obj, "pending") };
     let pending: i32 = 0;
     * = unsafe { JS_ToInt32(ctx, &pending, pv) };
@@ -2858,6 +2982,7 @@ fn navMaybeResetFocus(ctx: *JSContext, nav_obj: JSValue, state_obj: JSValue) {
     pending -= 1;
     unsafe { * = JS_SetPropertyStr(ctx, state_obj, "pending", jsInt(pending)); }
     if (pending <= 0) {
+        navClearOngoing(ctx, nav_obj);
         navMaybeResetFocus(ctx, nav_obj, state_obj);
         navDispatchSimpleEvent(ctx, nav_obj, "navigatesuccess");
         navClearTransition(ctx, nav_obj);
@@ -2874,12 +2999,14 @@ fn navMaybeResetFocus(ctx: *JSContext, nav_obj: JSValue, state_obj: JSValue) {
     const nav_obj = unsafe { func_data[0] };
     const reject_fn = unsafe { func_data[1] };
     const state_obj = unsafe { func_data[2] };
-    const done_v = unsafe { JS_GetPropertyStr(ctx, state_obj, "failed") };
-    const failed = jsToBool(ctx, done_v);
-    JS_FreeValue(ctx, done_v);
-    if (failed) return jsUndefined();
+    const ev = unsafe { func_data[3] };
+    if (navStateIsFailed(ctx, state_obj)) return jsUndefined();
     unsafe { * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(true)); }
+    navClearOngoing(ctx, nav_obj);
     const err_val = wmGetArg(argc, argv, 0);
+    if (ev.tag == JS_TAG_OBJECT) {
+        navAbortEventSignal(ctx, ev, err_val);
+    }
     navMaybeResetFocus(ctx, nav_obj, state_obj);
     navDispatchErrorEvent(ctx, nav_obj, err_val);
     navClearTransition(ctx, nav_obj);
@@ -3144,7 +3271,7 @@ fn navMaybeNavigateIframe(
     }
 }
 
-fn navPerformNavigation(
+fn navPerformNavigationWithCaps(
     ctx: *JSContext,
     nav_obj: JSValue,
     nav_type_str: [*:0]const u8,
@@ -3156,6 +3283,13 @@ fn navPerformNavigation(
     has_state: bool,
     info_val: JSValue,
     same_doc: bool,
+    has_outer: bool,
+    outer_committed_p: JSValue,
+    outer_finished_p: JSValue,
+    outer_res_c: JSValue,
+    outer_rej_c: JSValue,
+    outer_res_f: JSValue,
+    outer_rej_f: JSValue,
 ): JSValue {
     const entries = navEnsureEntries(ctx, nav_obj);
     if (jsIsException(entries)) return entries;
@@ -3165,6 +3299,9 @@ fn navPerformNavigation(
     defer JS_FreeValue(ctx, prev_entry);
     const cur_url = unsafe { JS_GetPropertyStr(ctx, prev_entry, "__nhe_url") };
     defer JS_FreeValue(ctx, cur_url);
+
+    // Abort any previous ongoing intercepted navigation before starting the new one.
+    navAbortOngoing(ctx, nav_obj);
 
     const hash_change = same_doc && navCheckHashChange(ctx, cur_url, target_url_val);
     const is_traverse = std.mem.eql(u8, std.mem.span(nav_type_str), "traverse");
@@ -3251,11 +3388,26 @@ fn navPerformNavigation(
         const exc = navMakeDOMExceptionInRealm(ctx, realm_g, "Navigation was aborted.", "AbortError");
         navAbortEventSignal(ctx, ev, exc);
         navDispatchErrorEvent(ctx, nav_obj, exc);
+        if (has_outer) {
+            let a1: [1]JSValue = [exc];
+            const r1 = unsafe { JS_Call(ctx, outer_rej_c, jsUndefined(), 1, @ptrCast(&a1[0])) };
+            if (jsIsException(r1)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r1);
+            let a2: [1]JSValue = [exc];
+            const r2 = unsafe { JS_Call(ctx, outer_rej_f, jsUndefined(), 1, @ptrCast(&a2[0])) };
+            if (jsIsException(r2)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r2);
+            JS_FreeValue(ctx, exc);
+            return jsUndefined();
+        }
         const p1 = navMakeRejectedPromiseInRealm(ctx, realm_g, exc);
         const p2 = navMakeRejectedPromiseInRealm(ctx, realm_g, exc);
         JS_FreeValue(ctx, exc);
         return navMakeResultPair(ctx, realm_g, p1, p2);
     }
+
+    const realm_g = navGetRealmGlobal(ctx, nav_obj);
+    defer JS_FreeValue(ctx, realm_g);
 
     // Update session history entries and current index.
     const nt_slice = std.mem.span(nav_type_str);
@@ -3276,6 +3428,7 @@ fn navPerformNavigation(
             * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_entries", new_arr, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
             * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_index", jsInt(new_idx), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         }
+        navBumpJointHistoryExtra(ctx, g, realm_g);
     } else if (std.mem.eql(u8, nt_slice, "replace")) {
         unsafe { * = JS_DefinePropertyValueStr(ctx, prev_entry, "__nhe_index", jsInt(-1), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
         const new_entry = navCreateEntry(ctx, target_url_val, dest_key, dest_id, cur_idx, same_doc, state_val);
@@ -3295,9 +3448,6 @@ fn navPerformNavigation(
         unsafe { * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_index", jsInt(target_idx), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     }
     defer JS_FreeValue(ctx, committed_entry);
-
-    const realm_g = navGetRealmGlobal(ctx, nav_obj);
-    defer JS_FreeValue(ctx, realm_g);
 
     if (hash_change) {
         navUpdateLocationHash(ctx, realm_g, target_url_val);
@@ -3322,9 +3472,35 @@ fn navPerformNavigation(
         JS_FreeValue(ctx, nt_val);
         if (!same_doc) {
             navMaybeNavigateIframe(ctx, g, realm_g, target_url_val, nt_slice);
+            if (has_outer) return jsUndefined();
             const pending_committed = navMakePendingPromiseInRealm(ctx, realm_g);
             const pending_finished = navMakePendingPromiseInRealm(ctx, realm_g);
             return navMakeResultPair(ctx, realm_g, pending_committed, pending_finished);
+        }
+        if (has_outer) {
+            // Resolve committed first so caller's committed.then() runs before navigatesuccess.
+            let ca: [1]JSValue = [committed_entry];
+            const cr = unsafe { JS_Call(ctx, outer_res_c, jsUndefined(), 1, @ptrCast(&ca[0])) };
+            if (jsIsException(cr)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, cr);
+            const c_then = unsafe { JS_GetPropertyStr(ctx, outer_committed_p, "then") };
+            if (JS_IsFunction(ctx, c_then)) {
+                let d_data: [3]JSValue = [outer_res_f, committed_entry, nav_obj];
+                const d_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_nav_resolve_delayed_cb, "", 1, 1, 3, @ptrCast(&d_data[0])) };
+                let targs: [1]JSValue = [d_cb];
+                const tr = unsafe { JS_Call(ctx, c_then, outer_committed_p, 1, @ptrCast(&targs[0])) };
+                if (jsIsException(tr)) JS_FreeValue(ctx, JS_GetException(ctx));
+                JS_FreeValue(ctx, tr);
+                JS_FreeValue(ctx, d_cb);
+            } else {
+                navDispatchSimpleEvent(ctx, nav_obj, "navigatesuccess");
+                let fa: [1]JSValue = [committed_entry];
+                const fr = unsafe { JS_Call(ctx, outer_res_f, jsUndefined(), 1, @ptrCast(&fa[0])) };
+                if (jsIsException(fr)) JS_FreeValue(ctx, JS_GetException(ctx));
+                JS_FreeValue(ctx, fr);
+            }
+            JS_FreeValue(ctx, c_then);
+            return jsUndefined();
         }
         navDispatchSimpleEvent(ctx, nav_obj, "navigatesuccess");
         const committed_p = navMakeResolvedPromiseInRealm(ctx, realm_g, committed_entry);
@@ -3333,8 +3509,8 @@ fn navPerformNavigation(
         if (!jsIsException(finished_p) && !jsIsException(committed_p)) {
             const c_then = unsafe { JS_GetPropertyStr(ctx, committed_p, "then") };
             if (JS_IsFunction(ctx, c_then)) {
-                let d_data: [2]JSValue = [rf_same[0], committed_entry];
-                const d_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_nav_resolve_delayed_cb, "", 1, 0, 2, @ptrCast(&d_data[0])) };
+                let d_data: [3]JSValue = [rf_same[0], committed_entry, jsNull()];
+                const d_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_nav_resolve_delayed_cb, "", 1, 0, 3, @ptrCast(&d_data[0])) };
                 let targs: [1]JSValue = [d_cb];
                 const tr = unsafe { JS_Call(ctx, c_then, committed_p, 1, @ptrCast(&targs[0])) };
                 if (jsIsException(tr)) JS_FreeValue(ctx, JS_GetException(ctx));
@@ -3353,14 +3529,27 @@ fn navPerformNavigation(
         return navMakeResultPair(ctx, realm_g, committed_p, finished_p);
     }
 
-    const committed_p = navMakeResolvedPromiseInRealm(ctx, realm_g, committed_entry);
+    let committed_p = jsUndefined();
+    let finished_p = jsUndefined();
+    let rf: [2]JSValue = [jsUndefined(), jsUndefined()];
+    if (has_outer) {
+        committed_p = JS_DupValue(ctx, outer_committed_p);
+        finished_p = JS_DupValue(ctx, outer_finished_p);
+        rf[0] = JS_DupValue(ctx, outer_res_f);
+        rf[1] = JS_DupValue(ctx, outer_rej_f);
+        let ca: [1]JSValue = [committed_entry];
+        const cr = unsafe { JS_Call(ctx, outer_res_c, jsUndefined(), 1, @ptrCast(&ca[0])) };
+        if (jsIsException(cr)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, cr);
+    } else {
+        committed_p = navMakeResolvedPromiseInRealm(ctx, realm_g, committed_entry);
+        finished_p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf[0])) };
+    }
 
     const handlers = unsafe { JS_GetPropertyStr(ctx, ev, "_interceptHandlers") };
     defer JS_FreeValue(ctx, handlers);
     const h_len = navGetArrayLen(ctx, handlers);
 
-    let rf: [2]JSValue = [jsUndefined(), jsUndefined()];
-    const finished_p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf[0])) };
     const trans_obj = navCreateTransition(ctx, nt_val, prev_entry, committed_p, finished_p);
     if (!jsIsException(trans_obj)) {
         unsafe {
@@ -3394,6 +3583,7 @@ fn navPerformNavigation(
             * = JS_SetPropertyStr(ctx, state_obj, "focusReset", jsNewString(ctx, "after-transition"));
         }
     }
+    navSetOngoing(ctx, nav_obj, ev, state_obj, rf[1]);
     const p_ctor = unsafe { JS_GetPropertyStr(ctx, realm_g, "Promise") };
     const p_resolve_fn = if (JS_IsFunction(ctx, p_ctor)) unsafe { JS_GetPropertyStr(ctx, p_ctor, "resolve") } else jsUndefined();
     defer {
@@ -3431,9 +3621,9 @@ fn navPerformNavigation(
                     pending += 1;
                     unsafe { * = JS_SetPropertyStr(ctx, state_obj, "pending", jsInt(pending)); }
                     let ok_data: [4]JSValue = [nav_obj, rf[0], state_obj, committed_entry];
-                    let err_data: [3]JSValue = [nav_obj, rf[1], state_obj];
+                    let err_data: [4]JSValue = [nav_obj, rf[1], state_obj, ev];
                     const on_ok = unsafe { JS_NewCFunctionData2(ctx, qjs_nav_intercept_on_ok, "onFulfilled", 1, 0, 4, @ptrCast(&ok_data[0])) };
-                    const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_nav_intercept_on_err, "onRejected", 1, 0, 3, @ptrCast(&err_data[0])) };
+                    const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_nav_intercept_on_err, "onRejected", 1, 0, 4, @ptrCast(&err_data[0])) };
                     let targs: [2]JSValue = [on_ok, on_err];
                     const tr = unsafe { JS_Call(ctx, hp_then, hp, 2, @ptrCast(&targs[0])) };
                     if (jsIsException(tr)) JS_FreeValue(ctx, JS_GetException(ctx));
@@ -3451,30 +3641,78 @@ fn navPerformNavigation(
     }
 
     if (sync_failed) {
-        unsafe { * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(true)); }
-        navMaybeResetFocus(ctx, nav_obj, state_obj);
-        navDispatchErrorEvent(ctx, nav_obj, sync_err);
-        navClearTransition(ctx, nav_obj);
-        let a: [1]JSValue = [sync_err];
-        const r = unsafe { JS_Call(ctx, rf[1], jsUndefined(), 1, @ptrCast(&a[0])) };
-        if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
-        JS_FreeValue(ctx, r);
+        if (!navStateIsFailed(ctx, state_obj)) {
+            unsafe { * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(true)); }
+            navClearOngoing(ctx, nav_obj);
+            navAbortEventSignal(ctx, ev, sync_err);
+            navMaybeResetFocus(ctx, nav_obj, state_obj);
+            navDispatchErrorEvent(ctx, nav_obj, sync_err);
+            navClearTransition(ctx, nav_obj);
+            let a: [1]JSValue = [sync_err];
+            const r = unsafe { JS_Call(ctx, rf[1], jsUndefined(), 1, @ptrCast(&a[0])) };
+            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r);
+        }
         JS_FreeValue(ctx, sync_err);
     } else if (pending == 0) {
-        navMaybeResetFocus(ctx, nav_obj, state_obj);
-        navDispatchSimpleEvent(ctx, nav_obj, "navigatesuccess");
-        navClearTransition(ctx, nav_obj);
-        let a: [1]JSValue = [committed_entry];
-        const r = unsafe { JS_Call(ctx, rf[0], jsUndefined(), 1, @ptrCast(&a[0])) };
-        if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
-        JS_FreeValue(ctx, r);
+        if (!navStateIsFailed(ctx, state_obj)) {
+            navClearOngoing(ctx, nav_obj);
+            navMaybeResetFocus(ctx, nav_obj, state_obj);
+            navDispatchSimpleEvent(ctx, nav_obj, "navigatesuccess");
+            navClearTransition(ctx, nav_obj);
+            let a: [1]JSValue = [committed_entry];
+            const r = unsafe { JS_Call(ctx, rf[0], jsUndefined(), 1, @ptrCast(&a[0])) };
+            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r);
+        }
     }
 
     JS_FreeValue(ctx, state_obj);
     JS_FreeValue(ctx, rf[0]);
     JS_FreeValue(ctx, rf[1]);
 
+    if (has_outer) {
+        JS_FreeValue(ctx, committed_p);
+        JS_FreeValue(ctx, finished_p);
+        return jsUndefined();
+    }
     return navMakeResultPair(ctx, realm_g, committed_p, finished_p);
+}
+
+fn navPerformNavigation(
+    ctx: *JSContext,
+    nav_obj: JSValue,
+    nav_type_str: [*:0]const u8,
+    target_url_val: JSValue,
+    target_idx: i32,
+    dest_key: JSValue,
+    dest_id: JSValue,
+    state_val: JSValue,
+    has_state: bool,
+    info_val: JSValue,
+    same_doc: bool,
+): JSValue {
+    const u = jsUndefined();
+    return navPerformNavigationWithCaps(
+        ctx,
+        nav_obj,
+        nav_type_str,
+        target_url_val,
+        target_idx,
+        dest_key,
+        dest_id,
+        state_val,
+        has_state,
+        info_val,
+        same_doc,
+        false,
+        u,
+        u,
+        u,
+        u,
+        u,
+        u,
+    );
 }
 
 fn navGetHandler(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8): JSValue {
@@ -3771,6 +4009,80 @@ fn navMakeResult(ctx: *JSContext): JSValue {
     return navPerformNavigation(ctx, this_val, "reload", cur_url, cur_idx, cur_key, cur_id, state_val, has_state, info_val, false);
 }
 
+@c fn qjs_nav_traverse_task_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    const task_obj = unsafe { func_data[0] };
+    if (task_obj.tag != JS_TAG_OBJECT) return jsUndefined();
+    const nav_obj = unsafe { JS_GetPropertyStr(ctx, task_obj, "nav") };
+    const t_url = unsafe { JS_GetPropertyStr(ctx, task_obj, "url") };
+    const t_key = unsafe { JS_GetPropertyStr(ctx, task_obj, "key") };
+    const t_id = unsafe { JS_GetPropertyStr(ctx, task_obj, "id") };
+    const t_state = unsafe { JS_GetPropertyStr(ctx, task_obj, "state") };
+    const info_val = unsafe { JS_GetPropertyStr(ctx, task_obj, "info") };
+    const idx_v = unsafe { JS_GetPropertyStr(ctx, task_obj, "targetIdx") };
+    const same_v = unsafe { JS_GetPropertyStr(ctx, task_obj, "sameDoc") };
+    const committed_p = unsafe { JS_GetPropertyStr(ctx, task_obj, "committedP") };
+    const finished_p = unsafe { JS_GetPropertyStr(ctx, task_obj, "finishedP") };
+    const res_c = unsafe { JS_GetPropertyStr(ctx, task_obj, "resC") };
+    const rej_c = unsafe { JS_GetPropertyStr(ctx, task_obj, "rejC") };
+    const res_f = unsafe { JS_GetPropertyStr(ctx, task_obj, "resF") };
+    const rej_f = unsafe { JS_GetPropertyStr(ctx, task_obj, "rejF") };
+    defer {
+        JS_FreeValue(ctx, nav_obj);
+        JS_FreeValue(ctx, t_url);
+        JS_FreeValue(ctx, t_key);
+        JS_FreeValue(ctx, t_id);
+        JS_FreeValue(ctx, t_state);
+        JS_FreeValue(ctx, info_val);
+        JS_FreeValue(ctx, idx_v);
+        JS_FreeValue(ctx, same_v);
+        JS_FreeValue(ctx, committed_p);
+        JS_FreeValue(ctx, finished_p);
+        JS_FreeValue(ctx, res_c);
+        JS_FreeValue(ctx, rej_c);
+        JS_FreeValue(ctx, res_f);
+        JS_FreeValue(ctx, rej_f);
+    }
+    let target_idx: i32 = 0;
+    * = unsafe { JS_ToInt32(ctx, &target_idx, idx_v) };
+    const same_doc = jsToBool(ctx, same_v);
+    const rv = navPerformNavigationWithCaps(
+        ctx,
+        nav_obj,
+        "traverse",
+        t_url,
+        target_idx,
+        t_key,
+        t_id,
+        t_state,
+        false,
+        info_val,
+        same_doc,
+        true,
+        committed_p,
+        finished_p,
+        res_c,
+        rej_c,
+        res_f,
+        rej_f,
+    );
+    if (jsIsException(rv)) {
+        const exc = JS_GetException(ctx);
+        let a1: [1]JSValue = [exc];
+        const r1 = unsafe { JS_Call(ctx, rej_c, jsUndefined(), 1, @ptrCast(&a1[0])) };
+        if (jsIsException(r1)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r1);
+        let a2: [1]JSValue = [exc];
+        const r2 = unsafe { JS_Call(ctx, rej_f, jsUndefined(), 1, @ptrCast(&a2[0])) };
+        if (jsIsException(r2)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r2);
+        JS_FreeValue(ctx, exc);
+    } else {
+        JS_FreeValue(ctx, rv);
+    }
+    return jsUndefined();
+}
+
 fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, target_idx: i32, info_val: JSValue): JSValue {
     const cur_idx = navGetCurrentIndex(ctx, nav_obj);
     const cur_entry = unsafe { JS_GetPropertyUint32(ctx, entries, @intCast(cur_idx)) };
@@ -3788,7 +4100,59 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
     const t_state = unsafe { JS_GetPropertyStr(ctx, target_entry, "__nhe_state") };
     defer JS_FreeValue(ctx, t_state);
     const same_doc = navIsSameDocument(ctx, cur_url, t_url);
-    return navPerformNavigation(ctx, nav_obj, "traverse", t_url, target_idx, t_key, t_id, t_state, false, info_val, same_doc);
+
+    const realm_g = navGetRealmGlobal(ctx, nav_obj);
+    defer JS_FreeValue(ctx, realm_g);
+
+    let rf_c: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const committed_p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf_c[0])) };
+    let rf_f: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const finished_p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf_f[0])) };
+
+    const task_obj = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, task_obj, "nav", JS_DupValue(ctx, nav_obj));
+        * = JS_SetPropertyStr(ctx, task_obj, "url", JS_DupValue(ctx, t_url));
+        * = JS_SetPropertyStr(ctx, task_obj, "key", JS_DupValue(ctx, t_key));
+        * = JS_SetPropertyStr(ctx, task_obj, "id", JS_DupValue(ctx, t_id));
+        * = JS_SetPropertyStr(ctx, task_obj, "state", JS_DupValue(ctx, t_state));
+        * = JS_SetPropertyStr(ctx, task_obj, "info", JS_DupValue(ctx, info_val));
+        * = JS_SetPropertyStr(ctx, task_obj, "targetIdx", jsInt(target_idx));
+        * = JS_SetPropertyStr(ctx, task_obj, "sameDoc", jsBool(same_doc));
+        * = JS_SetPropertyStr(ctx, task_obj, "committedP", JS_DupValue(ctx, committed_p));
+        * = JS_SetPropertyStr(ctx, task_obj, "finishedP", JS_DupValue(ctx, finished_p));
+        * = JS_SetPropertyStr(ctx, task_obj, "resC", rf_c[0]);
+        * = JS_SetPropertyStr(ctx, task_obj, "rejC", rf_c[1]);
+        * = JS_SetPropertyStr(ctx, task_obj, "resF", rf_f[0]);
+        * = JS_SetPropertyStr(ctx, task_obj, "rejF", rf_f[1]);
+    }
+    let fd: [1]JSValue = [task_obj];
+    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_nav_traverse_task_cb, "navTraverseTask", 0, 0, 1, @ptrCast(&fd[0])) };
+    JS_FreeValue(ctx, task_obj);
+    if (!jsIsException(cb)) {
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const set_to = unsafe { JS_GetPropertyStr(ctx, g, "setTimeout") };
+        if (!jsIsException(set_to) && JS_IsFunction(ctx, set_to)) {
+            let targs: [2]JSValue = [cb, jsInt(0)];
+            const r = unsafe { JS_Call(ctx, set_to, g, 2, @ptrCast(&targs[0])) };
+            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, r);
+            JS_FreeValue(ctx, set_to);
+        } else {
+            if (jsIsException(set_to)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, set_to);
+            const qmt = unsafe { JS_GetPropertyStr(ctx, g, "queueMicrotask") };
+            if (!jsIsException(qmt) && JS_IsFunction(ctx, qmt)) {
+                let qargs: [1]JSValue = [cb];
+                const r = unsafe { JS_Call(ctx, qmt, jsUndefined(), 1, @ptrCast(&qargs[0])) };
+                if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, r);
+            }
+            if (jsIsException(qmt)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, qmt);
+        }
+        JS_FreeValue(ctx, cb);
+    } else {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    return navMakeResultPair(ctx, realm_g, committed_p, finished_p);
 }
 
 @c fn qjs_navigation_traverse_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4123,6 +4487,9 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
     const url_val = wmGetArg(argc, argv, 3);
     const state_val = if (argc >= 5) wmGetArg(argc, argv, 4) else jsNull();
 
+    // Abort any previous ongoing intercepted navigation before starting the new one.
+    navAbortOngoing(ctx, nav_obj);
+
     const entries = navEnsureEntries(ctx, nav_obj);
     if (jsIsException(entries)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
@@ -4257,6 +4624,7 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
             * = JS_SetPropertyStr(ctx, state_obj, "focusReset", jsNewString(ctx, "after-transition"));
         }
     }
+    navSetOngoing(ctx, nav_obj, ev, state_obj, rf[1]);
 
     const handlers = unsafe { JS_GetPropertyStr(ctx, ev, "_interceptHandlers") };
     defer JS_FreeValue(ctx, handlers);
@@ -4299,9 +4667,9 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
                     pending += 1;
                     unsafe { * = JS_SetPropertyStr(ctx, state_obj, "pending", jsInt(pending)); }
                     let ok_data: [4]JSValue = [nav_obj, rf[0], state_obj, committed_entry];
-                    let err_data: [3]JSValue = [nav_obj, rf[1], state_obj];
+                    let err_data: [4]JSValue = [nav_obj, rf[1], state_obj, ev];
                     const on_ok = unsafe { JS_NewCFunctionData2(ctx, qjs_nav_intercept_on_ok, "onFulfilled", 1, 0, 4, @ptrCast(&ok_data[0])) };
-                    const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_nav_intercept_on_err, "onRejected", 1, 0, 3, @ptrCast(&err_data[0])) };
+                    const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_nav_intercept_on_err, "onRejected", 1, 0, 4, @ptrCast(&err_data[0])) };
                     let targs: [2]JSValue = [on_ok, on_err];
                     const tr = unsafe { JS_Call(ctx, hp_then, hp, 2, @ptrCast(&targs[0])) };
                     if (jsIsException(tr)) JS_FreeValue(ctx, JS_GetException(ctx));
@@ -4319,23 +4687,30 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
     }
 
     if (sync_failed) {
-        unsafe { * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(true)); }
-        navMaybeResetFocus(ctx, nav_obj, state_obj);
-        navDispatchErrorEvent(ctx, nav_obj, sync_err);
-        navClearTransition(ctx, nav_obj);
-        let a: [1]JSValue = [sync_err];
-        const r = unsafe { JS_Call(ctx, rf[1], jsUndefined(), 1, @ptrCast(&a[0])) };
-        if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
-        JS_FreeValue(ctx, r);
+        if (!navStateIsFailed(ctx, state_obj)) {
+            unsafe { * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(true)); }
+            navClearOngoing(ctx, nav_obj);
+            navAbortEventSignal(ctx, ev, sync_err);
+            navMaybeResetFocus(ctx, nav_obj, state_obj);
+            navDispatchErrorEvent(ctx, nav_obj, sync_err);
+            navClearTransition(ctx, nav_obj);
+            let a: [1]JSValue = [sync_err];
+            const r = unsafe { JS_Call(ctx, rf[1], jsUndefined(), 1, @ptrCast(&a[0])) };
+            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r);
+        }
         JS_FreeValue(ctx, sync_err);
     } else if (pending == 0) {
-        navMaybeResetFocus(ctx, nav_obj, state_obj);
-        navDispatchSimpleEvent(ctx, nav_obj, "navigatesuccess");
-        navClearTransition(ctx, nav_obj);
-        let a: [1]JSValue = [committed_entry];
-        const r = unsafe { JS_Call(ctx, rf[0], jsUndefined(), 1, @ptrCast(&a[0])) };
-        if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
-        JS_FreeValue(ctx, r);
+        if (!navStateIsFailed(ctx, state_obj)) {
+            navClearOngoing(ctx, nav_obj);
+            navMaybeResetFocus(ctx, nav_obj, state_obj);
+            navDispatchSimpleEvent(ctx, nav_obj, "navigatesuccess");
+            navClearTransition(ctx, nav_obj);
+            let a: [1]JSValue = [committed_entry];
+            const r = unsafe { JS_Call(ctx, rf[0], jsUndefined(), 1, @ptrCast(&a[0])) };
+            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r);
+        }
     }
 
     JS_FreeValue(ctx, state_obj);

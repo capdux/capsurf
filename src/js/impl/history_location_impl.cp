@@ -1391,6 +1391,51 @@ fn hlLocationSetUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8,
     return hlHandleLocationNavigate(ctx, nav_opt.?, unsafe { argv[0] }, true);
 }
 
+fn hlMaybeReloadIframe(ctx: *JSContext, global: JSValue, target_url: []const u8): bool {
+    if (global.tag != JS_TAG_OBJECT) return false;
+    let iframe_el = hlGetPropStr(ctx, global, "_frameElement");
+    if (jsIsException(iframe_el)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        iframe_el = jsUndefined();
+    }
+    if (iframe_el.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, iframe_el);
+        iframe_el = jsUndefined();
+        const doc = hlGetPropStr(ctx, global, "document");
+        if (jsIsException(doc)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else if (doc.tag == JS_TAG_OBJECT) {
+            iframe_el = hlGetPropStr(ctx, doc, "_iframeElement");
+            if (jsIsException(iframe_el)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                iframe_el = jsUndefined();
+            }
+        }
+        JS_FreeValue(ctx, doc);
+    }
+    defer JS_FreeValue(ctx, iframe_el);
+    if (iframe_el.tag != JS_TAG_OBJECT) return false;
+
+    const nav_iframe_fn = hlGetPropStr(ctx, global, "__capsurf_navigate_iframe");
+    defer JS_FreeValue(ctx, nav_iframe_fn);
+    if (!JS_IsFunction(ctx, nav_iframe_fn)) return false;
+
+    const url_val = jsNewString(ctx, target_url);
+    defer JS_FreeValue(ctx, url_val);
+    const opts = JS_NewObject(ctx);
+    if (jsIsException(opts)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    defer JS_FreeValue(ctx, opts);
+    unsafe { * = JS_SetPropertyStr(ctx, opts, "type", jsNewString(ctx, "reload")); }
+    let nargs: [3]JSValue = [iframe_el, url_val, opts];
+    const nr = unsafe { JS_Call(ctx, nav_iframe_fn, global, 3, @ptrCast(&nargs[0])) };
+    if (jsIsException(nr)) JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, nr);
+    return true;
+}
+
 @c fn qjs_location_reload(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -1399,7 +1444,9 @@ fn hlLocationSetUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8,
     const nav = nav_opt.?;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    hlTriggerOnLocationNavigate(ctx, global, nav.current_href);
+    if (!hlMaybeReloadIframe(ctx, global, nav.current_href)) {
+        hlTriggerOnLocationNavigate(ctx, global, nav.current_href);
+    }
     return jsUndefined();
 }
 
@@ -1451,7 +1498,21 @@ fn hlHistoryGetNav(ctx: *JSContext, this_val: JSValue): (*NavState)? {
     * = argv;
     let nav_opt = hlHistoryGetNav(ctx, this_val);
     if (nav_opt == null) return jsException();
-    return jsInt(@as(i32, @intCast(nav_opt.?.history_stack.items.len)));
+    let total: i32 = @as(i32, @intCast(nav_opt.?.history_stack.items.len));
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const extra_v = hlGetPropStr(ctx, global, "__capsurf_joint_history_extra");
+    if (jsIsException(extra_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else {
+        if (!jsIsUndefined(extra_v) && !jsIsNull(extra_v)) {
+            let extra: i32 = 0;
+            * = unsafe { JS_ToInt32(ctx, &extra, extra_v) };
+            if (extra > 0) total += extra;
+        }
+        JS_FreeValue(ctx, extra_v);
+    }
+    return jsInt(total);
 }
 
 @c fn qjs_history_get_state(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
