@@ -948,6 +948,15 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
             * = JS_SetPropertyStr(ctx, init_obj, "hashChange", jsBool(same_doc && hlHasHash(target_url)));
             * = JS_SetPropertyStr(ctx, init_obj, "userInitiated", jsBool(false));
             * = JS_SetPropertyStr(ctx, init_obj, "destination", dest);
+            const pending_dl = hlGetPropStr(ctx, global, "__capsurf_nav_download_request");
+            if (!jsIsException(pending_dl) && pending_dl.tag == JS_TAG_STRING) {
+                * = JS_SetPropertyStr(ctx, init_obj, "downloadRequest", pending_dl);
+                unsafe {
+                    * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_nav_download_request", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                }
+            } else {
+                JS_FreeValue(ctx, pending_dl);
+            }
 
             let ctor_args: [2]JSValue = [jsNewString(ctx, "navigate"), init_obj];
             defer {

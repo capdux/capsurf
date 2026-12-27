@@ -4786,6 +4786,22 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                         defer if (tstr := target_name_opt) { freeSlice(alloc, tstr); }
                         JS_FreeValue(ctx, tgt_val);
 
+                        let dl_val = jsNull();
+                        if (JS_IsFunction(ctx, tgt_attr)) {
+                            const ds = newJsStr(ctx, "download");
+                            let dargs: [1]JSValue = [ds];
+                            const dv_attr = unsafe { JS_Call(ctx, tgt_attr, act_el, 1, @ptrCast(&dargs[0])) };
+                            JS_FreeValue(ctx, ds);
+                            if (jsIsException(dv_attr)) {
+                                clearPendingException(ctx);
+                            } else if (dv_attr.tag == JS_TAG_STRING) {
+                                dl_val = dv_attr;
+                            } else {
+                                JS_FreeValue(ctx, dv_attr);
+                            }
+                        }
+                        defer JS_FreeValue(ctx, dl_val);
+
                         let navigated_named = false;
                         if (tstr := target_name_opt) {
                             if (isNamedBrowsingContextTarget(tstr)) {
@@ -4797,15 +4813,83 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                                         tloc = jsUndefined();
                                     }
                                     if (tloc.tag == JS_TAG_OBJECT) {
+                                        // Resolve relative href against the source document's baseURI before navigating target window.
+                                        let nav_href_val = JS_DupValue(ctx, href_val);
+                                        const url_ctor = getPropStr(ctx, global, "URL");
+                                        if (JS_IsFunction(ctx, url_ctor)) {
+                                            let base_val = jsUndefined();
+                                            const od_b = getPropStr(ctx, act_el, "ownerDocument");
+                                            if (od_b.tag == JS_TAG_OBJECT) {
+                                                base_val = getPropStr(ctx, od_b, "baseURI");
+                                                if (jsIsException(base_val)) { clearPendingException(ctx); base_val = jsUndefined(); }
+                                            }
+                                            JS_FreeValue(ctx, od_b);
+                                            if (base_val.tag != JS_TAG_STRING) {
+                                                JS_FreeValue(ctx, base_val);
+                                                const gd_b = getPropStr(ctx, global, "document");
+                                                if (gd_b.tag == JS_TAG_OBJECT) {
+                                                    base_val = getPropStr(ctx, gd_b, "baseURI");
+                                                    if (jsIsException(base_val)) { clearPendingException(ctx); base_val = jsUndefined(); }
+                                                }
+                                                JS_FreeValue(ctx, gd_b);
+                                            }
+                                            if (base_val.tag != JS_TAG_STRING) {
+                                                JS_FreeValue(ctx, base_val);
+                                                const gl_b = getPropStr(ctx, global, "location");
+                                                if (gl_b.tag == JS_TAG_OBJECT) {
+                                                    base_val = getPropStr(ctx, gl_b, "href");
+                                                    if (jsIsException(base_val)) { clearPendingException(ctx); base_val = jsUndefined(); }
+                                                }
+                                                JS_FreeValue(ctx, gl_b);
+                                            }
+                                            if (base_val.tag == JS_TAG_STRING) {
+                                                let uargs: [2]JSValue = [href_val, base_val];
+                                                const uobj = unsafe { JS_CallConstructor(ctx, url_ctor, 2, @ptrCast(&uargs[0])) };
+                                                if (jsIsException(uobj)) {
+                                                    clearPendingException(ctx);
+                                                } else if (uobj.tag == JS_TAG_OBJECT) {
+                                                    const uhref = getPropStr(ctx, uobj, "href");
+                                                    if (jsIsException(uhref)) {
+                                                        clearPendingException(ctx);
+                                                    } else if (uhref.tag == JS_TAG_STRING) {
+                                                        JS_FreeValue(ctx, nav_href_val);
+                                                        nav_href_val = uhref;
+                                                    } else {
+                                                        JS_FreeValue(ctx, uhref);
+                                                    }
+                                                }
+                                                if (!jsIsException(uobj)) JS_FreeValue(ctx, uobj);
+                                            }
+                                            JS_FreeValue(ctx, base_val);
+                                        }
+                                        JS_FreeValue(ctx, url_ctor);
+
+                                        unsafe {
+                                            * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_nav_source_element", JS_DupValue(ctx, act_el), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                            * = JS_DefinePropertyValueStr(ctx, target_win, "__capsurf_nav_source_element", JS_DupValue(ctx, act_el), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                            if (dl_val.tag == JS_TAG_STRING) {
+                                                * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_nav_download_request", JS_DupValue(ctx, dl_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                                * = JS_DefinePropertyValueStr(ctx, target_win, "__capsurf_nav_download_request", JS_DupValue(ctx, dl_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                            }
+                                        }
                                         const assign_fn = getPropStr(ctx, tloc, "assign");
                                         if (JS_IsFunction(ctx, assign_fn)) {
-                                            let a_args: [1]JSValue = [href_val];
+                                            let a_args: [1]JSValue = [nav_href_val];
                                             const ar = unsafe { JS_Call(ctx, assign_fn, tloc, 1, @ptrCast(&a_args[0])) };
                                             if (jsIsException(ar)) clearPendingException(ctx) else JS_FreeValue(ctx, ar);
                                         } else {
-                                            const sr = unsafe { JS_SetPropertyStr(ctx, tloc, "href", JS_DupValue(ctx, href_val)) };
+                                            const sr = unsafe { JS_SetPropertyStr(ctx, tloc, "href", JS_DupValue(ctx, nav_href_val)) };
                                             if (sr < 0) clearPendingException(ctx);
                                         }
+                                        unsafe {
+                                            * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_nav_source_element", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                            * = JS_DefinePropertyValueStr(ctx, target_win, "__capsurf_nav_source_element", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                            if (dl_val.tag == JS_TAG_STRING) {
+                                                * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_nav_download_request", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                                * = JS_DefinePropertyValueStr(ctx, target_win, "__capsurf_nav_download_request", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                            }
+                                        }
+                                        JS_FreeValue(ctx, nav_href_val);
                                         JS_FreeValue(ctx, assign_fn);
                                         navigated_named = true;
                                     }
@@ -4860,14 +4944,18 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                                 if (loc.tag == JS_TAG_OBJECT) {
                                     unsafe {
                                         * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_nav_source_element", JS_DupValue(ctx, act_el), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                        if (dl_val.tag == JS_TAG_STRING) {
+                                            * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_nav_download_request", JS_DupValue(ctx, dl_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                        }
                                     }
-                                    if (hstr[0] == '#') {
-                                        * = unsafe { JS_SetPropertyStr(ctx, loc, "hash", JS_DupValue(ctx, href_val)) };
-                                    } else {
-                                        * = unsafe { JS_SetPropertyStr(ctx, loc, "href", JS_DupValue(ctx, href_val)) };
-                                    }
+                                    // Always navigate via location.href so fragment <a> clicks go through hlHandleLocationNavigate
+                                    // (cancelable NavigateEvent, navigationType="push", preventDefault() stops hash mutation).
+                                    * = unsafe { JS_SetPropertyStr(ctx, loc, "href", JS_DupValue(ctx, href_val)) };
                                     unsafe {
                                         * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_nav_source_element", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                        if (dl_val.tag == JS_TAG_STRING) {
+                                            * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_nav_download_request", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                        }
                                     }
                                 }
                                 JS_FreeValue(ctx, loc);

@@ -3720,11 +3720,12 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    try { absUrl = new URL(uStr, base).href; } catch (e) {}\n" ++
     "    var method = (init && init.method) ? String(init.method).toUpperCase() : ((resource && typeof resource === 'object' && resource.method) ? String(resource.method).toUpperCase() : 'GET');\n" ++
     "    var reqBody = '';\n" ++
-    "    if (init && init.body !== undefined && init.body !== null) {\n" ++
-    "      if (init.body instanceof Uint8Array) {\n" ++
-    "        for (var bi = 0; bi < init.body.length; bi++) reqBody += String.fromCharCode(init.body[bi]);\n" ++
+    "    var rawBody = (init && init.body !== undefined) ? init.body : ((resource && typeof resource === 'object' && resource._body !== undefined) ? resource._body : null);\n" ++
+    "    if (rawBody !== null && rawBody !== undefined) {\n" ++
+    "      if (rawBody instanceof Uint8Array) {\n" ++
+    "        for (var bi = 0; bi < rawBody.length; bi++) reqBody += String.fromCharCode(rawBody[bi]);\n" ++
     "      } else {\n" ++
-    "        reqBody = String(init.body);\n" ++
+    "        reqBody = String(rawBody);\n" ++
     "      }\n" ++
     "    }\n" ++
     "    var reqHeaders = {};\n" ++
@@ -3990,8 +3991,103 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    if (typeof timeOrigin === 'number' && timeOrigin > 0) _timeOrigin = timeOrigin;\n" ++
     "    g.name = wname || '';\n" ++
     "    var loc = new URL(url);\n" ++
-    "    g.location = Object.freeze({ href: loc.href, origin: loc.origin !== 'null' ? loc.origin : _creatorOrigin, protocol: loc.protocol, host: loc.host, hostname: loc.hostname, port: loc.port, pathname: loc.pathname, search: loc.search, hash: loc.hash, toString: function(){ return loc.href; } });\n" ++
+    "    var _workerOrigin = (loc.origin && loc.origin !== 'null') ? loc.origin : _creatorOrigin;\n" ++
+    "    g.origin = _workerOrigin;\n" ++
+    "    g.location = Object.freeze({ href: loc.href, origin: _workerOrigin, protocol: loc.protocol, host: loc.host, hostname: loc.hostname, port: loc.port, pathname: loc.pathname, search: loc.search, hash: loc.hash, toString: function(){ return loc.href; } });\n" ++
     "    g.navigator = Object.freeze({ userAgent: ua || '', language: 'en-US', languages: Object.freeze(['en-US']), platform: 'Linux x86_64', onLine: true, hardwareConcurrency: 1 });\n" ++
+    "    if (!_isShared && !_isServiceWorker) {\n" ++
+    "      var _workerCsp = '';\n" ++
+    "      try {\n" ++
+    "        var _pipeRaw = loc.searchParams ? (loc.searchParams.get('pipe') || '') : '';\n" ++
+    "        if (_pipeRaw) {\n" ++
+    "          var _pParts = _pipeRaw.split('|');\n" ++
+    "          for (var _pi = 0; _pi < _pParts.length; _pi++) {\n" ++
+    "            var _pm = _pParts[_pi].match(/^header\\(\\s*Content-Security-Policy\\s*,\\s*(.+)\\s*\\)$/i);\n" ++
+    "            if (_pm) _workerCsp = _workerCsp ? (_workerCsp + ', ' + _pm[1]) : _pm[1];\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      } catch (e) {}\n" ++
+    "      function _checkWorkerCsp(targetUrl) {\n" ++
+    "        if (!_workerCsp) return null;\n" ++
+    "        var dirs = {};\n" ++
+    "        var parts = _workerCsp.split(';');\n" ++
+    "        for (var i = 0; i < parts.length; i++) {\n" ++
+    "          var t = parts[i].trim();\n" ++
+    "          if (!t) continue;\n" ++
+    "          var sp = t.search(/\\s/);\n" ++
+    "          if (sp === -1) dirs[t.toLowerCase()] = '';\n" ++
+    "          else dirs[t.slice(0, sp).toLowerCase()] = t.slice(sp + 1).trim();\n" ++
+    "        }\n" ++
+    "        var fallback = ['worker-src', 'child-src', 'script-src', 'default-src'];\n" ++
+    "        var matchedName = '';\n" ++
+    "        var matchedVal = null;\n" ++
+    "        for (var fi = 0; fi < fallback.length; fi++) {\n" ++
+    "          if (Object.prototype.hasOwnProperty.call(dirs, fallback[fi])) {\n" ++
+    "            matchedName = fallback[fi];\n" ++
+    "            matchedVal = dirs[matchedName];\n" ++
+    "            break;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        if (matchedVal === null) return null;\n" ++
+    "        var tokens = matchedVal ? matchedVal.split(/\\s+/) : [];\n" ++
+    "        var allowed = false;\n" ++
+    "        var targetOrigin = '';\n" ++
+    "        try { targetOrigin = new URL(targetUrl).origin; } catch (e) {}\n" ++
+    "        for (var ti = 0; ti < tokens.length; ti++) {\n" ++
+    "          var tok = tokens[ti];\n" ++
+    "          var ltok = tok.toLowerCase();\n" ++
+    "          if (ltok === \"'none'\") { allowed = false; break; }\n" ++
+    "          if (tok === '*' || (ltok === \"'self'\" && targetOrigin && targetOrigin === _workerOrigin) || (targetUrl.indexOf(tok) === 0)) { allowed = true; break; }\n" ++
+    "        }\n" ++
+    "        if (allowed) return null;\n" ++
+    "        return { violatedDirective: matchedName, effectiveDirective: 'worker-src', originalPolicy: _workerCsp, blockedURI: targetUrl };\n" ++
+    "      }\n" ++
+    "      g.Worker = function(scriptURL) {\n" ++
+    "        if (!(this instanceof g.Worker)) throw new TypeError(\"Failed to construct 'Worker': Please use the 'new' operator.\");\n" ++
+    "        var absUrl = String(scriptURL || '');\n" ++
+    "        try { absUrl = new URL(absUrl, g.location.href).toString(); } catch (e) {}\n" ++
+    "        var listeners = {};\n" ++
+    "        var selfW = this;\n" ++
+    "        this.onmessage = null;\n" ++
+    "        this.onerror = null;\n" ++
+    "        this.addEventListener = function(type, fn) {\n" ++
+    "          if (typeof fn !== 'function') return;\n" ++
+    "          var k = String(type);\n" ++
+    "          if (!listeners[k]) listeners[k] = [];\n" ++
+    "          listeners[k].push(fn);\n" ++
+    "        };\n" ++
+    "        this.removeEventListener = function(type, fn) {\n" ++
+    "          var k = String(type);\n" ++
+    "          if (!listeners[k]) return;\n" ++
+    "          listeners[k] = listeners[k].filter(function(f) { return f !== fn; });\n" ++
+    "        };\n" ++
+    "        this.dispatchEvent = function(ev) {\n" ++
+    "          var k = String(ev && ev.type || '');\n" ++
+    "          var h = selfW['on' + k];\n" ++
+    "          if (typeof h === 'function') h.call(selfW, ev);\n" ++
+    "          var arr = listeners[k];\n" ++
+    "          if (arr) { for (var i = 0; i < arr.length; i++) arr[i].call(selfW, ev); }\n" ++
+    "          return !(ev && ev.defaultPrevented);\n" ++
+    "        };\n" ++
+    "        this.postMessage = function() {};\n" ++
+    "        this.terminate = function() {};\n" ++
+    "        var viol = _checkWorkerCsp(absUrl);\n" ++
+    "        if (viol) {\n" ++
+    "          g.setTimeout(function() {\n" ++
+    "            var spv = new g.Event('securitypolicyviolation');\n" ++
+    "            spv.blockedURI = viol.blockedURI;\n" ++
+    "            spv.violatedDirective = viol.violatedDirective;\n" ++
+    "            spv.effectiveDirective = viol.effectiveDirective;\n" ++
+    "            spv.originalPolicy = viol.originalPolicy;\n" ++
+    "            spv.disposition = 'enforce';\n" ++
+    "            spv.documentURI = g.location.href;\n" ++
+    "            dispatchOnScope('securitypolicyviolation', spv);\n" ++
+    "            var errEv = new g.Event('error');\n" ++
+    "            selfW.dispatchEvent(errEv);\n" ++
+    "          }, 0);\n" ++
+    "        }\n" ++
+    "      };\n" ++
+    "    }\n" ++
     "    if (_isServiceWorker) {\n" ++
     "      g.FetchEvent = FetchEvent;\n" ++
     "      g._swClose = g.close;\n" ++

@@ -2879,6 +2879,24 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\        var shouldFireNavEv = isSameDocHash || callerSameOriginWithTarget;
             \\        if (shouldFireNavEv) {
             \\          var nev = null;
+            \\          var navSrcEl = null;
+            \\          var navDlReq = null;
+            \\          try {
+            \\            if (contentWindow && contentWindow.__capsurf_nav_source_element && typeof contentWindow.__capsurf_nav_source_element === "object") {
+            \\              navSrcEl = contentWindow.__capsurf_nav_source_element;
+            \\              contentWindow.__capsurf_nav_source_element = null;
+            \\            } else if (typeof globalThis !== "undefined" && globalThis.__capsurf_nav_source_element && typeof globalThis.__capsurf_nav_source_element === "object") {
+            \\              navSrcEl = globalThis.__capsurf_nav_source_element;
+            \\              globalThis.__capsurf_nav_source_element = null;
+            \\            }
+            \\            if (contentWindow && typeof contentWindow.__capsurf_nav_download_request === "string") {
+            \\              navDlReq = contentWindow.__capsurf_nav_download_request;
+            \\              contentWindow.__capsurf_nav_download_request = null;
+            \\            } else if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_nav_download_request === "string") {
+            \\              navDlReq = globalThis.__capsurf_nav_download_request;
+            \\              globalThis.__capsurf_nav_download_request = null;
+            \\            }
+            \\          } catch (_eNavSe) {}
             \\          try {
             \\            nev = new NavEvCtor("navigate", {
             \\              cancelable: true,
@@ -2886,6 +2904,8 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\              navigationType: navType,
             \\              hashChange: isHashChange,
             \\              userInitiated: false,
+            \\              downloadRequest: navDlReq,
+            \\              sourceElement: navSrcEl,
             \\              destination: {
             \\                url: resolved,
             \\                sameDocument: isSameDocHash,

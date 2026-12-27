@@ -2345,3 +2345,7 @@
 ### Phase 2947 (2026-12-28) — **`fetch-event.https.html` `39 -> 42/43`，`+4 PASS / 0 回归`，`wpt-tier1` 达 `1,462 / 1,933 (75.63%)`，总计 `13,159 / 13,734 (95.81%)`**
 - `xhr_sse_impl.cp` + `fetch_core_impl.cp` 修复 iframe XHR `send()` 改用 `global.__capsurf_native_fetch` 与网络回退 `xhr.upload` 事件，`fetch-event.https.html` 距满绿仅差 **1** 条（`421` POST body）。
 - `navigate-from-initial-about-blank-same-doc-popup` 1/1、`navigate-destination-getState-reload` 1/1、`window-reuse-sandboxed` 1/1、`dedicatedworker-report-only` PASS。
+
+### Phase 2948 (2026-12-28) — **🏆 `fetch-event.https.html` `43/43` 满绿！`7/7` 全扫（`+7 PASS / 0 回归`），`wpt-tier1` 达 `1,469 / 1,933 (76.00%)`，总计 `13,166 / 13,734 (95.86%)`**
+- `service-workers/service-worker/fetch-event.https.html` 历经 `P2938 -> P2948` 从 `25/43` 推进至 **`43/43` 满绿**（最终补丁：`session_hooks.cp` Worker `g.fetch` 读取 `resource._body`）。
+- 同步收官 `shared-worker-sandbox` 1/1、`dedicatedworker-worker-src` 1/1 与全部 4 个 `navigation-api/` anchor 用例（含 `navigate-anchor-download` 4/4）。
