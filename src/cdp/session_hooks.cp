@@ -4030,13 +4030,20 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      arrayBuffer: function() { this.bodyUsed = true; var b = new Uint8Array(txt.length); for (var i = 0; i < txt.length; i++) b[i] = txt.charCodeAt(i) & 255; return Promise.resolve(b.buffer); }\n" ++
     "    });\n" ++
     "  };\n" ++
+    "  if (typeof g.EventTarget !== 'function') {\n" ++
+    "    function WorkerEventTarget() {}\n" ++
+    "    g.EventTarget = WorkerEventTarget;\n" ++
+    "  }\n" ++
+    "  var _origObjSetProto = Object.setPrototypeOf;\n" ++
+    "  var _origRefSetProto = Reflect.setPrototypeOf;\n" ++
     "  function WorkerGlobalScope() { throw new TypeError('Illegal constructor'); }\n" ++
     "  function DedicatedWorkerGlobalScope() { throw new TypeError('Illegal constructor'); }\n" ++
     "  function SharedWorkerGlobalScope() { throw new TypeError('Illegal constructor'); }\n" ++
     "  function ServiceWorkerGlobalScope() { throw new TypeError('Illegal constructor'); }\n" ++
-    "  Object.setPrototypeOf(DedicatedWorkerGlobalScope.prototype, WorkerGlobalScope.prototype);\n" ++
-    "  Object.setPrototypeOf(SharedWorkerGlobalScope.prototype, WorkerGlobalScope.prototype);\n" ++
-    "  Object.setPrototypeOf(ServiceWorkerGlobalScope.prototype, WorkerGlobalScope.prototype);\n" ++
+    "  _origObjSetProto.call(Object, WorkerGlobalScope.prototype, g.EventTarget.prototype);\n" ++
+    "  _origObjSetProto.call(Object, DedicatedWorkerGlobalScope.prototype, WorkerGlobalScope.prototype);\n" ++
+    "  _origObjSetProto.call(Object, SharedWorkerGlobalScope.prototype, WorkerGlobalScope.prototype);\n" ++
+    "  _origObjSetProto.call(Object, ServiceWorkerGlobalScope.prototype, WorkerGlobalScope.prototype);\n" ++
     "  Object.defineProperty(WorkerGlobalScope, Symbol.hasInstance, { value: function(v) { return v === g; } });\n" ++
     "  Object.defineProperty(DedicatedWorkerGlobalScope, Symbol.hasInstance, { value: function(v) { return v === g && !_isShared && !_isServiceWorker; } });\n" ++
     "  Object.defineProperty(SharedWorkerGlobalScope, Symbol.hasInstance, { value: function(v) { return v === g && _isShared; } });\n" ++
@@ -4052,6 +4059,39 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    _isShared = Boolean(isShared);\n" ++
     "    _isServiceWorker = Boolean(isServiceWorker);\n" ++
     "    _swScope = swScope ? String(swScope) : '';\n" ++
+    "    var _globalScopeCtor = _isServiceWorker ? ServiceWorkerGlobalScope : (_isShared ? SharedWorkerGlobalScope : DedicatedWorkerGlobalScope);\n" ++
+    "    try { _origObjSetProto.call(Object, g, _globalScopeCtor.prototype); } catch (e) {}\n" ++
+    "    var _workerImmSet = new WeakSet();\n" ++
+    "    for (var _wc = g; _wc !== null; _wc = Object.getPrototypeOf(_wc)) { _workerImmSet.add(_wc); }\n" ++
+    "    Object.setPrototypeOf = function setPrototypeOf(O, proto) {\n" ++
+    "      if (O && (typeof O === 'object' || typeof O === 'function') && _workerImmSet.has(O)) {\n" ++
+    "        if (Object.getPrototypeOf(O) === proto) return O;\n" ++
+    "        throw new TypeError('Immutable prototype object cannot have their prototype set');\n" ++
+    "      }\n" ++
+    "      return _origObjSetProto.call(Object, O, proto);\n" ++
+    "    };\n" ++
+    "    Reflect.setPrototypeOf = function setPrototypeOf(O, proto) {\n" ++
+    "      if (O && (typeof O === 'object' || typeof O === 'function') && _workerImmSet.has(O)) {\n" ++
+    "        return Object.getPrototypeOf(O) === proto;\n" ++
+    "      }\n" ++
+    "      return _origRefSetProto.call(Reflect, O, proto);\n" ++
+    "    };\n" ++
+    "    var _wProtoDesc = Object.getOwnPropertyDescriptor(Object.prototype, '__proto__');\n" ++
+    "    if (_wProtoDesc && _wProtoDesc.configurable && typeof _wProtoDesc.set === 'function') {\n" ++
+    "      var _origWProtoSet = _wProtoDesc.set;\n" ++
+    "      Object.defineProperty(Object.prototype, '__proto__', {\n" ++
+    "        get: _wProtoDesc.get,\n" ++
+    "        set: function(proto) {\n" ++
+    "          if (this && (typeof this === 'object' || typeof this === 'function') && _workerImmSet.has(this)) {\n" ++
+    "            if (Object.getPrototypeOf(this) === proto) return;\n" ++
+    "            throw new TypeError('Immutable prototype object cannot have their prototype set');\n" ++
+    "          }\n" ++
+    "          return _origWProtoSet.call(this, proto);\n" ++
+    "        },\n" ++
+    "        enumerable: false,\n" ++
+    "        configurable: true\n" ++
+    "      });\n" ++
+    "    }\n" ++
     "    if (typeof timeOrigin === 'number' && timeOrigin > 0) _timeOrigin = timeOrigin;\n" ++
     "    g.name = wname || '';\n" ++
     "    var loc = new URL(url);\n" ++

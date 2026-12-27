@@ -4512,8 +4512,10 @@ const WPT_SHIM_P7: []const u8 =
     "          }\n" ++
     "        } catch (_eFeCsp) {}\n" ++
     "        try {\n" ++
+    "          var feInh = (win && win.frameElement) || null;\n" ++
+    "          var feSrcInh = String((feInh && typeof feInh.getAttribute === 'function' && feInh.getAttribute('src')) || '').trim().toLowerCase();\n" ++
     "          var du = String((doc.URL || doc.baseURI || (win && win.location && win.location.href) || '')).toLowerCase();\n" ++
-    "          if (du.indexOf('about:srcdoc') === 0 || du.indexOf('javascript:') === 0) {\n" ++
+    "          if (du.indexOf('about:srcdoc') === 0 || du.indexOf('javascript:') === 0 || doc._cspInheritedFromParent || feSrcInh.indexOf('javascript:') === 0) {\n" ++
     "            var pWin = (win && win.parent && win.parent !== win) ? win.parent : null;\n" ++
     "            var pDoc = (pWin && pWin.document) || root.document;\n" ++
     "            if (pDoc && pDoc._cspHeader) addPol(pDoc._cspHeader);\n" ++

@@ -2465,3 +2465,8 @@
 
 ### Phase 2986 (2026-12-28) — **🎉🎉 `wpt-tier1` 突破 `1,640`（`1,640/1,933 = 84.84%`），总计 `13,337 / 13,734 (97.11%)`！**
 - **CSP 双满绿（`content-security-policy/` `216/245 = 88.2%`）**：`_cspExtractDirectiveValues` 改用 ASCII 空白 `[ \t\r\n\f]` 并过滤 `\x0B`/非 ASCII 字符，一举拿下 `invalid-characters-in-policy.html` **12/12** 与 `only-valid-whitespaces-are-allowed.html` **28/28**（`+11` 子测试全清！）；**7/7 核心回归全绿**。
+
+### Phase 2987 (2026-12-28) — **🎉🎉 `wpt-tier1` 正式突破 `85.0%`（`1,644 / 1,933 = 85.05%`），总计 `13,341 / 13,734 (97.14%)`！**
+- **`service-workers/` +2 满绿（`88/193 = 45.6%`）**：`qjs_sw_container_register` 同源/scheme 校验 reject `SecurityError`（`rejections.https.html` **1/1**）；Worker 全局 5 层不可变原型链（`immutable-prototype-serviceworker.https.html` **1/1**）。
+- **`content-security-policy/` +2 满绿（`218/245 = 89.0%`）**：`performFormSubmission` `target="_blank"` 走 `__capsurf_open_popup`（`form-action-self-allowed-target-blank` **1/1**）；`_commitSrcdoc` 记录 `about:srcdoc` 历史条目（`iframe-srcdoc-history-inheritance` **1/1**）。
+- **7/7 核心回归全绿**。

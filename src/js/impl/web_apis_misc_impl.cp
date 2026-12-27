@@ -2080,6 +2080,38 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
     return p;
 }
 
+fn swStripDefaultPort(scheme: []const u8, auth: []const u8): []const u8 {
+    if (std.ascii.eqlIgnoreCase(scheme, "http") && std.mem.endsWith(u8, auth, ":80")) {
+        return auth[0 .. auth.len - 3];
+    }
+    if (std.ascii.eqlIgnoreCase(scheme, "https") && std.mem.endsWith(u8, auth, ":443")) {
+        return auth[0 .. auth.len - 4];
+    }
+    return auth;
+}
+
+fn swUrlHasMatchingOrigin(url_s: []const u8, creator_origin: []const u8): bool {
+    if (creator_origin.len == 0 || std.mem.eql(u8, creator_origin, "null")) return false;
+    if (sep := std.mem.indexOf(u8, url_s, "://")) {
+        const scheme = url_s[0..sep];
+        if (!std.ascii.eqlIgnoreCase(scheme, "http") && !std.ascii.eqlIgnoreCase(scheme, "https")) return false;
+        if (c_sep := std.mem.indexOf(u8, creator_origin, "://")) {
+            const c_scheme = creator_origin[0..c_sep];
+            if (!std.ascii.eqlIgnoreCase(scheme, c_scheme)) return false;
+            const rest = url_s[sep + 3 ..];
+            let host_end: usize = rest.len;
+            if (e := std.mem.indexOfAny(u8, rest, "/?#")) host_end = e;
+            const auth = swStripDefaultPort(scheme, rest[0..host_end]);
+            const c_rest = creator_origin[c_sep + 3 ..];
+            let c_host_end: usize = c_rest.len;
+            if (ce := std.mem.indexOfAny(u8, c_rest, "/?#")) c_host_end = ce;
+            const c_auth = swStripDefaultPort(c_scheme, c_rest[0..c_host_end]);
+            return std.ascii.eqlIgnoreCase(auth, c_auth);
+        }
+    }
+    return false;
+}
+
 @c fn qjs_sw_container_register(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) {
         return csRejectTypeError(ctx, "Failed to execute 'register' on 'ServiceWorkerContainer': 1 argument required, but only 0 present.");
@@ -2122,6 +2154,27 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
         }
     }
     defer JS_FreeValue(ctx, abs_url_v);
+
+    let key_buf: [512]u8 = [0; 512];
+    const storage_key = computeWindowStorageKey(ctx, owner_win, key_buf[0..]);
+    let creator_origin_s: []const u8 = storage_key;
+    if (std.mem.startsWith(u8, storage_key, "opaque:")) {
+        creator_origin_s = "null";
+    } else if (pipe_idx := std.mem.indexOfScalar(u8, storage_key, '|')) {
+        creator_origin_s = storage_key[0..pipe_idx];
+    }
+
+    let orig_chk_len: usize = 0;
+    const orig_chk_ptr = wmToStringSlice(ctx, abs_url_v, &orig_chk_len);
+    if (orig_chk_ptr != null) {
+        const orig_chk_s = unsafe { orig_chk_ptr.?[0..orig_chk_len] };
+        const same_orig = swUrlHasMatchingOrigin(orig_chk_s, creator_origin_s);
+        JS_FreeCString(ctx, orig_chk_ptr);
+        if (!same_orig) {
+            * = webidlThrowDOMException(ctx, "Failed to register a ServiceWorker: The origin of the provided scriptURL does not match the current origin.", "SecurityError");
+            return swRejectCurrentException(ctx);
+        }
+    }
 
     const csp_check_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_check_worker_csp") };
     if (!jsIsException(csp_check_fn) && JS_IsFunction(ctx, csp_check_fn)) {
@@ -2184,6 +2237,18 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
     }
     defer JS_FreeValue(ctx, scope_v);
 
+    let sc_orig_len: usize = 0;
+    const sc_orig_ptr = wmToStringSlice(ctx, scope_v, &sc_orig_len);
+    if (sc_orig_ptr != null) {
+        const sc_orig_s = unsafe { sc_orig_ptr.?[0..sc_orig_len] };
+        const sc_same_orig = swUrlHasMatchingOrigin(sc_orig_s, creator_origin_s);
+        JS_FreeCString(ctx, sc_orig_ptr);
+        if (!sc_same_orig) {
+            * = webidlThrowDOMException(ctx, "Failed to register a ServiceWorker: The origin of the provided scope does not match the current origin.", "SecurityError");
+            return swRejectCurrentException(ctx);
+        }
+    }
+
     // Enforce default max scope per ServiceWorker spec: scope must start with script directory
     // (unless overridden by Service-Worker-Allowed response header, not yet plumbed here).
     let chk_script_len: usize = 0;
@@ -2227,14 +2292,6 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
         if (chk_scope_ptr != null) JS_FreeCString(ctx, chk_scope_ptr);
     }
 
-    let key_buf: [512]u8 = [0; 512];
-    const storage_key = computeWindowStorageKey(ctx, owner_win, key_buf[0..]);
-    let creator_origin_s: []const u8 = storage_key;
-    if (std.mem.startsWith(u8, storage_key, "opaque:")) {
-        creator_origin_s = "null";
-    } else if (pipe_idx := std.mem.indexOfScalar(u8, storage_key, '|')) {
-        creator_origin_s = storage_key[0..pipe_idx];
-    }
     const storage_key_v = jsNewString(ctx, storage_key);
     defer JS_FreeValue(ctx, storage_key_v);
     const reg_key_v = swBuildRegKey(ctx, storage_key, scope_v);

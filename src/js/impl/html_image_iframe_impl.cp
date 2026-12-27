@@ -8308,6 +8308,10 @@ fn iiHandleIframeSrcdocNavigation(ctx: *JSContext, iframe_el: JSValue, html: JSV
             \\  }
             \\  function _commitSrcdoc() {
             \\    if (iframeEl._navSeq !== seq) return;
+            \\    var _curSdNavType = (navOpts && (navOpts === "reload" ? "reload" : navOpts.type)) || "push";
+            \\    if (_curSdNavType !== "back_forward" && _curSdNavType !== "reload" && iframeEl._contentWindow && iframeEl._contentWindow.history && typeof iframeEl._contentWindow.history._capsurf_recordDocNav === "function") {
+            \\      try { iframeEl._contentWindow.history._capsurf_recordDocNav("about:srcdoc", "GET", undefined, undefined); } catch (_) {}
+            \\    }
             \\    Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, "about:srcdoc", String(html), { isSrcdoc: true })).then(function () {
             \\      if (iframeEl._navSeq !== seq) return;
             \\      globalThis.__capsurf_fire_iframe_load(iframeEl);
@@ -8575,6 +8579,23 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      var iWin = iframeEl._contentWindow;
             \\      if (!iWin) return;
             \\      var keepUrl = (iWin.document && iWin.document.URL) || (iWin.location && iWin.location.href) || "about:blank";
+            \\      if (wasInitialJsLoad && iWin.document) {
+            \\        iWin.document._cspInheritedFromParent = true;
+            \\      }
+            \\      var _savedJsCspHdr = (iWin.document && iWin.document._cspHeader) || "";
+            \\      var _savedJsCspMetas = [];
+            \\      if (iWin.document && typeof iWin.document.querySelectorAll === "function") {
+            \\        try {
+            \\          var _jsM = iWin.document.querySelectorAll("meta[http-equiv]");
+            \\          for (var _jmi = 0; _jmi < _jsM.length; _jmi++) {
+            \\            var _jhe = String((_jsM[_jmi].getAttribute && _jsM[_jmi].getAttribute("http-equiv")) || _jsM[_jmi].httpEquiv || "").trim().toLowerCase();
+            \\            if (_jhe === "content-security-policy") {
+            \\              var _jmc = (_jsM[_jmi].getAttribute && _jsM[_jmi].getAttribute("content")) || _jsM[_jmi].content || "";
+            \\              if (_jmc) _savedJsCspMetas.push(String(_jmc));
+            \\            }
+            \\          }
+            \\        } catch (_eJsMp) {}
+            \\      }
             \\      var stack = globalThis.__capsurf_active_window_stack;
             \\      if (Array.isArray(stack)) stack.push(iWin);
             \\      var evalRes = undefined;
@@ -8587,8 +8608,24 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\        if (Array.isArray(stack)) stack.pop();
             \\      }
             \\      if (typeof evalRes === "string") {
+            \\        var _jsCspInherited = !!(wasInitialJsLoad || (iWin.document && iWin.document._cspInheritedFromParent));
             \\        Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, keepUrl, evalRes)).then(function () {
             \\          if (iframeEl._navSeq !== seq) return;
+            \\          var _newDoc = (iframeEl._contentWindow && iframeEl._contentWindow.document) || iframeEl._contentDocument;
+            \\          if (_newDoc) {
+            \\            if (_jsCspInherited) _newDoc._cspInheritedFromParent = true;
+            \\            if (_savedJsCspHdr && !_newDoc._cspHeader) _newDoc._cspHeader = _savedJsCspHdr;
+            \\            if (_savedJsCspMetas.length > 0 && typeof _newDoc.createElement === "function" && _newDoc.head && typeof _newDoc.head.appendChild === "function") {
+            \\              for (var _smi = 0; _smi < _savedJsCspMetas.length; _smi++) {
+            \\                try {
+            \\                  var _smEl = _newDoc.createElement("meta");
+            \\                  _smEl.setAttribute("http-equiv", "Content-Security-Policy");
+            \\                  _smEl.setAttribute("content", _savedJsCspMetas[_smi]);
+            \\                  _newDoc.head.appendChild(_smEl);
+            \\                } catch (_eSmApp) {}
+            \\              }
+            \\            }
+            \\          }
             \\          globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\        });
             \\      } else if (wasInitialJsLoad) {

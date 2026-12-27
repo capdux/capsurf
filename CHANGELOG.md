@@ -4011,3 +4011,13 @@
 - [wpt_native_runner.cp](file:///data/dev/capsurf/src/eval/wpt_native_runner.cp)：`_cspExtractDirectiveValues` 改用 ASCII 空白 `[ \t\r\n\f]` 替代 `.trim()`/`/\s/`，并同步过滤 `\x0B` 与非 ASCII 字符（**`content-security-policy/generic/invalid-characters-in-policy.html` 9/12 -> 12/12 满绿**、**`only-valid-whitespaces-are-allowed.html` 20/28 -> 28/28 满绿**！`content-security-policy/` 达 **`216/245 = 88.2%`**！）。
 - [wtg_cache_popup.cp](file:///data/dev/capsurf/src/js/impl/wtg/wtg_cache_popup.cp) + [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp) + [session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp) + [fetch_core_impl.cp](file:///data/dev/capsurf/src/js/impl/fetch_core_impl.cp)：popup `nd._readyState` 生命周期推进；`activating` 状态允许控制新文档及 `_sw_activated_gen` 记录；SW 流式响应体 `bodyError` 构造 rejected `TypeError` `Response` 方法。
 - **兄弟回归（7/7 全绿）**：`focus/activeelement-after-focusing-{same,different}-site-iframe.html` **2/2**、`iframe-srcdoc-inheritance` **2/2**、`fetch-event` **43/43**、`postmessage` **5/5**、`unregister-controller` **3/3**、`clients-matchall-include-uncontrolled` **2/2**。
+
+## Phase 2987 (2026-12-28) — **🎉🎉 里程碑突破 `wpt-tier1` 85.0%（`1,644 / 1,933 = 85.05%`）！单轮 `11/12`（`+4 PASS / 0 回归`），总计 `13,341 / 13,734 (97.14%)`！**
+- [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp) + [session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp)：
+  - `qjs_sw_container_register` 增加 `http`/`https` 与同源 origin 校验并 reject `DOMException("SecurityError")`（**`service-workers/service-worker/rejections.https.html` 1/1 PASS**！）；
+  - Worker 全局挂载 5 层原型链并启用 immutable prototype 语义（**`service-workers/service-worker/immutable-prototype-serviceworker.https.html` 1/1 PASS**！`service-workers/` 达 **`88/193 = 45.6%`**！）。
+- [html_forms_core_impl.cp](file:///data/dev/capsurf/src/js/impl/html_forms_core_impl.cp) + [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp) + [wpt_native_runner.cp](file:///data/dev/capsurf/src/eval/wpt_native_runner.cp)：
+  - `performFormSubmission()` 支持 `target="_blank"` 调用 `__capsurf_open_popup`（**`content-security-policy/form-action/form-action-self-allowed-target-blank.html` 1/1 PASS**！）；
+  - `_commitSrcdoc()` 记录 `about:srcdoc` 历史条目（**`content-security-policy/inheritance/iframe-srcdoc-history-inheritance.html` 1/1 PASS**！`content-security-policy/` 达 **`218/245 = 89.0%`**！）；
+  - `isJavascriptUrl` 标记 `_cspInheritedFromParent` 并快照/恢复原文档 CSP 策略。
+- **兄弟回归（7/7 全绿）**：`invalid-characters-in-policy` **12/12**、`only-valid-whitespaces-are-allowed` **28/28**、`iframe-srcdoc-inheritance` **2/2**、`fetch-event` **43/43**、`postmessage` **5/5**、`unregister-controller` **3/3**、`activation-replace-cross-origin` **1/1**。

@@ -2223,6 +2223,41 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
             JS_FreeValue(ctx, res);
             return;
         }
+        if (std.mem.eql(u8, ft_trimmed, "_blank")) {
+            const open_popup_fn = unsafe { JS_GetPropertyStr(ctx, holder, "__capsurf_open_popup") };
+            defer JS_FreeValue(ctx, open_popup_fn);
+            if (JS_IsFunction(ctx, open_popup_fn)) {
+                let has_noopener = false;
+                let has_opener = false;
+                const rel_attr = fcGetAttrVal(ctx, form, "rel");
+                if (!jsIsNull(rel_attr) && !jsIsUndefined(rel_attr)) {
+                    if (rel_s := fcJsValToAlloc(ctx, rel_attr)) {
+                        defer hfCFree(rel_s);
+                        let ri: usize = 0;
+                        while (ri < rel_s.len) {
+                            while (ri < rel_s.len && (rel_s[ri] == ' ' || rel_s[ri] == '\t' || rel_s[ri] == '\n' || rel_s[ri] == '\r')) : (ri += 1) {}
+                            const rstart = ri;
+                            while (ri < rel_s.len && rel_s[ri] != ' ' && rel_s[ri] != '\t' && rel_s[ri] != '\n' && rel_s[ri] != '\r') : (ri += 1) {}
+                            if (ri > rstart) {
+                                const tok = rel_s[rstart..ri];
+                                if (std.ascii.eqlIgnoreCase(tok, "noopener") || std.ascii.eqlIgnoreCase(tok, "noreferrer")) {
+                                    has_noopener = true;
+                                } else if (std.ascii.eqlIgnoreCase(tok, "opener")) {
+                                    has_opener = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                JS_FreeValue(ctx, rel_attr);
+                const is_noopener = if (has_opener) false else has_noopener;
+                const owner_win = if (fcIsObj(doc)) unsafe { JS_GetPropertyStr(ctx, doc, "defaultView") } else jsUndefined();
+                defer JS_FreeValue(ctx, owner_win);
+                const pop_res = fcCall3(ctx, open_popup_fn, holder, final_url_v, jsBool(is_noopener), owner_win);
+                JS_FreeValue(ctx, pop_res);
+                return;
+            }
+        }
         fcDeleteProp(ctx, holder, "__capsurf_pending_navigation_post");
         if (!fcDispatchFormNavigateEvent(ctx, g, form, submitter, final_url_v, false, jsNull())) return;
         navigateTo(ctx, final_url_v);
