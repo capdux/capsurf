@@ -77,6 +77,12 @@ import { OwnedBytes, ManagedVec } from "cap:col";
     fn JS_IsConstructor(ctx: *JSContext, val: JSValue): i32;
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
     fn JS_Eval(ctx: *JSContext, input: [*]const u8, input_len: usize, filename: [*:0]const u8, eval_flags: i32): JSValue;
+    fn JS_EnqueueJob(
+        ctx: *JSContext,
+        job_func: (@c fn(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): JSValue),
+        argc: i32,
+        argv: [*]const JSValue!,
+    ): i32;
 }
 
 const WKF_EVAL_TYPE_GLOBAL: i32 = 0;
@@ -6201,6 +6207,21 @@ fn wkfResetForm(ctx: *JSContext, global: JSValue, form: JSValue) {
     JS_FreeValue(ctx, r);
 }
 
+@c fn wkfResetFormJob(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 2) return jsUndefined();
+    const global = unsafe { argv[0] };
+    const form = unsafe { argv[1] };
+    if (wkfIsObj(form)) {
+        wkfResetForm(ctx, global, form);
+    }
+    return jsUndefined();
+}
+
+fn wkfScheduleResetForm(ctx: *JSContext, global: JSValue, form: JSValue) {
+    let job_args: [2]JSValue = [global, form];
+    * = unsafe { JS_EnqueueJob(ctx, wkfResetFormJob, 2, @ptrCast(&job_args[0])) };
+}
+
 fn wkfActivateControl(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator, ctrl: JSValue) {
     if (!wkfIsObj(ctrl) || wkfGetPropBool(ctx, ctrl, "disabled") || wkfHasAttribute(ctx, ctrl, "disabled")) return;
     const tag = wkfGetTagLower(ctx, alloc, ctrl);
@@ -6219,7 +6240,7 @@ fn wkfActivateControl(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator
         } else if (wkfEql(low, "reset")) {
             const form = wkfFindAssociatedForm(ctx, global, ctrl);
             defer JS_FreeValue(ctx, form);
-            if (wkfIsObj(form)) wkfResetForm(ctx, global, form);
+            if (wkfIsObj(form)) wkfScheduleResetForm(ctx, global, form);
         } else if (wkfEql(low, "file")) {
             const nfc = wkfGetStrProp(ctx, global, "__capsurf_notifyFileChooser");
             if (JS_IsFunction(ctx, nfc)) {
@@ -6244,7 +6265,7 @@ fn wkfActivateControl(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator
         } else if (wkfEql(low, "reset")) {
             const form = wkfFindAssociatedForm(ctx, global, ctrl);
             defer JS_FreeValue(ctx, form);
-            if (wkfIsObj(form)) wkfResetForm(ctx, global, form);
+            if (wkfIsObj(form)) wkfScheduleResetForm(ctx, global, form);
         }
     }
 }

@@ -83,6 +83,12 @@ import {
 @c {
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
     fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
+    fn JS_EnqueueJob(
+        ctx: *JSContext,
+        job_func: (@c fn(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): JSValue),
+        argc: i32,
+        argv: [*]const JSValue!,
+    ): i32;
 }
 
 const MS_PER_SECOND: f64 = 1000.0;
@@ -2784,28 +2790,39 @@ fn feButtonCodeToStr(code: u8): []const u8 {
             JS_FreeValue(ctx, r);
         }
     } else if (std.mem.eql(u8, btype, "reset")) {
-        const form_ctor = unsafe { JS_GetPropertyStr(ctx, g, "HTMLFormElement") };
-        let used_proto = false;
-        if (feIsObj(form_ctor) || JS_IsFunction(ctx, form_ctor)) {
-            const form_proto = unsafe { JS_GetPropertyStr(ctx, form_ctor, "prototype") };
-            if (feIsObj(form_proto)) {
-                const reset_fn = unsafe { JS_GetPropertyStr(ctx, form_proto, "reset") };
-                if (JS_IsFunction(ctx, reset_fn)) {
-                    const r = feCall0(ctx, reset_fn, form);
-                    if (jsIsException(r)) feClearExc(ctx);
-                    JS_FreeValue(ctx, r);
-                    used_proto = true;
-                }
-                JS_FreeValue(ctx, reset_fn);
+        let job_args: [1]JSValue = [form];
+        * = unsafe { JS_EnqueueJob(ctx, feResetFormJob, 1, @ptrCast(&job_args[0])) };
+    }
+    return jsUndefined();
+}
+
+@c fn feResetFormJob(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsUndefined();
+    const form = unsafe { argv[0] };
+    if (!feIsObj(form)) return jsUndefined();
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const form_ctor = unsafe { JS_GetPropertyStr(ctx, g, "HTMLFormElement") };
+    let used_proto = false;
+    if (feIsObj(form_ctor) || JS_IsFunction(ctx, form_ctor)) {
+        const form_proto = unsafe { JS_GetPropertyStr(ctx, form_ctor, "prototype") };
+        if (feIsObj(form_proto)) {
+            const reset_fn = unsafe { JS_GetPropertyStr(ctx, form_proto, "reset") };
+            if (JS_IsFunction(ctx, reset_fn)) {
+                const r = feCall0(ctx, reset_fn, form);
+                if (jsIsException(r)) feClearExc(ctx);
+                JS_FreeValue(ctx, r);
+                used_proto = true;
             }
-            JS_FreeValue(ctx, form_proto);
+            JS_FreeValue(ctx, reset_fn);
         }
-        JS_FreeValue(ctx, form_ctor);
-        if (!used_proto) {
-            const r = feCallMethod0(ctx, form, "reset");
-            if (jsIsException(r)) feClearExc(ctx);
-            JS_FreeValue(ctx, r);
-        }
+        JS_FreeValue(ctx, form_proto);
+    }
+    JS_FreeValue(ctx, form_ctor);
+    if (!used_proto) {
+        const r = feCallMethod0(ctx, form, "reset");
+        if (jsIsException(r)) feClearExc(ctx);
+        JS_FreeValue(ctx, r);
     }
     return jsUndefined();
 }

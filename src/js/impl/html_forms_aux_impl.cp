@@ -1084,7 +1084,19 @@ fn faCollectLabels(ctx: *JSContext, control: JSValue): JSValue {
     if (!faRequireLocalBrand(ctx, this_val, "label")) return webidlThrowTypeError(ctx, "Illegal invocation");
     const c = faGetLabelControl(ctx, this_val);
     defer JS_FreeValue(ctx, c);
-    if (faIsObj(c)) return JS_GetPropertyStr(ctx, c, "form");
+    if (faIsObj(c)) {
+        let tag_buf: [128]u8 = [0; 128];
+        const tag = faGetTagLower(ctx, c, tag_buf[0..]);
+        if (faIsFormAssociatedCustomElement(ctx, c, tag)) {
+            const r = faCallGlobal1(ctx, "findAssociatedForm", c);
+            if (jsIsUndefined(r)) {
+                JS_FreeValue(ctx, r);
+                return jsNull();
+            }
+            return r;
+        }
+        return JS_GetPropertyStr(ctx, c, "form");
+    }
     return jsNull();
 }
 

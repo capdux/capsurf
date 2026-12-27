@@ -2393,3 +2393,6 @@
 - `trusted-types/` **+4 PASS**（含 `empty-default-policy` 4/4 免费收割 + `SharedWorker-constructor` 2/2 + `setHTMLUnsafe` 5/5 + `Document-write-appending-line-feed` 6/6）。
 - `navigation-api/` **+2 PASS**（`navAbortOngoing` 有界重入循环秒杀 `navigate-multiple-navigation-navigate` 1/1、`!is_traverse` 一词秒杀 `navigate-navigation-back-cross-document` 1/1）。
 - 本会话接手（`1,398`）至今已累计净增 **`+180 PASS`**，总计 **`13,275 / 13,734 (96.66%)`**！
+
+### Phase 2962 (2026-12-28) — **🚀 `+2 PASS / 0 回归`，`wpt-tier1` 达 `1,580 / 1,933 (81.74%)`（本会话 `+182 PASS`）**
+- `form-reset-callback.html` **3/3**（`input`/`button[type=reset]` 点击经 `JS_EnqueueJob` 微任务调度）+ `ElementInternals-labels.html` **3/3**（`qjs_label_get_form` 识别 FACE）。
