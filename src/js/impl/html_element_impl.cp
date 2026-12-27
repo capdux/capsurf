@@ -5607,7 +5607,34 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
     heDispatchFocusEvent(ctx, this_val, "focus", false, related);
     heDispatchFocusEvent(ctx, this_val, "focusin", true, related);
     heMaybeOpenInputDatalistPopover(ctx, global, this_val);
-    heScheduleIframeBodyFocusEvent(ctx, global, this_val, "focus");
+    let is_iframe_focus = false;
+    {
+        const tn_v = unsafe { JS_GetPropertyStr(ctx, this_val, "tagName") };
+        if (tn_v.tag == JS_TAG_STRING) {
+            let tlen: usize = 0;
+            const tp = JS_ToCStringLen2(ctx, &tlen, tn_v, 0);
+            if (tp != null) {
+                is_iframe_focus = std.ascii.eqlIgnoreCase(unsafe { tp.?[0..tlen] }, "IFRAME");
+                JS_FreeCString(ctx, tp);
+            }
+        }
+        JS_FreeValue(ctx, tn_v);
+    }
+    if (is_iframe_focus) {
+        const cw = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentWindow") };
+        if (cw.tag == JS_TAG_OBJECT && !jsIsNull(cw)) {
+            const sw_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_switchFocusedWindow") };
+            if (JS_IsFunction(ctx, sw_fn)) {
+                let sargs: [1]JSValue = [cw];
+                const sr = unsafe { JS_Call(ctx, sw_fn, global, 1, @ptrCast(&sargs[0])) };
+                if (jsIsException(sr)) heClearExc(ctx) else JS_FreeValue(ctx, sr);
+            }
+            JS_FreeValue(ctx, sw_fn);
+        }
+        JS_FreeValue(ctx, cw);
+    } else {
+        heScheduleIframeBodyFocusEvent(ctx, global, this_val, "focus");
+    }
     return jsUndefined();
 }
 

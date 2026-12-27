@@ -2262,8 +2262,11 @@ fn deEnqueueWrittenScripts(ctx: *JSContext, global: JSValue, state: JSValue, mar
             * = JS_SetPropertyStr(ctx, global, "__capsurf_written_script_queue_pending", jsBool(true));
             if (is_ext && JS_IsFunction(ctx, native_fetch)) {
                 const src_v = JS_GetPropertyStr(ctx, item, "src");
-                let fargs: [1]JSValue = [src_v];
-                const prom = deClearException(ctx, JS_Call(ctx, native_fetch, jsUndefined(), 1, &fargs));
+                const opts = JS_NewObject(ctx);
+                * = JS_SetPropertyStr(ctx, opts, "_resourceType", jsNewString(ctx, "script"));
+                let fargs: [2]JSValue = [src_v, opts];
+                const prom = deClearException(ctx, JS_Call(ctx, native_fetch, jsUndefined(), 2, &fargs));
+                JS_FreeValue(ctx, opts);
                 JS_FreeValue(ctx, src_v);
                 if (deIsObj(prom)) {
                     const then1 = JS_GetPropertyStr(ctx, prom, "then");

@@ -2437,7 +2437,13 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
         * = JS_SetPropertyStr(ctx, popup_win, "top", JS_DupValue(ctx, popup_win));
     }
     webidlDefineGetterSetter(ctx, popup_win, "length", wtgPopupLengthGet, null);
-    webidlDefineMethod(ctx, popup_win, "focus", wtgPopupNoop, 0);
+    const g_focus_fn = unsafe { JS_GetPropertyStr(ctx, global, "focus") };
+    if (JS_IsFunction(ctx, g_focus_fn)) {
+        * = JS_SetPropertyStr(ctx, popup_win, "focus", JS_DupValue(ctx, g_focus_fn));
+    } else {
+        webidlDefineMethod(ctx, popup_win, "focus", wtgPopupNoop, 0);
+    }
+    JS_FreeValue(ctx, g_focus_fn);
     webidlDefineMethod(ctx, popup_win, "blur", wtgPopupNoop, 0);
     webidlDefineMethod(ctx, popup_win, "alert", wtgPopupAlert, 0);
     webidlDefineMethod(ctx, popup_win, "confirm", wtgPopupConfirm, 0);

@@ -6438,6 +6438,17 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\  if (typeof g.__capsurf_createNavigation === "function") {
             \\    try { contentWindow.navigation = g.__capsurf_createNavigation(contentWindow); } catch (_eNavCreate) {}
             \\  }
+            \\  contentWindow.focus = function () {
+            \\    if (typeof g.__capsurf_switchFocusedWindow === "function") {
+            \\      g.__capsurf_switchFocusedWindow(contentWindow);
+            \\    }
+            \\  };
+            \\  contentWindow.blur = function () {
+            \\    if (typeof g.__capsurf_switchFocusedWindow === "function") {
+            \\      var topWin = contentWindow.top || g.window || g;
+            \\      if (topWin !== contentWindow) g.__capsurf_switchFocusedWindow(topWin);
+            \\    }
+            \\  };
             \\  return contentWindow;
             \\})
         ;

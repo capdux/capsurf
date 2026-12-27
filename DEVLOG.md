@@ -2268,3 +2268,8 @@
 ### Phase 2870–2871 (2026-12-27) — **`xhr_sync` ResourceTiming + `_resourceType` 透传（回退 SW `waitUntil` 1 例回退）**
 - `xhr_sse_impl.cp` 补齐同步 XHR `recordResourceTiming(..., "xmlhttprequest")`，`fetch_core_impl.cp` 打通 `_resourceType` -> `initiatorType` 透传，移除 `node_dom_core_impl.cp` 重复记录并补齐 `qjs_ndc_fixture_script_load_cb`；`buffer-full-add-then-clear` 与 `buffer-full-then-increased` 推进至 `expected 3 but got 2`。
 - `SwWaitUntilImpl` 引起 `onactivate-script-error.https.html` `PASS -> FAIL`，当轮立即 `git checkout` 回滚 3 个 SW 文件保零回归。
+
+### Phase 2872–2874 (2026-12-27) — 🚀 **`buffer-full-*` `13/13` + `focus/` 统一窗口切换（`wpt-tier1` `941 / 1,933 = 48.68%`）**
+- `resource-timing/` `cache_bust` 将 `resources/empty.js` 解析到 origin，原 `wpt_native_runner.cp` 返回 `jsNull()` 跳过 `recordResourceTiming`；改为 HTTP `404` 后一口气翻盘 **14** 个 `resource-timing/` 用例（`buffer-full-*` `13/13` + `initiator-type-for-script.html`）。
+- 统一 `__capsurf_switchFocusedWindow`（`prev` 默认 `target.top`）拿下 `iframe-focuses-parent-different-site.html` 与 `focus-event-after-*` 2 条子测试；下一步在 `wtg_cache_popup.cp` 创建新 `popup_win` 时重置 `__capsurf_focused_window` 即可避免跨子测试残留。
+- 批跑切换为 **`WPT_THREADS=16`**（`focus/` `12.6s -> 5.6s`，`custom-elements/` `382ms -> 187ms`），并启用 3 路正交并行 + 合批编译提速。

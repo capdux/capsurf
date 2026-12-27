@@ -11632,6 +11632,13 @@ fn wptDispatchRawHttpRequest(
     defer unsafe { alloc.free(full_path); }
     const content_opt = wptReadFileAlloc(alloc, full_path) catch null;
     if (content_opt == null && !std.mem.startsWith(u8, rel, "fetch/orb/")) {
+        // resource-timing cache_bust resolves 'resources/empty.js' against origin; return HTTP 404 so ResourceTiming records it.
+        if (std.mem.eql(u8, rel, "resources/empty.js") || std.mem.eql(u8, rel, "resources/empty_script.js")) {
+            let nf_hdr = OwnedBytes.init(alloc);
+            defer nf_hdr.deinit();
+            wptAppendJsonHdr(alloc, &nf_hdr, "content-type", "text/plain");
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 404, "Not Found", raw_url, nf_hdr.items, "");
+        }
         return jsNull();
     }
     defer if (c := content_opt) unsafe { alloc.free(c); }
