@@ -2295,3 +2295,7 @@
   5. **Per-iframe Trusted Types CSP 隔离**（`trusted_types_impl.cp`）：`IframeCspEntry` + `__capsurf_configure_iframe_tt_csp` + 同步 SPV 冒泡至 iframe `defaultView`（规避 `queueMicrotask` 回归 23 条 `trusted-types-reporting*`）。
 - **高频避坑固化（已合入 `GEMINI.md`）**：`WPT_FILES_LIST` 无前导 `/` + 禁 `xargs bash -c` `<(echo)`；`ttDispatchViolation` 禁改异步；QuickJS `navMakeResultPair` 等转移所有权函数禁二次 `JS_FreeValue`（`SIGSEGV at 0x8`）；`WPT_THREADS=16` 扫盘仅导入核验 `PASS` 行。
 - **交接**：`temp/p2938_ready.patch` 已保存（`fetch_core_impl.cp`、`html_element_impl.cp`、`web_apis_misc_impl.cp`），新会话 `git apply` 后 `cap build -p wpt_dbg` 即可突破 **`1,400+`**。
+
+### Phase 2938 (2026-12-28) — **新会话接力首提交（`1,399 / 1,933 = 72.37%`，总计 `13,096 / 13,734`）**
+- 验收 `temp/p2938_ready.patch`：`transition-realms-and-identity.html` 转绿（`+1 PASS`），`fetch-event.https.html` `25 -> 26/43`，`activeelement-after-focusing-same-site-iframe.html` 保持 `2/2`。
+- 实锤 `activeelement-after-immediately-focusing-*-iframe.html` 仍失败根因：CapSurf 解析 `<iframe src>` 同步执行脚本，`outer.html` 在 `</iframe>` 后紧跟的同步 `<script>` 调 `focus()`/`blur()` 时 `body.onfocus`/`onblur` 已赋值；区别在于此时外层 `document.readyState === "loading"`（对比 `activeelement-after-focusing-*` 在 `window.onload` 内调用）。

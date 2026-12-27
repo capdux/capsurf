@@ -3729,3 +3729,8 @@
 - **`navigation-timing/`（`34/39 = 87.2%`）**：补齐 `PerformanceNavigationTiming` 相对时序字段与 iframe 404 commit（`nav2-test-attributes-values.html`、`nav2-test-navigate-iframe.html` 全绿）。
 - **其他**：`content-security-policy/` `150/245 (61.2%)`、`resource-timing/` `51/77 (66.2%)`、`accessibility/` `57/57 (100%)`、`preload/` `27/27 (100%)`。
 - **交接状态**：`P2938` 三个已过 `--strict-raii` 补丁已存 `temp/p2938_ready.patch`，工作树保持干净 `HEAD = 748293cb`；详见 `PROGRESS.md`。
+
+## Phase 2938 (2026-12-28) — **`navigation-api` 独立 `transition.finished` Promise（`+1 PASS -> 1,399 / 1,933 = 72.37%`），`fetch-event.https.html` `25 -> 26/43`**
+- [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp)：`navCreateTransition` 使用独立 `finished` Promise 与 `navResolveTransitionFinished`/`navRejectTransitionFinished`（`navigation-api/ordering-and-transition/transition-realms-and-identity.html` **1/1 PASS**）。
+- [fetch_core_impl.cp](file:///data/dev/capsurf/src/js/impl/fetch_core_impl.cp)：`sw_url` 保留 fragment（`service-workers/service-worker/fetch-event.https.html` **`25 -> 26/43`**）。
+- [html_element_impl.cp](file:///data/dev/capsurf/src/js/impl/html_element_impl.cp)：`heScheduleIframeBodyFocusEvent` 判空 `body.onfocus`/`onblur`（`focus/activeelement-after-focusing-same-site-iframe.html` 保持 **2/2 PASS**；`immediately-focusing` 仍待按 `readyState === "loading"` 门控，因同步解析阶段 iframe 脚本已执行）。

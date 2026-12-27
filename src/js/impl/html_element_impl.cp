@@ -5135,6 +5135,29 @@ fn heScheduleIframeBodyFocusEvent(ctx: *JSContext, global: JSValue, target: JSVa
     defer JS_FreeValue(ctx, body);
     if (!isObjectOrFunction(body)) return;
 
+    // Do not defer a synthetic focus/blur task onto an inner iframe body that has no
+    // handler registered yet at the moment focus()/blur() runs (e.g. when focus()/blur()
+    // is called synchronously during outer parsing before the iframe's scripts execute).
+    if (std.mem.eql(u8, ev_name, "focus")) {
+        const on_fn = unsafe { JS_GetPropertyStr(ctx, body, "onfocus") };
+        if (jsIsException(on_fn)) {
+            heClearExc(ctx);
+            return;
+        }
+        const has_on_fn = JS_IsFunction(ctx, on_fn);
+        JS_FreeValue(ctx, on_fn);
+        if (!has_on_fn) return;
+    } else if (std.mem.eql(u8, ev_name, "blur")) {
+        const on_fn = unsafe { JS_GetPropertyStr(ctx, body, "onblur") };
+        if (jsIsException(on_fn)) {
+            heClearExc(ctx);
+            return;
+        }
+        const has_on_fn = JS_IsFunction(ctx, on_fn);
+        JS_FreeValue(ctx, on_fn);
+        if (!has_on_fn) return;
+    }
+
     const set_timeout = unsafe { JS_GetPropertyStr(ctx, global, "setTimeout") };
     defer JS_FreeValue(ctx, set_timeout);
     if (!JS_IsFunction(ctx, set_timeout)) return;

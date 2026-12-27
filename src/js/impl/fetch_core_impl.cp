@@ -165,6 +165,7 @@ pub struct FetchAsyncState {
     settled: bool,
     sw_wid: i32,
     sw_ctrl_win: JSValue,
+    sw_url: []u8,
 }
 
 @c fn qjs_fetch_state_finalizer(rt: *JSRuntime, val: JSValue) {
@@ -180,6 +181,7 @@ pub struct FetchAsyncState {
     // QuickJS opaque FetchAsyncState owned slices freed by GC finalizer
     unsafe {
         if (st.url.len > 0) alloc.free(st.url);
+        if (st.sw_url.len > 0) alloc.free(st.sw_url);
         if (st.method.len > 0) alloc.free(st.method);
         if (st.mode.len > 0) alloc.free(st.mode);
         if (st.credentials.len > 0) alloc.free(st.credentials);
@@ -2439,7 +2441,7 @@ fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncStat
         JS_FreeValue(ctx, opts_json_val);
     }
 
-    const url_v = jsNewString(ctx, st.url);
+    const url_v = jsNewString(ctx, if (st.sw_url.len > 0) st.sw_url else st.url);
     const method_v = jsNewString(ctx, st.method);
     const target_win = if (ctrl_win.tag == JS_TAG_OBJECT && !jsIsNull(ctrl_win)) ctrl_win else global;
     let cid_v = unsafe { JS_GetPropertyStr(ctx, target_win, "__capsurf_sw_client_id") };
@@ -2639,6 +2641,7 @@ fn fcExecuteHttpFetch(
         settled: false,
         sw_wid: sw_wid,
         sw_ctrl_win: JS_DupValue(ctx, ctrl_win),
+        sw_url: if (sw_wid > 0) fcAllocCopy(alloc, initial_url) else g_empty_u8[0..0],
     };
     * = JS_SetOpaque(state_val, st);
 
