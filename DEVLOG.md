@@ -2483,3 +2483,6 @@
 - **`fetch-cors-xhr.https.html` `41/41` 满绿**（`service-workers/` 突破 **`90/193 = 46.6%`**）：修复 `dec_k.items.len = 0` 未重置 `OwnedBytes` 内部 `len` 的 Bug + `Auth`/`AuthFail` 401 分支 + XHR `opaque` 错误拦截 + SW `ACAC` 凭据头校验。
 - **`reactions/Range.html` `10/10` 满绿**（`custom-elements/` **`111/161 = 68.9%`**）：`qjs_range_create_contextual_fragment` 补齐 `cfUpgradeCustomElementsInSubtree`。
 - **`scroll-behavior/{manual-scroll,after-transition}-reload.html` `2/2` 满绿**（`navigation-api/` **`406/443 = 91.6%`**）：`qjs_element_remove` Scroll Anchoring 同步写回 `scrollY`；**6/6 核心回归全绿**。
+
+### Phase 2996 (2026-12-28) — **🎉🎉 `wpt-tier1` 功能点突破 `75.01%` (`6,713/8,950`)！文件达 `1,653 / 1,933 (85.51%)`**
+- 打通 DedicatedWorker `clients.matchAll`/`clients.get` 与 `js_capsurf_sw_worker_fetch` 桥接（**`clients-get-client-types.https.html` 1/1 PASS**，`clients-matchall-blob-url-worker` `0/2 -> 1/2`，`service-workers/` **`91/193 = 47.2%`**）；**5/5 核心回归全绿**。

@@ -4046,3 +4046,8 @@
 - [range_impl.cp](file:///data/dev/capsurf/src/js/impl/range_impl.cp)：`qjs_range_create_contextual_fragment` 补齐 `cfUpgradeCustomElementsInSubtree`（**`custom-elements/reactions/Range.html` 9/10 -> 10/10 满绿**！`custom-elements/` 达 **`111/161 = 68.9%`**！）。
 - [element_ext_impl.cp](file:///data/dev/capsurf/src/js/impl/element_ext_impl.cp)：`qjs_element_remove` Scroll Anchoring 同步写回 `scrollY`（**`navigation-api/scroll-behavior/manual-scroll-reload.html` 1/1 满绿**、**`after-transition-reload.html` 1/1 满绿**！`navigation-api/` 达 **`406/443 = 91.6%`**！）。
 - **兄弟回归（6/6 全绿）**：`fetch-event` **43/43**、`postmessage` **5/5**、`extendable-event-waituntil` **6/6**、`reactions/Node` **14/14**、`reactions/HTMLOptionElement` **2/2**、`activation-replace-cross-origin` **1/1**。
+
+## Phase 2996 (2026-12-28) — **🎉🎉 `wpt-tier1` 功能点突破 `75.0%`（`6,713/8,950 = 75.01%`）！文件达 `1,653 / 1,933 (85.51%)`！**
+- [session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp) + [window_hit_pointer_impl.cp](file:///data/dev/capsurf/src/js/impl/window_hit_pointer_impl.cp)：打通 DedicatedWorker `clients.matchAll({type:'worker'})`、`clients.get(id)` 及 `js_capsurf_sw_worker_fetch`（worker `fetch()` -> controlling SW `onfetch` 桥接）（**`service-workers/service-worker/clients-get-client-types.https.html` 1/1 PASS**！`clients-matchall-blob-url-worker` `0/2 -> 1/2`！`service-workers/` 达 **`91/193 = 47.2%`**！）。
+- [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)：非初始 `javascript:` 导航传递 `{ navType: "replace" }`。
+- **兄弟回归（5/5 全绿）**：`clients-matchall-include-uncontrolled` **2/2**、`fetch-cors-xhr` **41/41**、`fetch-event` **43/43**、`activation-replace-cross-origin` **1/1**、`manual-scroll-reload` **1/1**。

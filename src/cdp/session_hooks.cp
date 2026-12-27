@@ -3883,6 +3883,45 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      return Promise.resolve(bResp);\n" ++
     "    }\n" ++
     "    var isHttp = absUrl.indexOf('http://') === 0 || absUrl.indexOf('https://') === 0;\n" ++
+    "    if (!_isServiceWorker && isHttp && !(init && init._swBypass) && typeof g.__capsurf_sw_worker_fetch === 'function') {\n" ++
+    "      var swHdrJson = '{}';\n" ++
+    "      try { swHdrJson = JSON.stringify(reqHeaders); } catch (e) {}\n" ++
+    "      var swProm = g.__capsurf_sw_worker_fetch(_workerId, cleanAbsUrl, method, swHdrJson);\n" ++
+    "      if (swProm && typeof swProm.then === 'function') {\n" ++
+    "        return swProm.then(function(swRes) {\n" ++
+    "          if (swRes && swRes.responded) {\n" ++
+    "            if (swRes.error !== undefined) return Promise.reject(new TypeError(String(swRes.error)));\n" ++
+    "            var sStatus = (swRes.status !== undefined) ? Number(swRes.status) : 200;\n" ++
+    "            var sStatusText = (swRes.statusText !== undefined) ? String(swRes.statusText) : '';\n" ++
+    "            var sUrl = (swRes.url !== undefined && swRes.url) ? String(swRes.url) : cleanAbsUrl;\n" ++
+    "            var sType = (swRes.type !== undefined && swRes.type) ? String(swRes.type) : 'basic';\n" ++
+    "            var sHdrs = (swRes.headers && typeof swRes.headers === 'object') ? swRes.headers : {};\n" ++
+    "            var sTxt = (swRes.body !== undefined && swRes.body !== null) ? String(swRes.body) : '';\n" ++
+    "            var sResp = {\n" ++
+    "              ok: sStatus >= 200 && sStatus < 300,\n" ++
+    "              status: sStatus,\n" ++
+    "              statusText: sStatusText,\n" ++
+    "              url: sUrl,\n" ++
+    "              redirected: Boolean(swRes.redirected),\n" ++
+    "              type: sType,\n" ++
+    "              bodyUsed: false,\n" ++
+    "              headers: (typeof g.Headers === 'function') ? new g.Headers(sHdrs) : {\n" ++
+    "                get: function(n) { var ln = String(n).toLowerCase(); var ks = Object.keys(sHdrs); for (var ki = 0; ki < ks.length; ki++) { if (ks[ki].toLowerCase() === ln) return String(sHdrs[ks[ki]]); } return null; },\n" ++
+    "                has: function(n) { var ln = String(n).toLowerCase(); var ks = Object.keys(sHdrs); for (var ki = 0; ki < ks.length; ki++) { if (ks[ki].toLowerCase() === ln) return true; } return false; },\n" ++
+    "                forEach: function(cb, thisArg) { var ks = Object.keys(sHdrs); for (var ki = 0; ki < ks.length; ki++) cb.call(thisArg, String(sHdrs[ks[ki]]), ks[ki], this); }\n" ++
+    "              },\n" ++
+    "              text: function() { this.bodyUsed = true; return Promise.resolve(sTxt); },\n" ++
+    "              json: function() { this.bodyUsed = true; return Promise.resolve(JSON.parse(sTxt)); },\n" ++
+    "              arrayBuffer: function() { this.bodyUsed = true; var b = new Uint8Array(sTxt.length); for (var i = 0; i < sTxt.length; i++) b[i] = sTxt.charCodeAt(i) & 255; return Promise.resolve(b.buffer); },\n" ++
+    "              blob: function() { this.bodyUsed = true; return Promise.resolve(typeof Blob !== 'undefined' ? new Blob([sTxt], { type: sHdrs['content-type'] || '' }) : { size: sTxt.length, type: sHdrs['content-type'] || '', text: function() { return Promise.resolve(sTxt); } }); },\n" ++
+    "              clone: function() { return Object.assign({}, sResp); }\n" ++
+    "            };\n" ++
+    "            return sResp;\n" ++
+    "          }\n" ++
+    "          return g.fetch(resource, Object.assign({}, init || {}, { _swBypass: true }));\n" ++
+    "        });\n" ++
+    "      }\n" ++
+    "    }\n" ++
     "    var rawResp = null;\n" ++
     "    if (isHttp && typeof g.__capsurf_http_request === 'function') {\n" ++
     "      rawResp = g.__capsurf_http_request(absUrl, method, reqBody, contentType);\n" ++
@@ -4339,7 +4378,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        matchAll: function(opts) {\n" ++
     "          var inc = Boolean(opts && opts.includeUncontrolled);\n" ++
     "          var tp = (opts && opts.type !== undefined) ? String(opts.type) : 'window';\n" ++
-    "          if (tp !== 'window' && tp !== 'sharedworker' && tp !== 'all') return Promise.resolve([]);\n" ++
+    "          if (tp !== 'window' && tp !== 'sharedworker' && tp !== 'worker' && tp !== 'all') return Promise.resolve([]);\n" ++
     "          if (typeof g.__capsurf_sw_clients_match_all !== 'function') return Promise.resolve([]);\n" ++
     "          var raw = g.__capsurf_sw_clients_match_all(_workerId, _swScope, inc ? 1 : 0, tp);\n" ++
     "          if (!raw || typeof raw !== 'string') return Promise.resolve([]);\n" ++
@@ -5189,7 +5228,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "  }\n" ++
     "  g.__capsurf_sw_host_match_all = function(wid, swScope, includeUncontrolled, typeFilter) {\n" ++
     "    var tf = typeFilter || 'window';\n" ++
-    "    if (tf !== 'window' && tf !== 'sharedworker' && tf !== 'all') return '[]';\n" ++
+    "    if (tf !== 'window' && tf !== 'sharedworker' && tf !== 'worker' && tf !== 'all') return '[]';\n" ++
     "    var swOrig = _swOrigin(wid, swScope);\n" ++
     "    var found = _findSwReg(wid);\n" ++
     "    var effScope = swScope || (found ? found.scope : '');\n" ++
@@ -5236,6 +5275,25 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        }\n" ++
     "      }\n" ++
     "    }\n" ++
+    "    if (tf === 'worker' || tf === 'all') {\n" ++
+    "      var wMap = g.__capsurf_worker_state && g.__capsurf_worker_state.live_workers;\n" ++
+    "      if (wMap && typeof wMap === 'object') {\n" ++
+    "        var wks = Object.keys(wMap);\n" ++
+    "        for (var wi = 0; wi < wks.length; wi++) {\n" ++
+    "          var wEntry = wMap[wks[wi]];\n" ++
+    "          if (!wEntry || wEntry.done || wEntry.is_shared) continue;\n" ++
+    "          var wUrl = String(wEntry.url || wEntry.href || '');\n" ++
+    "          var wOrig = (wUrl.indexOf('blob:') === 0 && wEntry.origin) ? String(wEntry.origin) : _originOf(wUrl);\n" ++
+    "          if (swOrig !== 'null' && wOrig !== swOrig) continue;\n" ++
+    "          if (!includeUncontrolled) {\n" ++
+    "            var wCtrlWid = wEntry.controller_wid || 0;\n" ++
+    "            if (wCtrlWid !== wid) continue;\n" ++
+    "          }\n" ++
+    "          var wCid = String(wEntry.client_id || ('sw-worker-' + (wEntry.id || wi)));\n" ++
+    "          out.push({ id: wCid, url: wUrl, frameType: 'none', type: 'worker', lifecycleState: 'active' });\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
     "    return JSON.stringify(out);\n" ++
     "  };\n" ++
     "  function _effectiveWinOrigin(entry, url) {\n" ++
@@ -5271,6 +5329,33 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "          pInfo.id = clientId;\n" ++
     "          return JSON.stringify(pInfo);\n" ++
     "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    var swMap = g.__capsurf_worker_state && g.__capsurf_worker_state.shared_workers;\n" ++
+    "    if (swMap && typeof swMap === 'object') {\n" ++
+    "      var sks = Object.keys(swMap);\n" ++
+    "      for (var si = 0; si < sks.length; si++) {\n" ++
+    "        var swEntry = swMap[sks[si]];\n" ++
+    "        if (!swEntry || swEntry.done) continue;\n" ++
+    "        var swCid = String(swEntry.client_id || ('sw-shared-' + (swEntry.id || si)));\n" ++
+    "        if (swCid !== clientId) continue;\n" ++
+    "        var swUrl = String(swEntry.url || swEntry.href || '');\n" ++
+    "        if (swOrig !== 'null' && _originOf(swUrl) !== swOrig) return '';\n" ++
+    "        return JSON.stringify({ id: swCid, url: swUrl, frameType: 'none', type: 'sharedworker', lifecycleState: 'active' });\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    var wMap = g.__capsurf_worker_state && g.__capsurf_worker_state.live_workers;\n" ++
+    "    if (wMap && typeof wMap === 'object') {\n" ++
+    "      var wks = Object.keys(wMap);\n" ++
+    "      for (var wi = 0; wi < wks.length; wi++) {\n" ++
+    "        var wEntry = wMap[wks[wi]];\n" ++
+    "        if (!wEntry || wEntry.done || wEntry.is_shared) continue;\n" ++
+    "        var wCid = String(wEntry.client_id || ('sw-worker-' + (wEntry.id || wi)));\n" ++
+    "        if (wCid !== clientId) continue;\n" ++
+    "        var wUrl = String(wEntry.url || wEntry.href || '');\n" ++
+    "        var wOrig = (wUrl.indexOf('blob:') === 0 && wEntry.origin) ? String(wEntry.origin) : _originOf(wUrl);\n" ++
+    "        if (swOrig !== 'null' && wOrig !== swOrig) return '';\n" ++
+    "        return JSON.stringify({ id: wCid, url: wUrl, frameType: 'none', type: 'worker', lifecycleState: 'active' });\n" ++
     "      }\n" ++
     "    }\n" ++
     "    return '';\n" ++
@@ -5935,6 +6020,52 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     return jsUndefined();
 }
 
+@c fn js_capsurf_sw_worker_fetch(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 4) return jsNull();
+    const creator_ctx = findCreatorCtxForWorker(ctx) orelse return jsNull();
+    ensureSwClientHost(creator_ctx);
+
+    let wid: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+    if (wid <= 0) return jsNull();
+
+    const pg = JS_GetGlobalObject(creator_ctx);
+    defer JS_FreeValue(creator_ctx, pg);
+    const wstate = unsafe { JS_GetPropertyStr(creator_ctx, pg, "__capsurf_worker_state") };
+    defer JS_FreeValue(creator_ctx, wstate);
+    if (wstate.tag != JS_TAG_OBJECT || jsIsNull(wstate)) return jsNull();
+
+    const live = unsafe { JS_GetPropertyStr(creator_ctx, wstate, "live_workers") };
+    defer JS_FreeValue(creator_ctx, live);
+    if (live.tag != JS_TAG_OBJECT || jsIsNull(live)) return jsNull();
+
+    let wid_buf: [16]u8 = [0; 16];
+    const wid_key = std.fmt.bufPrint(&wid_buf, "{d}\x00", .{wid}) catch return jsNull();
+    const ws = unsafe { JS_GetPropertyStr(creator_ctx, live, wid_key.ptr) };
+    defer JS_FreeValue(creator_ctx, ws);
+    if (ws.tag != JS_TAG_OBJECT || jsIsNull(ws)) return jsNull();
+
+    const ctrl_wid_v = unsafe { JS_GetPropertyStr(creator_ctx, ws, "controller_wid") };
+    let ctrl_wid: i32 = 0;
+    * = JS_ToInt32(creator_ctx, &ctrl_wid, ctrl_wid_v);
+    JS_FreeValue(creator_ctx, ctrl_wid_v);
+    if (ctrl_wid <= 0) return jsNull();
+
+    const cid_v = unsafe { JS_GetPropertyStr(creator_ctx, ws, "client_id") };
+    defer JS_FreeValue(creator_ctx, cid_v);
+    let cid_len: usize = 0;
+    const cid_ptr = JS_ToCStringLen2(creator_ctx, &cid_len, cid_v, 0);
+    defer if (cid_ptr != null) JS_FreeCString(creator_ctx, cid_ptr);
+    const cid_s = if (cid_ptr != null) unsafe { cid_ptr.?[0..cid_len] } else "";
+    const cid_arg = jsNewString(creator_ctx, cid_s);
+    defer JS_FreeValue(creator_ctx, cid_arg);
+
+    const ctrl_arg = jsInt(ctrl_wid);
+    let hargs: [5]JSValue = [ ctrl_arg, unsafe { argv[1] }, unsafe { argv[2] }, unsafe { argv[3] }, cid_arg ];
+    return unsafe { js_capsurf_sw_host_fetch(creator_ctx, pg, 5, @ptrCast(&hargs[0])) };
+}
+
 @c fn js_capsurf_sw_host_fetch(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsNull();
@@ -6246,6 +6377,7 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     defineMethod(w_ctx, wg, "__capsurf_fetch_pause", js_capsurf_fetch_pause, 5);
     defineMethod(w_ctx, wg, "__capsurf_sw_clients_match_all", js_capsurf_sw_clients_match_all, 4);
     defineMethod(w_ctx, wg, "__capsurf_sw_clients_get", js_capsurf_sw_clients_get, 2);
+    defineMethod(w_ctx, wg, "__capsurf_sw_worker_fetch", js_capsurf_sw_worker_fetch, 4);
     defineMethod(w_ctx, wg, "__capsurf_sw_clients_claim", js_capsurf_sw_clients_claim, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_skip_waiting", js_capsurf_sw_skip_waiting, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_reg_update", js_capsurf_sw_reg_update, 2);

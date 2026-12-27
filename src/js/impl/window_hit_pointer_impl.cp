@@ -3578,11 +3578,43 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     }
     JS_FreeValue(ctx, gt2);
 
+    const next_wcid_v = unsafe { JS_GetPropertyStr(ctx, wstate, "next_worker_cid") };
+    let wcid_num: i32 = 1;
+    if (!jsIsException(next_wcid_v) && !jsIsUndefined(next_wcid_v) && !jsIsNull(next_wcid_v)) {
+        * = JS_ToInt32(ctx, &wcid_num, next_wcid_v);
+        if (wcid_num <= 0) wcid_num = 1;
+    } else if (jsIsException(next_wcid_v)) {
+        whpClearExc(ctx);
+    }
+    JS_FreeValue(ctx, next_wcid_v);
+    unsafe { * = JS_SetPropertyStr(ctx, wstate, "next_worker_cid", jsInt(wcid_num + 1)); }
+    const wcid_s = std.fmt.allocPrint(alloc, "sw-worker-{d}", .{ wcid_num }) catch "sw-worker-1";
+
+    const ctrl_url_v = if (std.mem.eql(u8, proto_s, "blob:") || std.mem.eql(u8, proto_s, "data:")) base_v else href_v;
+    let ctrl_wid: i32 = 0;
+    const find_ctrl_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_find_controller_for_url") };
+    if (JS_IsFunction(ctx, find_ctrl_fn)) {
+        const cargs_w: [1]JSValue = [ ctrl_url_v ];
+        const cr_v = unsafe { JS_Call(ctx, find_ctrl_fn, global, 1, @ptrCast(&cargs_w[0])) };
+        if (jsIsException(cr_v)) {
+            whpClearExc(ctx);
+        } else {
+            * = JS_ToInt32(ctx, &ctrl_wid, cr_v);
+            JS_FreeValue(ctx, cr_v);
+        }
+    } else if (jsIsException(find_ctrl_fn)) {
+        whpClearExc(ctx);
+    }
+    JS_FreeValue(ctx, find_ctrl_fn);
+
     const ws = JS_NewObject(ctx);
     let bc_part_key_buf: [512]u8 = [0; 512];
     const bc_part_key_s = computeActiveWindowStorageKey(ctx, bc_part_key_buf[0..]);
     unsafe {
         * = JS_SetPropertyStr(ctx, ws, "id", jsInt(id_i));
+        * = JS_SetPropertyStr(ctx, ws, "client_id", jsNewString(ctx, wcid_s));
+        * = JS_SetPropertyStr(ctx, ws, "url", JS_DupValue(ctx, href_v));
+        * = JS_SetPropertyStr(ctx, ws, "controller_wid", jsInt(ctrl_wid));
         * = JS_SetPropertyStr(ctx, ws, "owner", JS_DupValue(ctx, worker_obj));
         * = JS_SetPropertyStr(ctx, ws, "origin", JS_DupValue(ctx, orig_v));
         * = JS_SetPropertyStr(ctx, ws, "bc_part_key", jsNewString(ctx, bc_part_key_s));

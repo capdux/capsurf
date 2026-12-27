@@ -8609,7 +8609,8 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      }
             \\      if (typeof evalRes === "string") {
             \\        var _jsCspInherited = !!(wasInitialJsLoad || (iWin.document && iWin.document._cspInheritedFromParent));
-            \\        Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, keepUrl, evalRes)).then(function () {
+            \\        var _jsApplyOpts = wasInitialJsLoad ? undefined : { navType: "replace" };
+            \\        Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, keepUrl, evalRes, _jsApplyOpts)).then(function () {
             \\          if (iframeEl._navSeq !== seq) return;
             \\          var _newDoc = (iframeEl._contentWindow && iframeEl._contentWindow.document) || iframeEl._contentDocument;
             \\          if (_newDoc) {
