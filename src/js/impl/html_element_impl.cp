@@ -345,6 +345,7 @@ fn isPCENChar(cp: u32): bool {
     if (cp >= 0x30 && cp <= 0x39) return true;
     if (cp >= 0x61 && cp <= 0x7a) return true;
     if (cp >= 0xc0 && cp <= 0xd6) return true;
+    if (cp == 0xd7 || cp == 0x3000) return true;
     if (cp >= 0xd8 && cp <= 0xf6) return true;
     if (cp >= 0xf8 && cp <= 0x37d) return true;
     if (cp >= 0x37f && cp <= 0x1fff) return true;
@@ -355,7 +356,7 @@ fn isPCENChar(cp: u32): bool {
     if (cp >= 0x3001 && cp <= 0xd7ff) return true;
     if (cp >= 0xf900 && cp <= 0xfdcf) return true;
     if (cp >= 0xfdf0 && cp <= 0xfffd) return true;
-    if (cp >= 0x10000 && cp <= 0xeffff) return true;
+    if (cp >= 0x10000 && cp <= 0x10ffff) return true;
     return false;
 }
 
@@ -968,8 +969,64 @@ fn internalsHasValidationMessage(ctx: *JSContext, data: *const ElementInternalsD
     const data = unsafe { @as(*ElementInternalsData, @ptrCast(ptr.?)) };
     if (!assertFormAssociated(ctx, data, "form")) return jsException();
     if (!isObjectOrFunction(data.element)) return jsNull();
-    let cur = unsafe { JS_GetPropertyStr(ctx, data.element, "parentNode") };
     const alloc = std.heap.c_allocator;
+    // HTML form owner: if the `form` content attribute is present and non-empty,
+    // resolve it against the element's root node (document or shadow root).
+    const form_attr = heElGetAttr(ctx, data.element, "form");
+    if (!jsIsNull(form_attr) && !jsIsUndefined(form_attr)) {
+        defer JS_FreeValue(ctx, form_attr);
+        let flen: usize = 0;
+        const fptr = JS_ToCStringLen2(ctx, &flen, form_attr, 0);
+        if (fptr != null) {
+            const has_id = flen > 0;
+            JS_FreeCString(ctx, fptr);
+            if (has_id) {
+                let root = jsNull();
+                const grn = unsafe { JS_GetPropertyStr(ctx, data.element, "getRootNode") };
+                if (JS_IsFunction(ctx, grn)) {
+                    const rn = jsCall0(ctx, grn, data.element);
+                    if (!jsIsException(rn) && isObjectOrFunction(rn)) {
+                        root = rn;
+                    } else {
+                        if (jsIsException(rn)) heClearExc(ctx);
+                        JS_FreeValue(ctx, rn);
+                    }
+                }
+                JS_FreeValue(ctx, grn);
+                if (!isObjectOrFunction(root)) {
+                    JS_FreeValue(ctx, root);
+                    root = unsafe { JS_GetPropertyStr(ctx, data.element, "ownerDocument") };
+                }
+                defer JS_FreeValue(ctx, root);
+                if (isObjectOrFunction(root)) {
+                    const get_by_id = unsafe { JS_GetPropertyStr(ctx, root, "getElementById") };
+                    defer JS_FreeValue(ctx, get_by_id);
+                    if (JS_IsFunction(ctx, get_by_id)) {
+                        const target = jsCall1(ctx, get_by_id, root, form_attr);
+                        if (jsIsException(target)) {
+                            heClearExc(ctx);
+                            return jsNull();
+                        }
+                        if (isObjectOrFunction(target)) {
+                            const nt = getPropIntOrNeg1(ctx, target, "nodeType");
+                            if (nt == 1) {
+                                if (local_s := getElementLocalLower(ctx, target, alloc)) {
+                                    const is_form = std.mem.eql(u8, local_s, "form");
+                                    heFree(alloc, local_s);
+                                    if (is_form) return target;
+                                }
+                            }
+                        }
+                        JS_FreeValue(ctx, target);
+                    }
+                }
+                return jsNull();
+            }
+        }
+    } else {
+        JS_FreeValue(ctx, form_attr);
+    }
+    let cur = unsafe { JS_GetPropertyStr(ctx, data.element, "parentNode") };
     while (isObjectOrFunction(cur)) {
         const nt = getPropIntOrNeg1(ctx, cur, "nodeType");
         if (nt == 1) {
@@ -5658,6 +5715,72 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
     return false;
 }
 
+fn heAreAncestorFramesActive(ctx: *JSContext, start_doc: JSValue): bool {
+    let cur_doc = JS_DupValue(ctx, start_doc);
+    let depth: usize = 0;
+    while (isObjectOrFunction(cur_doc) && depth < 16) : (depth += 1) {
+        let fe = unsafe { JS_GetPropertyStr(ctx, cur_doc, "_iframeElement") };
+        if (jsIsException(fe)) {
+            heClearExc(ctx);
+            fe = jsNull();
+        }
+        if (!isObjectOrFunction(fe)) {
+            JS_FreeValue(ctx, fe);
+            fe = jsNull();
+            const dv = unsafe { JS_GetPropertyStr(ctx, cur_doc, "defaultView") };
+            if (jsIsException(dv)) {
+                heClearExc(ctx);
+            } else if (isObjectOrFunction(dv)) {
+                let wfe = unsafe { JS_GetPropertyStr(ctx, dv, "_frameElement") };
+                if (jsIsException(wfe)) {
+                    heClearExc(ctx);
+                    wfe = jsNull();
+                }
+                if (!isObjectOrFunction(wfe)) {
+                    JS_FreeValue(ctx, wfe);
+                    wfe = unsafe { JS_GetPropertyStr(ctx, dv, "frameElement") };
+                    if (jsIsException(wfe)) {
+                        heClearExc(ctx);
+                        wfe = jsNull();
+                    }
+                }
+                fe = wfe;
+            }
+            JS_FreeValue(ctx, dv);
+        }
+        if (!isObjectOrFunction(fe)) {
+            JS_FreeValue(ctx, fe);
+            JS_FreeValue(ctx, cur_doc);
+            return true;
+        }
+        const parent_doc = unsafe { JS_GetPropertyStr(ctx, fe, "ownerDocument") };
+        if (jsIsException(parent_doc)) {
+            heClearExc(ctx);
+            JS_FreeValue(ctx, fe);
+            JS_FreeValue(ctx, cur_doc);
+            return true;
+        }
+        if (!isObjectOrFunction(parent_doc) || heIsSameObj(parent_doc, cur_doc)) {
+            JS_FreeValue(ctx, parent_doc);
+            JS_FreeValue(ctx, fe);
+            JS_FreeValue(ctx, cur_doc);
+            return true;
+        }
+        const p_active = unsafe { JS_GetPropertyStr(ctx, parent_doc, "_activeElement") };
+        const fe_is_active = heIsSameObj(p_active, fe);
+        JS_FreeValue(ctx, p_active);
+        JS_FreeValue(ctx, fe);
+        JS_FreeValue(ctx, cur_doc);
+        if (!fe_is_active) {
+            JS_FreeValue(ctx, parent_doc);
+            return false;
+        }
+        cur_doc = parent_doc;
+    }
+    JS_FreeValue(ctx, cur_doc);
+    return true;
+}
+
 @c fn qjs_he_focus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (!heIsFocusableElement(ctx, this_val)) return jsUndefined();
@@ -5677,10 +5800,15 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
     if (isObjectOrFunction(doc)) {
         const cur_active = unsafe { JS_GetPropertyStr(ctx, doc, "_activeElement") };
         if (heIsSameObj(cur_active, this_val)) {
+            if (heAreAncestorFramesActive(ctx, doc)) {
+                JS_FreeValue(ctx, cur_active);
+                return jsUndefined();
+            }
+            // Inner document still remembers this_val as _activeElement, but an ancestor
+            // frame lost focus (e.g., focus moved to outer document). Fall through to
+            // re-activate ancestor frames and scroll this_val + frame into view.
             JS_FreeValue(ctx, cur_active);
-            return jsUndefined();
-        }
-        if (isObjectOrFunction(cur_active)) {
+        } else if (isObjectOrFunction(cur_active)) {
             prev_active = cur_active;
             same_owner_doc = heSameOwnerDoc(ctx, prev_active, this_val);
         } else {

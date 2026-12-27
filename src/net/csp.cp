@@ -140,8 +140,9 @@ fn parseCspUrl(url: []const u8): CspUrlView? {
     }
 
     const proto_sep = std.mem.indexOf(u8, full, "://");
-    if (proto_sep == null) {
-        if (c_idx := std.mem.indexOfScalar(u8, full, ':')) {
+    const first_colon = std.mem.indexOfScalar(u8, full, ':');
+    if (proto_sep == null || (first_colon != null && first_colon.? < proto_sep.?)) {
+        if (c_idx := first_colon) {
             return CspUrlView{
                 protocol: full[0 .. c_idx + 1],
                 pathname: full[c_idx + 1 ..],

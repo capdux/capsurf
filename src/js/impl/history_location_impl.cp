@@ -2077,22 +2077,42 @@ fn hlDispatchWindowFocusEvent(ctx: *JSContext, global: JSValue, target: JSValue,
     }
 }
 
+fn hlUnwrapRawWin(ctx: *JSContext, v: JSValue): JSValue {
+    if (v.tag != JS_TAG_OBJECT || jsIsNull(v)) return JS_DupValue(ctx, v);
+    const raw = hlGetPropStr(ctx, v, "__capsurf_raw_win");
+    if (jsIsException(raw)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return JS_DupValue(ctx, v);
+    }
+    if (raw.tag == JS_TAG_OBJECT && !jsIsNull(raw)) {
+        return raw;
+    }
+    JS_FreeValue(ctx, raw);
+    return JS_DupValue(ctx, v);
+}
+
 fn hlIsAncestorWindow(ctx: *JSContext, candidate: JSValue, win: JSValue): bool {
     if (candidate.tag != JS_TAG_OBJECT || jsIsNull(candidate)) return false;
     if (win.tag != JS_TAG_OBJECT || jsIsNull(win)) return false;
-    let cur = hlGetPropStr(ctx, win, "parent");
-    if (jsIsException(cur)) {
+    const raw_cand = hlUnwrapRawWin(ctx, candidate);
+    defer JS_FreeValue(ctx, raw_cand);
+    const raw_win = hlUnwrapRawWin(ctx, win);
+    defer JS_FreeValue(ctx, raw_win);
+    let cur_p = hlGetPropStr(ctx, raw_win, "parent");
+    if (jsIsException(cur_p)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
         return false;
     }
-    let prev_id = win.u.uint64;
+    let prev_id = raw_win.u.uint64;
     let depth: i32 = 0;
-    while (cur.tag == JS_TAG_OBJECT && !jsIsNull(cur) && depth < 16) : (depth += 1) {
+    while (cur_p.tag == JS_TAG_OBJECT && !jsIsNull(cur_p) && depth < 16) : (depth += 1) {
+        const cur = hlUnwrapRawWin(ctx, cur_p);
+        JS_FreeValue(ctx, cur_p);
         if (cur.u.uint64 == prev_id) {
             JS_FreeValue(ctx, cur);
             return false;
         }
-        if (cur.tag == candidate.tag && cur.u.uint64 == candidate.u.uint64) {
+        if (cur.tag == raw_cand.tag && cur.u.uint64 == raw_cand.u.uint64) {
             JS_FreeValue(ctx, cur);
             return true;
         }
@@ -2103,9 +2123,9 @@ fn hlIsAncestorWindow(ctx: *JSContext, candidate: JSValue, win: JSValue): bool {
             JS_FreeValue(ctx, JS_GetException(ctx));
             return false;
         }
-        cur = next;
+        cur_p = next;
     }
-    JS_FreeValue(ctx, cur);
+    JS_FreeValue(ctx, cur_p);
     return false;
 }
 

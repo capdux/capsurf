@@ -1343,16 +1343,17 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
                     }
                 }
                 JS_FreeValue(ctx, mt_v);
+                const ssrc_s = jsValToAllocSlice(ctx, src_val, alloc);
+                defer if (ss := ssrc_s) unsafe { alloc.free(ss); }
+                const sfn_z = if (ss := ssrc_s) ndcDupeZ(alloc, ss) else null;
+                defer if (sz := sfn_z) unsafe { alloc.free(sz); }
                 let ev_r = jsUndefined();
                 if (is_mod_eval) {
-                    const msrc_s = jsValToAllocSlice(ctx, src_val, alloc);
-                    defer if (ms := msrc_s) unsafe { alloc.free(ms); }
-                    const mfn_z = if (ms := msrc_s) ndcDupeZ(alloc, ms) else null;
-                    defer if (mz := mfn_z) unsafe { alloc.free(mz); }
-                    const mfn_ptr: [*:0]const u8 = if (mz := mfn_z) mz.ptr else "<module>";
+                    const mfn_ptr: [*:0]const u8 = if (sz := sfn_z) sz.ptr else "<module>";
                     ev_r = JS_Eval(ctx, cs.ptr, code_str.len, mfn_ptr, 1);
                 } else {
-                    ev_r = JS_Eval(ctx, cs.ptr, code_str.len, "<script>", 0);
+                    const sfn_ptr: [*:0]const u8 = if (sz := sfn_z) sz.ptr else "<script>";
+                    ev_r = JS_Eval(ctx, cs.ptr, code_str.len, sfn_ptr, 0);
                 }
                 if (jsIsException(ev_r)) {
                     const exc = JS_GetException(ctx);

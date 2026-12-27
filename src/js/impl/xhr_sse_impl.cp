@@ -2354,10 +2354,12 @@ fn esFail(ctx: *JSContext, es_obj: JSValue, d: *EventSourceData) {
     unsafe {
         * = JS_SetPropertyStr(ctx, hdr_obj, "Accept", jsNewString(ctx, "text/event-stream"));
         * = JS_SetPropertyStr(ctx, init_obj, "headers", hdr_obj);
+        * = JS_SetPropertyStr(ctx, init_obj, "mode", jsNewString(ctx, "cors"));
+        * = JS_SetPropertyStr(ctx, init_obj, "cache", jsNewString(ctx, "no-store"));
         * = JS_SetPropertyStr(ctx, init_obj, "credentials", jsNewString(ctx, if (d.with_credentials) "include" else "same-origin"));
     }
 
-    const send_owner_win = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerWindow") };
+    const send_owner_win = unsafe { JS_GetPropertyStr(ctx, es_obj, "_ownerWindow") };
     defer JS_FreeValue(ctx, send_owner_win);
     const fetch_this = if (send_owner_win.tag == JS_TAG_OBJECT) send_owner_win else global;
 

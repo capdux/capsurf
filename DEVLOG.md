@@ -2316,3 +2316,8 @@
 ### Phase 2941 (2026-12-28) — **单轮 `+11 PASS / 0 回归`，`wpt-tier1` 达 `1,430 / 1,933 (73.98%)`，总计 `13,127 / 13,734 (95.58%)`**
 - **CSP `rem 1` Wave 3 7/7 全绿**：`eval_guard_js` 跳过 wrapper 栈帧、`wptStripSuspiciousScriptNonces`、解析期 `<object>`/`<embed>` `object-src`、`img.src` `queueMicrotask` 派发、`el.onload` 临时恢复 `g.Function`。
 - **CE / Focus / NavTiming +4 PASS**：`Document-createElementNS` 10/10（防 scoped 升级被覆盖回 `HTMLElement`）、`element-internals-shadowroot` 7/7（`_preDefinition`）、`focus-restoration-in-same-site-iframes-window` 1/1（`hlIsAncestorWindow`）、`prefetch-transfer-size-iframe` 1/1（`<link rel="prefetch">`）。
+
+### Phase 2942 (2026-12-28) — **单轮 `+5 PASS / 0 回归`，`wpt-tier1` 达 `1,435 / 1,933 (74.24%)`，总计 `13,132 / 13,734 (95.62%)`**
+- `src/net/csp.cp` `parseCspUrl` 检查 `first_colon < proto_sep` 修复 `blob:http://...` 协议解析，`source-file-blob-scheme.html` 转绿。
+- `html_element_impl.cp` + `history_location_impl.cp` 收官 `ElementInternals-form` 2/2、`registries/define` 70/70、`focus-restoration-in-different-site-iframes-window` 1/1、`focus-contenteditable-element-in-iframe-scroll-into-view` 1/1。
+- 距离转绿仅 1 行：`source-file-data-scheme.html`（QuickJS `Error.stack` 截断超长 `data:` URL）、`cached-image-gets-single-entry.html`（`7->4->3`，剩 `wpt_native_runner.cp:14229`）。

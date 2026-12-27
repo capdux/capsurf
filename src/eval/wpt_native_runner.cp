@@ -15878,6 +15878,7 @@ pub struct WptNativeRunner {
                     "  var evalFallback = (prevEval && prevEval.__capsurf_tt_wrapped) ? prevEval : origEval;\n" ++
                     "  function fireEvalSpv(sample) {\n" ++
                     "    try {\n" ++
+                    "      var srcFile = '';\n" ++
                     "      var lineNo = 0, colNo = 0;\n" ++
                     "      try {\n" ++
                     "        var st = String((new g.Error()).stack || '').split('\\n');\n" ++
@@ -15888,6 +15889,17 @@ pub struct WptNativeRunner {
                     "          if (m) {\n" ++
                     "            lineNo = parseInt(m[1], 10) || 0;\n" ++
                     "            colNo = parseInt(m[2], 10) || 0;\n" ++
+                    "            var loc = ln.slice(0, m.index);\n" ++
+                    "            var op = loc.lastIndexOf('(');\n" ++
+                    "            if (op !== -1) loc = loc.slice(op + 1);\n" ++
+                    "            loc = loc.replace(/^\\s*at\\s+/, '').trim();\n" ++
+                    "            if (/^data:/i.test(loc)) loc = 'data';\n" ++
+                    "            else if (/^blob:/i.test(loc)) loc = 'blob';\n" ++
+                    "            else if (/^filesystem:/i.test(loc)) loc = 'filesystem';\n" ++
+                    "            else if (/^about:/i.test(loc)) loc = 'about';\n" ++
+                    "            else if (/^javascript:/i.test(loc)) loc = 'javascript';\n" ++
+                    "            else if (loc === '<script>' || loc === '<eval>') loc = '';\n" ++
+                    "            srcFile = loc;\n" ++
                     "            break;\n" ++
                     "          }\n" ++
                     "        }\n" ++
@@ -15904,6 +15916,7 @@ pub struct WptNativeRunner {
                     "        originalPolicy: g.__capsurf_csp_orig_policy || '',\n" ++
                     "        disposition: 'enforce',\n" ++
                     "        sample: String(sample == null ? '' : sample).slice(0, 40),\n" ++
+                    "        sourceFile: srcFile,\n" ++
                     "        lineNumber: lineNo,\n" ++
                     "        columnNumber: colNo,\n" ++
                     "        statusCode: 200\n" ++

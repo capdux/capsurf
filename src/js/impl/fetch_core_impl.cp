@@ -163,6 +163,7 @@ pub struct FetchAsyncState {
     is_navigation: bool,
     initiator_type: []u8,
     settled: bool,
+    from_cache: bool,
     start_mono_ns: u64,
     sw_wid: i32,
     sw_ctrl_win: JSValue,
@@ -1350,13 +1351,67 @@ fn fcIsPrivateNetworkAllowed(ctx: *JSContext): bool {
     return jsToBool(ctx, val);
 }
 
+fn fcContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
+    if (needle.len == 0) return true;
+    if (haystack.len < needle.len) return false;
+    let i: usize = 0;
+    while (i + needle.len <= haystack.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(haystack[i..i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
+fn fcIsResponseCacheableForImg(req_cache_mode: []const u8, resp_hdrs: []const FetchHeaderEntry): bool {
+    if (std.mem.eql(u8, req_cache_mode, "no-store") ||
+        std.mem.eql(u8, req_cache_mode, "no-cache") ||
+        std.mem.eql(u8, req_cache_mode, "reload"))
+    {
+        return false;
+    }
+    if (cc := fcFindHeader(resp_hdrs, "cache-control")) {
+        if (fcContainsIgnoreCase(cc, "no-store") ||
+            fcContainsIgnoreCase(cc, "no-cache") ||
+            fcContainsIgnoreCase(cc, "max-age=0"))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn fcCheckAndMarkImgRtCache(ctx: *JSContext, ctrl_win: JSValue, url: []const u8): bool {
+    if (url.len == 0) return false;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const target_win = if (ctrl_win.tag == JS_TAG_OBJECT && !jsIsNull(ctrl_win)) ctrl_win else global;
+    let cache_obj = unsafe { JS_GetPropertyStr(ctx, target_win, "__capsurf_img_rt_cache") };
+    if (cache_obj.tag != JS_TAG_OBJECT || jsIsNull(cache_obj)) {
+        JS_FreeValue(ctx, cache_obj);
+        cache_obj = JS_NewObject(ctx);
+        if (cache_obj.tag != JS_TAG_OBJECT) return false;
+        * = unsafe { JS_SetPropertyStr(ctx, target_win, "__capsurf_img_rt_cache", JS_DupValue(ctx, cache_obj)) };
+    }
+    defer JS_FreeValue(ctx, cache_obj);
+
+    let key_buf: [2048]u8 = undefined;
+    if (url.len >= key_buf.len) return false;
+    std.mem.copyForwards(u8, key_buf[0..url.len], url);
+    key_buf[url.len] = 0;
+    const existing = unsafe { JS_GetPropertyStr(ctx, cache_obj, @ptrCast(&key_buf[0])) };
+    const hit = jsToBool(ctx, existing);
+    JS_FreeValue(ctx, existing);
+    if (hit) return true;
+    * = unsafe { JS_SetPropertyStr(ctx, cache_obj, @ptrCast(&key_buf[0]), jsBool(true)) };
+    return false;
+}
+
 fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
     if (st.settled) {
         JS_FreeValue(ctx, resp);
         return;
     }
     st.settled = true;
-    if (!st.is_navigation) {
+    if (!st.is_navigation && !st.from_cache) {
         const init_type = if (st.initiator_type.len > 0) st.initiator_type else "fetch";
         recordResourceTimingForWindow(ctx, st.sw_ctrl_win, st.url, init_type, st.start_mono_ns);
     } else if (std.mem.eql(u8, st.initiator_type, "iframe") || std.mem.eql(u8, st.initiator_type, "document")) {
@@ -2064,6 +2119,15 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                     fcFreeSlice(alloc, b64_s);
                 }
 
+                if (!st.is_navigation &&
+                    std.mem.eql(u8, st.initiator_type, "img") &&
+                    std.mem.eql(u8, st.method, "GET") &&
+                    status_i >= 200 && status_i < 300 &&
+                    fcIsResponseCacheableForImg(st.cache_mode, resp_hdrs.items))
+                {
+                    st.from_cache = fcCheckAndMarkImgRtCache(ctx, st.sw_ctrl_win, st.url);
+                }
+
                 const res_type: []const u8 = if (!final_is_cross) "basic" else "cors";
                 // Navigation responses need full headers (e.g. CSP frame-ancestors, Referrer-Policy).
                 const hdr_res_type: []const u8 = if (st.is_navigation) "basic" else res_type;
@@ -2640,6 +2704,7 @@ fn fcExecuteHttpFetch(
         is_navigation: is_navigation,
         initiator_type: fcAllocCopy(alloc, initiator_type),
         settled: false,
+        from_cache: false,
         start_mono_ns: perfMonotonicNs(),
         sw_wid: sw_wid,
         sw_ctrl_win: JS_DupValue(ctx, ctrl_win),
