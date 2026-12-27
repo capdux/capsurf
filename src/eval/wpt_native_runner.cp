@@ -66,9 +66,25 @@ import {
 } from "../js/qjs_engine.cp";
 import { JsDomContext, mountDom, createJsElement } from "../js/dom_binding.cp";
 import { wptHideAndSyncNonces } from "./wpt_nonce_helper.cp";
+import {
+    PendingCspEvent,
+    wptQueueCspEvent,
+    wptEnforceAndCollectCspAttrs,
+    wptDispatchPendingImgError,
+} from "./wpt_csp_helper.cp";
 import { CookieJar } from "../net/cookies.cp";
 import { gunzipWithLimit, inflateWithLimit, inflateRawWithLimit, brotliDecompress, zstdDecompress } from "cap:pack";
-import { CspPolicy, parseCsp, isInlineScriptAllowed, isExternalScriptAllowed, isInlineStyleAllowed } from "../net/csp.cp";
+import {
+    CspPolicy,
+    parseCsp,
+    isInlineScriptAllowed,
+    isExternalScriptAllowed,
+    isInlineStyleAllowed,
+    isInlineEventHandlerAllowed,
+    isStyleAttrAllowed,
+    isImageAllowed,
+    isEvalAllowed,
+} from "../net/csp.cp";
 import { RichHttpCache, RichLookupKind, isSafeHttpMethod } from "../net/http_cache.cp";
 import {
     isCorsUnsafeRequestHeader,
@@ -14059,7 +14075,13 @@ pub struct WptNativeRunner {
             ctx.freeValue(id_val);
         }
 
-        // 1c. Enforce CSP style-src-elem on parser-inserted <style> elements
+        // 1c. Enforce CSP style-src-elem, script-src-attr, style-src-attr, and img-src on parser-inserted elements.
+        // Block disallowed styles/handlers immediately before layout & scripts; queue violation/error events
+        // so listeners registered by inline <script> tags receive them right before DOMContentLoaded/load.
+        let pending_csp_events = ManagedVec<PendingCspEvent>.init(allocator);
+        defer pending_csp_events.deinit();
+        let pending_csp_pool = OwnedBytes.init(allocator);
+        defer pending_csp_pool.deinit();
         if (g_wpt_csp_count > 0) {
             const total_style_nodes = doc.nodeCount();
             let style_buf = OwnedBytes.init(allocator);
@@ -14100,10 +14122,27 @@ pub struct WptNativeRunner {
                             }
                             cch = doc.nodes.items[@as(usize, cch)].next_sibling;
                         }
-                        wptDispatchCspViolation(ctx.raw_ctx, "inline", "style-src-elem", "style-src-elem", style_buf.items);
+                        wptQueueCspEvent(
+                            &pending_csp_events,
+                            &pending_csp_pool,
+                            st_nid,
+                            "inline",
+                            "style-src-elem",
+                            "style-src-elem",
+                            style_buf.items,
+                            false,
+                        )?;
                     }
                 }
             }
+            wptEnforceAndCollectCspAttrs(
+                &doc,
+                g_wpt_csp_policies[0..g_wpt_csp_count],
+                wptDocOrigin(),
+                wptDocBaseUrl(),
+                &pending_csp_events,
+                &pending_csp_pool,
+            )?;
         }
 
         // 1d. HTML §6.6.6: Hide parser-inserted nonce attributes into [[CryptographicNonce]]
@@ -14843,6 +14882,24 @@ pub struct WptNativeRunner {
                         if (dc := dom_ctx) {
                             wptInvalidateChildrenCache(&ctx, dc, dn.parent);
                         }
+                    }
+                }
+            }
+        }
+
+        // 2a-0. Dispatch queued parser-phase CSP violations and blocked <img> error events
+        // now that inline <script> tags have registered their event listeners / async_tests.
+        if (pending_csp_events.items.len > 0) {
+            const pool_bytes = pending_csp_pool.items;
+            let cei: usize = 0;
+            while (cei < pending_csp_events.items.len) : (cei += 1) {
+                const ev = pending_csp_events.items[cei];
+                const b_uri = pool_bytes[ev.uri_off .. ev.uri_off + ev.uri_len];
+                const s_txt = pool_bytes[ev.sample_off .. ev.sample_off + ev.sample_len];
+                wptDispatchCspViolation(ctx.raw_ctx, b_uri, ev.effective_dir, ev.violated_dir, s_txt);
+                if (ev.is_img_error && ev.node_id != NULL_NODE) {
+                    if (dc := dom_ctx) {
+                        wptDispatchPendingImgError(ctx.raw_ctx, dc, ev.node_id);
                     }
                 }
             }
