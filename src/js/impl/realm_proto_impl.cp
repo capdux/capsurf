@@ -6,6 +6,9 @@ import {
     JSContext,
     JSValue,
     JS_TAG_OBJECT,
+    JS_TAG_STRING,
+    JS_ToCStringLen2,
+    JS_FreeCString,
     JS_GetGlobalObject,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
@@ -261,7 +264,25 @@ pub fn webidlBindToRealmWindow(ctx: *JSContext, result_obj: JSValue, owner_win: 
     }
     defer JS_FreeValue(ctx, realm_proto);
 
-    if (rpIsObj(realm_proto)) {
+    let skip_ce_proto = false;
+    const ce_st = rpGetPropSafe(ctx, result_obj, "_customElementState");
+    if (!jsIsUndefined(ce_st) && !jsIsNull(ce_st)) {
+        let ce_len: usize = 0;
+        const ce_ptr = JS_ToCStringLen2(ctx, &ce_len, ce_st, 0);
+        if (ce_ptr != null) {
+            const ce_s = unsafe { ce_ptr.?[0..ce_len] };
+            if (std.mem.eql(u8, ce_s, "custom") ||
+                std.mem.eql(u8, ce_s, "precustomized") ||
+                std.mem.eql(u8, ce_s, "failed"))
+            {
+                skip_ce_proto = true;
+            }
+            JS_FreeCString(ctx, ce_ptr);
+        }
+    }
+    JS_FreeValue(ctx, ce_st);
+
+    if (!skip_ce_proto && rpIsObj(realm_proto)) {
         const rc = JS_SetPrototype(ctx, result_obj, realm_proto);
         if (rc < 0) rpClearExc(ctx);
     }

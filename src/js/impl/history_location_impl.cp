@@ -1051,6 +1051,9 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
                 const is_intr = jsToBool(ctx, intr_val);
                 JS_FreeValue(ctx, intr_val);
                 if (is_intr) {
+                    // Materialize entry 0 with the pre-navigation URL before mutating nav.current_href
+                    const pre_cur_entry = hlGetPropStr(ctx, nav_inst, "currentEntry");
+                    JS_FreeValue(ctx, pre_cur_entry);
                     unsafe {
                         * = JS_DefinePropertyValueStr(ctx, nav_inst, "__nav_ongoing_ev", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                     }

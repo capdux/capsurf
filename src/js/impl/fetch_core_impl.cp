@@ -161,6 +161,7 @@ pub struct FetchAsyncState {
     redirected: bool,
     is_cross: bool,
     is_navigation: bool,
+    is_reload_navigation: bool,
     initiator_type: []u8,
     settled: bool,
     from_cache: bool,
@@ -2488,6 +2489,9 @@ fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncStat
             JS_FreeValue(ctx, exc);
         }
         JS_FreeValue(ctx, alloc_cid_fn);
+        if (st.is_reload_navigation) {
+            * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "isReloadNavigation", jsBool(true)) };
+        }
     }
     if (st.body_bytes.len > 0) {
         * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "body", jsNewString(ctx, st.body_bytes)) };
@@ -2643,6 +2647,7 @@ fn fcExecuteHttpFetch(
     initial_mime: []const u8,
     req_headers: *ManagedVec<FetchHeaderEntry>,
     is_navigation: bool,
+    is_reload_navigation: bool,
     initiator_type: []const u8,
     sw_wid: i32,
     ctrl_win: JSValue,
@@ -2702,6 +2707,7 @@ fn fcExecuteHttpFetch(
         redirected: false,
         is_cross: false,
         is_navigation: is_navigation,
+        is_reload_navigation: is_reload_navigation,
         initiator_type: fcAllocCopy(alloc, initiator_type),
         settled: false,
         from_cache: false,
@@ -2941,12 +2947,16 @@ fn fcExecuteHttpFetch(
     defer fcFreeSlice(alloc, loc_info.origin);
 
     let is_navigation = false;
+    let is_reload_navigation = false;
     let initiator_type_s: []u8 = g_empty_u8[0..0];
     defer fcFreeSlice(alloc, initiator_type_s);
     if (argc >= 2 && init_val.tag == JS_TAG_OBJECT) {
         const nav_v = unsafe { JS_GetPropertyStr(ctx, init_val, "_isNavigation") };
         is_navigation = jsToBool(ctx, nav_v);
         JS_FreeValue(ctx, nav_v);
+        const reload_v = unsafe { JS_GetPropertyStr(ctx, init_val, "_isReloadNavigation") };
+        is_reload_navigation = jsToBool(ctx, reload_v);
+        JS_FreeValue(ctx, reload_v);
         const rt_v = unsafe { JS_GetPropertyStr(ctx, init_val, "_resourceType") };
         if (rt_v.tag == JS_TAG_STRING) {
             initiator_type_s = fcJsStrDup(ctx, rt_v, alloc);
@@ -3062,6 +3072,7 @@ fn fcExecuteHttpFetch(
         mime_s,
         &req_headers,
         is_navigation,
+        is_reload_navigation,
         initiator_type,
         sw_wid,
         ctrl_win,

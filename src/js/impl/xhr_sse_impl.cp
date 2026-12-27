@@ -2341,7 +2341,11 @@ fn esFail(ctx: *JSContext, es_obj: JSValue, d: *EventSourceData) {
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const fetch_fn = unsafe { JS_GetPropertyStr(ctx, global, "fetch") };
+    let fetch_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_native_fetch") };
+    if (!JS_IsFunction(ctx, fetch_fn)) {
+        if (jsIsException(fetch_fn)) clearPendingException(ctx) else JS_FreeValue(ctx, fetch_fn);
+        fetch_fn = unsafe { JS_GetPropertyStr(ctx, global, "fetch") };
+    }
     defer JS_FreeValue(ctx, fetch_fn);
     if (!JS_IsFunction(ctx, fetch_fn)) {
         esFail(ctx, es_obj, d);

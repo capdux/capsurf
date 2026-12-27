@@ -1300,6 +1300,15 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
         constructed = false;
         const exc = JS_GetException(ctx);
         unsafe { * = JS_SetPropertyStr(ctx, element, "_customElementState", jsNewString(ctx, "failed")); }
+        const unk_ctor = unsafe { JS_GetPropertyStr(ctx, g, "HTMLUnknownElement") };
+        if (isObjectOrFunction(unk_ctor)) {
+            const unk_proto = unsafe { JS_GetPropertyStr(ctx, unk_ctor, "prototype") };
+            if (isObjectOrFunction(unk_proto)) {
+                * = JS_SetPrototype(ctx, element, unk_proto);
+            }
+            JS_FreeValue(ctx, unk_proto);
+        }
+        JS_FreeValue(ctx, unk_ctor);
         reportUpgradeError(ctx, exc, tag_name_buf);
         JS_FreeValue(ctx, exc);
     } else {
@@ -1551,6 +1560,45 @@ fn createCustomElementRegistryInstance(ctx: *JSContext, existing_state_holder: J
         JS_FreeValue(ctx, target);
     }
 
+    // Customized built-in direct construction: `new MyParagraph()` when not upgrading
+    if (state := getCeRealmState(ctx)) {
+        const def = jsCollGet(ctx, state.by_ctor_map, new_target);
+        defer JS_FreeValue(ctx, def);
+        if (isObjectOrFunction(def)) {
+            const ext_tag = unsafe { JS_GetPropertyStr(ctx, def, "extendsTag") };
+            defer JS_FreeValue(ctx, ext_tag);
+            const has_ext = !jsIsNull(ext_tag) && !jsIsUndefined(ext_tag) && ext_tag.tag == JS_TAG_STRING && JS_ToBool(ctx, ext_tag) > 0;
+            if (has_ext) {
+                const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+                defer JS_FreeValue(ctx, doc);
+                if (isObjectOrFunction(doc)) {
+                    const create_el = unsafe { JS_GetPropertyStr(ctx, doc, "createElement") };
+                    defer JS_FreeValue(ctx, create_el);
+                    if (JS_IsFunction(ctx, create_el)) {
+                        const el = jsCall1(ctx, create_el, doc, ext_tag);
+                        if (jsIsException(el)) return el;
+                        if (isObjectOrFunction(el)) {
+                            const reg_name = unsafe { JS_GetPropertyStr(ctx, def, "name") };
+                            if (!jsIsUndefined(reg_name) && !jsIsNull(reg_name)) {
+                                unsafe { * = JS_DefinePropertyValueStr(ctx, el, "_isValue", reg_name, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+                            } else {
+                                JS_FreeValue(ctx, reg_name);
+                            }
+                            unsafe { * = JS_SetPropertyStr(ctx, el, "_customElementState", jsNewString(ctx, "custom")); }
+                            const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+                            if (isObjectOrFunction(nt_proto)) {
+                                * = JS_SetPrototype(ctx, el, nt_proto);
+                            }
+                            JS_FreeValue(ctx, nt_proto);
+                            return el;
+                        }
+                        JS_FreeValue(ctx, el);
+                    }
+                }
+            }
+        }
+    }
+
     return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
@@ -1565,6 +1613,8 @@ fn createCustomElementRegistryInstance(ctx: *JSContext, existing_state_holder: J
 }
 
 fn wrapBuiltinHtmlCtors(ctx: *JSContext, global_obj: JSValue) {
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLParagraphElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLDivElement");
     wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLDetailsElement");
     wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLLIElement");
     wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLAudioElement");

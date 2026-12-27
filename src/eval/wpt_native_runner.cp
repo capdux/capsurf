@@ -32,6 +32,7 @@ import {
     JS_SetPrototype,
     JS_GetPropertyUint32,
     JS_SetPropertyUint32,
+    JS_NewObject,
     JS_NewArray,
     JS_SetModuleLoaderFunc,
     JS_ToInt32,
@@ -14164,7 +14165,133 @@ fn wptDispatchParserImgLoadEvents(
     }
 }
 
-fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document) {
+fn wptUpgradeParserCustomElement(ctx: *JsContext, dc: *JsDomContext, doc: *const Document, nid: NodeId) {
+    const ni = @as(usize, nid);
+    if (ni == 0 || ni >= doc.nodes.items.len) return;
+    const node = &doc.nodes.items[ni];
+    if (node.node_type != NodeType.Element) return;
+    if (std.mem.indexOfScalar(u8, node.tag_name, '-') == null) return;
+    let tag_buf: [256]u8 = undefined;
+    if (node.tag_name.len == 0 || node.tag_name.len > tag_buf.len) return;
+    let ti: usize = 0;
+    while (ti < node.tag_name.len) : (ti += 1) {
+        tag_buf[ti] = std.ascii.toLower(node.tag_name[ti]);
+    }
+    const lower_tag = tag_buf[0..node.tag_name.len];
+
+    const g = ctx.getGlobal();
+    defer ctx.freeValue(g);
+    const ce_reg = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "customElements") };
+    defer ctx.freeValue(ce_reg);
+    if (ce_reg.tag != JS_TAG_OBJECT) return;
+    const get_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, ce_reg, "get") };
+    defer ctx.freeValue(get_fn);
+    if (!JS_IsFunction(ctx.raw_ctx, get_fn)) return;
+    const tag_js = JS_NewStringLen(ctx.raw_ctx, lower_tag.ptr, lower_tag.len);
+    defer ctx.freeValue(tag_js);
+    let gargs: [1]JSValue = [tag_js];
+    const ctor = unsafe { JS_Call(ctx.raw_ctx, get_fn, ce_reg, 1, @ptrCast(&gargs[0])) };
+    defer ctx.freeValue(ctor);
+    if (jsIsException(ctor)) {
+        ctx.freeValue(ctx.getException());
+        return;
+    }
+    if (!JS_IsFunction(ctx.raw_ctx, ctor)) return;
+
+    const up_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "upgradeCustomElement") };
+    defer ctx.freeValue(up_fn);
+    if (!JS_IsFunction(ctx.raw_ctx, up_fn)) return;
+
+    const el = createJsElement(ctx.raw_ctx, dc, nid);
+    defer ctx.freeValue(el);
+    if (el.tag != JS_TAG_OBJECT) return;
+
+    // Check if already upgraded to this constructor's prototype
+    const cproto = unsafe { JS_GetPropertyStr(ctx.raw_ctx, ctor, "prototype") };
+    if (cproto.tag == JS_TAG_OBJECT) {
+        const ipo = unsafe { JS_GetPropertyStr(ctx.raw_ctx, cproto, "isPrototypeOf") };
+        if (JS_IsFunction(ctx.raw_ctx, ipo)) {
+            let iargs: [1]JSValue = [el];
+            const ir = unsafe { JS_Call(ctx.raw_ctx, ipo, cproto, 1, @ptrCast(&iargs[0])) };
+            const already = !jsIsException(ir) && jsToBool(ctx.raw_ctx, ir);
+            if (jsIsException(ir)) ctx.freeValue(ctx.getException()) else ctx.freeValue(ir);
+            if (already) {
+                ctx.freeValue(ipo);
+                ctx.freeValue(cproto);
+                return;
+            }
+        }
+        ctx.freeValue(ipo);
+    }
+    ctx.freeValue(cproto);
+
+    // Snapshot initial attribute count before parser construction
+    let init_attr_len: i32 = 0;
+    const init_attrs_v = unsafe { JS_GetPropertyStr(ctx.raw_ctx, el, "attributes") };
+    if (init_attrs_v.tag == JS_TAG_OBJECT) {
+        const lv = unsafe { JS_GetPropertyStr(ctx.raw_ctx, init_attrs_v, "length") };
+        * = JS_ToInt32(ctx.raw_ctx, &init_attr_len, lv);
+        ctx.freeValue(lv);
+    }
+    ctx.freeValue(init_attrs_v);
+
+    const opts = JS_NewObject(ctx.raw_ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx.raw_ctx, opts, "tagName", JS_DupValue(ctx.raw_ctx, tag_js));
+        * = JS_SetPropertyStr(ctx.raw_ctx, opts, "fireConnectedCallback", jsBool(true));
+    }
+    let uargs: [3]JSValue = [el, ctor, opts];
+    const ur = unsafe { JS_Call(ctx.raw_ctx, up_fn, g, 3, @ptrCast(&uargs[0])) };
+    if (jsIsException(ur)) ctx.freeValue(ctx.getException()) else ctx.freeValue(ur);
+    ctx.freeValue(opts);
+
+    // Perform microtask checkpoint immediately when stack is empty inside the parser
+    ctx.drainJobs();
+
+    // Post-construction conformance check: no new attributes may be added during construction/microtasks
+    let after_attr_len: i32 = 0;
+    const after_attrs_v = unsafe { JS_GetPropertyStr(ctx.raw_ctx, el, "attributes") };
+    if (after_attrs_v.tag == JS_TAG_OBJECT) {
+        const lv2 = unsafe { JS_GetPropertyStr(ctx.raw_ctx, after_attrs_v, "length") };
+        * = JS_ToInt32(ctx.raw_ctx, &after_attr_len, lv2);
+        ctx.freeValue(lv2);
+    }
+    if (after_attr_len > init_attr_len) {
+        // Remove newly added attributes so the element behaves like a fresh HTMLUnknownElement
+        const rem_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, el, "removeAttribute") };
+        if (JS_IsFunction(ctx.raw_ctx, rem_fn) && after_attrs_v.tag == JS_TAG_OBJECT) {
+            let ri: i32 = after_attr_len - 1;
+            while (ri >= init_attr_len) : (ri -= 1) {
+                const a_item = JS_GetPropertyUint32(ctx.raw_ctx, after_attrs_v, @as(u32, @intCast(ri)));
+                if (a_item.tag == JS_TAG_OBJECT) {
+                    const aname = unsafe { JS_GetPropertyStr(ctx.raw_ctx, a_item, "name") };
+                    if (aname.tag == JS_TAG_STRING) {
+                        let rargs: [1]JSValue = [aname];
+                        const rr = unsafe { JS_Call(ctx.raw_ctx, rem_fn, el, 1, @ptrCast(&rargs[0])) };
+                        if (jsIsException(rr)) ctx.freeValue(ctx.getException()) else ctx.freeValue(rr);
+                    }
+                    ctx.freeValue(aname);
+                }
+                ctx.freeValue(a_item);
+            }
+        }
+        ctx.freeValue(rem_fn);
+        const failed_s = "failed";
+        unsafe { * = JS_SetPropertyStr(ctx.raw_ctx, el, "_customElementState", JS_NewStringLen(ctx.raw_ctx, failed_s.ptr, failed_s.len)); }
+        const unk_ctor = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "HTMLUnknownElement") };
+        if (unk_ctor.tag == JS_TAG_OBJECT) {
+            const unk_proto = unsafe { JS_GetPropertyStr(ctx.raw_ctx, unk_ctor, "prototype") };
+            if (unk_proto.tag == JS_TAG_OBJECT) {
+                * = JS_SetPrototype(ctx.raw_ctx, el, unk_proto);
+            }
+            ctx.freeValue(unk_proto);
+        }
+        ctx.freeValue(unk_ctor);
+    }
+    ctx.freeValue(after_attrs_v);
+}
+
+fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document, initial_node_count: usize) {
     const base_url = wptDocBaseUrl();
     const total = doc.nodeCount();
     let url_buf: [1024]u8 = undefined;
@@ -14239,6 +14366,7 @@ fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document) {
                 wptScanCssSubresources(ctx, css_buf.items, base_url, 0);
             }
         } else if (std.ascii.eqlIgnoreCase(node.tag_name, "img")) {
+            if (ni >= initial_node_count) continue;
             let chosen_url: []const u8 = "";
             const parent_id = node.parent;
             if (parent_id != NULL_NODE && @as(usize, parent_id) < total) {
@@ -16512,6 +16640,7 @@ pub struct WptNativeRunner {
                             doc.appendChild(dn.parent, dn.nid);
                             if (dc := dom_ctx) {
                                 wptInvalidateChildrenCache(&ctx, dc, dn.parent);
+                                wptUpgradeParserCustomElement(&ctx, dc, &doc, dn.nid);
                             }
                         }
                     }
@@ -16885,7 +17014,7 @@ pub struct WptNativeRunner {
 
         // 2a-1. Record ResourceTiming entries for parser-inserted <link rel=stylesheet>, <img>, and <embed>
         if (wpt_root.len > 0) {
-            wptRecordParserResourceTimings(ctx.raw_ctx, &doc);
+            wptRecordParserResourceTimings(ctx.raw_ctx, &doc, initial_node_count);
         }
 
         // 2a. Initialize any parser-inserted iframe/frame elements before DOMContentLoaded/load

@@ -1250,6 +1250,7 @@ fn deExtractOptCustomElementRegistry(ctx: *JSContext, global: JSValue, opts_arg:
             }
         }
 
+        let is_custom_el_ns = false;
         if (is_html_ns && local_is_lower) {
             deWeakSetDelete(ctx, up_set, el);
             const skip_ce_lookup = opt_cer.has_cer && jsIsNull(opt_cer.cer);
@@ -1310,6 +1311,7 @@ fn deExtractOptCustomElementRegistry(ctx: *JSContext, global: JSValue, opts_arg:
                             JS_FreeValue(ctx, up_ce);
                         }
                         upgraded_ce = true;
+                        is_custom_el_ns = true;
                         JS_FreeValue(ctx, cproto);
                     }
                     JS_FreeValue(ctx, ctor);
@@ -1336,7 +1338,9 @@ fn deExtractOptCustomElementRegistry(ctx: *JSContext, global: JSValue, opts_arg:
             JS_FreeValue(ctx, mark_fn);
             JS_FreeValue(ctx, gt);
         }
-        webidlBindReceiverRealmProto(ctx, el, this_val, "Element");
+        if (!is_custom_el_ns) {
+            webidlBindReceiverRealmProto(ctx, el, this_val, "Element");
+        }
     }
     return el;
 }

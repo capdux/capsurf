@@ -2327,3 +2327,9 @@
 - `resource-hints/prefetch-*` +3 PASS：`recordResourceTimingWithSizes` + `wptNativeCheckLinkCsp(..., "prefetch")` + `qjs_ndc_link_load_cb`。
 - `CustomElementRegistry-constructor-and-callbacks-are-held-strongly` 5/5（`innerHTML` 清空调 `notifyDisconnectedCustomElementsHelper`）+ `parser-constructs-custom-element-in-document-write` 2/2。
 - `fetch-event.https.html` **`26 -> 27/43`**：`FrameEventSource` 与 reload `cache: "no-cache"` 生效。
+
+### Phase 2944 (2026-12-28) — **🎉 突破 `75%`（`1,450 / 1,933 = 75.01%`），单轮 `+9 PASS / 0 回归`，总计 `13,147 / 13,734 (95.72%)`**
+- `fetch-event.https.html` **`27 -> 29/43`**：`EventSource` 改用 `global.__capsurf_native_fetch` 消除 `Illegal invocation`；`isReloadNavigation` 经 `fetch_core_impl.cp` + `session_hooks.cp` 贯通。
+- `CustomElementRegistry.html` **46/46**：`webidlBindToRealmWindow` 跳过自定义元素原型覆写。
+- `cached-image-gets-single-entry.html` **1/1**：`wptRecordParserResourceTimings` 仅扫描 `ni < initial_node_count`。
+- `navigation-api/` **+7 PASS**：物化 `currentEntry`、`navSetOngoing` 前置、`sync_history` 执行 `_interceptHandlers`。
