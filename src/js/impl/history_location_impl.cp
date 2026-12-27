@@ -1420,16 +1420,42 @@ fn hlLocationSetUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8,
         nav.current_href = dupBytes(new_buf.items);
         const global = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, global);
-        const eff_replace = hlIsDocumentStillLoading(ctx, global);
-        if (eff_replace) {
-            hlReplaceHistoryEntry(ctx, nav, nav.history_idx, jsNull(), nav.current_href);
-        } else {
-            hlPushHistoryEntry(ctx, nav, jsNull(), nav.current_href);
-        }
-        hlPushSameDocNav(ctx, global, nav.current_href, if (eff_replace) "replaceState" else "fragment");
         const skip_nav_v = hlGetPropStr(ctx, global, "__capsurf_skip_nav_sync");
         const skip_nav = jsToBool(ctx, skip_nav_v);
         JS_FreeValue(ctx, skip_nav_v);
+        let eff_replace = hlIsDocumentStillLoading(ctx, global);
+        let handled_skip_traverse = false;
+        if (skip_nav) {
+            const nav_inst = hlGetPropStr(ctx, global, "navigation");
+            defer JS_FreeValue(ctx, nav_inst);
+            if (!jsIsUndefined(nav_inst) && !jsIsNull(nav_inst) && !jsIsException(nav_inst)) {
+                const nav_idx_v = hlGetPropStr(ctx, nav_inst, "__nav_index");
+                defer JS_FreeValue(ctx, nav_idx_v);
+                if (!jsIsUndefined(nav_idx_v) && !jsIsNull(nav_idx_v) && !jsIsException(nav_idx_v)) {
+                    let nav_idx: i32 = -1;
+                    * = JS_ToInt32(ctx, &nav_idx, nav_idx_v);
+                    if (nav_idx >= 0) {
+                        const nav_idx_u = @as(usize, @intCast(nav_idx));
+                        if (nav_idx_u == nav.history_idx) {
+                            eff_replace = true;
+                        } else if (nav_idx_u < nav.history_idx && nav_idx_u < nav.history_stack.items.len) {
+                            nav.history_idx = nav_idx_u;
+                            freeBytes(nav.history_stack.items[nav_idx_u].url);
+                            nav.history_stack.items[nav_idx_u].url = dupBytes(nav.current_href);
+                            handled_skip_traverse = true;
+                        }
+                    }
+                }
+            }
+        }
+        if (!handled_skip_traverse) {
+            if (eff_replace) {
+                hlReplaceHistoryEntry(ctx, nav, nav.history_idx, jsNull(), nav.current_href);
+            } else {
+                hlPushHistoryEntry(ctx, nav, jsNull(), nav.current_href);
+            }
+        }
+        hlPushSameDocNav(ctx, global, nav.current_href, if (eff_replace) "replaceState" else "fragment");
         if (!skip_nav) {
             const prev_nav_state = hlGetCurrentNavState(ctx, global);
             defer JS_FreeValue(ctx, prev_nav_state);

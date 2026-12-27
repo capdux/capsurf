@@ -2581,6 +2581,20 @@ fn wtgIsNamedBrowsingContextTarget(target_name: []const u8): bool {
     return true;
 }
 
+fn wtgResetFocusedWindow(ctx: *JSContext, global: JSValue, target_win: JSValue) {
+    if (!wtgIsObj(target_win)) return;
+    const sw_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_switchFocusedWindow") };
+    if (JS_IsFunction(ctx, sw_fn)) {
+        const sw_args: [1]JSValue = [ target_win ];
+        const sw_r = unsafe { JS_Call(ctx, sw_fn, global, 1, @ptrCast(&sw_args[0])) };
+        if (jsIsException(sw_r)) wtgClearExc(ctx);
+        JS_FreeValue(ctx, sw_r);
+    } else {
+        unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_focused_window", JS_DupValue(ctx, target_win)); }
+    }
+    JS_FreeValue(ctx, sw_fn);
+}
+
 @c fn wtgWindowOpen(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -2863,6 +2877,9 @@ fn wtgIsNamedBrowsingContextTarget(target_name: []const u8): bool {
     }
 
     if (wtgIsObj(op_ret)) {
+        // Reset tracked focused window when a fresh popup outer window is opened
+        // via __capsurf_open_popup (e.g. WPT runner popup iframe).
+        wtgResetFocusedWindow(ctx, global, op_ret);
         return op_ret;
     }
     JS_FreeValue(ctx, op_ret);
@@ -3016,16 +3033,7 @@ fn wtgIsNamedBrowsingContextTarget(target_name: []const u8): bool {
     }
     webidlDefineGetterSetter(ctx, popup_win, "length", wtgPopupLengthGet, null);
     // Reset tracked focused window whenever a fresh popup outer window is opened.
-    const sw_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_switchFocusedWindow") };
-    if (JS_IsFunction(ctx, sw_fn)) {
-        const sw_args: [1]JSValue = [ popup_win ];
-        const sw_r = unsafe { JS_Call(ctx, sw_fn, global, 1, @ptrCast(&sw_args[0])) };
-        if (jsIsException(sw_r)) wtgClearExc(ctx);
-        JS_FreeValue(ctx, sw_r);
-    } else {
-        * = JS_SetPropertyStr(ctx, global, "__capsurf_focused_window", JS_DupValue(ctx, popup_win));
-    }
-    JS_FreeValue(ctx, sw_fn);
+    wtgResetFocusedWindow(ctx, global, popup_win);
     const g_focus_fn = unsafe { JS_GetPropertyStr(ctx, global, "focus") };
     if (JS_IsFunction(ctx, g_focus_fn)) {
         * = JS_SetPropertyStr(ctx, popup_win, "focus", JS_DupValue(ctx, g_focus_fn));

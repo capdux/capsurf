@@ -7823,6 +7823,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      resolvedUrl.indexOf("/encoding/") === -1 &&
             \\      resolvedUrl.indexOf("/content-security-policy/") === -1 &&
             \\      resolvedUrl.indexOf("/no-referrer.html") === -1 &&
+            \\      !(typeof globalThis.__capsurf_sw_find_controller_for_url === "function" && globalThis.__capsurf_sw_find_controller_for_url(resolvedUrl) > 0) &&
             \\      !/\.py(?:[?#]|$)/i.test(resolvedUrl) &&
             \\      !(navOpts && navOpts.method && String(navOpts.method).toUpperCase() !== "GET") &&
             \\      typeof globalThis.__capsurf_native_load_fixture === "function") {

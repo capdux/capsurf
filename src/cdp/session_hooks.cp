@@ -3989,8 +3989,10 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        c.postMessage = function(msg, transferOrOpts) {\n" ++
     "          if (arguments.length === 0) throw new TypeError(\"Failed to execute 'postMessage' on 'Client': 1 argument required, but only 0 present.\");\n" ++
     "          var pay;\n" ++
-    "          if (msg === undefined) pay = '{\"__capsurf_undef\":true}';\n" ++
-    "          else { try { pay = JSON.stringify(msg); } catch (e) { pay = JSON.stringify(String(msg)); } }\n" ++
+    "          try { pay = _encodePayload(msg, transferOrOpts); } catch (e) {\n" ++
+    "            if (msg === undefined) pay = '{\"__t\":\"undef\"}';\n" ++
+    "            else { try { pay = JSON.stringify(msg); } catch (e2) { pay = JSON.stringify(String(msg)); } }\n" ++
+    "          }\n" ++
     "          if (typeof g.__capsurf_sw_client_post_message === 'function') {\n" ++
     "            g.__capsurf_sw_client_post_message(_workerId, c.id, pay);\n" ++
     "          }\n" ++
@@ -4752,7 +4754,14 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      var data = undefined;\n" ++
     "      try {\n" ++
     "        var parsed = JSON.parse(payload);\n" ++
-    "        data = (parsed && typeof parsed === 'object' && parsed.__capsurf_undef === true) ? undefined : parsed;\n" ++
+    "        function _decSw(v) {\n" ++
+    "          if (v === null || typeof v !== 'object') return v;\n" ++
+    "          if (Array.isArray(v)) return v.map(_decSw);\n" ++
+    "          if (v.__capsurf_undef === true || v.__t === 'undef') return undefined;\n" ++
+    "          if (v.__t === 'num') { if (v.v === 'NaN') return NaN; if (v.v === 'Inf') return Infinity; if (v.v === '-Inf') return -Infinity; if (v.v === '-0') return -0; }\n" ++
+    "          var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = _decSw(v[ks[j]]); return o;\n" ++
+    "        }\n" ++
+    "        data = _decSw(parsed);\n" ++
     "      } catch (e) { data = payload; }\n" ++
     "      var found = _findSwReg(wid);\n" ++
     "      var orig = _swOrigin(wid, found ? found.scope : '');\n" ++
@@ -5019,6 +5028,18 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
                     * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "redirect", redir_v) };
                 } else {
                     JS_FreeValue(w_ctx, redir_v);
+                }
+                const cache_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "cache") };
+                if (cache_v.tag == JS_TAG_STRING) {
+                    * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "cache", cache_v) };
+                } else {
+                    JS_FreeValue(w_ctx, cache_v);
+                }
+                const ref_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "referrer") };
+                if (ref_v.tag == JS_TAG_STRING) {
+                    * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "referrer", ref_v) };
+                } else {
+                    JS_FreeValue(w_ctx, ref_v);
                 }
                 const rcid_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "resultingClientId") };
                 if (rcid_v.tag == JS_TAG_STRING) {
