@@ -4864,7 +4864,19 @@ const WPT_SHIM_P7: []const u8 =
     "                    var fnCtor = (win && typeof win.__capsurf_orig_Function === 'function')\n" ++
     "                      ? win.__capsurf_orig_Function\n" ++
     "                      : ((typeof root.__capsurf_orig_Function === 'function') ? root.__capsurf_orig_Function : ((win && typeof win.Function === 'function') ? win.Function : root.Function));\n" ++
-    "                    try { (new fnCtor('event', onErrAttr)).call(el, errEv); } catch (_eoa) {}\n" ++
+    "                    try {\n" ++
+    "                      var hFn = (win && win !== root)\n" ++
+    "                        ? new fnCtor('window', 'document', 'event', 'with(window){\\n' + onErrAttr + '\\n}')\n" ++
+    "                        : new fnCtor('event', onErrAttr);\n" ++
+    "                      var stk = root.__capsurf_active_window_stack;\n" ++
+    "                      if (win && win !== root && Array.isArray(stk)) stk.push(win);\n" ++
+    "                      try {\n" ++
+    "                        if (win && win !== root) hFn.call(el, win, doc || win.document, errEv);\n" ++
+    "                        else hFn.call(el, errEv);\n" ++
+    "                      } catch (_eoa) {} finally {\n" ++
+    "                        if (win && win !== root && Array.isArray(stk)) stk.pop();\n" ++
+    "                      }\n" ++
+    "                    } catch (_eoaC) {}\n" ++
     "                  }\n" ++
     "                }\n" ++
     "              } catch (_eie) {}\n" ++
@@ -7001,7 +7013,21 @@ fn wptDispatchCspViolationWithTarget(
         "    var tgt = (g.__capsurf_spv_target && typeof g.__capsurf_spv_target === 'object' && typeof g.__capsurf_spv_target.dispatchEvent === 'function')\n" ++
         "      ? g.__capsurf_spv_target\n" ++
         "      : ((typeof g.document !== 'undefined' && g.document && typeof g.document.dispatchEvent === 'function') ? g.document : g);\n" ++
-        "    if (tgt && typeof tgt.dispatchEvent === 'function') tgt.dispatchEvent(ev);\n" ++
+        "    if (tgt && typeof tgt.dispatchEvent === 'function') {\n" ++
+        "      if (tgt !== g.document && tgt !== g && tgt.isConnected === false) {\n" ++
+        "        var _dispatchDetachedSpv = function() {\n" ++
+        "          try {\n" ++
+        "            if (tgt.isConnected) tgt.dispatchEvent(ev);\n" ++
+        "            else if (g.document && typeof g.document.dispatchEvent === 'function') g.document.dispatchEvent(ev);\n" ++
+        "          } catch (_edspv) {}\n" ++
+        "        };\n" ++
+        "        if (typeof g.queueMicrotask === 'function') g.queueMicrotask(_dispatchDetachedSpv);\n" ++
+        "        else if (typeof g.setTimeout === 'function') g.setTimeout(_dispatchDetachedSpv, 0);\n" ++
+        "        else _dispatchDetachedSpv();\n" ++
+        "      } else {\n" ++
+        "        tgt.dispatchEvent(ev);\n" ++
+        "      }\n" ++
+        "    }\n" ++
         "  } catch (_e) {} finally {\n" ++
         "    delete g.__capsurf_spv_blocked;\n" ++
         "    delete g.__capsurf_spv_eff;\n" ++
@@ -13824,7 +13850,7 @@ fn wptDispatchRawHttpRequest(
         defer if (iv := id_opt) unsafe { alloc.free(iv); }
         const id_val = id_opt ?? "";
         if (id_val.len == 0) {
-            return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "[]", "");
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "", "");
         }
         let stash_key_buf = OwnedBytes.init(alloc);
         defer stash_key_buf.deinit();
@@ -13836,20 +13862,20 @@ fn wptDispatchRawHttpRequest(
             defer if (av := action_opt) unsafe { alloc.free(av); }
             const action_val = action_opt ?? "";
             if (action_val.len == 0) {
-                return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "[]", "");
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "", "");
             }
             wptStashSetStr(alloc, stash_key_buf.items, action_val);
-            return wptMakeHttpMetaJson(raw_ctx, alloc, 204, "No Content", raw_url, "[]", "");
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 204, "No Content", raw_url, "", "");
         }
         if (std.ascii.eqlIgnoreCase(req_method_s, "GET")) {
             const action_opt = wptStashTakeStr(alloc, stash_key_buf.items);
             defer if (av := action_opt) unsafe { alloc.free(av); }
             if (action_val := action_opt) {
                 if (std.mem.eql(u8, action_val, "204")) {
-                    return wptMakeHttpMetaJson(raw_ctx, alloc, 204, "No Content", raw_url, "[]", "");
+                    return wptMakeHttpMetaJson(raw_ctx, alloc, 204, "No Content", raw_url, "", "");
                 }
                 if (std.mem.eql(u8, action_val, "205")) {
-                    return wptMakeHttpMetaJson(raw_ctx, alloc, 205, "Reset Content", raw_url, "[]", "");
+                    return wptMakeHttpMetaJson(raw_ctx, alloc, 205, "Reset Content", raw_url, "", "");
                 }
                 if (std.mem.eql(u8, action_val, "download")) {
                     let dl_hdr = OwnedBytes.init(alloc);
@@ -13866,7 +13892,88 @@ fn wptDispatchRawHttpRequest(
                 return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, init_hdr.items, "initial page");
             }
         }
-        return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "[]", "");
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "", "");
+    }
+    // /resource-timing/resources/fake_responses.py
+    if (std.mem.eql(u8, rel, "resource-timing/resources/fake_responses.py")) {
+        if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+            let opt_hdr = OwnedBytes.init(alloc);
+            defer opt_hdr.deinit();
+            wptAppendJsonHdr(alloc, &opt_hdr, "access-control-allow-origin", "*");
+            wptAppendJsonHdr(alloc, &opt_hdr, "access-control-allow-methods", "GET, OPTIONS");
+            wptAppendJsonHdr(alloc, &opt_hdr, "access-control-allow-headers", "*");
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 204, "No Content", raw_url, opt_hdr.items, "");
+        }
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
+        wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
+        wptAppendJsonHdr(alloc, &hdr_buf, "timing-allow-origin", "*");
+        const tag_opt = wptQueryParamAlloc(alloc, query, "tag");
+        defer if (tv := tag_opt) unsafe { alloc.free(tv); }
+        const redirect_opt = wptQueryParamAlloc(alloc, query, "redirect");
+        defer if (rv := redirect_opt) unsafe { alloc.free(rv); }
+        const date_opt = wptQueryParamAlloc(alloc, query, "date");
+        defer if (dv := date_opt) unsafe { alloc.free(dv); }
+        const url_opt = wptQueryParamAlloc(alloc, query, "url");
+        defer if (uv := url_opt) unsafe { alloc.free(uv); }
+        const match_hdr = wptExtractJsonHeaderField(headers_json, "if-none-match");
+        const mod_hdr = wptExtractJsonHeaderField(headers_json, "if-modified-since");
+        if (tv := tag_opt) {
+            if (tv.len > 0) {
+                let et_buf = OwnedBytes.init(alloc);
+                defer et_buf.deinit();
+                et_buf.appendByte('"') catch {};
+                et_buf.appendSlice(tv) catch {};
+                et_buf.appendByte('"') catch {};
+                wptAppendJsonHdr(alloc, &hdr_buf, "etag", et_buf.items);
+            }
+        } else if (dv := date_opt) {
+            if (dv.len > 0) wptAppendJsonHdr(alloc, &hdr_buf, "last-modified", dv);
+        }
+        if (rv := redirect_opt) {
+            if (rv.len > 0) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "location", rv);
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 302, "Moved", raw_url, hdr_buf.items, "");
+            }
+        }
+        if (uv := url_opt) {
+            if (uv.len > 0) {
+                const q_pos = std.mem.indexOfScalar(u8, uv, '?');
+                const fname = if (qp := q_pos) uv[0..qp] else uv;
+                if (fname.len > 0 && std.mem.indexOf(u8, fname, "..") == null) {
+                    let sub_rel = OwnedBytes.init(alloc);
+                    defer sub_rel.deinit();
+                    sub_rel.appendSlice("resource-timing/resources/") catch {};
+                    sub_rel.appendSlice(fname) catch {};
+                    if (fp := wptJoinPath(alloc, g_wpt_fixture_root, sub_rel.items) catch null) {
+                        defer unsafe { alloc.free(fp); }
+                        if (fdata := wptReadFileAlloc(alloc, fp) catch null) {
+                            defer unsafe { alloc.free(fdata); }
+                            wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/javascript");
+                            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, fdata);
+                        }
+                    }
+                }
+            }
+        }
+        let is_304 = false;
+        if (mh := match_hdr) {
+            if (tv := tag_opt) {
+                if (std.mem.eql(u8, mh, tv)) is_304 = true;
+            }
+        }
+        if (!is_304) {
+            if (imh := mod_hdr) {
+                if (dv := date_opt) {
+                    if (std.mem.eql(u8, imh, dv)) is_304 = true;
+                }
+            }
+        }
+        if (is_304) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 304, "SUPERCOOL", raw_url, hdr_buf.items, "");
+        }
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "MAYBE NOT");
     }
     if (rel.len == 0 || wptEndsWithIgnoreCase(rel, ".py")) return jsNull();
     if (wptIsTestDriverVendorPath(rel)) {

@@ -2,6 +2,18 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3075 (2026-12-28) — 🎉 **里程碑突破！`wpt-tier1` 正式突破 `90.0%`（`1,743 / 1,936 = 90.03%`）！**
+- `src/eval/wpt_native_runner.cp`：修复 `204-205-download-on-second-visit.py` 6 处非法 JSON `"headers":{[]}` -> `""`；补齐 `resource-timing/resources/fake_responses.py` handler；`wptDispatchCspViolationWithTarget` 对 detached `tgt` 改走 `queueMicrotask` 派发（`strict_dynamic_parser_inserted` `8/10 -> 9/10`）；`_fireImgCspErr` 为 popup 注入 `win`/`doc` 作用域。
+- `src/js/impl/element_core_impl.cp`：`qjs_element_insert_adjacent_html` 接入 `enforceScriptAttrCspOnSubtreeLocal`。
+- `src/js/impl/html_image_iframe_impl.cp`：HTTP(S) 导航延迟 `unload` / `_capsurf_resetForNewDocument()` 到确认非 `result.ignore` 之后；`getWinDomainInfo` 忽略 `#fragment`/`?query` 识别 `about:blank`/`about:srcdoc`；`result.ignore` 时回滚 `navigation.__nav_index` / `__nav_cur_doc_id` / `__nhe_sameDocument`。
+- `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_container_register` 的 `pending_unreg` 改为 `queueMicrotask` 异步调用 `reg.unregister()`；`qjs_nav_traverse_task_cb` `beforeunload` 补 `_nav_unloading` 包裹；跨文档 `traverse` 记录 `__nav_pending_prev_index` / `__nav_pending_prev_doc_id`。
+- **`navigation-api/navigation-methods/return-value/back-204-205-download.html`**：`0/3 -> 3/3 PASS`！
+- **`navigation-api/currententrychange-event/navigate-from-initial-about-blank-same-doc.html`**：`0/1 -> 1/1 PASS`！
+- **`service-workers/service-worker/ServiceWorkerGlobalScope/unregister.https.html`**：`3/4 -> 4/4 PASS`！
+- **`trusted-types/navigate-to-javascript-url-005.html`**：免费收割 **`1/1 PASS`**（`navigate-to-javascript-url-csp-headers.html` `0/14 -> 12/14`）！
+- 6/6 核心回归全绿（`navigate-204-205-download` **3/3**、`opaque-origin-data-url` **1/1**、`traverseTo-detach` **1/1**、`strict_dynamic_correct_nonce` **8/8**、`auxiliary-blank-document` **3/3**、`nested-context-navigations-iframe` **9/9**）。
+- `test/stats.db`：`wpt-tier1` **`1,743 / 1,936 (90.03%)`** | 子测试 **`7,859 / 9,091` (86.45%)** | `navigation-api` **416 / 443 (93.91%, 473/493)** | `trusted-types` **193 / 213 (90.61%, 2,171/2,333)** | `content-security-policy` **221 / 245 (90.20%, 488/567)** | `custom-elements` **140 / 161 (86.96%)** | `service-workers` **106 / 193 (54.92%)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3071 (2026-12-28) — 🏆 **2/2 满贯！`custom-elements` 跃升 `140 / 161 (86.96%)`！`wpt-tier1` `1,739 / 1,935 (89.87%)`（距 `90%` 仅差 3 文件）！**
 - `src/js/impl/html_element_impl.cp`：`CeRealmState` 新增 `scoped_documents: JSValue`（`Set`，GC mark/finalizer 同步），导出 `registerScopedRegistryDoc`；`upgradeMatchingInShadowTreeDepth` 新增 `recurse_iframes: bool` 参数；`qjs_cer_define` 对 scoped registry 按文档首次关联顺序升级且不跨进 iframe。
 - `src/js/impl/element_core_impl.cp` / `src/js/impl/node_core_impl.cp`：在 `attachShadow`、`cloneNodeImpl` shadowRoot、`ncImportElementWithTargetDoc` 与 `qjs_nc_doc_import_node` 接入 `registerScopedRegistryDoc`。

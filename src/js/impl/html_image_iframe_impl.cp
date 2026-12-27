@@ -6383,7 +6383,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      if (orig && orig !== "null") break;
             \\      try {
             \\        var href = String((cur.location && cur.location.href) || "");
-            \\        if (href && href !== "about:blank" && href !== "about:srcdoc") break;
+            \\        if (href && !/^about:(?:blank|srcdoc)(?:[?#]|$)/i.test(href)) break;
             \\        var pw = cur._capsurf_parentWin || cur.parent;
             \\        var rawPw = (pw && pw.__capsurf_raw_win) || pw;
             \\        if (!rawPw || rawPw === cur) break;
@@ -8713,9 +8713,11 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  var __hasUnloadTiming = false;
             \\  var __unloadStart = 0;
             \\  var __unloadEnd = 0;
-            \\  if (!iframeEl._contentWindow) {
-            \\    globalThis.__capsurf_getOrCreateIframeWindow(iframeEl, { skipInitialNavigation: true });
-            \\  } else if ((iframeEl._hasLoadedDocument || (iframeEl._isTopLevelPopup && iframeEl._navSeq > 0)) && !isJsUrlEarly && typeof iframeEl._contentWindow.dispatchEvent === "function") {
+            \\  var __shouldUnloadOnNav = Boolean(iframeEl._contentWindow && (iframeEl._hasLoadedDocument || (iframeEl._isTopLevelPopup && iframeEl._navSeq > 0)) && !isJsUrlEarly && typeof iframeEl._contentWindow.dispatchEvent === "function");
+            \\  var __deferUnload = __shouldUnloadOnNav && typeof resolvedUrl === "string" && /^https?:\/\//i.test(resolvedUrl.trim());
+            \\  var __unloadDone = false;
+            \\  var __doUnloadAndReset = function () {
+            \\    if (!__shouldUnloadOnNav || !iframeEl._contentWindow) return;
             \\    iframeEl._contentWindow._nav_unloading = true;
             \\    try {
             \\      try {
@@ -8751,6 +8753,15 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    if (typeof iframeEl._contentWindow._capsurf_resetForNewDocument === "function") {
             \\      try { iframeEl._contentWindow._capsurf_resetForNewDocument(); } catch (_) {}
             \\    }
+            \\    if (__hasUnloadTiming && iframeEl._contentWindow && iframeEl._contentWindow.performance && typeof globalThis.__capsurf_perf_record_unload === "function") {
+            \\      try { globalThis.__capsurf_perf_record_unload(iframeEl._contentWindow.performance, __unloadStart, __unloadEnd); } catch (_) {}
+            \\    }
+            \\  };
+            \\  if (!iframeEl._contentWindow) {
+            \\    globalThis.__capsurf_getOrCreateIframeWindow(iframeEl, { skipInitialNavigation: true });
+            \\  } else if (__shouldUnloadOnNav && !__deferUnload) {
+            \\    __unloadDone = true;
+            \\    __doUnloadAndReset();
             \\  }
             \\  var seq = (iframeEl._navSeq = (iframeEl._navSeq || 0) + 1);
             \\  iframeEl._loadEventFired = false;
@@ -8794,9 +8805,6 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      iframeEl._pendingInitNavBody = curNavBody;
             \\      iframeEl._pendingInitNavHeaders = curNavHeaders;
             \\    }
-            \\  }
-            \\  if (__hasUnloadTiming && iframeEl._contentWindow && iframeEl._contentWindow.performance && typeof globalThis.__capsurf_perf_record_unload === "function") {
-            \\    try { globalThis.__capsurf_perf_record_unload(iframeEl._contentWindow.performance, __unloadStart, __unloadEnd); } catch (_) {}
             \\  }
             \\  function decodeDataUrlInfo(urlStr) {
             \\    var hashIdx = urlStr.indexOf("#");
@@ -9449,7 +9457,47 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  }
             \\  loadPromise.then(function (result) {
             \\    if (iframeEl._navSeq !== seq) return;
-            \\    if (result && result.ignore) return;
+            \\    if (result && result.ignore) {
+            \\      if (navType === "back_forward") {
+            \\        try {
+            \\          var _ignWin = iframeEl._contentWindow || null;
+            \\          var _ignNav = _ignWin && _ignWin.navigation;
+            \\          if (_ignNav && typeof _ignNav.__nav_pending_prev_index === "number") {
+            \\            _ignNav.__nav_index = _ignNav.__nav_pending_prev_index;
+            \\            delete _ignNav.__nav_pending_prev_index;
+            \\            if (typeof _ignNav.__nav_pending_prev_doc_id === "number") {
+            \\              var _ignDocId = _ignNav.__nav_pending_prev_doc_id;
+            \\              _ignNav.__nav_cur_doc_id = _ignDocId;
+            \\              delete _ignNav.__nav_pending_prev_doc_id;
+            \\              var _ignEnts = _ignNav.__nav_entries;
+            \\              if (Array.isArray(_ignEnts)) {
+            \\                for (var _ei = 0; _ei < _ignEnts.length; _ei++) {
+            \\                  var _ent = _ignEnts[_ei];
+            \\                  if (_ent && typeof _ent === "object") {
+            \\                    _ent.__nhe_sameDocument = (_ent.__nhe_docId === _ignDocId);
+            \\                  }
+            \\                }
+            \\              }
+            \\            }
+            \\          }
+            \\        } catch (_eIgnNav) {}
+            \\      }
+            \\      return;
+            \\    }
+            \\    if (navType === "back_forward") {
+            \\      try {
+            \\        var _clrWin = iframeEl._contentWindow || null;
+            \\        var _clrNav = _clrWin && _clrWin.navigation;
+            \\        if (_clrNav) {
+            \\          delete _clrNav.__nav_pending_prev_index;
+            \\          delete _clrNav.__nav_pending_prev_doc_id;
+            \\        }
+            \\      } catch (_eClrNav) {}
+            \\    }
+            \\    if (__shouldUnloadOnNav && !__unloadDone) {
+            \\      __unloadDone = true;
+            \\      __doUnloadAndReset();
+            \\    }
             \\    var finalNavUrl = (result && result.finalUrl) ? result.finalUrl : resolvedUrl;
             \\    var navHashIdx = resolvedUrl ? resolvedUrl.indexOf("#") : -1;
             \\    if (navHashIdx !== -1 && finalNavUrl && finalNavUrl.indexOf("#") === -1) {

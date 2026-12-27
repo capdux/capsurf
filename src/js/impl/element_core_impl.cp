@@ -2269,6 +2269,100 @@ fn isHtmlRawTextContextTag(tag_lower: []const u8): bool {
         std.mem.eql(u8, tag_lower, "noscript");
 }
 
+fn enforceScriptAttrCspOnSubtreeLocal(ctx: *JSContext, node: JSValue, csp_fn: JSValue, g: JSValue) {
+    if (node.tag != JS_TAG_OBJECT) return;
+    const nt_v = JS_GetPropertyStr(ctx, node, "nodeType");
+    let is_elem = false;
+    if (jsIsException(nt_v)) {
+        clearPendingException(ctx);
+    } else {
+        let nt: i32 = 0;
+        if (JS_ToInt32(ctx, &nt, nt_v) == 0 && nt == 1) {
+            is_elem = true;
+        } else {
+            clearPendingException(ctx);
+        }
+        JS_FreeValue(ctx, nt_v);
+    }
+    if (is_elem) {
+        const attrs = JS_GetPropertyStr(ctx, node, "attributes");
+        if (!jsIsException(attrs) && attrs.tag == JS_TAG_OBJECT) {
+            const alen = getArrayLen(ctx, attrs);
+            let removed_names = jsUndefined();
+            let removed_count: u32 = 0;
+            let ai: u32 = 0;
+            while (ai < alen) : (ai += 1) {
+                const a = JS_GetPropertyUint32(ctx, attrs, ai);
+                if (a.tag == JS_TAG_OBJECT) {
+                    const an = JS_GetPropertyStr(ctx, a, "name");
+                    let is_on_attr = false;
+                    let n_len: usize = 0;
+                    const n_ptr = JS_ToCStringLen2(ctx, &n_len, an, 0);
+                    if (n_ptr != null) {
+                        const n_slice = unsafe { n_ptr.?[0..n_len] };
+                        if (n_len > 2 && std.ascii.startsWithIgnoreCase(n_slice, "on")) {
+                            is_on_attr = true;
+                        }
+                        JS_FreeCString(ctx, n_ptr);
+                    } else {
+                        clearPendingException(ctx);
+                    }
+                    if (is_on_attr) {
+                        const av = JS_GetPropertyStr(ctx, a, "value");
+                        let cargs: [2]JSValue = [av, node];
+                        const cr = unsafe { JS_Call(ctx, csp_fn, g, 2, @ptrCast(&cargs[0])) };
+                        let allowed = true;
+                        if (jsIsException(cr)) {
+                            clearPendingException(ctx);
+                        } else {
+                            allowed = JS_ToBool(ctx, cr) > 0;
+                            JS_FreeValue(ctx, cr);
+                        }
+                        JS_FreeValue(ctx, av);
+                        if (!allowed) {
+                            if (removed_count == 0) {
+                                removed_names = JS_NewArray(ctx);
+                            }
+                            * = JS_SetPropertyUint32(ctx, removed_names, removed_count, JS_DupValue(ctx, an));
+                            removed_count += 1;
+                        }
+                    }
+                    JS_FreeValue(ctx, an);
+                }
+                JS_FreeValue(ctx, a);
+            }
+            if (removed_count > 0) {
+                let ri: u32 = 0;
+                while (ri < removed_count) : (ri += 1) {
+                    const rname = JS_GetPropertyUint32(ctx, removed_names, ri);
+                    const rr = callMethod1(ctx, node, "removeAttribute", rname);
+                    if (jsIsException(rr)) clearPendingException(ctx) else JS_FreeValue(ctx, rr);
+                    JS_FreeValue(ctx, rname);
+                }
+                JS_FreeValue(ctx, removed_names);
+            }
+        }
+        if (jsIsException(attrs)) clearPendingException(ctx) else JS_FreeValue(ctx, attrs);
+    }
+    const kids = JS_NewArray(ctx);
+    defer JS_FreeValue(ctx, kids);
+    let klen: u32 = 0;
+    let ch = JS_GetPropertyStr(ctx, node, "firstChild");
+    while (ch.tag == JS_TAG_OBJECT) {
+        const next = JS_GetPropertyStr(ctx, ch, "nextSibling");
+        * = JS_SetPropertyUint32(ctx, kids, klen, ch);
+        klen += 1;
+        ch = next;
+    }
+    if (jsIsException(ch)) clearPendingException(ctx) else JS_FreeValue(ctx, ch);
+    let ki: u32 = 0;
+    while (ki < klen) : (ki += 1) {
+        const k = JS_GetPropertyUint32(ctx, kids, ki);
+        enforceScriptAttrCspOnSubtreeLocal(ctx, k, csp_fn, g);
+        JS_FreeValue(ctx, k);
+    }
+}
+
 @c fn qjs_element_insert_adjacent_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
     const nt_v_chk = JS_GetPropertyStr(ctx, this_val, "nodeType");
@@ -2495,6 +2589,35 @@ fn isHtmlRawTextContextTag(tag_lower: []const u8): bool {
             if (jsIsException(r)) return r;
             JS_FreeValue(ctx, r);
         }
+    }
+    // Enforce script-src-attr CSP on inserted subtrees (skip inert template documents).
+    let is_inert_tpl = false;
+    const od_csp = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+    if (jsIsException(od_csp)) {
+        clearPendingException(ctx);
+    } else {
+        if (od_csp.tag == JS_TAG_OBJECT) {
+            const it_v = JS_GetPropertyStr(ctx, od_csp, "_isInertTemplateDocument");
+            const td_v = JS_GetPropertyStr(ctx, od_csp, "_isTemplateDoc");
+            const it_b = if (jsIsException(it_v)) false else JS_ToBool(ctx, it_v) > 0;
+            const td_b = if (jsIsException(td_v)) false else JS_ToBool(ctx, td_v) > 0;
+            if (jsIsException(it_v)) clearPendingException(ctx) else JS_FreeValue(ctx, it_v);
+            if (jsIsException(td_v)) clearPendingException(ctx) else JS_FreeValue(ctx, td_v);
+            is_inert_tpl = it_b || td_b;
+        }
+        JS_FreeValue(ctx, od_csp);
+    }
+    if (!is_inert_tpl) {
+        const csp_attr_fn = JS_GetPropertyStr(ctx, global, "__capsurf_native_check_script_attr_csp");
+        if (JS_IsFunction(ctx, csp_attr_fn)) {
+            let ci: u32 = 0;
+            while (ci < nlen) : (ci += 1) {
+                const nd = JS_GetPropertyUint32(ctx, nodes, ci);
+                enforceScriptAttrCspOnSubtreeLocal(ctx, nd, csp_attr_fn, global);
+                JS_FreeValue(ctx, nd);
+            }
+        }
+        if (jsIsException(csp_attr_fn)) clearPendingException(ctx) else JS_FreeValue(ctx, csp_attr_fn);
     }
     // Apply dynamically inserted <meta http-equiv="Content-Security-Policy"> to Trusted Types state.
     let mi: u32 = 0;

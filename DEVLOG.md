@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3075 (2026-12-28) — **🎉 `wpt-tier1` 突破 `90.0%`（`1,743 / 1,936 = 90.03%`, 子测试 `7,859 / 9,091 = 86.45%`）！**
+- 连续拿下 `back-204-205-download` **`3/3`**、`navigate-from-initial-about-blank-same-doc` **`1/1`**、`unregister.https.html` **`4/4`** 及免费收割 `navigate-to-javascript-url-005` **`1/1`**，`navigation-api` 达 **`93.91%`**、`trusted-types` **`90.61%`**、`content-security-policy` **`90.20%`**。
+
 ### Phase 3071 (2026-12-28) — **`custom-elements` `140 / 161 (86.96%)`，`wpt-tier1` `1,739 / 1,935 (89.87%)`**
 - `CeRealmState.scoped_documents` 按文档关联顺序升级收官 `scoped-registry-define-upgrade-order.html` **`7/7 PASS`**，`adoptSubtreeOnInsertHelper` 清理跨文档默认 registry 拿下 `HTMLOptionElement.html` **`2/2 PASS`**，距 `wpt-tier1` **90.0%** 仅差 **3 个文件**！
 
