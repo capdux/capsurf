@@ -17839,8 +17839,6 @@ pub struct WptNativeRunner {
             * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_native_check_js_url_tt", js_url_tt_fn);
             const connect_src_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckConnectSrc, "__capsurf_native_check_connect_src", 1, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_native_check_connect_src", connect_src_csp_fn);
-            const cfg_iframe_tt_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeConfigureIframeTtCsp, "__capsurf_configure_iframe_tt_csp", 2, JS_CFUNC_generic, 0);
-            * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_configure_iframe_tt_csp", cfg_iframe_tt_csp_fn);
             const js_url_csp_uncond_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckJsUrlCsp, "__capsurf_native_check_js_url_csp", 2, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_native_check_js_url_csp", js_url_csp_uncond_fn);
             const script_gate_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeScriptGate, "__capsurf_wpt_script_gate", 7, JS_CFUNC_generic, 0);

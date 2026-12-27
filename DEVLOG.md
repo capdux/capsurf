@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3066 (2026-12-28) — **`TT` 子测试突破 `90.0%`（`2,111 / 2,333`）：仅删 2 行恢复 per-iframe 隔离**
+- 移除 `wpt_native_runner.cp` 对 `__capsurf_configure_iframe_tt_csp` 的错误覆盖后，`TT` 子测试破 **90.48%**，剩余 4 个 CSP-policy 文件全部收敛为精确 **`2x`** 重复派发。
+
 ### Phase 3065 (2026-12-28) — **`CE` +30 子测试（`ElementInternals-accessibility` `50/50`、`connected-callbacks` `36/40`、`adopted-callback` `63/71`）**
 - 仅删除 3 行提前写的 `_ownerFragment` 便消除了 shadow tree 跨文档插入时多余的 `disconnectedCallback`（+22 子测试），叠加 8 个 ARIA element reflection 属性（`50/50 PASS`），`wpt-tier1` 子测试突破 **`85.27%` (`7,747 / 9,085`)**！
 

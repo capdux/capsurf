@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3066 (2026-12-28) — 🏆 **`TT` 子测试破 `90.0%`（`2,111 / 2,333`）！仅删 2 行恢复 per-iframe `trustedTypes` 隔离！**
+- `src/eval/wpt_native_runner.cp`：删除 L17842-17843 覆盖注册 `wptNativeConfigureIframeTtCsp` 的 2 行，恢复 `trusted_types_impl.cp` 原生按 `win_key` 隔离的 `qjs_tt_configure_iframe_csp`；**`should-trusted-type-policy-creation-be-blocked-by-csp-002.html`** **`1/21 -> 13/21`**、`-001.html` **`0/24 -> 2/24`**（4 个文件均从随机累加收束为精确 `2x` 重复上报，待下轮消重冲击 **+50 子测试**！）。
+- `test/stats.db`：`wpt-tier1` **1,726 / 1,935 (89.20%)** | 子测试 **`7,761 / 9,085` (85.43%)** | `trusted-types` **188 / 213 (88.26%, 2,111/2,333 = 90.48%)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3065 (2026-12-28) — 🏆 **`CE` +30 子测试！`ElementInternals-accessibility` `50/50 PASS` + `connected-callbacks` `36/40` + `adopted-callback` `63/71`！**
 - `src/js/impl/html_element_impl.cp`：`ElementInternals` 补齐 8 个缺失 ARIA element reflection 属性 getter/setter（`ariaActiveDescendantElement` / `ariaControlsElements` / `ariaDescribedByElements` / `ariaDetailsElements` / `ariaErrorMessageElements` / `ariaFlowToElements` / `ariaLabelledByElements` / `ariaOwnsElements`）；**`custom-elements/ElementInternals-accessibility.html`** **`42/50 -> 50/50 PASS`**！
 - `src/js/impl/fragment_shadow_impl.cp`：删除 `qjs_df_append_child` / `qjs_df_insert_before` / `qjs_df_replace_child` 中在调用 `Node.prototype.*` 之前提前写入 `_ownerFragment` 的 3 行（根治 `nodeIsConnected()` 误判 `was_connected = true` 引发的多余 `disconnectedCallback`）；**`connected-callbacks.html`** **`29/40 -> 36/40`**、**`adopted-callback.html`** **`48/71 -> 63/71`**！
