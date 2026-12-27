@@ -3509,6 +3509,13 @@ pub fn rrRequestGetBodyBytes(ctx: *JSContext, req_obj: JSValue, alloc: std.mem.A
     return null;
 }
 
+pub fn rrRequestHasBodyStream(ctx: *JSContext, req_obj: JSValue): bool {
+    const ptr = JS_GetOpaque(req_obj, g_request_class_id);
+    if (ptr == null) return false;
+    const data = unsafe { @as(*RequestData, @ptrCast(ptr.?)) };
+    return !jsIsNull(data.body_stream) || (!jsIsNull(data.body_val) && !jsIsUndefined(data.body_val) && rrIsReadableStreamLike(ctx, data.body_val));
+}
+
 pub fn registerRequestResponseClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     * = headersGetClassId();
 

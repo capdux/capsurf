@@ -5979,6 +5979,46 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      if (iframeEl && iframeEl._isTopLevelPopup && iframeEl.parentNode && typeof iframeEl.parentNode.removeChild === "function") {
             \\        try { iframeEl.parentNode.removeChild(iframeEl); } catch (_) {}
             \\      }
+            \\      if (iframeEl && iframeEl._isTopLevelPopup) {
+            \\        try {
+            \\          var curFw = g.__capsurf_focused_window;
+            \\          var shouldRestore = !curFw || curFw === contentWindow;
+            \\          if (!shouldRestore && curFw) {
+            \\            var w = curFw;
+            \\            var d = 0;
+            \\            while (w && d < 16) {
+            \\              d++;
+            \\              if (w === contentWindow) { shouldRestore = true; break; }
+            \\              var pw = w.parent;
+            \\              if (!pw || pw === w) break;
+            \\              w = pw;
+            \\            }
+            \\          }
+            \\          if (shouldRestore) {
+            \\            var restoreWin = iframeEl._prevFocusedWin || iframeEl._openerWin || g.window || g;
+            \\            if (restoreWin === contentWindow) restoreWin = g.window || g;
+            \\            if (typeof g.__capsurf_switchFocusedWindow === "function" && restoreWin) {
+            \\              g.__capsurf_switchFocusedWindow(restoreWin);
+            \\            } else if (restoreWin) {
+            \\              g.__capsurf_focused_window = restoreWin;
+            \\            }
+            \\            var prevEl = iframeEl._prevActiveEl;
+            \\            if (prevEl && typeof prevEl.dispatchEvent === "function") {
+            \\              var prevTag = String(prevEl.tagName || "").toUpperCase();
+            \\              if (prevTag && prevTag !== "BODY" && prevTag !== "HTML") {
+            \\                var FeCtorR = (restoreWin && restoreWin.FocusEvent) || g.FocusEvent || g.Event;
+            \\                if (typeof FeCtorR === "function") {
+            \\                  var fevR = new FeCtorR("focus", { bubbles: false, cancelable: false });
+            \\                  prevEl.dispatchEvent(fevR);
+            \\                  if (!fevR._handledByOnProp && typeof prevEl.onfocus === "function") {
+            \\                    prevEl.onfocus(fevR);
+            \\                  }
+            \\                }
+            \\              }
+            \\            }
+            \\          }
+            \\        } catch (_) {}
+            \\      }
             \\    },
             \\    get frames() { return contentWindow; },
             \\    onmessage: null,
@@ -6677,8 +6717,35 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    try { contentWindow.navigation = g.__capsurf_createNavigation(contentWindow); } catch (_eNavCreate) {}
             \\  }
             \\  contentWindow.focus = function () {
+            \\    if (iframeEl && !iframeEl._isTopLevelPopup) {
+            \\      var oDoc = iframeEl.ownerDocument;
+            \\      if (oDoc && typeof oDoc === "object") {
+            \\        try { oDoc._activeElement = iframeEl; } catch (_) {}
+            \\      }
+            \\    }
             \\    if (typeof g.__capsurf_switchFocusedWindow === "function") {
             \\      g.__capsurf_switchFocusedWindow(contentWindow);
+            \\    }
+            \\    if (iframeEl && !iframeEl._isTopLevelPopup) {
+            \\      var stFn = (typeof g.setTimeout === "function") ? g.setTimeout : null;
+            \\      if (stFn) {
+            \\        stFn(function () {
+            \\          try {
+            \\            var iDoc = contentWindow.document;
+            \\            var iBody = iDoc && iDoc.body;
+            \\            if (iBody && typeof iBody.dispatchEvent === "function") {
+            \\              var FeCtor = contentWindow.FocusEvent || g.FocusEvent || contentWindow.Event || g.Event;
+            \\              if (typeof FeCtor === "function") {
+            \\                var fev = new FeCtor("focus", { bubbles: false, cancelable: false });
+            \\                iBody.dispatchEvent(fev);
+            \\                if (!fev._handledByOnProp && typeof iBody.onfocus === "function") {
+            \\                  iBody.onfocus(fev);
+            \\                }
+            \\              }
+            \\            }
+            \\          } catch (_) {}
+            \\        }, 0);
+            \\      }
             \\    }
             \\  };
             \\  contentWindow.blur = function () {
@@ -6687,6 +6754,32 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      if (topWin !== contentWindow) g.__capsurf_switchFocusedWindow(topWin);
             \\    }
             \\  };
+            \\  if (iframeEl && iframeEl._isTopLevelPopup) {
+            \\    try {
+            \\      var prevFwOpen = g.__capsurf_focused_window || iframeEl._openerWin || null;
+            \\      var prevElOpen = (prevFwOpen && prevFwOpen.document && prevFwOpen.document._activeElement) ? prevFwOpen.document._activeElement : null;
+            \\      iframeEl._prevFocusedWin = prevFwOpen;
+            \\      iframeEl._prevActiveEl = prevElOpen;
+            \\      if (prevElOpen && typeof prevElOpen.dispatchEvent === "function") {
+            \\        var prevTagOpen = String(prevElOpen.tagName || "").toUpperCase();
+            \\        if (prevTagOpen && prevTagOpen !== "BODY" && prevTagOpen !== "HTML") {
+            \\          var FeCtorB = (prevFwOpen && prevFwOpen.FocusEvent) || g.FocusEvent || g.Event;
+            \\          if (typeof FeCtorB === "function") {
+            \\            var bev = new FeCtorB("blur", { bubbles: false, cancelable: false });
+            \\            prevElOpen.dispatchEvent(bev);
+            \\            if (!bev._handledByOnProp && typeof prevElOpen.onblur === "function") {
+            \\              prevElOpen.onblur(bev);
+            \\            }
+            \\          }
+            \\        }
+            \\      }
+            \\      if (typeof g.__capsurf_switchFocusedWindow === "function") {
+            \\        g.__capsurf_switchFocusedWindow(contentWindow);
+            \\      } else {
+            \\        g.__capsurf_focused_window = contentWindow;
+            \\      }
+            \\    } catch (_) {}
+            \\  }
             \\  return contentWindow;
             \\})
         ;

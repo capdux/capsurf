@@ -891,6 +891,16 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
         if (unreg_detached) {
             return csRejectTypeError(ctx, "Failed to execute 'unregister' on 'ServiceWorkerRegistration': Cannot unregister in a detached window.");
         }
+        const unreg_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_sw_unregistered") };
+        if (jsIsException(unreg_v)) {
+            swClearExc(ctx);
+        } else {
+            const already_unreg = jsToBool(ctx, unreg_v);
+            JS_FreeValue(ctx, unreg_v);
+            if (already_unreg) {
+                return csResolveValue(ctx, jsBool(false));
+            }
+        }
         const wid_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_sw_worker_id") };
         let wid: i32 = 0;
         if (!jsIsException(wid_v)) {
@@ -1294,8 +1304,12 @@ fn swSetEventHandler(ctx: *JSContext, this_val: JSValue, slot_name: [*:0]const u
                 if (scope_matches) {
                     const act = unsafe { JS_GetPropertyStr(ctx, reg, "active") };
                     JS_FreeValue(ctx, reg);
-                    if (!jsIsException(act) && act.tag == JS_TAG_OBJECT && !jsIsNull(act)) return act;
-                    if (jsIsException(act)) swClearExc(ctx) else JS_FreeValue(ctx, act);
+                    if (!jsIsException(act) && act.tag == JS_TAG_OBJECT && !jsIsNull(act)) {
+                        if (swStrPropEquals(ctx, act, "state", "activated")) return act;
+                        JS_FreeValue(ctx, act);
+                    } else {
+                        if (jsIsException(act)) swClearExc(ctx) else JS_FreeValue(ctx, act);
+                    }
                 } else {
                     JS_FreeValue(ctx, reg);
                 }
@@ -1388,6 +1402,21 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
         scope_v = JS_DupValue(ctx, abs_url_v);
     }
     JS_FreeValue(ctx, scope_raw);
+    // Strip URL fragment (#...) from scope per ServiceWorker spec.
+    let sc_u_len: usize = 0;
+    const sc_u_ptr = wmToStringSlice(ctx, scope_v, &sc_u_len);
+    if (sc_u_ptr != null) {
+        const sc_u_s = unsafe { sc_u_ptr.?[0..sc_u_len] };
+        let sc_stripped_v = jsUndefined();
+        if (sc_hash_pos := std.mem.indexOfScalar(u8, sc_u_s, '#')) {
+            sc_stripped_v = jsNewString(ctx, sc_u_s[0..sc_hash_pos]);
+        }
+        JS_FreeCString(ctx, sc_u_ptr);
+        if (!jsIsUndefined(sc_stripped_v)) {
+            JS_FreeValue(ctx, scope_v);
+            scope_v = sc_stripped_v;
+        }
+    }
     defer JS_FreeValue(ctx, scope_v);
 
     let key_buf: [512]u8 = [0; 512];

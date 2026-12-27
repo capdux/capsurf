@@ -2878,8 +2878,14 @@ fn wtgResetFocusedWindow(ctx: *JSContext, global: JSValue, target_win: JSValue) 
 
     if (wtgIsObj(op_ret)) {
         // Reset tracked focused window when a fresh popup outer window is opened
-        // via __capsurf_open_popup (e.g. WPT runner popup iframe).
-        wtgResetFocusedWindow(ctx, global, op_ret);
+        // via __capsurf_open_popup (e.g. WPT runner popup iframe), unless it
+        // already closed synchronously while loading.
+        const closed_v = unsafe { JS_GetPropertyStr(ctx, op_ret, "closed") };
+        const is_closed = jsToBool(ctx, closed_v);
+        JS_FreeValue(ctx, closed_v);
+        if (!is_closed) {
+            wtgResetFocusedWindow(ctx, global, op_ret);
+        }
         return op_ret;
     }
     JS_FreeValue(ctx, op_ret);
