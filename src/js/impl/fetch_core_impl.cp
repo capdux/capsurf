@@ -2151,6 +2151,171 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
     return jsUndefined();
 }
 
+@c fn qjs_fetch_sw_on_resolve(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = magic;
+    const state_val = unsafe { func_data[0] };
+    const ptr = JS_GetOpaque(state_val, g_fetch_state_class_id);
+    if (ptr == null) return jsUndefined();
+    let st = unsafe { @as(*FetchAsyncState, @ptrCast(ptr.?)) };
+    if (st.settled) return jsUndefined();
+    const alloc = std.heap.c_allocator;
+
+    if (argc >= 1) {
+        const res = unsafe { argv[0] };
+        if (res.tag == JS_TAG_OBJECT) {
+            const responded_v = unsafe { JS_GetPropertyStr(ctx, res, "responded") };
+            const responded = jsToBool(ctx, responded_v);
+            JS_FreeValue(ctx, responded_v);
+            if (responded) {
+                const err_v = unsafe { JS_GetPropertyStr(ctx, res, "error") };
+                if (err_v.tag == JS_TAG_STRING) {
+                    const err_s = fcJsStrDup(ctx, err_v, alloc);
+                    JS_FreeValue(ctx, err_v);
+                    defer fcFreeSlice(alloc, err_s);
+                    fcRejectFetchStateTypeError(ctx, st, if (err_s.len > 0) err_s else "Failed to fetch");
+                    return jsUndefined();
+                }
+                JS_FreeValue(ctx, err_v);
+
+                const status_v = unsafe { JS_GetPropertyStr(ctx, res, "status") };
+                const has_status = !jsIsUndefined(status_v) && !jsIsNull(status_v);
+                if (!has_status) {
+                    JS_FreeValue(ctx, status_v);
+                    const raw_resp = unsafe { JS_GetPropertyStr(ctx, res, "response") };
+                    if (raw_resp.tag == JS_TAG_OBJECT) {
+                        fcResolveFetchState(ctx, st, raw_resp);
+                        return jsUndefined();
+                    }
+                    JS_FreeValue(ctx, raw_resp);
+                } else {
+                    let status_num: f64 = 200.0;
+                    * = JS_ToFloat64(ctx, &status_num, status_v);
+                    JS_FreeValue(ctx, status_v);
+
+                    const global = JS_GetGlobalObject(ctx);
+                    defer JS_FreeValue(ctx, global);
+                    const resp_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Response") };
+                    defer JS_FreeValue(ctx, resp_ctor);
+                    if (JS_IsFunction(ctx, resp_ctor)) {
+                        const body_v = unsafe { JS_GetPropertyStr(ctx, res, "body") };
+                        const init_obj = JS_NewObject(ctx);
+                        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "status", jsInt(@as(i32, @intFromFloat(status_num)))) };
+                        const stxt_v = unsafe { JS_GetPropertyStr(ctx, res, "statusText") };
+                        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "statusText", stxt_v) };
+                        const url_v = unsafe { JS_GetPropertyStr(ctx, res, "url") };
+                        if (url_v.tag == JS_TAG_STRING) {
+                            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "url", url_v) };
+                        } else {
+                            JS_FreeValue(ctx, url_v);
+                            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "url", jsNewString(ctx, st.url)) };
+                        }
+                        const hdrs_v = unsafe { JS_GetPropertyStr(ctx, res, "headers") };
+                        if (hdrs_v.tag == JS_TAG_OBJECT) {
+                            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "headers", hdrs_v) };
+                        } else {
+                            JS_FreeValue(ctx, hdrs_v);
+                        }
+                        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "_allowAnyStatus", jsBool(true)) };
+                        const body_arg = if (status_num == 204.0 || status_num == 205.0 || status_num == 304.0 || jsIsUndefined(body_v)) jsNull() else body_v;
+                        let rargs: [2]JSValue = [body_arg, init_obj];
+                        const built = unsafe { JS_CallConstructor(ctx, resp_ctor, 2, @ptrCast(&rargs[0])) };
+                        JS_FreeValue(ctx, body_v);
+                        JS_FreeValue(ctx, init_obj);
+                        if (jsIsException(built)) {
+                            const exc = JS_GetException(ctx);
+                            fcRejectFetchState(ctx, st, exc);
+                            return jsUndefined();
+                        }
+                        fcResolveFetchState(ctx, st, built);
+                        return jsUndefined();
+                    }
+                }
+            }
+        }
+    }
+
+    fcDriveFetchStep(ctx, state_val, st, alloc);
+    return jsUndefined();
+}
+
+@c fn qjs_fetch_sw_on_reject(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    const state_val = unsafe { func_data[0] };
+    const ptr = JS_GetOpaque(state_val, g_fetch_state_class_id);
+    if (ptr == null) return jsUndefined();
+    let st = unsafe { @as(*FetchAsyncState, @ptrCast(ptr.?)) };
+    if (st.settled) return jsUndefined();
+    fcDriveFetchStep(ctx, state_val, st, std.heap.c_allocator);
+    return jsUndefined();
+}
+
+fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncState, sw_wid: i32): bool {
+    if (st.is_navigation || sw_wid <= 0) return false;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const sw_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_host_fetch") };
+    if (!JS_IsFunction(ctx, sw_fn)) {
+        JS_FreeValue(ctx, sw_fn);
+        return false;
+    }
+    defer JS_FreeValue(ctx, sw_fn);
+
+    const hdrs_obj = JS_NewObject(ctx);
+    let name_zbuf: [256]u8 = [0; 256];
+    for (entry of st.headers_list.items) {
+        if (entry.name.len == 0 || entry.name.len >= name_zbuf.len) continue;
+        std.mem.copyForwards(u8, name_zbuf[0..entry.name.len], entry.name);
+        name_zbuf[entry.name.len] = 0;
+        * = unsafe { JS_SetPropertyStr(ctx, hdrs_obj, @ptrCast(&name_zbuf[0]), jsNewString(ctx, entry.value)) };
+    }
+    const hdrs_json_val = JS_JSONStringify(ctx, hdrs_obj, jsUndefined(), jsUndefined());
+    JS_FreeValue(ctx, hdrs_obj);
+    let hdrs_json_str = jsNewString(ctx, "{}");
+    if (!jsIsException(hdrs_json_val) && hdrs_json_val.tag == JS_TAG_STRING) {
+        JS_FreeValue(ctx, hdrs_json_str);
+        hdrs_json_str = hdrs_json_val;
+    } else {
+        if (jsIsException(hdrs_json_val)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        }
+        JS_FreeValue(ctx, hdrs_json_val);
+    }
+
+    const url_v = jsNewString(ctx, st.url);
+    const method_v = jsNewString(ctx, st.method);
+    let args: [4]JSValue = [jsInt(sw_wid), url_v, method_v, hdrs_json_str];
+    const sw_prom = JS_Call(ctx, sw_fn, global, 4, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(ctx, url_v);
+    JS_FreeValue(ctx, method_v);
+    JS_FreeValue(ctx, hdrs_json_str);
+
+    if (jsIsException(sw_prom)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        JS_FreeValue(ctx, sw_prom);
+        return false;
+    }
+    if (sw_prom.tag != JS_TAG_OBJECT || jsIsNull(sw_prom)) {
+        JS_FreeValue(ctx, sw_prom);
+        return false;
+    }
+    const then_check = unsafe { JS_GetPropertyStr(ctx, sw_prom, "then") };
+    const is_thenable = JS_IsFunction(ctx, then_check);
+    JS_FreeValue(ctx, then_check);
+    if (!is_thenable) {
+        JS_FreeValue(ctx, sw_prom);
+        return false;
+    }
+
+    let fdata: [1]JSValue = [state_val];
+    const on_ok = unsafe { JS_NewCFunctionData2(ctx, qjs_fetch_sw_on_resolve, "onSwFetchResolve", 1, 0, 1, @ptrCast(&fdata[0])) };
+    const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_fetch_sw_on_reject, "onSwFetchReject", 1, 0, 1, @ptrCast(&fdata[0])) };
+    const chained = fcChainThen(ctx, sw_prom, on_ok, on_err);
+    JS_FreeValue(ctx, chained);
+    return true;
+}
+
 fn fcDriveFetchStep(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncState, alloc: std.mem.Allocator) {
     while (!st.settled) {
         const hdrs_opt = fcPrepareFetchStep(ctx, st, alloc);
@@ -2200,6 +2365,7 @@ fn fcExecuteHttpFetch(
     req_headers: *ManagedVec<FetchHeaderEntry>,
     is_navigation: bool,
     initiator_type: []const u8,
+    sw_wid: i32,
 ): JSValue {
     const alloc = std.heap.c_allocator;
     let funcs: [2]JSValue = [jsUndefined(), jsUndefined()];
@@ -2276,7 +2442,9 @@ fn fcExecuteHttpFetch(
         JS_FreeValue(ctx, add_ev);
     }
 
-    fcDriveFetchStep(ctx, state_val, st, alloc);
+    if (!fcTryDispatchSwFetch(ctx, state_val, st, sw_wid)) {
+        fcDriveFetchStep(ctx, state_val, st, alloc);
+    }
     JS_FreeValue(ctx, state_val);
     return outer_promise;
 }
@@ -2475,6 +2643,19 @@ fn fcExecuteHttpFetch(
     else
         initiator_type_s;
 
+    let sw_wid: i32 = 0;
+    if (!is_navigation) {
+        const ctrl_win = if (this_val.tag == JS_TAG_OBJECT) this_val else global;
+        const cwid_v = unsafe { JS_GetPropertyStr(ctx, ctrl_win, "__capsurf_sw_controller_wid") };
+        if (!jsIsUndefined(cwid_v) && !jsIsNull(cwid_v)) {
+            let cwid_f: f64 = 0.0;
+            if (JS_ToFloat64(ctx, &cwid_f, cwid_v) == 0 && cwid_f > 0.0) {
+                sw_wid = @as(i32, @intFromFloat(cwid_f));
+            }
+        }
+        JS_FreeValue(ctx, cwid_v);
+    }
+
     return fcExecuteHttpFetch(
         ctx,
         req_obj,
@@ -2494,6 +2675,7 @@ fn fcExecuteHttpFetch(
         &req_headers,
         is_navigation,
         initiator_type,
+        sw_wid,
     );
 }
 

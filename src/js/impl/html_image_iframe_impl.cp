@@ -2802,7 +2802,7 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\          ? "about:srcdoc"
             \\          : ((contentWindow && contentWindow.document && contentWindow.document.baseURI && contentWindow.document.baseURI !== "about:blank")
             \\            ? contentWindow.document.baseURI
-            \\            : ((typeof document !== "undefined" && document.baseURI)
+            \\            : ((typeof document !== "undefined" && document.baseURI && document.baseURI !== "about:blank")
             \\              ? document.baseURI
             \\              : (globalThis.location ? globalThis.location.href : "about:blank"))));
             \\      resolved = new URL(inputStr, base).toString();

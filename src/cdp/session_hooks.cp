@@ -1,7 +1,7 @@
 // src/cdp/session_hooks.cp
 // Page-level JS runtime hooks, native fixture/bake bridge, and inserted-script engine for CdpPageSession.
 
-import { JSRuntime, JSContext, JSModuleDef, JSValue, JS_Eval, JS_EvalFunction, JS_GetRuntime, JS_ExecutePendingJob, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JS_GetUint8Array, JS_NewStringLen, JS_GetGlobalObject, JS_FreeValue, JS_DupValue, JS_GetContextOpaque, JS_SetPropertyStr, JS_GetPropertyStr, JS_GetImportMeta, JS_IsPromise, JS_PromiseState, JS_PromiseResult, JS_NewContext, JS_FreeContext, JS_Call, JS_ToInt32, JS_ToFloat64, JS_IsFunction, JS_TAG_OBJECT, JS_TAG_STRING, jsNull, jsUndefined, jsTrue, jsFalse, jsInt, jsFloat, jsNewString, jsIsException, jsIsNull, jsIsUndefined, defineMethod } from "../js/qjs_engine.cp";
+import { JSRuntime, JSContext, JSModuleDef, JSValue, JS_Eval, JS_EvalFunction, JS_GetRuntime, JS_ExecutePendingJob, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JS_GetUint8Array, JS_NewStringLen, JS_GetGlobalObject, JS_NewObject, JS_ParseJSON, JS_FreeValue, JS_DupValue, JS_GetContextOpaque, JS_SetPropertyStr, JS_GetPropertyStr, JS_GetImportMeta, JS_IsPromise, JS_PromiseState, JS_PromiseResult, JS_NewContext, JS_FreeContext, JS_Call, JS_ToInt32, JS_ToFloat64, JS_IsFunction, JS_TAG_OBJECT, JS_TAG_STRING, jsNull, jsUndefined, jsTrue, jsFalse, jsInt, jsFloat, jsNewString, jsIsException, jsIsNull, jsIsUndefined, defineMethod } from "../js/qjs_engine.cp";
 import { JsDomContext } from "../js/dom_binding.cp";
 import { registerCryptoClasses } from "../js/impl/crypto_impl.cp";
 import { registerIndexedDBClasses } from "../js/impl/idb_impl.cp";
@@ -1778,6 +1778,7 @@ pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_open", js_capsurf_bc_open, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_post", js_capsurf_bc_post, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_close", js_capsurf_bc_close, 1);
+    defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_fetch", js_capsurf_sw_host_fetch, 4);
 }
 
 pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
@@ -3970,6 +3971,65 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        dispatchEvent: function() { return true; }\n" ++
     "      };\n" ++
     "      g.registration = regObj;\n" ++
+    "      if (typeof g.Headers !== 'function') {\n" ++
+    "        g.Headers = function(init) {\n" ++
+    "          this._map = Object.create(null);\n" ++
+    "          if (!init) return;\n" ++
+    "          if (typeof init.forEach === 'function') {\n" ++
+    "            var selfH = this;\n" ++
+    "            init.forEach(function(v, k) { selfH.set(k, v); });\n" ++
+    "          } else if (Array.isArray(init)) {\n" ++
+    "            for (var hi = 0; hi < init.length; hi++) {\n" ++
+    "              if (init[hi] && init[hi].length >= 2) this.append(init[hi][0], init[hi][1]);\n" ++
+    "            }\n" ++
+    "          } else if (typeof init === 'object') {\n" ++
+    "            var hks = Object.keys(init);\n" ++
+    "            for (var hk = 0; hk < hks.length; hk++) this.set(hks[hk], init[hks[hk]]);\n" ++
+    "          }\n" ++
+    "        };\n" ++
+    "        g.Headers.prototype.get = function(k) { var v = this._map[String(k).toLowerCase()]; return v === undefined ? null : v; };\n" ++
+    "        g.Headers.prototype.has = function(k) { return Object.prototype.hasOwnProperty.call(this._map, String(k).toLowerCase()); };\n" ++
+    "        g.Headers.prototype.set = function(k, v) { this._map[String(k).toLowerCase()] = String(v); };\n" ++
+    "        g.Headers.prototype.append = function(k, v) {\n" ++
+    "          var lk = String(k).toLowerCase();\n" ++
+    "          this._map[lk] = Object.prototype.hasOwnProperty.call(this._map, lk) ? (this._map[lk] + ', ' + String(v)) : String(v);\n" ++
+    "        };\n" ++
+    "        g.Headers.prototype.delete = function(k) { delete this._map[String(k).toLowerCase()]; };\n" ++
+    "        g.Headers.prototype.forEach = function(cb, ctx) {\n" ++
+    "          var ks = Object.keys(this._map);\n" ++
+    "          for (var i = 0; i < ks.length; i++) cb.call(ctx, this._map[ks[i]], ks[i], this);\n" ++
+    "        };\n" ++
+    "      }\n" ++
+    "      if (typeof g.Response !== 'function') {\n" ++
+    "        g.Response = function(body, init) {\n" ++
+    "          var opts = init || {};\n" ++
+    "          var st = (opts.status !== undefined) ? Number(opts.status) : 200;\n" ++
+    "          if (!(st >= 200 && st <= 599) && !opts._allowAnyStatus) throw new RangeError('Invalid status code');\n" ++
+    "          this.status = st;\n" ++
+    "          this.statusText = (opts.statusText !== undefined) ? String(opts.statusText) : '';\n" ++
+    "          this.ok = st >= 200 && st < 300;\n" ++
+    "          this.url = (opts.url !== undefined) ? String(opts.url) : '';\n" ++
+    "          this.type = 'default';\n" ++
+    "          this.redirected = false;\n" ++
+    "          this.headers = (opts.headers instanceof g.Headers) ? opts.headers : new g.Headers(opts.headers);\n" ++
+    "          this._body = (body === undefined || body === null) ? null : String(body);\n" ++
+    "          this.bodyUsed = false;\n" ++
+    "        };\n" ++
+    "        g.Response.prototype.text = function() {\n" ++
+    "          this.bodyUsed = true;\n" ++
+    "          return Promise.resolve(this._body === null ? '' : String(this._body));\n" ++
+    "        };\n" ++
+    "        g.Response.prototype.json = function() {\n" ++
+    "          return this.text().then(function(t) { return JSON.parse(t); });\n" ++
+    "        };\n" ++
+    "        g.Response.prototype.clone = function() {\n" ++
+    "          return new g.Response(this._body, { status: this.status, statusText: this.statusText, url: this.url, headers: this.headers, _allowAnyStatus: true });\n" ++
+    "        };\n" ++
+    "        g.Response.error = function() {\n" ++
+    "          var r = new g.Response(null, { status: 0, _allowAnyStatus: true });\n" ++
+    "          r.type = 'error'; r.ok = false; return r;\n" ++
+    "        };\n" ++
+    "      }\n" ++
     "    }\n" ++
     "  };\n" ++
     "  g.__capsurf_sw_dispatch_fetch = function(reqObj) {\n" ++
@@ -3991,6 +4051,38 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      return { responded: true, response: resp };\n" ++
     "    }, function(err) {\n" ++
     "      return { responded: true, error: String(err && err.message ? err.message : err) };\n" ++
+    "    });\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_dispatch_fetch_flat = function(reqObj) {\n" ++
+    "    return g.__capsurf_sw_dispatch_fetch(reqObj).then(function(res) {\n" ++
+    "      if (!res || !res.responded) return { responded: false };\n" ++
+    "      if (res.error !== undefined) return { responded: true, error: String(res.error) };\n" ++
+    "      var resp = res.response;\n" ++
+    "      if (!resp || typeof resp !== 'object') return { responded: false };\n" ++
+    "      var st = (resp.status !== undefined) ? Number(resp.status) : 200;\n" ++
+    "      var stxt = (resp.statusText !== undefined) ? String(resp.statusText) : '';\n" ++
+    "      var rurl = (resp.url !== undefined) ? String(resp.url) : '';\n" ++
+    "      var hdrs = {};\n" ++
+    "      if (resp.headers) {\n" ++
+    "        if (typeof resp.headers.forEach === 'function') {\n" ++
+    "          try { resp.headers.forEach(function(v, k) { hdrs[String(k).toLowerCase()] = String(v); }); } catch (e) {}\n" ++
+    "        } else if (typeof resp.headers === 'object') {\n" ++
+    "          var hk = Object.keys(resp.headers);\n" ++
+    "          for (var hi = 0; hi < hk.length; hi++) hdrs[String(hk[hi]).toLowerCase()] = String(resp.headers[hk[hi]]);\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      if (st === 204 || st === 205 || st === 304) {\n" ++
+    "        return { responded: true, status: st, statusText: stxt, url: rurl, headers: hdrs, body: null };\n" ++
+    "      }\n" ++
+    "      if (typeof resp.text === 'function') {\n" ++
+    "        return resp.text().then(function(txt) {\n" ++
+    "          return { responded: true, status: st, statusText: stxt, url: rurl, headers: hdrs, body: String(txt) };\n" ++
+    "        }, function(err) {\n" ++
+    "          return { responded: true, error: String(err && err.message ? err.message : err) };\n" ++
+    "        });\n" ++
+    "      }\n" ++
+    "      var b = (resp._body === undefined || resp._body === null) ? '' : String(resp._body);\n" ++
+    "      return { responded: true, status: st, statusText: stxt, url: rurl, headers: hdrs, body: b };\n" ++
     "    });\n" ++
     "  };\n" ++
     "  g.__capsurf_sw_lifecycle = function() {\n" ++
@@ -4370,6 +4462,95 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     }
     JS_FreeValue(creator_ctx, r);
     return jsUndefined();
+}
+
+@c fn js_capsurf_sw_host_fetch(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsNull();
+    let wid: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+    if (wid <= 0) return jsNull();
+    const w_ctx_opt = getWorkerJsContext(@as(u32, @intCast(wid)));
+    if (w_ctx_opt == null) return jsNull();
+    const w_ctx = w_ctx_opt.?;
+
+    let dispatch_fn = getGlobalProp(w_ctx, "__capsurf_sw_dispatch_fetch_flat");
+    if (!JS_IsFunction(w_ctx, dispatch_fn)) {
+        JS_FreeValue(w_ctx, dispatch_fn);
+        dispatch_fn = getGlobalProp(w_ctx, "__capsurf_sw_dispatch_fetch");
+    }
+    if (!JS_IsFunction(w_ctx, dispatch_fn)) {
+        JS_FreeValue(w_ctx, dispatch_fn);
+        return jsNull();
+    }
+    defer JS_FreeValue(w_ctx, dispatch_fn);
+
+    let url_len: usize = 0;
+    const url_ptr = JS_ToCStringLen2(ctx, &url_len, unsafe { argv[1] }, 0);
+    if (url_ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, url_ptr);
+    const url_s = unsafe { url_ptr.?[0..url_len] };
+
+    let method_s: []const u8 = "GET";
+    let method_ptr: ([*]const u8)? = null;
+    if (argc >= 3) {
+        let mlen: usize = 0;
+        const mp = JS_ToCStringLen2(ctx, &mlen, unsafe { argv[2] }, 0);
+        if (mp != null) {
+            method_ptr = mp;
+            method_s = unsafe { mp.?[0..mlen] };
+        }
+    }
+    defer if (method_ptr != null) JS_FreeCString(ctx, method_ptr);
+
+    let hdrs_s: []const u8 = "{}";
+    let hdrs_ptr: ([*]const u8)? = null;
+    if (argc >= 4) {
+        let hlen: usize = 0;
+        const hp = JS_ToCStringLen2(ctx, &hlen, unsafe { argv[3] }, 0);
+        if (hp != null && hlen > 0) {
+            hdrs_ptr = hp;
+            hdrs_s = unsafe { hp.?[0..hlen] };
+        } else if (hp != null) {
+            JS_FreeCString(ctx, hp);
+        }
+    }
+    defer if (hdrs_ptr != null) JS_FreeCString(ctx, hdrs_ptr);
+
+    const req_obj = JS_NewObject(w_ctx);
+    * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "url", jsNewString(w_ctx, url_s)) };
+    * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "method", jsNewString(w_ctx, method_s)) };
+    let hdrs_obj = JS_ParseJSON(w_ctx, hdrs_s.ptr, hdrs_s.len, "<sw-req-hdrs>");
+    if (jsIsException(hdrs_obj)) {
+        const exc = JS_GetException(w_ctx);
+        JS_FreeValue(w_ctx, exc);
+        JS_FreeValue(w_ctx, hdrs_obj);
+        hdrs_obj = JS_NewObject(w_ctx);
+    }
+    * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "headers", hdrs_obj) };
+
+    if (argc >= 5) {
+        let cid_len: usize = 0;
+        const cid_ptr = JS_ToCStringLen2(ctx, &cid_len, unsafe { argv[4] }, 0);
+        if (cid_ptr != null) {
+            const cid_s = unsafe { cid_ptr.?[0..cid_len] };
+            * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "clientId", jsNewString(w_ctx, cid_s)) };
+            JS_FreeCString(ctx, cid_ptr);
+        }
+    }
+
+    const wg = JS_GetGlobalObject(w_ctx);
+    let call_args: [1]JSValue = [req_obj];
+    const prom = JS_Call(w_ctx, dispatch_fn, wg, 1, &call_args);
+    JS_FreeValue(w_ctx, req_obj);
+    JS_FreeValue(w_ctx, wg);
+    if (jsIsException(prom)) {
+        const exc = JS_GetException(w_ctx);
+        JS_FreeValue(w_ctx, exc);
+        JS_FreeValue(w_ctx, prom);
+        return jsNull();
+    }
+    return prom;
 }
 
 @c fn js_capsurf_wasm_mod_encode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

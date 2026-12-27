@@ -391,6 +391,32 @@ fn dispatchEventOnObj(ctx: *JSContext, target: JSValue, listeners: JSValue, ev: 
     defer JS_FreeCString(ctx, tptr);
     const ev_type = unsafe { tptr.?[0..tlen] };
 
+    // Snapshot registered listeners before invoking on<type> handler so
+    // listeners added during dispatch do not receive the current event.
+    let name_buf: [64]u8 = [0; 64];
+    const nlen = @min(ev_type.len, name_buf.len - 1);
+    @memcpy(name_buf[0..nlen], ev_type[0..nlen]);
+    name_buf[nlen] = 0;
+
+    let snap_arr = jsUndefined();
+    let snap_len: i32 = 0;
+    const arr = unsafe { JS_GetPropertyStr(ctx, listeners, @ptrCast(&name_buf)) };
+    if (JS_IsArray(arr)) {
+        const len_val = unsafe { JS_GetPropertyStr(ctx, arr, "length") };
+        * = JS_ToInt32(ctx, &snap_len, len_val);
+        JS_FreeValue(ctx, len_val);
+        if (snap_len > 0) {
+            snap_arr = JS_NewArray(ctx);
+            let si: i32 = 0;
+            while (si < snap_len) : (si += 1) {
+                const item = JS_GetPropertyUint32(ctx, arr, @intCast(si));
+                * = JS_SetPropertyUint32(ctx, snap_arr, @intCast(si), item);
+            }
+        }
+    }
+    JS_FreeValue(ctx, arr);
+    defer JS_FreeValue(ctx, snap_arr);
+
     // 1. Call on<type> handler if present
     let on_buf: [70]u8 = [0; 70];
     on_buf[0] = 'o';
@@ -412,24 +438,11 @@ fn dispatchEventOnObj(ctx: *JSContext, target: JSValue, listeners: JSValue, ev: 
     }
     JS_FreeValue(ctx, on_fn);
 
-    // 2. Call registered listeners
-    let name_buf: [64]u8 = [0; 64];
-    const nlen = @min(ev_type.len, name_buf.len - 1);
-    @memcpy(name_buf[0..nlen], ev_type[0..nlen]);
-    name_buf[nlen] = 0;
-
-    const arr = unsafe { JS_GetPropertyStr(ctx, listeners, @ptrCast(&name_buf)) };
-    defer JS_FreeValue(ctx, arr);
-    if (!JS_IsArray(arr)) return;
-
-    const len_val = unsafe { JS_GetPropertyStr(ctx, arr, "length") };
-    let len_i: i32 = 0;
-    * = JS_ToInt32(ctx, &len_i, len_val);
-    JS_FreeValue(ctx, len_val);
-
+    // 2. Call snapshotted listeners
+    if (!JS_IsArray(snap_arr)) return;
     let i: i32 = 0;
-    while (i < len_i) : (i += 1) {
-        const fn_item = JS_GetPropertyUint32(ctx, arr, @intCast(i));
+    while (i < snap_len) : (i += 1) {
+        const fn_item = JS_GetPropertyUint32(ctx, snap_arr, @intCast(i));
         if (JS_IsFunction(ctx, fn_item)) {
             let args: [1]JSValue = [ev];
             const res = unsafe { JS_Call(ctx, fn_item, target, 1, @ptrCast(&args)) };

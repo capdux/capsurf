@@ -4278,16 +4278,59 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
     return wkfContainsCryptoKeyRec(ctx, ck_ctor, val, depth);
 }
 
+@c fn wkfXOriginPostMessageFn(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    if (argc == 0) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.");
+    }
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const target_win = unsafe { func_data[0] };
+    const sender_win = unsafe { func_data[1] };
+    const stk = wkfGetActiveWindowStack(ctx, global);
+    defer JS_FreeValue(ctx, stk);
+    const pr = wkfCallMethod1(ctx, stk, "push", sender_win);
+    JS_FreeValue(ctx, pr);
+    defer {
+        const pop_r = wkfCallMethod0(ctx, stk, "pop");
+        JS_FreeValue(ctx, pop_r);
+    }
+
+    if (argc >= 3) {
+        let args: [4]JSValue = [target_win, unsafe { argv[0] }, unsafe { argv[1] }, unsafe { argv[2] }];
+        return wkfDispatchPostMessageFn(ctx, global, 4, &args);
+    }
+    if (argc >= 2) {
+        let args: [3]JSValue = [target_win, unsafe { argv[0] }, unsafe { argv[1] }];
+        return wkfDispatchPostMessageFn(ctx, global, 3, &args);
+    }
+    let args: [2]JSValue = [target_win, unsafe { argv[0] }];
+    return wkfDispatchPostMessageFn(ctx, global, 2, &args);
+}
+
 @c fn wkfXOriginSourceGetFn(
     ctx: *JSContext,
     this_val: JSValue,
     argc: i32,
     argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
 ): JSValue {
     * = this_val;
+    * = magic;
     if (argc < 2) return jsUndefined();
     const target = unsafe { argv[0] };
     const prop = unsafe { argv[1] };
+    let is_post_msg = false;
     if (prop.tag == JS_TAG_STRING) {
         const alloc = std.heap.page_allocator;
         const pname = wkfToSlice(ctx, alloc, prop);
@@ -4299,12 +4342,20 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
                 "SecurityError",
             );
         }
+        if (wkfEql(pname, "postMessage")) {
+            is_post_msg = true;
+        }
     }
     const atom = JS_ValueToAtom(ctx, prop);
     if (atom == 0) return jsUndefined();
     const val = JS_GetProperty(ctx, target, atom);
     JS_FreeAtom(ctx, atom);
     if (JS_IsFunction(ctx, val)) {
+        if (is_post_msg) {
+            JS_FreeValue(ctx, val);
+            let pdata: [2]JSValue = [target, unsafe { func_data[0] }];
+            return unsafe { JS_NewCFunctionData2(ctx, wkfXOriginPostMessageFn, "postMessage", 1, 0, 2, &pdata) };
+        }
         const bind_fn = wkfGetStrProp(ctx, val, "bind");
         if (JS_IsFunction(ctx, bind_fn)) {
             let bargs: [1]JSValue = [target];
@@ -4357,7 +4408,8 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
         const proxy_ctor = wkfGetStrProp(ctx, global, "Proxy");
         if (JS_IsFunction(ctx, proxy_ctor)) {
             const handler = JS_NewObject(ctx);
-            const get_fn = JS_NewCFunction2(ctx, wkfXOriginSourceGetFn, "get", 3, JS_CFUNC_generic, 0);
+            let gdata: [1]JSValue = [target_win];
+            const get_fn = unsafe { JS_NewCFunctionData2(ctx, wkfXOriginSourceGetFn, "get", 3, 0, 1, &gdata) };
             unsafe {
                 * = JS_SetPropertyStr(ctx, handler, "get", get_fn);
             }

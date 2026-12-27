@@ -1784,8 +1784,8 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
         let final_url_buf = OwnedBytes.init(std.heap.c_allocator);
         defer final_url_buf.deinit();
         final_url_buf.appendSlice(target_url_s[0..base_end]) catch {};
+        final_url_buf.appendByte('?') catch {};
         if (encoded_buf.items.len > 0) {
-            final_url_buf.appendByte('?') catch {};
             final_url_buf.appendSlice(encoded_buf.items) catch {};
         }
         const final_url_v = jsNewString(ctx, final_url_buf.items);

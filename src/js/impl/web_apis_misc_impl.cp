@@ -2486,6 +2486,35 @@ fn navMakeResolvedPromise(ctx: *JSContext, val: JSValue): JSValue {
     return p;
 }
 
+@c fn qjs_nav_noop_executor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsUndefined();
+}
+
+fn navMakePendingPromiseInRealm(ctx: *JSContext, realm_g: JSValue): JSValue {
+    const promise_ctor = unsafe { JS_GetPropertyStr(ctx, realm_g, "Promise") };
+    if (!jsIsException(promise_ctor) && JS_IsFunction(ctx, promise_ctor)) {
+        const exec_fn = unsafe { JS_NewCFunction2(ctx, qjs_nav_noop_executor, "", 2, JS_CFUNC_generic, 0) };
+        let a: [1]JSValue = [exec_fn];
+        const p = unsafe { JS_CallConstructor(ctx, promise_ctor, 1, @ptrCast(&a[0])) };
+        JS_FreeValue(ctx, exec_fn);
+        JS_FreeValue(ctx, promise_ctor);
+        if (!jsIsException(p)) return p;
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else {
+        if (jsIsException(promise_ctor)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, promise_ctor);
+    }
+    let rf: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf[0])) };
+    JS_FreeValue(ctx, rf[0]);
+    JS_FreeValue(ctx, rf[1]);
+    return p;
+}
+
 fn navMakeResultPair(ctx: *JSContext, realm_g: JSValue, committed_p: JSValue, finished_p: JSValue): JSValue {
     const obj = navMakeRealmObject(ctx, realm_g);
     if (jsIsException(obj)) {
@@ -2759,6 +2788,109 @@ fn navMaybeResetFocus(ctx: *JSContext, nav_obj: JSValue, state_obj: JSValue) {
     return jsUndefined();
 }
 
+fn navIsUsableBaseUrl(ctx: *JSContext, val: JSValue): bool {
+    if (val.tag != JS_TAG_STRING) return false;
+    let s_len: usize = 0;
+    const s_ptr = wmToStringSlice(ctx, val, &s_len);
+    if (s_ptr == null) return false;
+    defer JS_FreeCString(ctx, s_ptr);
+    const s = unsafe { s_ptr.?[0..s_len] };
+    return s.len > 0 && !std.mem.eql(u8, s, "about:blank");
+}
+
+fn navGetWindowBaseUrl(ctx: *JSContext, win_obj: JSValue): JSValue {
+    if (win_obj.tag != JS_TAG_OBJECT) return jsUndefined();
+    const doc = unsafe { JS_GetPropertyStr(ctx, win_obj, "document") };
+    if (!jsIsException(doc) && doc.tag == JS_TAG_OBJECT) {
+        const b = unsafe { JS_GetPropertyStr(ctx, doc, "baseURI") };
+        if (!jsIsException(b) && navIsUsableBaseUrl(ctx, b)) {
+            JS_FreeValue(ctx, doc);
+            return b;
+        }
+        if (jsIsException(b)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, b);
+    } else if (jsIsException(doc)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    JS_FreeValue(ctx, doc);
+    const loc = unsafe { JS_GetPropertyStr(ctx, win_obj, "location") };
+    if (!jsIsException(loc) && loc.tag == JS_TAG_OBJECT) {
+        const href = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
+        if (!jsIsException(href) && navIsUsableBaseUrl(ctx, href)) {
+            JS_FreeValue(ctx, loc);
+            return href;
+        }
+        if (jsIsException(href)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, href);
+    } else if (jsIsException(loc)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    JS_FreeValue(ctx, loc);
+    return jsUndefined();
+}
+
+fn navGetEffectiveBaseUrl(ctx: *JSContext, nav_obj: JSValue, cur_url: JSValue): JSValue {
+    if (navIsUsableBaseUrl(ctx, cur_url)) return JS_DupValue(ctx, cur_url);
+    const realm_g = navGetRealmGlobal(ctx, nav_obj);
+    defer JS_FreeValue(ctx, realm_g);
+    const rb = navGetWindowBaseUrl(ctx, realm_g);
+    if (navIsUsableBaseUrl(ctx, rb)) return rb;
+    JS_FreeValue(ctx, rb);
+    const parent_w = unsafe { JS_GetPropertyStr(ctx, realm_g, "parent") };
+    if (!jsIsException(parent_w) && parent_w.tag == JS_TAG_OBJECT) {
+        const pb = navGetWindowBaseUrl(ctx, parent_w);
+        if (navIsUsableBaseUrl(ctx, pb)) {
+            JS_FreeValue(ctx, parent_w);
+            return pb;
+        }
+        JS_FreeValue(ctx, pb);
+    } else if (jsIsException(parent_w)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    JS_FreeValue(ctx, parent_w);
+    const top_g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, top_g);
+    const tb = navGetWindowBaseUrl(ctx, top_g);
+    if (navIsUsableBaseUrl(ctx, tb)) return tb;
+    JS_FreeValue(ctx, tb);
+    return JS_DupValue(ctx, cur_url);
+}
+
+fn navTryResolveUrl(ctx: *JSContext, url_val: JSValue, base_val: JSValue): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const url_ctor = unsafe { JS_GetPropertyStr(ctx, g, "URL") };
+    defer JS_FreeValue(ctx, url_ctor);
+    if (JS_IsFunction(ctx, url_ctor)) {
+        let base_len: usize = 0;
+        const base_ptr = wmToStringSlice(ctx, base_val, &base_len);
+        const has_base = base_ptr != null && base_len > 0;
+        if (base_ptr != null) JS_FreeCString(ctx, base_ptr);
+        if (has_base) {
+            let cargs: [2]JSValue = [url_val, base_val];
+            const uobj = unsafe { JS_CallConstructor(ctx, url_ctor, 2, @ptrCast(&cargs[0])) };
+            if (!jsIsException(uobj)) {
+                const href = unsafe { JS_GetPropertyStr(ctx, uobj, "href") };
+                JS_FreeValue(ctx, uobj);
+                if (!jsIsException(href)) return href;
+                return href;
+            }
+            return uobj;
+        } else {
+            let cargs: [1]JSValue = [url_val];
+            const uobj = unsafe { JS_CallConstructor(ctx, url_ctor, 1, @ptrCast(&cargs[0])) };
+            if (!jsIsException(uobj)) {
+                const href = unsafe { JS_GetPropertyStr(ctx, uobj, "href") };
+                JS_FreeValue(ctx, uobj);
+                if (!jsIsException(href)) return href;
+                return href;
+            }
+            return uobj;
+        }
+    }
+    return JS_DupValue(ctx, url_val);
+}
+
 fn navResolveUrl(ctx: *JSContext, url_val: JSValue, base_val: JSValue): JSValue {
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
@@ -2828,22 +2960,21 @@ fn navIsSameDocument(ctx: *JSContext, cur_url_val: JSValue, target_url_val: JSVa
     return std.mem.eql(u8, cs[0..c_hash], ts[0..t_hash]);
 }
 
-fn navUpdateLocationHash(ctx: *JSContext, target_url_val: JSValue) {
+fn navUpdateLocationHash(ctx: *JSContext, realm_g: JSValue, target_url_val: JSValue) {
     let t_len: usize = 0;
     const t_ptr = wmToStringSlice(ctx, target_url_val, &t_len);
     if (t_ptr == null) return;
     defer JS_FreeCString(ctx, t_ptr);
     const ts = unsafe { t_ptr.?[0..t_len] };
     const t_hash = navSplitHash(ts);
-    const g = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, g);
-    const loc = unsafe { JS_GetPropertyStr(ctx, g, "location") };
+    if (realm_g.tag != JS_TAG_OBJECT) return;
+    const loc = unsafe { JS_GetPropertyStr(ctx, realm_g, "location") };
     defer JS_FreeValue(ctx, loc);
     if (loc.tag == JS_TAG_OBJECT) {
-        unsafe { * = JS_DefinePropertyValueStr(ctx, g, "__capsurf_skip_nav_sync", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, realm_g, "__capsurf_skip_nav_sync", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
         const hval = jsNewString(ctx, ts[t_hash..]);
         * = unsafe { JS_SetPropertyStr(ctx, loc, "hash", hval) };
-        unsafe { * = JS_DefinePropertyValueStr(ctx, g, "__capsurf_skip_nav_sync", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, realm_g, "__capsurf_skip_nav_sync", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     }
 }
 
@@ -3055,8 +3186,11 @@ fn navPerformNavigation(
     }
     defer JS_FreeValue(ctx, committed_entry);
 
+    const realm_g = navGetRealmGlobal(ctx, nav_obj);
+    defer JS_FreeValue(ctx, realm_g);
+
     if (hash_change) {
-        navUpdateLocationHash(ctx, target_url_val);
+        navUpdateLocationHash(ctx, realm_g, target_url_val);
     }
 
     const new_act = navCreateActivation(ctx, committed_entry, prev_entry, nt_val);
@@ -3075,17 +3209,19 @@ fn navPerformNavigation(
     }
     JS_FreeValue(ctx, nt_val);
 
-    const realm_g = navGetRealmGlobal(ctx, nav_obj);
-    defer JS_FreeValue(ctx, realm_g);
-    const committed_p = navMakeResolvedPromiseInRealm(ctx, realm_g, committed_entry);
-
     if (!intercepted) {
         if (!same_doc) {
             navMaybeNavigateIframe(ctx, g, realm_g, target_url_val, nt_slice);
+            const pending_committed = navMakePendingPromiseInRealm(ctx, realm_g);
+            const pending_finished = navMakePendingPromiseInRealm(ctx, realm_g);
+            return navMakeResultPair(ctx, realm_g, pending_committed, pending_finished);
         }
+        const committed_p = navMakeResolvedPromiseInRealm(ctx, realm_g, committed_entry);
         const finished_p = navMakeResolvedPromiseInRealm(ctx, realm_g, committed_entry);
         return navMakeResultPair(ctx, realm_g, committed_p, finished_p);
     }
+
+    const committed_p = navMakeResolvedPromiseInRealm(ctx, realm_g, committed_entry);
 
     const handlers = unsafe { JS_GetPropertyStr(ctx, ev, "_interceptHandlers") };
     defer JS_FreeValue(ctx, handlers);
@@ -3370,7 +3506,13 @@ fn navMakeResult(ctx: *JSContext): JSValue {
     defer JS_FreeValue(ctx, cur_url);
 
     const url_arg = wmGetArg(argc, argv, 0);
-    const resolved_url = navResolveUrl(ctx, url_arg, cur_url);
+    const base_url = navGetEffectiveBaseUrl(ctx, this_val, cur_url);
+    defer JS_FreeValue(ctx, base_url);
+    const resolved_url = navTryResolveUrl(ctx, url_arg, base_url);
+    if (jsIsException(resolved_url)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return navMakeRejectedResultForNav(ctx, this_val, "SyntaxError", "Failed to execute 'navigate' on 'Navigation': Invalid URL.");
+    }
     defer JS_FreeValue(ctx, resolved_url);
 
     const opts = wmGetArg(argc, argv, 1);
