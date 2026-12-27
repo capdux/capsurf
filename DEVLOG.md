@@ -2256,3 +2256,6 @@
 ### Phase 2864 (2026-12-27) — 🎉 **`preload/` `27/27 (100.0%)` + `script-enforcement-001` `35/35 (100.0%)`**
 - `node_dom_core_impl.cp` 放行带 `src` 的动态 `<script type="module" src="...">` 并用 `JS_EVAL_TYPE_MODULE = 1` + `src_val` 文件名求值，让 `preload/` 成为继 `accessibility/` (`57/57`) 与 `customized-builtins/` (`28/28`) 之后又一个 **100.0%** 达标目录。
 - `element_ext_impl.cp` 的 `qjs_element_set_html_unsafe` 改调 `__capsurf_raw_setInnerHTML` 消除二次 TT 校验，`script-enforcement-001.html` 全绿（`35/35`），`trusted-types/` 达 `104/213 (48.8%)`。
+
+### Phase 2865–2866 (2026-12-27) — **`MessagePort` transfer 双向桥接落地（`service-workers/` `21 -> 23/193`，`wpt-tier1` `925 / 1,933 = 47.85%`）**
+- 打通 `messaging_impl.cp` <-> `session_hooks.cp` <-> `window_hit_pointer_impl.cp` 的整数 `bridge_id` 双向代理，并修复 `whpWorkerOnUpstreamFn` 对不在 `live_workers` 内的 ServiceWorker 丢弃 `port.message` 的顺序缺陷；**31 例** transfer 限制清零、`promise did not settle` `73 -> 60`，`/workers/` `80/81` 零回归（`imagedata-cloned-canvas-in-array.html` 已对比 `p2864` 确认属既有失败）。

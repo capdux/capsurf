@@ -818,8 +818,8 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
         let encoded = JS_DupValue(ctx, raw_msg);
         const enc_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_encodeForWorker") };
         if (!jsIsException(enc_fn) && JS_IsFunction(ctx, enc_fn)) {
-            let eargs: [2]JSValue = [raw_msg, xfer_or_opts];
-            const er = unsafe { JS_Call(ctx, enc_fn, g, 2, @ptrCast(&eargs[0])) };
+            let eargs: [3]JSValue = [raw_msg, xfer_or_opts, jsInt(wid)];
+            const er = unsafe { JS_Call(ctx, enc_fn, g, 3, @ptrCast(&eargs[0])) };
             if (jsIsException(er)) {
                 JS_FreeValue(ctx, enc_fn);
                 JS_FreeValue(ctx, encoded);

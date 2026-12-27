@@ -7,6 +7,9 @@
 // - IdleDetector & __capsurf_autofill_trigger
 
 import { OwnedBytes, ManagedVec, ManagedStringMap } from "cap:col";
+import { attachMessagePortBridge, deliverBridgedPortMessage, closeBridgedPort } from "./messaging_impl.cp";
+
+@tls let g_next_port_bridge_id: u32 = 1;
 import {
     JSRuntime,
     JS_GetRuntime,
@@ -1941,7 +1944,14 @@ fn whpCopyAndDetachAB(ctx: *JSContext, global: JSValue, ab: JSValue, detach: boo
     return arr;
 }
 
-fn whpEncodeVal(ctx: *JSContext, global: JSValue, v: JSValue, seen_abs: *const ManagedVec<JSValue>): JSValue {
+fn whpEncodeVal(
+    ctx: *JSContext,
+    global: JSValue,
+    v: JSValue,
+    seen_abs: *const ManagedVec<JSValue>,
+    seen_ports: *const ManagedVec<JSValue>,
+    port_ids: *const ManagedVec<u32>,
+): JSValue {
     if (jsIsUndefined(v)) {
         const o = JS_NewObject(ctx);
         unsafe { * = JS_SetPropertyStr(ctx, o, "__t", jsNewString(ctx, "undef")); }
@@ -1995,7 +2005,19 @@ fn whpEncodeVal(ctx: *JSContext, global: JSValue, v: JSValue, seen_abs: *const M
         return JS_Throw(ctx, de);
     }
     if (whpIsInstanceByName(ctx, global, v, "MessagePort")) {
-        const de = whpNewDOMException(ctx, global, "CapSurf can only transfer ArrayBuffers to a worker", "DataCloneError");
+        let pi: usize = 0;
+        while (pi < seen_ports.items.len) : (pi += 1) {
+            if (whpSameObj(seen_ports.items[pi], v)) {
+                const bid = port_ids.items[pi];
+                const po = JS_NewObject(ctx);
+                unsafe {
+                    * = JS_SetPropertyStr(ctx, po, "__t", jsNewString(ctx, "port"));
+                    * = JS_SetPropertyStr(ctx, po, "id", jsInt(@as(i32, @intCast(bid))));
+                }
+                return po;
+            }
+        }
+        const de = whpNewDOMException(ctx, global, "MessagePort must be in transfer list to be cloned.", "DataCloneError");
         return JS_Throw(ctx, de);
     }
     if (whpIsInstanceByName(ctx, global, v, "ArrayBuffer")) {
@@ -2039,7 +2061,7 @@ fn whpEncodeVal(ctx: *JSContext, global: JSValue, v: JSValue, seen_abs: *const M
             const de = whpNewDOMException(ctx, global, "Failed to execute 'postMessage' on 'Worker': SharedArrayBuffer transfer requires self.crossOriginIsolated.", "DataCloneError");
             return JS_Throw(ctx, de);
         }
-        const enc_buf = whpEncodeVal(ctx, global, buf, seen_abs);
+        const enc_buf = whpEncodeVal(ctx, global, buf, seen_abs, seen_ports, port_ids);
         if (jsIsException(enc_buf)) return enc_buf;
         const ctor_v = unsafe { JS_GetPropertyStr(ctx, v, "constructor") };
         let cname = jsNewString(ctx, "Uint8Array");
@@ -2073,7 +2095,7 @@ fn whpEncodeVal(ctx: *JSContext, global: JSValue, v: JSValue, seen_abs: *const M
         let i: u32 = 0;
         while (i < alen) : (i += 1) {
             const elem = JS_GetPropertyUint32(ctx, v, i);
-            const enc_e = whpEncodeVal(ctx, global, elem, seen_abs);
+            const enc_e = whpEncodeVal(ctx, global, elem, seen_abs, seen_ports, port_ids);
             JS_FreeValue(ctx, elem);
             if (jsIsException(enc_e)) {
                 JS_FreeValue(ctx, arr);
@@ -2146,7 +2168,7 @@ fn whpEncodeVal(ctx: *JSContext, global: JSValue, v: JSValue, seen_abs: *const M
                 const kv = JS_GetPropertyUint32(ctx, keys, i);
                 const atom = JS_ValueToAtom(ctx, kv);
                 const prop_v = JS_GetProperty(ctx, v, atom);
-                const enc_p = whpEncodeVal(ctx, global, prop_v, seen_abs);
+                const enc_p = whpEncodeVal(ctx, global, prop_v, seen_abs, seen_ports, port_ids);
                 JS_FreeValue(ctx, prop_v);
                 JS_FreeValue(ctx, kv);
                 if (jsIsException(enc_p)) {
@@ -2176,10 +2198,14 @@ fn whpEncodeVal(ctx: *JSContext, global: JSValue, v: JSValue, seen_abs: *const M
     defer JS_FreeValue(ctx, g);
     const val = whpGetArg(argc, argv, 0);
     const opts = whpGetArg(argc, argv, 1);
-    return whpEncodeForWorker(ctx, g, val, opts);
+    let target_wid: i32 = 0;
+    if (argc >= 3) {
+        * = JS_ToInt32(ctx, &target_wid, unsafe { argv[2] });
+    }
+    return whpEncodeForWorker(ctx, g, val, opts, target_wid);
 }
 
-fn whpEncodeForWorker(ctx: *JSContext, global: JSValue, value: JSValue, transfer_or_opts: JSValue): JSValue {
+fn whpEncodeForWorker(ctx: *JSContext, global: JSValue, value: JSValue, transfer_or_opts: JSValue, target_wid: i32): JSValue {
     let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
@@ -2261,6 +2287,8 @@ fn whpEncodeForWorker(ctx: *JSContext, global: JSValue, value: JSValue, transfer
     }
 
     let seen_abs = ManagedVec<JSValue>.init(alloc);
+    let seen_ports = ManagedVec<JSValue>.init(alloc);
+    let port_ids = ManagedVec<u32>.init(alloc);
 
     for (it of transfer.items) {
         if ((!whpIsObj(it) && !JS_IsFunction(ctx, it)) || jsIsNull(it)) {
@@ -2272,9 +2300,22 @@ fn whpEncodeForWorker(ctx: *JSContext, global: JSValue, value: JSValue, transfer
                 return JS_Throw(ctx, de);
             }
         }
+        for (sp of seen_ports.items) {
+            if (whpSameObj(sp, it)) {
+                const de = whpNewDOMException(ctx, global, "Duplicate transferable in transfer list", "DataCloneError");
+                return JS_Throw(ctx, de);
+            }
+        }
+        if (whpIsInstanceByName(ctx, global, it, "MessagePort")) {
+            const bid = g_next_port_bridge_id;
+            g_next_port_bridge_id += 1;
+            seen_ports.push(it) catch {};
+            port_ids.push(bid) catch {};
+            continue;
+        }
         seen_abs.push(it) catch {};
         if (!whpIsInstanceByName(ctx, global, it, "ArrayBuffer")) {
-            const de = whpNewDOMException(ctx, global, "CapSurf can only transfer ArrayBuffers to a worker", "DataCloneError");
+            const de = whpNewDOMException(ctx, global, "CapSurf can only transfer ArrayBuffers and MessagePorts to a worker", "DataCloneError");
             return JS_Throw(ctx, de);
         }
         if (whpIsDetachedAB(ctx, it)) {
@@ -2283,7 +2324,7 @@ fn whpEncodeForWorker(ctx: *JSContext, global: JSValue, value: JSValue, transfer
         }
     }
 
-    const encoded = whpEncodeVal(ctx, global, value, &seen_abs);
+    const encoded = whpEncodeVal(ctx, global, value, &seen_abs, &seen_ports, &port_ids);
     if (jsIsException(encoded)) return encoded;
     defer JS_FreeValue(ctx, encoded);
 
@@ -2291,6 +2332,27 @@ fn whpEncodeForWorker(ctx: *JSContext, global: JSValue, value: JSValue, transfer
         if (!whpIsDetachedAB(ctx, ab)) {
             JS_DetachArrayBuffer(ctx, ab);
         }
+    }
+    if (target_wid > 0 && seen_ports.items.len > 0) {
+        let bi: usize = 0;
+        while (bi < seen_ports.items.len) : (bi += 1) {
+            * = attachMessagePortBridge(ctx, seen_ports.items[bi], target_wid, port_ids.items[bi]);
+        }
+    }
+    if (seen_ports.items.len > 0) {
+        const env = JS_NewObject(ctx);
+        const ports_arr = JS_NewArray(ctx);
+        let pi: usize = 0;
+        while (pi < port_ids.items.len) : (pi += 1) {
+            * = JS_SetPropertyUint32(ctx, ports_arr, @as(u32, @intCast(pi)), jsInt(@as(i32, @intCast(port_ids.items[pi]))));
+        }
+        unsafe {
+            * = JS_SetPropertyStr(ctx, env, "__t", jsNewString(ctx, "capsurf_env"));
+            * = JS_SetPropertyStr(ctx, env, "d", JS_DupValue(ctx, encoded));
+            * = JS_SetPropertyStr(ctx, env, "ports", ports_arr);
+        }
+        defer JS_FreeValue(ctx, env);
+        return JS_JSONStringify(ctx, env, jsUndefined(), jsUndefined());
     }
 
     return JS_JSONStringify(ctx, encoded, jsUndefined(), jsUndefined());
@@ -2613,14 +2675,6 @@ fn whpDispatchWorkerEvent(ctx: *JSContext, global: JSValue, ws: JSValue, ev: JSV
     const ev_name_v = whpGetArg(argc, argv, 1);
     const payload_v = whpGetArg(argc, argv, 2);
 
-    const live = unsafe { JS_GetPropertyStr(ctx, wstate, "live_workers") };
-    defer JS_FreeValue(ctx, live);
-    const atom = JS_ValueToAtom(ctx, wid);
-    const ws = JS_GetProperty(ctx, live, atom);
-    JS_FreeAtom(ctx, atom);
-    defer JS_FreeValue(ctx, ws);
-    if (!whpIsObj(ws)) return jsUndefined();
-
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
@@ -2628,6 +2682,58 @@ fn whpDispatchWorkerEvent(ctx: *JSContext, global: JSValue, ws: JSValue, ev: JSV
     defer arena.deinit();
     const alloc = arena.allocator();
     const ev_name = whpToStr(ctx, alloc, ev_name_v);
+
+    // Handle bridged MessagePort events BEFORE live_workers lookup so ServiceWorkers (not in live_workers) work too.
+    if (std.mem.eql(u8, ev_name, "port.message")) {
+        const p_z = whpToStrZ(ctx, alloc, payload_v);
+        const info = JS_ParseJSON(ctx, p_z.ptr, p_z.len, "<port_msg>");
+        if (!jsIsException(info) && whpIsObj(info)) {
+            const bid_v = unsafe { JS_GetPropertyStr(ctx, info, "id") };
+            let bid_i: i32 = 0;
+            * = JS_ToInt32(ctx, &bid_i, bid_v);
+            JS_FreeValue(ctx, bid_v);
+            const raw_d = unsafe { JS_GetPropertyStr(ctx, info, "data") };
+            if (bid_i > 0) {
+                const dec_d = whpDecodeFromWorker(ctx, global, raw_d);
+                if (!jsIsException(dec_d)) {
+                    * = deliverBridgedPortMessage(ctx, @as(u32, @intCast(bid_i)), dec_d);
+                    JS_FreeValue(ctx, dec_d);
+                } else {
+                    whpClearExc(ctx);
+                }
+            }
+            JS_FreeValue(ctx, raw_d);
+        } else if (jsIsException(info)) {
+            whpClearExc(ctx);
+        }
+        JS_FreeValue(ctx, info);
+        return jsUndefined();
+    }
+    if (std.mem.eql(u8, ev_name, "port.close")) {
+        const p_z = whpToStrZ(ctx, alloc, payload_v);
+        const info = JS_ParseJSON(ctx, p_z.ptr, p_z.len, "<port_close>");
+        if (!jsIsException(info) && whpIsObj(info)) {
+            const bid_v = unsafe { JS_GetPropertyStr(ctx, info, "id") };
+            let bid_i: i32 = 0;
+            * = JS_ToInt32(ctx, &bid_i, bid_v);
+            JS_FreeValue(ctx, bid_v);
+            if (bid_i > 0) {
+                closeBridgedPort(ctx, @as(u32, @intCast(bid_i)));
+            }
+        } else if (jsIsException(info)) {
+            whpClearExc(ctx);
+        }
+        JS_FreeValue(ctx, info);
+        return jsUndefined();
+    }
+
+    const live = unsafe { JS_GetPropertyStr(ctx, wstate, "live_workers") };
+    defer JS_FreeValue(ctx, live);
+    const atom = JS_ValueToAtom(ctx, wid);
+    const ws = JS_GetProperty(ctx, live, atom);
+    JS_FreeAtom(ctx, atom);
+    defer JS_FreeValue(ctx, ws);
+    if (!whpIsObj(ws)) return jsUndefined();
 
     if (std.mem.eql(u8, ev_name, "worker.message")) {
         const data = whpDecodeFromWorker(ctx, global, payload_v);
@@ -3470,7 +3576,11 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const opts_v = whpGetArg(argc, argv, 1);
-    const encoded = whpEncodeForWorker(ctx, global, unsafe { argv[0] }, opts_v);
+    const ws_wid_v = unsafe { JS_GetPropertyStr(ctx, ws, "id") };
+    let ws_wid: i32 = 0;
+    * = JS_ToInt32(ctx, &ws_wid, ws_wid_v);
+    JS_FreeValue(ctx, ws_wid_v);
+    const encoded = whpEncodeForWorker(ctx, global, unsafe { argv[0] }, opts_v, ws_wid);
     if (jsIsException(encoded)) return encoded;
 
     let include_ua = false;

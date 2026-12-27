@@ -369,6 +369,8 @@ struct MessagePortData {
     entangled_slot: u32,
     reg_port_id: MessagePortId,
     owner_id: MessagePortOwnerId,
+    bridge_worker_id: i32,
+    bridge_port_id: u32,
     started: bool,
     closed: bool,
     flush_scheduled: bool,
@@ -472,6 +474,8 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
         entangled_slot: 0,
         reg_port_id: ZERO_PORT_ID,
         owner_id: ctxOwnerId(ctx),
+        bridge_worker_id: 0,
+        bridge_port_id: 0,
         started: false,
         closed: false,
         flush_scheduled: false,
@@ -581,8 +585,130 @@ fn schedulePortFlush(ctx: *JSContext, port_obj: JSValue, data: *MessagePortData)
     JS_FreeValue(ctx, task_fn);
 }
 
+fn getBridgePortsTable(ctx: *JSContext, create: bool): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    let tbl = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_bridge_ports") };
+    if (jsIsException(tbl)) {
+        clearPendingException(ctx);
+        tbl = jsUndefined();
+    }
+    if (tbl.tag != JS_TAG_OBJECT || jsIsNull(tbl)) {
+        JS_FreeValue(ctx, tbl);
+        if (!create) return jsUndefined();
+        tbl = JS_NewObject(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, global, "__capsurf_bridge_ports", JS_DupValue(ctx, tbl)) };
+    }
+    return tbl;
+}
+
+fn callBridgePortPost(ctx: *JSContext, wid: i32, bridge_id: u32, is_close: bool, payload_val: JSValue) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const post_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_port_post") };
+    defer JS_FreeValue(ctx, post_fn);
+    if (JS_IsFunction(ctx, post_fn)) {
+        let args: [4]JSValue = [jsInt(wid), jsInt(@intCast(bridge_id)), jsBool(is_close), payload_val];
+        const r = unsafe { JS_Call(ctx, post_fn, global, 4, @ptrCast(&args)) };
+        if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+    }
+}
+
+fn notifyBridgePortClose(ctx: *JSContext, data: *MessagePortData) {
+    if (data.bridge_port_id == 0) return;
+    const bwid = data.bridge_worker_id;
+    const bpid = data.bridge_port_id;
+    data.bridge_worker_id = 0;
+    data.bridge_port_id = 0;
+    const empty_str = newJsStr(ctx, "");
+    callBridgePortPost(ctx, bwid, bpid, true, empty_str);
+    JS_FreeValue(ctx, empty_str);
+    const tbl = getBridgePortsTable(ctx, false);
+    if (tbl.tag == JS_TAG_OBJECT && !jsIsNull(tbl)) {
+        * = JS_SetPropertyUint32(ctx, tbl, bpid, jsUndefined());
+    }
+    JS_FreeValue(ctx, tbl);
+}
+
+pub fn attachMessagePortBridge(ctx: *JSContext, port_obj: JSValue, wid: i32, bridge_id: u32): bool {
+    if (bridge_id == 0) return false;
+    const ptr = JS_GetOpaque(port_obj, g_messageport_class_id);
+    if (ptr == null) return false;
+    const data = unsafe { @as(*MessagePortData, @ptrCast(ptr.?)) };
+    const peer_slot_id = data.entangled_slot;
+    let slot_opt = getPortSlot(peer_slot_id);
+    if (slot_opt == null) return false;
+    const slot = slot_opt.?;
+    let peer_data_opt = slot.data_ptr;
+    if (peer_data_opt == null) return false;
+    const peer_data = peer_data_opt.?;
+    data.closed = true;
+    data.entangled_slot = 0;
+    peer_data.entangled_slot = 0;
+    peer_data.bridge_worker_id = wid;
+    peer_data.bridge_port_id = bridge_id;
+    const tbl = getBridgePortsTable(ctx, true);
+    defer JS_FreeValue(ctx, tbl);
+    if (tbl.tag == JS_TAG_OBJECT && !jsIsNull(tbl)) {
+        * = JS_SetPropertyUint32(ctx, tbl, bridge_id, JS_DupValue(ctx, slot.port_obj));
+    }
+    return true;
+}
+
+pub fn deliverBridgedPortMessage(ctx: *JSContext, bridge_id: u32, data_val: JSValue): bool {
+    if (bridge_id == 0) return false;
+    const tbl = getBridgePortsTable(ctx, false);
+    defer JS_FreeValue(ctx, tbl);
+    if (tbl.tag != JS_TAG_OBJECT || jsIsNull(tbl)) return false;
+    const peer_obj = JS_GetPropertyUint32(ctx, tbl, bridge_id);
+    defer JS_FreeValue(ctx, peer_obj);
+    if (peer_obj.tag != JS_TAG_OBJECT || jsIsNull(peer_obj)) return false;
+    const ptr = JS_GetOpaque(peer_obj, g_messageport_class_id);
+    if (ptr == null) return false;
+    const peer_data = unsafe { @as(*MessagePortData, @ptrCast(ptr.?)) };
+    if (peer_data.closed) return false;
+    const dup_data = JS_DupValue(ctx, data_val);
+    const empty_ports = JS_NewArray(ctx);
+    peer_data.queue.push(QueuedPortMessage{
+        data: dup_data,
+        ports: empty_ports,
+        include_ua: false,
+    }) catch {
+        JS_FreeValue(ctx, dup_data);
+        JS_FreeValue(ctx, empty_ports);
+        return false;
+    };
+    if (peer_data.started) {
+        schedulePortFlush(ctx, peer_obj, peer_data);
+    }
+    return true;
+}
+
+pub fn closeBridgedPort(ctx: *JSContext, bridge_id: u32) {
+    if (bridge_id == 0) return;
+    const tbl = getBridgePortsTable(ctx, false);
+    defer JS_FreeValue(ctx, tbl);
+    if (tbl.tag != JS_TAG_OBJECT || jsIsNull(tbl)) return;
+    const peer_obj = JS_GetPropertyUint32(ctx, tbl, bridge_id);
+    defer JS_FreeValue(ctx, peer_obj);
+    if (peer_obj.tag == JS_TAG_OBJECT && !jsIsNull(peer_obj)) {
+        if (ptr := JS_GetOpaque(peer_obj, g_messageport_class_id)) {
+            const peer_data = unsafe { @as(*MessagePortData, @ptrCast(ptr)) };
+            peer_data.bridge_worker_id = 0;
+            peer_data.bridge_port_id = 0;
+            if (!peer_data.closed) {
+                peer_data.pending_close = true;
+                if (peer_data.started) {
+                    schedulePortFlush(ctx, peer_obj, peer_data);
+                }
+            }
+        }
+    }
+    * = JS_SetPropertyUint32(ctx, tbl, bridge_id, jsUndefined());
+}
+
 fn closeMessagePortData(ctx: *JSContext, data: *MessagePortData) {
-    if (data.closed && data.reg_port_id == 0 && data.entangled_slot == 0) return;
+    if (data.closed && data.reg_port_id == 0 && data.entangled_slot == 0 && data.bridge_port_id == 0) return;
     data.closed = true;
     for (item of data.queue.items) {
         JS_FreeValue(ctx, item.data);
@@ -593,6 +719,7 @@ fn closeMessagePortData(ctx: *JSContext, data: *MessagePortData) {
         closeRegistryPort(data.reg_port_id);
         data.reg_port_id = ZERO_PORT_ID;
     }
+    notifyBridgePortClose(ctx, data);
     const peer_slot_id = data.entangled_slot;
     data.entangled_slot = 0;
     if (peer_slot := getPortSlot(peer_slot_id)) {
@@ -805,6 +932,7 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
         closeRegistryPort(data.reg_port_id);
         data.reg_port_id = ZERO_PORT_ID;
     }
+    notifyBridgePortClose(ctx, data);
 
     const peer_slot_id = data.entangled_slot;
     data.entangled_slot = 0;
@@ -881,6 +1009,39 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
     if (!clone_res.ok) return jsException();
 
     if (data.closed) {
+        JS_FreeValue(ctx, clone_res.data);
+        JS_FreeValue(ctx, clone_res.ports);
+        return jsUndefined();
+    }
+
+    if (data.bridge_port_id > 0) {
+        let payload_val = jsUndefined();
+        const global = JS_GetGlobalObject(ctx);
+        const enc_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_encodeForWorker") };
+        if (JS_IsFunction(ctx, enc_fn)) {
+            let enc_args: [1]JSValue = [clone_res.data];
+            let enc_res = unsafe { JS_Call(ctx, enc_fn, global, 1, @ptrCast(&enc_args)) };
+            if (jsIsException(enc_res)) {
+                clearPendingException(ctx);
+                enc_res = jsUndefined();
+            }
+            payload_val = enc_res;
+        }
+        JS_FreeValue(ctx, enc_fn);
+        JS_FreeValue(ctx, global);
+
+        if (jsIsUndefined(payload_val)) {
+            let json_val = JS_JSONStringify(ctx, clone_res.data, jsUndefined(), jsUndefined());
+            if (jsIsException(json_val)) {
+                clearPendingException(ctx);
+                json_val = newJsStr(ctx, "null");
+            } else if (jsIsUndefined(json_val)) {
+                json_val = newJsStr(ctx, "null");
+            }
+            payload_val = json_val;
+        }
+        callBridgePortPost(ctx, data.bridge_worker_id, data.bridge_port_id, false, payload_val);
+        JS_FreeValue(ctx, payload_val);
         JS_FreeValue(ctx, clone_res.data);
         JS_FreeValue(ctx, clone_res.ports);
         return jsUndefined();

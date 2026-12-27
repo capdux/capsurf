@@ -1766,6 +1766,7 @@ pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_script_gate", js_capsurf_script_gate, 7);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_spawn", js_capsurf_worker_spawn, 7);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_post", js_capsurf_worker_post, 3);
+    defineMethod(raw_ctx, global_obj, "__capsurf_port_post", js_capsurf_port_post, 4);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_terminate", js_capsurf_worker_terminate, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump", js_capsurf_worker_pump, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump_cb", js_capsurf_worker_pump_timer_cb, 0);
@@ -1784,6 +1785,7 @@ pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
     defer JS_FreeValue(raw_ctx, global_obj);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_spawn", js_capsurf_worker_spawn, 7);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_post", js_capsurf_worker_post, 3);
+    defineMethod(raw_ctx, global_obj, "__capsurf_port_post", js_capsurf_port_post, 4);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_terminate", js_capsurf_worker_terminate, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump", js_capsurf_worker_pump, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump_cb", js_capsurf_worker_pump_timer_cb, 0);
@@ -3261,6 +3263,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (v.__t === 'ta') { var buf = dec(v.b); var Ctor = g[v.c] || Uint8Array; return new Ctor(buf, v.o, v.l); }\n" ++
     "      if (v.__t === 'blob' && typeof Blob !== 'undefined') return new Blob([new Uint8Array(v.d || [])], { type: v.t || '' });\n" ++
     "      if (v.__t === 'wasm_mod' && typeof g.__capsurf_wasm_mod_decode === 'function') return g.__capsurf_wasm_mod_decode(v.id);\n" ++
+    "      if (v.__t === 'port') return _getOrCreateBridgePort(v.id);\n" ++
     "      var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = dec(v[ks[j]]); return o;\n" ++
     "    }\n" ++
     "    return dec(raw);\n" ++
@@ -3360,9 +3363,20 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (_sharedPort._started) _sharedPort._flush();\n" ++
     "      return;\n" ++
     "    }\n" ++
-    "    var data = _decodePayload(jsonStr);\n" ++
+    "    var data;\n" ++
+    "    var ports = [];\n" ++
+    "    var rawEnv = null;\n" ++
+    "    try { rawEnv = jsonStr ? JSON.parse(jsonStr) : null; } catch (_eEnv) {}\n" ++
+    "    if (rawEnv && typeof rawEnv === 'object' && rawEnv.__t === 'capsurf_env') {\n" ++
+    "      data = _decodePayload(typeof rawEnv.d === 'string' ? rawEnv.d : JSON.stringify(rawEnv.d));\n" ++
+    "      if (Array.isArray(rawEnv.ports)) {\n" ++
+    "        for (var pi = 0; pi < rawEnv.ports.length; pi++) ports.push(_getOrCreateBridgePort(rawEnv.ports[pi]));\n" ++
+    "      }\n" ++
+    "    } else {\n" ++
+    "      data = _decodePayload(jsonStr);\n" ++
+    "    }\n" ++
     "    var ua = includeUserActivation ? { hasBeenActive: false, isActive: false } : null;\n" ++
-    "    dispatchOnScope('message', new MessageEvent('message', { data: data, _trusted: true, userActivation: ua }));\n" ++
+    "    dispatchOnScope('message', new MessageEvent('message', { data: data, ports: ports, _trusted: true, userActivation: ua }));\n" ++
     "  };\n" ++
     "  var _workerBcMap = new Map();\n" ++
     "  g.__capsurf_bc_deliver = function(channelId, origin, jsonStr) {\n" ++
@@ -3513,10 +3527,37 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this._started = true;\n" ++
     "    this._flush();\n" ++
     "  };\n" ++
+    "  var _bridgePortMap = new Map();\n" ++
+    "  function _getOrCreateBridgePort(id) {\n" ++
+    "    var p = _bridgePortMap.get(id);\n" ++
+    "    if (p) return p;\n" ++
+    "    p = Object.create(MessagePort.prototype);\n" ++
+    "    p._peer = null; p._bridgeId = id; p._started = false; p._closed = false; p._queue = []; p._listeners = new Map(); p._onmessage = null; p._onmessageerror = null;\n" ++
+    "    _bridgePortMap.set(id, p);\n" ++
+    "    return p;\n" ++
+    "  }\n" ++
+    "  g.__capsurf_port_deliver = function(id, jsonStr) {\n" ++
+    "    if (_closing) return;\n" ++
+    "    var p = _getOrCreateBridgePort(id);\n" ++
+    "    if (p._closed) return;\n" ++
+    "    p._queue.push(jsonStr);\n" ++
+    "    if (p._started) p._flush();\n" ++
+    "  };\n" ++
+    "  g.__capsurf_port_close = function(id) {\n" ++
+    "    var p = _bridgePortMap.get(id);\n" ++
+    "    if (p) { p._closed = true; p._queue = []; _bridgePortMap.delete(id); }\n" ++
+    "  };\n" ++
     "  MessagePort.prototype.close = function() {\n" ++
     "    if (this._closed) return;\n" ++
     "    this._closed = true;\n" ++
     "    this._queue = [];\n" ++
+    "    if (this._bridgeId > 0) {\n" ++
+    "      var bid = this._bridgeId;\n" ++
+    "      this._bridgeId = 0;\n" ++
+    "      _bridgePortMap.delete(bid);\n" ++
+    "      g.__capsurf_worker_emit(_workerId, 'port.close', JSON.stringify({ id: bid }));\n" ++
+    "      return;\n" ++
+    "    }\n" ++
     "    if (this._peer) {\n" ++
     "      var p = this._peer;\n" ++
     "      this._peer = null;\n" ++
@@ -3527,6 +3568,10 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    if (arguments.length === 0) throw new TypeError(\"Failed to execute 'postMessage' on 'MessagePort': 1 argument required, but only 0 present.\");\n" ++
     "    if (this._closed) return;\n" ++
     "    var enc = _encodePayload(msg, transferOrOpts);\n" ++
+    "    if (this._bridgeId > 0) {\n" ++
+    "      g.__capsurf_worker_emit(_workerId, 'port.message', JSON.stringify({ id: this._bridgeId, data: enc }));\n" ++
+    "      return;\n" ++
+    "    }\n" ++
     "    if (_closing || !this._peer || this._peer._closed) return;\n" ++
     "    var peer = this._peer;\n" ++
     "    peer._queue.push(enc);\n" ++
@@ -4121,6 +4166,62 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
         }
     }
     return jsNewString(ctx, "OK");
+}
+
+fn deliverPortEventToWorker(wid: i32, bridge_id: u32, is_close: bool, pay_s: []const u8) {
+    let i: usize = 0;
+    while (i < MAX_WORKER_SLOTS) : (i += 1) {
+        if (g_worker_slots[i].active && !g_worker_slots[i].closing && g_worker_slots[i].worker_id == wid) {
+            if (w_ctx := g_worker_slots[i].ctx) {
+                const fn_name: []const u8 = if (is_close) "__capsurf_port_close" else "__capsurf_port_deliver";
+                const deliv_fn = getGlobalProp(w_ctx, fn_name.ptr);
+                if (JS_IsFunction(w_ctx, deliv_fn)) {
+                    const wg = JS_GetGlobalObject(w_ctx);
+                    if (is_close) {
+                        let dargs: [1]JSValue = [jsInt(@as(i32, @intCast(bridge_id)))];
+                        const dr = JS_Call(w_ctx, deliv_fn, wg, 1, &dargs);
+                        JS_FreeValue(w_ctx, dr);
+                        JS_FreeValue(w_ctx, dargs[0]);
+                    } else {
+                        let dargs: [2]JSValue = [jsInt(@as(i32, @intCast(bridge_id))), jsNewString(w_ctx, pay_s)];
+                        const dr = JS_Call(w_ctx, deliv_fn, wg, 2, &dargs);
+                        JS_FreeValue(w_ctx, dr);
+                        JS_FreeValue(w_ctx, dargs[0]);
+                        JS_FreeValue(w_ctx, dargs[1]);
+                    }
+                    JS_FreeValue(w_ctx, wg);
+                }
+                JS_FreeValue(w_ctx, deliv_fn);
+            }
+            break;
+        }
+    }
+}
+
+@c fn js_capsurf_port_post(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsUndefined();
+    let wid: i32 = 0;
+    let bid_i: i32 = 0;
+    let is_close_i: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+    * = JS_ToInt32(ctx, &bid_i, unsafe { argv[1] });
+    * = JS_ToInt32(ctx, &is_close_i, unsafe { argv[2] });
+    if (wid <= 0 || bid_i <= 0) return jsUndefined();
+    const is_close = (is_close_i != 0);
+    if (is_close) {
+        deliverPortEventToWorker(wid, @as(u32, @intCast(bid_i)), true, "");
+        return jsUndefined();
+    }
+    let pay_len: usize = 0;
+    let pay_s: []const u8 = "";
+    const pay_ptr = if (argc >= 4) JS_ToCStringLen2(ctx, &pay_len, unsafe { argv[3] }, 0) else null;
+    defer if (pay_ptr != null) JS_FreeCString(ctx, pay_ptr);
+    if (pay_ptr != null) {
+        pay_s = unsafe { pay_ptr.?[0..pay_len] };
+    }
+    deliverPortEventToWorker(wid, @as(u32, @intCast(bid_i)), false, pay_s);
+    return jsUndefined();
 }
 
 fn deliverWorkerPayload(wid: i32, pay_s: []const u8, include_ua: bool) {
