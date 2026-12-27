@@ -2374,3 +2374,7 @@
 
 ### Phase 2955 (2026-12-28) — **🚀 `+2 PASS / 0 回归`，`wpt-tier1` 达 `1,552 / 1,933 (80.29%)`（本会话 `+154 PASS`）**
 - `promise_test` 首个测试同步启动（对齐上游 `testharness.js`），秒收 `empty-default-policy-report-only.html` **4/4 PASS**；`wptNativeCheckLinkCsp` `is_prefetch` 按任意 Fetch 指令放行，拿下 `prefetch-allowed-with-conflicting-permissive-policies.html` **1/1 PASS** 且守住 `prefetch-blocked-by-default*` **2/2** 零回归。
+
+### Phase 2956 (2026-12-28) — **🚀 `+5 PASS / 0 回归`，`wpt-tier1` 达 `1,557 / 1,933 (80.55%)`，总计 `13,254 / 13,734 (96.50%)`**
+- `web_apis_misc_impl.cp` 去 `onstatechange`/`oncontrollerchange`/`onmessage` 重复 `addEventListener` 彻底根除 SW 事件双触发（`registration-end-to-end` 1/1）；`session_hooks.cp` 补 `isActiveForReg` 与 `claim()` 后旧 `active -> redundant` + `waiting -> activated`（`clients-matchall-exact-controller` 1/1、`claim-affect-other-registration` 1/1）。
+- `fragment_shadow_impl.cp` `qjs_child_before` 异常返回前 flush `disconnectedCallback`（`reactions/with-exceptions` 1/1）。

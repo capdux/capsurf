@@ -5937,6 +5937,21 @@ fn heFindFirstFocusableInShadowTree(ctx: *JSContext, root: JSValue, depth: usize
                 if (isObjectOrFunction(target)) {
                     const focus_fn = unsafe { JS_GetPropertyStr(ctx, target, "focus") };
                     if (JS_IsFunction(ctx, focus_fn)) {
+                        const global_df = JS_GetGlobalObject(ctx);
+                        let tdoc = unsafe { JS_GetPropertyStr(ctx, target, "ownerDocument") };
+                        if (!isObjectOrFunction(tdoc)) {
+                            JS_FreeValue(ctx, tdoc);
+                            tdoc = unsafe { JS_GetPropertyStr(ctx, global_df, "document") };
+                        }
+                        let prev_target_active = false;
+                        if (isObjectOrFunction(tdoc)) {
+                            const cur_ae = unsafe { JS_GetPropertyStr(ctx, tdoc, "_activeElement") };
+                            prev_target_active = heIsSameObj(cur_ae, target);
+                            JS_FreeValue(ctx, cur_ae);
+                        }
+                        JS_FreeValue(ctx, tdoc);
+                        JS_FreeValue(ctx, global_df);
+
                         const options = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
                         const fres = jsCall1(ctx, focus_fn, target, options);
                         if (jsIsException(fres)) {
@@ -5945,6 +5960,10 @@ fn heFindFirstFocusableInShadowTree(ctx: *JSContext, root: JSValue, depth: usize
                             return fres;
                         }
                         JS_FreeValue(ctx, fres);
+                        if (!prev_target_active) {
+                            heDispatchFocusEvent(ctx, this_val, "focus", false, jsNull());
+                            heDispatchFocusEvent(ctx, this_val, "focusin", true, jsNull());
+                        }
                     }
                     JS_FreeValue(ctx, focus_fn);
                     JS_FreeValue(ctx, target);

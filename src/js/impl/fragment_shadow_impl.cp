@@ -2080,6 +2080,7 @@ fn fsRequireChildNodeBrand(ctx: *JSContext, this_val: JSValue): bool {
         viable_prev = next_p;
     }
 
+    const parent_was_connected = fsIsNodeConnected(ctx, parent);
     const owner_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
     defer JS_FreeValue(ctx, owner_doc);
     const node = convertNodesToFragment(ctx, argc, argv, owner_doc);
@@ -2097,7 +2098,12 @@ fn fsRequireChildNodeBrand(ctx: *JSContext, this_val: JSValue): bool {
     defer JS_FreeValue(ctx, ref_node);
 
     const res = fsCallMethod2(ctx, parent, "insertBefore", node, ref_node);
-    if (jsIsException(res)) return res;
+    if (jsIsException(res)) {
+        if (parent_was_connected && !fsIsNodeConnected(ctx, parent)) {
+            fsNotifyDisconnectedCustomElements(ctx, node, 0);
+        }
+        return res;
+    }
     JS_FreeValue(ctx, res);
     return jsUndefined();
 }

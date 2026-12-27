@@ -733,10 +733,20 @@ fn swBuildRegKey(ctx: *JSContext, storage_key: []const u8, scope_v: JSValue): JS
         swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 2);
     } else if (magic == 2) {
         if (!swStrPropEquals(ctx, sw, "state", "installed")) return jsUndefined();
+        const old_active = unsafe { JS_GetPropertyStr(ctx, reg, "active") };
         unsafe {
             * = JS_SetPropertyStr(ctx, sw, "state", jsNewString(ctx, "activating"));
             * = JS_SetPropertyStr(ctx, reg, "waiting", jsNull());
             * = JS_SetPropertyStr(ctx, reg, "active", JS_DupValue(ctx, sw));
+        }
+        if (jsIsException(old_active)) {
+            swClearExc(ctx);
+        } else {
+            if (old_active.tag == JS_TAG_OBJECT && !jsIsNull(old_active) && old_active.u.uint64 != sw.u.uint64 && !swStrPropEquals(ctx, old_active, "state", "redundant")) {
+                unsafe { * = JS_SetPropertyStr(ctx, old_active, "state", jsNewString(ctx, "redundant")); }
+                * = cwDispatchEvent(ctx, old_active, "statechange", false);
+            }
+            JS_FreeValue(ctx, old_active);
         }
         * = cwDispatchEvent(ctx, sw, "statechange", false);
         swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 3);
@@ -797,31 +807,9 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
 
 @c fn qjs_sw_set_onstatechange(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const prev = unsafe { JS_GetPropertyStr(ctx, this_val, "_onstatechange") };
-    if (JS_IsFunction(ctx, prev)) {
-        const rem = unsafe { JS_GetPropertyStr(ctx, this_val, "removeEventListener") };
-        if (JS_IsFunction(ctx, rem)) {
-            const ev_name = jsNewString(ctx, "statechange");
-            let rargs: [2]JSValue = [ev_name, prev];
-            const r = unsafe { JS_Call(ctx, rem, this_val, 2, @ptrCast(&rargs[0])) };
-            if (jsIsException(r)) swClearExc(ctx) else JS_FreeValue(ctx, r);
-            JS_FreeValue(ctx, ev_name);
-        }
-        JS_FreeValue(ctx, rem);
-    }
-    if (jsIsException(prev)) swClearExc(ctx) else JS_FreeValue(ctx, prev);
     const val = wmGetArg(argc, argv, 0);
     if (JS_IsFunction(ctx, val)) {
         unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "_onstatechange", JS_DupValue(ctx, val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
-        const add = unsafe { JS_GetPropertyStr(ctx, this_val, "addEventListener") };
-        if (JS_IsFunction(ctx, add)) {
-            const ev_name = jsNewString(ctx, "statechange");
-            let aargs: [2]JSValue = [ev_name, val];
-            const r = unsafe { JS_Call(ctx, add, this_val, 2, @ptrCast(&aargs[0])) };
-            if (jsIsException(r)) swClearExc(ctx) else JS_FreeValue(ctx, r);
-            JS_FreeValue(ctx, ev_name);
-        }
-        if (jsIsException(add)) swClearExc(ctx) else JS_FreeValue(ctx, add);
     } else {
         unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "_onstatechange", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     }
@@ -992,14 +980,172 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
         return csRejectTypeError(ctx, "Failed to execute 'update' on 'ServiceWorkerRegistration': The registration has been unregistered.");
     }
     const ow = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerWin") };
+    defer if (!jsIsException(ow)) JS_FreeValue(ctx, ow);
     let detached = false;
     if (!jsIsException(ow) && ow.tag == JS_TAG_OBJECT && !jsIsNull(ow)) {
         detached = navIsDetached(ctx, ow);
+    } else if (jsIsException(ow)) {
+        swClearExc(ctx);
     }
-    if (jsIsException(ow)) swClearExc(ctx) else JS_FreeValue(ctx, ow);
     if (detached) {
         return csRejectTypeError(ctx, "Failed to execute 'update' on 'ServiceWorkerRegistration': Cannot update in a detached window.");
     }
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+
+    let abs_url_v = jsUndefined();
+    let si: usize = 0;
+    while (si < 3) : (si += 1) {
+        const wobj = if (si == 0) unsafe { JS_GetPropertyStr(ctx, this_val, "active") } else if (si == 1) unsafe { JS_GetPropertyStr(ctx, this_val, "waiting") } else unsafe { JS_GetPropertyStr(ctx, this_val, "installing") };
+        if (!jsIsException(wobj) && wobj.tag == JS_TAG_OBJECT && !jsIsNull(wobj)) {
+            const su = unsafe { JS_GetPropertyStr(ctx, wobj, "scriptURL") };
+            if (!jsIsException(su) && su.tag == JS_TAG_STRING) {
+                abs_url_v = su;
+                JS_FreeValue(ctx, wobj);
+                break;
+            }
+            if (jsIsException(su)) swClearExc(ctx) else JS_FreeValue(ctx, su);
+        }
+        if (jsIsException(wobj)) swClearExc(ctx) else JS_FreeValue(ctx, wobj);
+    }
+    if (abs_url_v.tag != JS_TAG_STRING) {
+        if (!jsIsUndefined(abs_url_v)) JS_FreeValue(ctx, abs_url_v);
+        return csResolveValue(ctx, this_val);
+    }
+    defer JS_FreeValue(ctx, abs_url_v);
+
+    const scope_v = unsafe { JS_GetPropertyStr(ctx, this_val, "scope") };
+    if (jsIsException(scope_v)) {
+        swClearExc(ctx);
+        return csResolveValue(ctx, this_val);
+    }
+    defer JS_FreeValue(ctx, scope_v);
+
+    const storage_key_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_sw_storage_key") };
+    defer if (!jsIsException(storage_key_v)) JS_FreeValue(ctx, storage_key_v);
+    let key_buf: [512]u8 = [0; 512];
+    let storage_key_s: []const u8 = "";
+    if (!jsIsException(storage_key_v) && storage_key_v.tag == JS_TAG_STRING) {
+        let sk_len: usize = 0;
+        const sk_ptr = wmToStringSlice(ctx, storage_key_v, &sk_len);
+        if (sk_ptr != null) {
+            const sk_slice = unsafe { sk_ptr.?[0..sk_len] };
+            const copy_len = @min(sk_slice.len, key_buf.len);
+            @memcpy(key_buf[0..copy_len], sk_slice[0..copy_len]);
+            storage_key_s = key_buf[0..copy_len];
+            JS_FreeCString(ctx, sk_ptr);
+        }
+    } else if (jsIsException(storage_key_v)) {
+        swClearExc(ctx);
+    }
+    let creator_origin_s: []const u8 = storage_key_s;
+    if (std.mem.startsWith(u8, storage_key_s, "opaque:")) {
+        creator_origin_s = "null";
+    } else if (pipe_idx := std.mem.indexOfScalar(u8, storage_key_s, '|')) {
+        creator_origin_s = storage_key_s[0..pipe_idx];
+    }
+    const creator_orig_v = jsNewString(ctx, creator_origin_s);
+    defer JS_FreeValue(ctx, creator_orig_v);
+    const eff_sk_v = if (!jsIsException(storage_key_v) && storage_key_v.tag == JS_TAG_STRING) JS_DupValue(ctx, storage_key_v) else jsNewString(ctx, "");
+    defer JS_FreeValue(ctx, eff_sk_v);
+
+    const store = unsafe { JS_GetPropertyStr(ctx, this_val, "_sw_container") };
+    defer if (!jsIsException(store)) JS_FreeValue(ctx, store);
+    const eff_store = if (!jsIsException(store) && store.tag == JS_TAG_OBJECT && !jsIsNull(store)) JS_DupValue(ctx, store) else jsNull();
+    if (jsIsException(store)) swClearExc(ctx);
+    defer JS_FreeValue(ctx, eff_store);
+
+    let spawned_wid: i32 = 0;
+    const src_v = swLoadScriptSource(ctx, g, abs_url_v, creator_orig_v);
+    defer JS_FreeValue(ctx, src_v);
+    if (src_v.tag == JS_TAG_STRING) {
+        const spawn_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_worker_spawn") };
+        defer JS_FreeValue(ctx, spawn_fn);
+        if (JS_IsFunction(ctx, spawn_fn)) {
+            const wid = g_sw_next_wid;
+            g_sw_next_wid += 1;
+            let ua_v = jsNewString(ctx, "");
+            const nav = unsafe { JS_GetPropertyStr(ctx, g, "navigator") };
+            if (!jsIsException(nav) && nav.tag == JS_TAG_OBJECT && !jsIsNull(nav)) {
+                const nua = unsafe { JS_GetPropertyStr(ctx, nav, "userAgent") };
+                if (!jsIsException(nua) && nua.tag == JS_TAG_STRING) {
+                    JS_FreeValue(ctx, ua_v);
+                    ua_v = nua;
+                } else {
+                    if (jsIsException(nua)) swClearExc(ctx) else JS_FreeValue(ctx, nua);
+                }
+            }
+            if (jsIsException(nav)) swClearExc(ctx) else JS_FreeValue(ctx, nav);
+            defer JS_FreeValue(ctx, ua_v);
+
+            const now_ms: f64 = @floatFromInt(getHostMilliTimestamp());
+            const empty_name = jsNewString(ctx, "");
+            defer JS_FreeValue(ctx, empty_name);
+            let sargs: [11]JSValue = [
+                jsInt(wid),
+                abs_url_v,
+                empty_name,
+                src_v,
+                ua_v,
+                creator_orig_v,
+                jsFloat(now_ms),
+                eff_sk_v,
+                jsInt(0),
+                jsInt(1),
+                scope_v,
+            ];
+            const st_v = unsafe { JS_Call(ctx, spawn_fn, g, 11, @ptrCast(&sargs[0])) };
+            if (jsIsException(st_v)) {
+                swClearExc(ctx);
+            } else {
+                defer JS_FreeValue(ctx, st_v);
+                if (st_v.tag == JS_TAG_STRING) {
+                    let st_len: usize = 0;
+                    const st_ptr = JS_ToCStringLen2(ctx, &st_len, st_v, 0);
+                    if (st_ptr != null) {
+                        const st_s = unsafe { st_ptr.?[0..st_len] };
+                        if (std.mem.eql(u8, st_s, "OK")) {
+                            spawned_wid = wid;
+                        }
+                        JS_FreeCString(ctx, st_ptr);
+                    }
+                }
+            }
+        }
+    }
+
+    const sw = JS_NewObjectClass(ctx, g_sw_class_id);
+    if (jsIsException(sw)) {
+        swClearExc(ctx);
+        return csResolveValue(ctx, this_val);
+    }
+    const et_ctor = unsafe { JS_GetPropertyStr(ctx, g, "EventTarget") };
+    if (JS_IsFunction(ctx, et_ctor)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const r2 = unsafe { JS_Call(ctx, et_ctor, sw, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(r2)) swClearExc(ctx) else JS_FreeValue(ctx, r2);
+    }
+    JS_FreeValue(ctx, et_ctor);
+
+    unsafe {
+        * = JS_SetPropertyStr(ctx, sw, "scriptURL", JS_DupValue(ctx, abs_url_v));
+        * = JS_SetPropertyStr(ctx, sw, "state", jsNewString(ctx, "installing"));
+        * = JS_SetPropertyStr(ctx, sw, "_sw_worker_id", jsInt(spawned_wid));
+        * = JS_SetPropertyStr(ctx, this_val, "installing", JS_DupValue(ctx, sw));
+        if (spawned_wid != 0) {
+            * = JS_SetPropertyStr(ctx, this_val, "_sw_worker_id", jsInt(spawned_wid));
+        }
+        if (!jsIsException(ow) && ow.tag == JS_TAG_OBJECT && !jsIsNull(ow)) {
+            const reg_doc_gen = swGetGenProp(ctx, ow, "_swDocLoadGen");
+            * = JS_SetPropertyStr(ctx, sw, "_ownerWin", JS_DupValue(ctx, ow));
+            * = JS_SetPropertyStr(ctx, sw, "_sw_doc_gen", jsInt(reg_doc_gen));
+        }
+    }
+
+    * = cwDispatchEvent(ctx, this_val, "updatefound", false);
+    swScheduleStateAdvance(ctx, this_val, sw, eff_store, eff_sk_v, 1);
+    JS_FreeValue(ctx, sw);
     return csResolveValue(ctx, this_val);
 }
 
@@ -1414,32 +1560,11 @@ fn swGetEventHandler(ctx: *JSContext, this_val: JSValue, slot_name: [*:0]const u
 }
 
 fn swSetEventHandler(ctx: *JSContext, this_val: JSValue, slot_name: [*:0]const u8, ev_type: []const u8, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ev_type;
     if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const prev = unsafe { JS_GetPropertyStr(ctx, this_val, slot_name) };
-    if (JS_IsFunction(ctx, prev)) {
-        const rem = unsafe { JS_GetPropertyStr(ctx, this_val, "removeEventListener") };
-        if (JS_IsFunction(ctx, rem)) {
-            const ev_name = jsNewString(ctx, ev_type);
-            let rargs: [2]JSValue = [ev_name, prev];
-            const r = unsafe { JS_Call(ctx, rem, this_val, 2, @ptrCast(&rargs[0])) };
-            if (jsIsException(r)) swClearExc(ctx) else JS_FreeValue(ctx, r);
-            JS_FreeValue(ctx, ev_name);
-        }
-        JS_FreeValue(ctx, rem);
-    }
-    if (jsIsException(prev)) swClearExc(ctx) else JS_FreeValue(ctx, prev);
     const val = wmGetArg(argc, argv, 0);
     if (JS_IsFunction(ctx, val)) {
         unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, slot_name, JS_DupValue(ctx, val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
-        const add = unsafe { JS_GetPropertyStr(ctx, this_val, "addEventListener") };
-        if (JS_IsFunction(ctx, add)) {
-            const ev_name = jsNewString(ctx, ev_type);
-            let aargs: [2]JSValue = [ev_name, val];
-            const r = unsafe { JS_Call(ctx, add, this_val, 2, @ptrCast(&aargs[0])) };
-            if (jsIsException(r)) swClearExc(ctx) else JS_FreeValue(ctx, r);
-            JS_FreeValue(ctx, ev_name);
-        }
-        if (jsIsException(add)) swClearExc(ctx) else JS_FreeValue(ctx, add);
     } else {
         unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, slot_name, jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     }

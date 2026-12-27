@@ -3101,7 +3101,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.colorSpace = 'srgb';\n" ++
     "  }\n" ++
     "  g.ImageData = ImageData;\n" ++
-    "  var _workerId = 0, _scriptUrl = '', _scriptSrc = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _isServiceWorker = false, _swScope = '', _swState = 'installing', _sharedPort = null;\n" ++
+    "  var _workerId = 0, _scriptUrl = '', _scriptSrc = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _isServiceWorker = false, _swScope = '', _swState = 'installing', _swEvalDone = false, _sharedPort = null;\n" ++
     "  var _listeners = new Map(), _handlers = new Map();\n" ++
     "  var _timers = [], _nextTimerId = 1;\n" ++
     "  var _startHr = g.__capsurf_hr_now(), _timeOrigin = Date.now();\n" ++
@@ -4171,7 +4171,33 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        return c;\n" ++
     "      }\n" ++
     "      _swWrapClientFn = _wrapClient;\n" ++
-    "      g.skipWaiting = function() { return Promise.resolve(); };\n" ++
+    "      g.skipWaiting = function() {\n" ++
+    "        if (_swState === 'installed' && !_closing) {\n" ++
+    "          _swState = 'activating';\n" ++
+    "          var actObj = regObj.waiting || regObj.active || { scriptURL: loc.href, state: 'activating' };\n" ++
+    "          actObj.state = 'activating';\n" ++
+    "          regObj.waiting = null;\n" ++
+    "          regObj.active = actObj;\n" ++
+    "          if (typeof g.__capsurf_sw_skip_waiting === 'function') {\n" ++
+    "            g.__capsurf_sw_skip_waiting(_workerId, _swScope);\n" ++
+    "          }\n" ++
+    "          var ae = new ExtendableEvent('activate', { _trusted: true });\n" ++
+    "          dispatchOnScope('activate', ae);\n" ++
+    "          function _waitSkip(ev) {\n" ++
+    "            if (!ev._waitPromises || ev._waitPromises.length === 0) return Promise.resolve();\n" ++
+    "            var batch = ev._waitPromises.slice();\n" ++
+    "            ev._waitPromises.length = 0;\n" ++
+    "            return Promise.all(batch).then(function() { return _waitSkip(ev); });\n" ++
+    "          }\n" ++
+    "          _waitSkip(ae).then(function() {\n" ++
+    "            if (!_closing) {\n" ++
+    "              _swState = 'activated';\n" ++
+    "              if (regObj.active) regObj.active.state = 'activated';\n" ++
+    "            }\n" ++
+    "          });\n" ++
+    "        }\n" ++
+    "        return Promise.resolve(undefined);\n" ++
+    "      };\n" ++
     "      g.clients = {\n" ++
     "        claim: function() {\n" ++
     "          if (_swState !== 'activating' && _swState !== 'activated') {\n" ++
@@ -4243,14 +4269,43 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        },\n" ++
     "        unregister: function() { if (typeof g._swClose === 'function') g._swClose(); return Promise.resolve(true); },\n" ++
     "        update: function() {\n" ++
+    "          if (!_swEvalDone) return Promise.resolve(regObj);\n" ++
     "          if (typeof g.__capsurf_sw_reg_update === 'function') {\n" ++
     "            g.__capsurf_sw_reg_update(_workerId, _swScope || loc.href);\n" ++
     "          }\n" ++
     "          return Promise.resolve(regObj);\n" ++
     "        },\n" ++
-    "        addEventListener: function() {},\n" ++
-    "        removeEventListener: function() {},\n" ++
-    "        dispatchEvent: function() { return true; }\n" ++
+    "        _listeners: Object.create(null),\n" ++
+    "        onupdatefound: null,\n" ++
+    "        addEventListener: function(type, fn) {\n" ++
+    "          if (typeof fn !== 'function') return;\n" ++
+    "          var k = String(type);\n" ++
+    "          if (!regObj._listeners[k]) regObj._listeners[k] = [];\n" ++
+    "          if (regObj._listeners[k].indexOf(fn) === -1) regObj._listeners[k].push(fn);\n" ++
+    "        },\n" ++
+    "        removeEventListener: function(type, fn) {\n" ++
+    "          var k = String(type);\n" ++
+    "          var arr = regObj._listeners[k];\n" ++
+    "          if (!arr) return;\n" ++
+    "          var idx = arr.indexOf(fn);\n" ++
+    "          if (idx !== -1) arr.splice(idx, 1);\n" ++
+    "        },\n" ++
+    "        dispatchEvent: function(ev) {\n" ++
+    "          if (!ev || !ev.type) return true;\n" ++
+    "          var k = String(ev.type);\n" ++
+    "          var onFn = regObj['on' + k];\n" ++
+    "          if (typeof onFn === 'function') {\n" ++
+    "            try { onFn.call(regObj, ev); } catch (e) {}\n" ++
+    "          }\n" ++
+    "          var arr = regObj._listeners[k];\n" ++
+    "          if (arr) {\n" ++
+    "            var copy = arr.slice();\n" ++
+    "            for (var li = 0; li < copy.length; li++) {\n" ++
+    "              try { copy[li].call(regObj, ev); } catch (e) {}\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "          return true;\n" ++
+    "        }\n" ++
     "      };\n" ++
     "      g.registration = regObj;\n" ++
     "      if (typeof g.Headers !== 'function') {\n" ++
@@ -4700,6 +4755,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    });\n" ++
     "  };\n" ++
     "  g.__capsurf_sw_lifecycle = function(waitForActive) {\n" ++
+    "    _swEvalDone = true;\n" ++
     "    if (!_isServiceWorker || _closing) return;\n" ++
     "    function _waitAll(ev) {\n" ++
     "      if (!ev._waitPromises || ev._waitPromises.length === 0) return Promise.resolve();\n" ++
@@ -4916,8 +4972,9 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      var url = _entryUrl(entry);\n" ++
     "      if (swOrig !== 'null' && _originOf(url) !== swOrig) continue;\n" ++
     "      if (!includeUncontrolled) {\n" ++
+    "        var isActiveForReg = Boolean(found && found.reg && found.reg.active && found.reg.active._sw_worker_id === wid);\n" ++
     "        var cwid = w.__capsurf_sw_controller_wid || 0;\n" ++
-    "        var isCtrl = (cwid === wid) || (cwid === 0 && effScope && url.indexOf(effScope) === 0);\n" ++
+    "        var isCtrl = (cwid === wid) || (isActiveForReg && cwid === 0 && effScope && url.indexOf(effScope) === 0);\n" ++
     "        if (!isCtrl) continue;\n" ++
     "      }\n" ++
     "      matched.push(entry);\n" ++
@@ -5000,6 +5057,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    var swOrig = _swOrigin(wid, effScope);\n" ++
     "    var sw = found ? found.sw : null;\n" ++
     "    var wins = _collectWindows(g);\n" ++
+    "    var prevWids = [];\n" ++
     "    for (var i = 0; i < wins.length; i++) {\n" ++
     "      var w = wins[i].win;\n" ++
     "      var url = _entryUrl(wins[i]);\n" ++
@@ -5024,6 +5082,9 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      }\n" ++
     "      if (longerReg) continue;\n" ++
     "      var prevWid = w.__capsurf_sw_controller_wid || 0;\n" ++
+    "      if (prevWid > 0 && prevWid !== wid && prevWids.indexOf(prevWid) === -1) {\n" ++
+    "        prevWids.push(prevWid);\n" ++
+    "      }\n" ++
     "      try {\n" ++
     "        Object.defineProperty(w, '__capsurf_sw_controller_wid', { value: wid, configurable: true, writable: true, enumerable: false });\n" ++
     "        if (sw) Object.defineProperty(w, '__capsurf_sw_claimed_controller', { value: sw, configurable: true, writable: true, enumerable: false });\n" ++
@@ -5040,6 +5101,123 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        }\n" ++
     "      }\n" ++
     "    }\n" ++
+    "    for (var pi = 0; pi < prevWids.length; pi++) {\n" ++
+    "      (function(pwid) {\n" ++
+    "        var prev = _findSwReg(pwid);\n" ++
+    "        if (!prev || !prev.reg || !prev.reg.waiting) return;\n" ++
+    "        var prevOrig = _swOrigin(pwid, prev.scope);\n" ++
+    "        var stillCtrl = false;\n" ++
+    "        for (var wi2 = 0; wi2 < wins.length; wi2++) {\n" ++
+    "          var rw = wins[wi2].win;\n" ++
+    "          var rurl = _entryUrl(wins[wi2]);\n" ++
+    "          var rcwid = rw.__capsurf_sw_controller_wid || 0;\n" ++
+    "          if (rcwid === pwid) { stillCtrl = true; break; }\n" ++
+    "          if (rcwid === 0 && prev.scope && (prevOrig === 'null' || _originOf(rurl) === prevOrig) && rurl.indexOf(prev.scope) === 0) {\n" ++
+    "            stillCtrl = true; break;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        if (stillCtrl) return;\n" ++
+    "        var promote = function() {\n" ++
+    "          if (!prev.reg || !prev.reg.waiting) return;\n" ++
+    "          var oldAct = prev.reg.active;\n" ++
+    "          var nextW = prev.reg.waiting;\n" ++
+    "          prev.reg.waiting = null;\n" ++
+    "          prev.reg.active = nextW;\n" ++
+    "          var EvS = (typeof g.Event === 'function') ? g.Event : null;\n" ++
+    "          if (oldAct && oldAct !== nextW && oldAct.state !== 'redundant') {\n" ++
+    "            oldAct.state = 'redundant';\n" ++
+    "            if (typeof oldAct.dispatchEvent === 'function') {\n" ++
+    "              try { oldAct.dispatchEvent(EvS ? new EvS('statechange') : { type: 'statechange' }); } catch (e) {}\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "          if (nextW.state !== 'activating' && nextW.state !== 'activated') {\n" ++
+    "            nextW.state = 'activating';\n" ++
+    "            if (typeof nextW.dispatchEvent === 'function') {\n" ++
+    "              try { nextW.dispatchEvent(EvS ? new EvS('statechange') : { type: 'statechange' }); } catch (e) {}\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "          if (nextW.state !== 'activated') {\n" ++
+    "            nextW.state = 'activated';\n" ++
+    "            if (typeof nextW.dispatchEvent === 'function') {\n" ++
+    "              try { nextW.dispatchEvent(EvS ? new EvS('statechange') : { type: 'statechange' }); } catch (e) {}\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "        };\n" ++
+    "        if (typeof g.setTimeout === 'function') g.setTimeout(promote, 0);\n" ++
+    "        else Promise.resolve().then(promote);\n" ++
+    "      })(prevWids[pi]);\n" ++
+    "    }\n" ++
+    "    return 'OK';\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_host_skip_waiting = function(wid, swScope) {\n" ++
+    "    var found = _findSwReg(wid);\n" ++
+    "    if (!found && swScope) {\n" ++
+    "      var sStores = [];\n" ++
+    "      if (g.__capsurf_service_worker_instance) sStores.push(g.__capsurf_service_worker_instance);\n" ++
+    "      if (g.navigator && g.navigator.serviceWorker && g.navigator.serviceWorker !== g.__capsurf_service_worker_instance) sStores.push(g.navigator.serviceWorker);\n" ++
+    "      for (var ss = 0; ss < sStores.length && !found; ss++) {\n" ++
+    "        var sRegs = sStores[ss]._sw_regs;\n" ++
+    "        if (!sRegs || typeof sRegs !== 'object') continue;\n" ++
+    "        var sks = Object.keys(sRegs);\n" ++
+    "        for (var sk = 0; sk < sks.length; sk++) {\n" ++
+    "          var sr = sRegs[sks[sk]];\n" ++
+    "          if (sr && !sr._sw_unregistered && String(sr.scope || '') === String(swScope)) {\n" ++
+    "            found = { reg: sr, sw: sr.waiting || sr.installing || sr.active, scope: sr.scope || '' };\n" ++
+    "            break;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    if (!found || !found.reg || !found.reg.waiting) return 'NO_WAITING';\n" ++
+    "    var oldActive = found.reg.active;\n" ++
+    "    var oldWid = oldActive ? (oldActive._sw_worker_id || 0) : 0;\n" ++
+    "    var nextSw = found.reg.waiting;\n" ++
+    "    found.reg.waiting = null;\n" ++
+    "    found.reg.active = nextSw;\n" ++
+    "    var EvC = (typeof g.Event === 'function') ? g.Event : null;\n" ++
+    "    if (oldActive && oldActive !== nextSw && oldActive.state !== 'redundant') {\n" ++
+    "      oldActive.state = 'redundant';\n" ++
+    "      if (typeof oldActive.dispatchEvent === 'function') {\n" ++
+    "        try { oldActive.dispatchEvent(EvC ? new EvC('statechange') : { type: 'statechange' }); } catch (e) {}\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    nextSw.state = 'activating';\n" ++
+    "    if (typeof nextSw.dispatchEvent === 'function') {\n" ++
+    "      try { nextSw.dispatchEvent(EvC ? new EvC('statechange') : { type: 'statechange' }); } catch (e) {}\n" ++
+    "    }\n" ++
+    "    var effScope = swScope || found.scope || '';\n" ++
+    "    var swOrig = _swOrigin(wid, effScope);\n" ++
+    "    var wins = _collectWindows(g);\n" ++
+    "    for (var wi = 0; wi < wins.length; wi++) {\n" ++
+    "      var w = wins[wi].win;\n" ++
+    "      var wurl = _entryUrl(wins[wi]);\n" ++
+    "      var cwid = w.__capsurf_sw_controller_wid || 0;\n" ++
+    "      var wasCtrl = (oldWid > 0 && cwid === oldWid) || (cwid === 0 && effScope && (swOrig === 'null' || _originOf(wurl) === swOrig) && wurl.indexOf(effScope) === 0);\n" ++
+    "      if (!wasCtrl) continue;\n" ++
+    "      try {\n" ++
+    "        Object.defineProperty(w, '__capsurf_sw_controller_wid', { value: wid, configurable: true, writable: true, enumerable: false });\n" ++
+    "        Object.defineProperty(w, '__capsurf_sw_claimed_controller', { value: nextSw, configurable: true, writable: true, enumerable: false });\n" ++
+    "      } catch (e) {\n" ++
+    "        w.__capsurf_sw_controller_wid = wid;\n" ++
+    "        w.__capsurf_sw_claimed_controller = nextSw;\n" ++
+    "      }\n" ++
+    "      var navSw = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : null;\n" ++
+    "      if (navSw && typeof navSw.dispatchEvent === 'function') {\n" ++
+    "        var WE = (typeof w.Event === 'function') ? w.Event : g.Event;\n" ++
+    "        var ce = (typeof WE === 'function') ? new WE('controllerchange') : { type: 'controllerchange' };\n" ++
+    "        try { navSw.dispatchEvent(ce); } catch (e) {}\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    var finishAct = function() {\n" ++
+    "      if (nextSw.state === 'activating') {\n" ++
+    "        nextSw.state = 'activated';\n" ++
+    "        if (typeof nextSw.dispatchEvent === 'function') {\n" ++
+    "          try { nextSw.dispatchEvent(EvC ? new EvC('statechange') : { type: 'statechange' }); } catch (e) {}\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    };\n" ++
+    "    if (typeof g.setTimeout === 'function') g.setTimeout(finishAct, 0);\n" ++
+    "    else Promise.resolve().then(finishAct);\n" ++
     "    return 'OK';\n" ++
     "  };\n" ++
     "  g.__capsurf_sw_host_update = function(wid, swScope) {\n" ++
@@ -5224,6 +5402,35 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     const scope_s = if (scope_ptr != null) unsafe { scope_ptr.?[0..scope_len] } else "";
 
     const host_fn = getGlobalProp(creator_ctx, "__capsurf_sw_host_claim");
+    defer JS_FreeValue(creator_ctx, host_fn);
+    if (!JS_IsFunction(creator_ctx, host_fn)) return jsUndefined();
+    const pg = JS_GetGlobalObject(creator_ctx);
+    defer JS_FreeValue(creator_ctx, pg);
+    let hargs: [2]JSValue = [jsInt(wid), jsNewString(creator_ctx, scope_s)];
+    const r = JS_Call(creator_ctx, host_fn, pg, 2, &hargs);
+    JS_FreeValue(creator_ctx, hargs[1]);
+    if (jsIsException(r)) {
+        const exc = JS_GetException(creator_ctx);
+        JS_FreeValue(creator_ctx, exc);
+    }
+    JS_FreeValue(creator_ctx, r);
+    return jsUndefined();
+}
+
+@c fn js_capsurf_sw_skip_waiting(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    const creator_ctx = findCreatorCtxForWorker(ctx) orelse return jsUndefined();
+    ensureSwClientHost(creator_ctx);
+
+    let wid: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+    let scope_len: usize = 0;
+    const scope_ptr = JS_ToCStringLen2(ctx, &scope_len, unsafe { argv[1] }, 0);
+    defer if (scope_ptr != null) JS_FreeCString(ctx, scope_ptr);
+    const scope_s = if (scope_ptr != null) unsafe { scope_ptr.?[0..scope_len] } else "";
+
+    const host_fn = getGlobalProp(creator_ctx, "__capsurf_sw_host_skip_waiting");
     defer JS_FreeValue(creator_ctx, host_fn);
     if (!JS_IsFunction(creator_ctx, host_fn)) return jsUndefined();
     const pg = JS_GetGlobalObject(creator_ctx);
@@ -5662,6 +5869,7 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     defineMethod(w_ctx, wg, "__capsurf_sw_clients_match_all", js_capsurf_sw_clients_match_all, 4);
     defineMethod(w_ctx, wg, "__capsurf_sw_clients_get", js_capsurf_sw_clients_get, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_clients_claim", js_capsurf_sw_clients_claim, 2);
+    defineMethod(w_ctx, wg, "__capsurf_sw_skip_waiting", js_capsurf_sw_skip_waiting, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_reg_update", js_capsurf_sw_reg_update, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_client_post_message", js_capsurf_sw_client_post_message, 3);
     defineMethod(w_ctx, wg, "__capsurf_blob_read", js_capsurf_blob_read, 1);
