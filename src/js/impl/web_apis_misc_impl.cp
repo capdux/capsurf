@@ -903,6 +903,34 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
     return csResolveValue(ctx, jsBool(true));
 }
 
+@c fn qjs_sw_reg_update(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) {
+        return csRejectTypeError(ctx, "Failed to execute 'update' on 'ServiceWorkerRegistration': Illegal invocation.");
+    }
+    const unreg_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_sw_unregistered") };
+    let unreg = false;
+    if (!jsIsException(unreg_v)) {
+        unreg = jsToBool(ctx, unreg_v);
+        JS_FreeValue(ctx, unreg_v);
+    } else {
+        swClearExc(ctx);
+    }
+    if (unreg) {
+        return csRejectTypeError(ctx, "Failed to execute 'update' on 'ServiceWorkerRegistration': The registration has been unregistered.");
+    }
+    const ow = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerWin") };
+    let detached = false;
+    if (!jsIsException(ow) && ow.tag == JS_TAG_OBJECT && !jsIsNull(ow)) {
+        detached = navIsDetached(ctx, ow);
+    }
+    if (jsIsException(ow)) swClearExc(ctx) else JS_FreeValue(ctx, ow);
+    if (detached) {
+        return csRejectTypeError(ctx, "Failed to execute 'update' on 'ServiceWorkerRegistration': Cannot update in a detached window.");
+    }
+    return csResolveValue(ctx, this_val);
+}
+
 @c fn qjs_sw_container_get_registration(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (this_val.tag == JS_TAG_OBJECT && !jsIsNull(this_val)) {
@@ -4200,6 +4228,7 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     const swr_proto = JS_NewObject(ctx);
     if (et_proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, swr_proto, et_proto);
     webidlDefineMethod(ctx, swr_proto, "unregister", qjs_sw_reg_unregister, 0);
+    webidlDefineMethod(ctx, swr_proto, "update", qjs_sw_reg_update, 0);
     webidlDefineToStringTag(ctx, swr_proto, "ServiceWorkerRegistration");
     JS_SetClassProto(ctx, g_sw_reg_class_id, JS_DupValue(ctx, swr_proto));
     const swr_ctor = unsafe { JS_NewCFunction2(ctx, qjs_sw_reg_ctor, "ServiceWorkerRegistration", 0, JS_CFUNC_constructor, 0) };

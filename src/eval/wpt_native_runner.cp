@@ -90,6 +90,7 @@ import {
     isStyleAttrAllowed,
     isImageAllowed,
     isEvalAllowed,
+    isSourceAllowed,
 } from "../net/csp.cp";
 import { RichHttpCache, RichLookupKind, isSafeHttpMethod } from "../net/http_cache.cp";
 import {
@@ -103,7 +104,7 @@ import {
 } from "../net/cors.cp";
 import { registerWorkerHooksOnly, registerWorkerImportScriptHook, terminateAllWorkers } from "../cdp/session_hooks.cp";
 import { recordResourceTiming } from "../js/impl/performance_impl.cp";
-import { ttConfigureCspFromHeader } from "../js/impl/trusted_types_impl.cp";
+import { ttConfigureCspFromHeader, ttConfigureCspFromHeaderWithMode } from "../js/impl/trusted_types_impl.cp";
 import { OwnedBytes, ManagedVec } from "cap:col";
 
 @c {
@@ -6227,7 +6228,12 @@ fn wptConfigureTrustedTypesFromHeaders(
         if (line.len >= 24 && std.ascii.startsWithIgnoreCase(line, "content-security-policy:")) {
             const raw_val = std.mem.trim(u8, line[24..], " \t\r\n");
             if (raw_val.len > 0) {
-                ttConfigureCspFromHeader(ctx, raw_val);
+                ttConfigureCspFromHeaderWithMode(ctx, raw_val, false);
+            }
+        } else if (line.len >= 36 && std.ascii.startsWithIgnoreCase(line, "content-security-policy-report-only:")) {
+            const raw_val = std.mem.trim(u8, line[36..], " \t\r\n");
+            if (raw_val.len > 0) {
+                ttConfigureCspFromHeaderWithMode(ctx, raw_val, true);
             }
         }
     }
@@ -9667,6 +9673,23 @@ fn wptMakeHttpMetaJson(
     defer JS_FreeCString(raw_ctx, u_ptr);
     const raw_url = unsafe { u_ptr.?[0..u_len] };
     return jsBool(wptAreAllPoliciesAllowJsUrlWithTarget(g_wpt_csp_policies[0..g_wpt_csp_count], raw_url));
+}
+
+@c fn wptNativeCheckConnectSrc(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsBool(true);
+    let u_len: usize = 0;
+    const u_ptr = JS_ToCStringLen2(raw_ctx, &u_len, unsafe { argv[0] }, 0);
+    if (u_ptr == null) return jsBool(true);
+    defer JS_FreeCString(raw_ctx, u_ptr);
+    const raw_url = unsafe { u_ptr.?[0..u_len] };
+    let pi: usize = 0;
+    while (pi < g_wpt_csp_count) : (pi += 1) {
+        if (!isSourceAllowed(&g_wpt_csp_policies[pi], "connect-src", raw_url)) {
+            return jsBool(false);
+        }
+    }
+    return jsBool(true);
 }
 
 fn wptAppendJsonEscaped(alloc: std.mem.Allocator, out: *OwnedBytes, s: []const u8) {
@@ -14324,6 +14347,8 @@ pub struct WptNativeRunner {
                 * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_csp_allow_js_url", jsBool(allow_js_url_all));
                 const js_url_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckJsUrlCsp, "__capsurf_native_check_js_url_csp", 1, JS_CFUNC_generic, 0);
                 * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_native_check_js_url_csp", js_url_csp_fn);
+                const connect_src_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckConnectSrc, "__capsurf_native_check_connect_src", 1, JS_CFUNC_generic, 0);
+                * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_native_check_connect_src", connect_src_csp_fn);
             }
             if (!allow_eval_all) {
                 const eval_guard_js =

@@ -1369,6 +1369,7 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
     }
 
     const href_out = unsafe { JS_GetPropertyStr(ctx, parsed, "href") };
+    const ws_url_check = JS_DupValue(ctx, href_out);
     * = unsafe { JS_SetPropertyStr(ctx, obj, "url", href_out) };
     * = unsafe { JS_SetPropertyStr(ctx, obj, "readyState", jsInt(0)) };
     * = unsafe { JS_SetPropertyStr(ctx, obj, "bufferedAmount", jsFloat(0.0)) };
@@ -1379,6 +1380,83 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
     * = unsafe { JS_SetPropertyStr(ctx, obj, "onerror", jsNull()) };
     * = unsafe { JS_SetPropertyStr(ctx, obj, "onclose", jsNull()) };
     * = unsafe { JS_SetPropertyStr(ctx, obj, "onmessage", jsNull()) };
+
+    // CSP connect-src / default-src check (registered by wpt_native_runner.cp).
+    // When blocked, dispatch a SecurityPolicyViolationEvent on document (bubbles to window/self)
+    // and throw SecurityError (ignored by trusted-types/support/csp-violations.js sentinel).
+    const check_connect_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_check_connect_src") };
+    if (JS_IsFunction(ctx, check_connect_fn)) {
+        let cargs: [1]JSValue = [ws_url_check];
+        const allowed_res = unsafe { JS_Call(ctx, check_connect_fn, g, 1, @ptrCast(&cargs[0])) };
+        JS_FreeValue(ctx, check_connect_fn);
+        let connect_blocked = false;
+        if (!jsIsException(allowed_res)) {
+            connect_blocked = !jsToBool(ctx, allowed_res);
+            JS_FreeValue(ctx, allowed_res);
+        } else {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+        if (connect_blocked) {
+            const spv_ctor = unsafe { JS_GetPropertyStr(ctx, g, "SecurityPolicyViolationEvent") };
+            const doc_obj = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+            const init_obj = JS_NewObject(ctx);
+            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true)) };
+            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(false)) };
+            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "composed", jsBool(true)) };
+
+            const doc_uri_prop = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_csp_doc_uri") };
+            if (!jsIsException(doc_uri_prop) && doc_uri_prop.tag == JS_TAG_STRING) {
+                * = unsafe { JS_SetPropertyStr(ctx, init_obj, "documentURI", doc_uri_prop) };
+            } else {
+                if (jsIsException(doc_uri_prop)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, doc_uri_prop);
+                * = unsafe { JS_SetPropertyStr(ctx, init_obj, "documentURI", jsNewString(ctx, base_href)) };
+            }
+
+            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "blockedURI", JS_DupValue(ctx, ws_url_check)) };
+            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "effectiveDirective", jsNewString(ctx, "connect-src")) };
+            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "violatedDirective", jsNewString(ctx, "connect-src")) };
+
+            const orig_pol_prop = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_csp_orig_policy") };
+            if (!jsIsException(orig_pol_prop) && orig_pol_prop.tag == JS_TAG_STRING) {
+                * = unsafe { JS_SetPropertyStr(ctx, init_obj, "originalPolicy", orig_pol_prop) };
+            } else {
+                if (jsIsException(orig_pol_prop)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, orig_pol_prop);
+                * = unsafe { JS_SetPropertyStr(ctx, init_obj, "originalPolicy", jsNewString(ctx, "connect-src 'none'")) };
+            }
+
+            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "disposition", jsNewString(ctx, "enforce")) };
+            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "sample", jsNewString(ctx, "")) };
+            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "statusCode", jsInt(200)) };
+
+            if (JS_IsFunction(ctx, spv_ctor)) {
+                let ev_args: [2]JSValue = [jsNewString(ctx, "securitypolicyviolation"), init_obj];
+                const ev = unsafe { JS_CallConstructor(ctx, spv_ctor, 2, @ptrCast(&ev_args[0])) };
+                JS_FreeValue(ctx, ev_args[0]);
+                if (!jsIsException(ev)) {
+                    const target = if (!jsIsUndefined(doc_obj) && !jsIsNull(doc_obj) && doc_obj.tag == JS_TAG_OBJECT) doc_obj else g;
+                    const disp_fn = unsafe { JS_GetPropertyStr(ctx, target, "dispatchEvent") };
+                    if (JS_IsFunction(ctx, disp_fn)) {
+                        let dargs: [1]JSValue = [ev];
+                        const dres = unsafe { JS_Call(ctx, disp_fn, target, 1, @ptrCast(&dargs[0])) };
+                        if (jsIsException(dres)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, dres);
+                    }
+                    JS_FreeValue(ctx, disp_fn);
+                    JS_FreeValue(ctx, ev);
+                } else {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                }
+            }
+            JS_FreeValue(ctx, init_obj);
+            JS_FreeValue(ctx, doc_obj);
+            JS_FreeValue(ctx, spv_ctor);
+            JS_FreeValue(ctx, ws_url_check);
+            JS_FreeValue(ctx, obj);
+            return webidlThrowDOMException(ctx, "Refused to connect to WebSocket because it violates the Content Security Policy.", "SecurityError");
+        }
+    } else {
+        JS_FreeValue(ctx, check_connect_fn);
+    }
+    JS_FreeValue(ctx, ws_url_check);
 
     const pna_blocked = lwIsPublicPageLocation(ctx, loc) && lwIsLoopbackHostname(host_s);
     * = pna_blocked;

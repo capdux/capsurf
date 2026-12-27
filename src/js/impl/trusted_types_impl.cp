@@ -81,6 +81,13 @@ let g_trusted_script_url_class_id: u32 = 0;
 let g_trusted_type_policy_class_id: u32 = 0;
 let g_trusted_type_policy_factory_class_id: u32 = 0;
 @tls let g_tt_bypass_mode: i32 = 0;
+@tls let g_tt_bypass_domparser: bool = false;
+
+pub fn ttSetBypassDomParser(active: bool): bool {
+    const prev = g_tt_bypass_domparser;
+    g_tt_bypass_domparser = active;
+    return prev;
+}
 
 struct TrustedValueData {
     value: JSValue;
@@ -1466,7 +1473,8 @@ pub fn ttIsTrustedScript(ctx: *JSContext, val: JSValue): bool {
     return ttIsClassInstance(val, g_trusted_script_class_id);
 }
 
-fn ttParseCspPolicyIntoState(csp: *TrustedTypesCspState, policy_text: []const u8) {
+fn ttParseCspPolicyIntoState(csp: *TrustedTypesCspState, policy_text: []const u8, report_only: bool) {
+    const had_tt_before = csp.require_tt_for_script || csp.has_tt_directive;
     let seen_tt_directive = false;
     let seen_req_directive = false;
     let dir_start: usize = 0;
@@ -1528,6 +1536,14 @@ fn ttParseCspPolicyIntoState(csp: *TrustedTypesCspState, policy_text: []const u8
         }
     }
 
+    if (seen_req_directive || seen_tt_directive) {
+        if (!report_only) {
+            csp.report_only = false;
+        } else if (!had_tt_before) {
+            csp.report_only = true;
+        }
+    }
+
     if (seen_req_directive || seen_tt_directive || csp.original_policy.asSlice().len == 0) {
         if (ob := OwnedBytes.fromSlice(std.heap.c_allocator, policy_text) catch null) {
             csp.original_policy.deinit();
@@ -1536,7 +1552,7 @@ fn ttParseCspPolicyIntoState(csp: *TrustedTypesCspState, policy_text: []const u8
     }
 }
 
-pub fn ttConfigureCspFromHeader(ctx: *JSContext, header_val: []const u8) {
+pub fn ttConfigureCspFromHeaderWithMode(ctx: *JSContext, header_val: []const u8, report_only: bool) {
     if (g_trusted_type_policy_factory_class_id == 0) return;
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
@@ -1553,13 +1569,20 @@ pub fn ttConfigureCspFromHeader(ctx: *JSContext, header_val: []const u8) {
             const pol_raw = ttTrimAsciiWhitespace(header_val[pol_start..i]);
             pol_start = i + 1;
             if (pol_raw.len > 0) {
-                ttParseCspPolicyIntoState(&factory.csp_state, pol_raw);
+                ttParseCspPolicyIntoState(&factory.csp_state, pol_raw, report_only);
             }
         }
     }
 }
 
+pub fn ttConfigureCspFromHeader(ctx: *JSContext, header_val: []const u8) {
+    ttConfigureCspFromHeaderWithMode(ctx, header_val, false);
+}
+
 pub fn ttRequireHtml(ctx: *JSContext, val: JSValue, sink_name: []const u8): JSValue {
+    if (g_tt_bypass_domparser && ttEql(sink_name, "DOMParser parseFromString")) {
+        return JS_DupValue(ctx, val);
+    }
     const is_iframe_srcdoc = ttEql(sink_name, "HTMLIFrameElement srcdoc");
     if (ttIsClassInstance(val, g_trusted_html_class_id)) {
         if (g_tt_bypass_mode == 3 && is_iframe_srcdoc) {

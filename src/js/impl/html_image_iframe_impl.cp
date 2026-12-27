@@ -90,7 +90,7 @@ import {
     htmlReflectGetBool,
     htmlReflectSetBool,
 } from "./html_reflect_impl.cp";
-import { ttRequireHtml } from "./trusted_types_impl.cp";
+import { ttRequireHtml, ttSetBypassDomParser } from "./trusted_types_impl.cp";
 
 @c {
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
@@ -6603,6 +6603,23 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
     return jsUndefined();
 }
 
+@c fn qjs_ii_parse_from_string_internal(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsUndefined();
+    const parser = unsafe { argv[0] };
+    const pfs = unsafe { JS_GetPropertyStr(ctx, parser, "parseFromString") };
+    if (!JS_IsFunction(ctx, pfs)) {
+        JS_FreeValue(ctx, pfs);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, pfs);
+    const prev = ttSetBypassDomParser(true);
+    let pargs: [2]JSValue = [unsafe { argv[1] }, unsafe { argv[2] }];
+    const res = unsafe { JS_Call(ctx, pfs, parser, 2, @ptrCast(&pargs[0])) };
+    * = ttSetBypassDomParser(prev);
+    return res;
+}
+
 fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JSValue, html: JSValue, opts: JSValue): JSValue {
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
@@ -6653,7 +6670,9 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\        : ((reqMime === "text/plain")
             \\          ? ("<!doctype html><html><head></head><body><pre>" + String(html).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</pre></body></html>")
             \\          : html);
-            \\      newDoc = parser.parseFromString(parseInput, parseType);
+            \\      newDoc = (typeof globalThis.__capsurf_internal_parse_from_string === "function")
+            \\        ? globalThis.__capsurf_internal_parse_from_string(parser, parseInput, parseType)
+            \\        : parser.parseFromString(parseInput, parseType);
             \\      if (newDoc) {
             \\        if (opts && opts.mimeType) {
             \\          try { Object.defineProperty(newDoc, "_contentType", { value: reqMime, configurable: true, writable: true }); } catch (e) { newDoc._contentType = reqMime; }
@@ -9968,6 +9987,7 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
 
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_navigate_iframe", qjs_ii_navigate_iframe, 3);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_apply_iframe_html", qjs_ii_apply_iframe_html, 4);
+    iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_internal_parse_from_string", qjs_ii_parse_from_string_internal, 3);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_fire_iframe_load", qjs_ii_fire_iframe_load, 1);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_getOrCreateIframeWindow", qjs_ii_get_or_create_iframe_window, 2);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_on_iframe_connected", qjs_ii_on_iframe_connected, 2);

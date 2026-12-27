@@ -477,7 +477,34 @@ fn gaInvokeGeoCallbacks(ctx: *JSContext, success_fn: JSValue, error_fn: JSValue,
     * = this_val;
     * = argc;
     * = argv;
-    return JS_NewObjectClass(ctx, g_audio_ctx_class_id);
+    const obj = JS_NewObjectClass(ctx, g_audio_ctx_class_id);
+    if (!jsIsException(obj)) {
+        unsafe { * = JS_SetPropertyStr(ctx, obj, "state", jsNewString(ctx, "running")); }
+    }
+    return obj;
+}
+
+@c fn qjs_audio_node_connect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc > 0) return JS_DupValue(ctx, unsafe { argv[0] });
+    return jsUndefined();
+}
+
+@c fn qjs_audio_node_disconnect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsUndefined();
+}
+
+fn gaMakeAudioNode(ctx: *JSContext, this_val: JSValue): JSValue {
+    const node = JS_NewObject(ctx);
+    if (jsIsException(node)) return node;
+    unsafe { * = JS_SetPropertyStr(ctx, node, "context", JS_DupValue(ctx, this_val)); }
+    webidlDefineMethod(ctx, node, "connect", qjs_audio_node_connect, 1);
+    webidlDefineMethod(ctx, node, "disconnect", qjs_audio_node_disconnect, 0);
+    return node;
 }
 
 @c fn qjs_audio_ctx_create_gain(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -485,6 +512,30 @@ fn gaInvokeGeoCallbacks(ctx: *JSContext, success_fn: JSValue, error_fn: JSValue,
     * = argc;
     * = argv;
     return JS_NewObject(ctx);
+}
+
+@c fn qjs_audio_ctx_create_media_element_source(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const node = gaMakeAudioNode(ctx, this_val);
+    if (jsIsException(node)) return node;
+    if (argc > 0) {
+        unsafe { * = JS_SetPropertyStr(ctx, node, "mediaElement", JS_DupValue(ctx, argv[0])); }
+    }
+    return node;
+}
+
+@c fn qjs_audio_ctx_create_script_processor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const node = gaMakeAudioNode(ctx, this_val);
+    if (jsIsException(node)) return node;
+    let buf_size: i32 = 0;
+    if (argc > 0 && unsafe { JS_ToInt32(ctx, &buf_size, argv[0]) } != 0) {
+        gaClearException(ctx);
+        buf_size = 0;
+    }
+    unsafe {
+        * = JS_SetPropertyStr(ctx, node, "bufferSize", jsInt(buf_size));
+        * = JS_SetPropertyStr(ctx, node, "onaudioprocess", jsNull());
+    }
+    return node;
 }
 
 @c fn qjs_audio_ctx_decode_audio_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -495,10 +546,30 @@ fn gaInvokeGeoCallbacks(ctx: *JSContext, success_fn: JSValue, error_fn: JSValue,
     return jsUndefined();
 }
 
-@c fn qjs_audio_ctx_close(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
+@c fn qjs_audio_ctx_suspend(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (this_val.tag == JS_TAG_OBJECT && !jsIsNull(this_val)) {
+        unsafe { * = JS_SetPropertyStr(ctx, this_val, "state", jsNewString(ctx, "suspended")); }
+    }
+    return gaPromiseResolve(ctx, jsUndefined());
+}
+
+@c fn qjs_audio_ctx_resume(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (this_val.tag == JS_TAG_OBJECT && !jsIsNull(this_val)) {
+        unsafe { * = JS_SetPropertyStr(ctx, this_val, "state", jsNewString(ctx, "running")); }
+    }
+    return gaPromiseResolve(ctx, jsUndefined());
+}
+
+@c fn qjs_audio_ctx_close(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (this_val.tag == JS_TAG_OBJECT && !jsIsNull(this_val)) {
+        unsafe { * = JS_SetPropertyStr(ctx, this_val, "state", jsNewString(ctx, "closed")); }
+    }
     return gaPromiseResolve(ctx, jsUndefined());
 }
 
@@ -585,7 +656,11 @@ pub fn registerGeoAudioClasses(ctx: *JSContext, global: JSValue) {
 
     const audio_proto = JS_NewObject(ctx);
     webidlDefineMethod(ctx, audio_proto, "createGain", qjs_audio_ctx_create_gain, 0);
+    webidlDefineMethod(ctx, audio_proto, "createMediaElementSource", qjs_audio_ctx_create_media_element_source, 1);
+    webidlDefineMethod(ctx, audio_proto, "createScriptProcessor", qjs_audio_ctx_create_script_processor, 0);
     webidlDefineMethod(ctx, audio_proto, "decodeAudioData", qjs_audio_ctx_decode_audio_data, 0);
+    webidlDefineMethod(ctx, audio_proto, "suspend", qjs_audio_ctx_suspend, 0);
+    webidlDefineMethod(ctx, audio_proto, "resume", qjs_audio_ctx_resume, 0);
     webidlDefineMethod(ctx, audio_proto, "close", qjs_audio_ctx_close, 0);
     webidlDefineToStringTag(ctx, audio_proto, "AudioContext");
     JS_SetClassProto(ctx, g_audio_ctx_class_id, audio_proto);
