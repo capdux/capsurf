@@ -1266,10 +1266,36 @@ fn swSetEventHandler(ctx: *JSContext, this_val: JSValue, slot_name: [*:0]const u
             JS_FreeValue(ctx, key_v);
             JS_FreeValue(ctx, regs);
             if (!jsIsException(reg) && reg.tag == JS_TAG_OBJECT && !jsIsNull(reg)) {
-                const act = unsafe { JS_GetPropertyStr(ctx, reg, "active") };
-                JS_FreeValue(ctx, reg);
-                if (!jsIsException(act) && act.tag == JS_TAG_OBJECT && !jsIsNull(act)) return act;
-                if (jsIsException(act)) swClearExc(ctx) else JS_FreeValue(ctx, act);
+                let scope_matches = false;
+                const sc_v = unsafe { JS_GetPropertyStr(ctx, reg, "scope") };
+                if (!jsIsException(sc_v) && sc_v.tag == JS_TAG_STRING) {
+                    const win_href_v = swGetActiveBaseHref(ctx, this_val, g);
+                    defer JS_FreeValue(ctx, win_href_v);
+                    let sc_len: usize = 0;
+                    const sc_ptr = wmToStringSlice(ctx, sc_v, &sc_len);
+                    if (sc_ptr != null) {
+                        const sc_s = unsafe { sc_ptr.?[0..sc_len] };
+                        let wh_len: usize = 0;
+                        const wh_ptr = wmToStringSlice(ctx, win_href_v, &wh_len);
+                        if (wh_ptr != null) {
+                            const wh_s = unsafe { wh_ptr.?[0..wh_len] };
+                            if (sc_s.len > 0 && std.mem.startsWith(u8, wh_s, sc_s)) {
+                                scope_matches = true;
+                            }
+                            JS_FreeCString(ctx, wh_ptr);
+                        }
+                        JS_FreeCString(ctx, sc_ptr);
+                    }
+                }
+                if (jsIsException(sc_v)) swClearExc(ctx) else JS_FreeValue(ctx, sc_v);
+                if (scope_matches) {
+                    const act = unsafe { JS_GetPropertyStr(ctx, reg, "active") };
+                    JS_FreeValue(ctx, reg);
+                    if (!jsIsException(act) && act.tag == JS_TAG_OBJECT && !jsIsNull(act)) return act;
+                    if (jsIsException(act)) swClearExc(ctx) else JS_FreeValue(ctx, act);
+                } else {
+                    JS_FreeValue(ctx, reg);
+                }
             } else {
                 if (jsIsException(reg)) swClearExc(ctx) else JS_FreeValue(ctx, reg);
             }

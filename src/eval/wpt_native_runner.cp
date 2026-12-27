@@ -103,7 +103,7 @@ import {
     clearPreflightCache,
 } from "../net/cors.cp";
 import { registerWorkerHooksOnly, registerWorkerImportScriptHook, terminateAllWorkers } from "../cdp/session_hooks.cp";
-import { recordResourceTiming } from "../js/impl/performance_impl.cp";
+import { recordResourceTiming, recordResourceTimingWithBlocking, setNavigationTimingSizes } from "../js/impl/performance_impl.cp";
 import { ttConfigureCspFromHeader, ttConfigureCspFromHeaderWithMode } from "../js/impl/trusted_types_impl.cp";
 import { OwnedBytes, ManagedVec } from "cap:col";
 
@@ -13499,8 +13499,38 @@ fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document) {
             if (href_trimmed.len == 0 || wptIsSlowPyUrl(href_trimmed)) continue;
             const target_url = wptResolveUrlWithDots(base_url, href_trimmed, &url_buf);
             if (!wptIsSkippableRtUrl(target_url)) {
-                recordResourceTiming(ctx, target_url, init_type_opt.?);
-                if (wptLinkIsStylesheet(rel_attr)) {
+                let in_head = false;
+                let pid = node.parent;
+                while (pid != NULL_NODE && @as(usize, pid) < total) {
+                    const pn = &doc.nodes.items[@as(usize, pid)];
+                    if (pn.node_type == NodeType.Element) {
+                        if (std.ascii.eqlIgnoreCase(pn.tag_name, "body")) {
+                            in_head = false;
+                            break;
+                        }
+                        if (std.ascii.eqlIgnoreCase(pn.tag_name, "head")) {
+                            in_head = true;
+                            break;
+                        }
+                    }
+                    pid = pn.parent;
+                }
+                const media_attr = doc.getAttribute(nid, "media") ?? "";
+                const is_media_print = std.ascii.eqlIgnoreCase(std.mem.trim(u8, media_attr, " \t\r\n"), "print");
+                let has_blocking_render = false;
+                if (blocking_attr := doc.getAttribute(nid, "blocking")) {
+                    let bt_it = std.mem.tokenizeAny(u8, blocking_attr, " \t\r\n");
+                    while (bt := bt_it.next()) {
+                        if (std.ascii.eqlIgnoreCase(bt, "render")) {
+                            has_blocking_render = true;
+                            break;
+                        }
+                    }
+                }
+                const is_stylesheet = wptLinkIsStylesheet(rel_attr);
+                const is_render_blocking = in_head && !is_media_print && (is_stylesheet || has_blocking_render);
+                recordResourceTimingWithBlocking(ctx, target_url, init_type_opt.?, is_render_blocking);
+                if (is_stylesheet) {
                     if (wptLoadFixtureUrlIntoOwned(target_url, &css_buf)) {
                         wptScanCssSubresources(ctx, css_buf.items, target_url, 0);
                     }
@@ -13586,6 +13616,14 @@ fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document) {
             const target_url = wptResolveUrlWithDots(base_url, src_trimmed, &url_buf);
             if (!wptIsSkippableRtUrl(target_url)) {
                 recordResourceTiming(ctx, target_url, "embed");
+            }
+        } else if (std.ascii.eqlIgnoreCase(node.tag_name, "object")) {
+            const data_attr = doc.getAttribute(nid, "data") ?? "";
+            const data_trimmed = std.mem.trim(u8, data_attr, " \t\r\n");
+            if (data_trimmed.len == 0 || wptIsSlowPyUrl(data_trimmed)) continue;
+            const target_url = wptResolveUrlWithDots(base_url, data_trimmed, &url_buf);
+            if (!wptIsSkippableRtUrl(target_url)) {
+                recordResourceTiming(ctx, target_url, "object");
             }
         }
     }
@@ -14912,6 +14950,7 @@ pub struct WptNativeRunner {
             base_buf.appendSlice(base_origin)?;
             base_buf.appendSlice(trimmed_name)?;
             wptSetDocBaseUrl(base_buf.items);
+            setNavigationTimingSizes(ctx.raw_ctx, html.len);
             const base_js_val = JS_NewStringLen(ctx.raw_ctx, base_buf.items.ptr, base_buf.items.len);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurfWptBaseUrl", base_js_val);
         }

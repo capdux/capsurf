@@ -154,6 +154,7 @@ struct PerfEntryData {
     load_event_start: f64,
     load_event_end: f64,
     has_custom_name: bool,
+    render_blocking: bool,
 }
 
 struct PerfTimingData {
@@ -397,6 +398,7 @@ fn allocPerfEntryData(): (*PerfEntryData)? {
         load_event_start: 0.0,
         load_event_end: 0.0,
         has_custom_name: false,
+        render_blocking: false,
     };
     return data;
 }
@@ -910,7 +912,22 @@ fn isSameOriginUrl(ctx: *JSContext, url: []const u8): bool {
     return ch == '/' || ch == '?' || ch == '#';
 }
 
+pub fn setNavigationTimingSizes(ctx: *JSContext, body_size: usize) {
+    const pdata = getGlobalPerfData(ctx) ?? return;
+    if (pdata.entries.len == 0) return;
+    if (d := getNavTimingPtr(ctx, pdata.entries[0])) {
+        const size_f = @as(f64, @floatFromInt(body_size));
+        d.encoded_body_size = size_f;
+        d.decoded_body_size = size_f;
+        d.transfer_size = if (body_size > 0) size_f + 300.0 else 0.0;
+    }
+}
+
 pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: []const u8) {
+    recordResourceTimingWithBlocking(ctx, name, initiator_type, false);
+}
+
+pub fn recordResourceTimingWithBlocking(ctx: *JSContext, name: []const u8, initiator_type: []const u8, render_blocking: bool) {
     if (name.len == 0) return;
     const pdata = getGlobalPerfData(ctx) ?? return;
     const data = allocPerfEntryData() ?? return;
@@ -929,6 +946,7 @@ pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: [
     data.entry_type = dupeBytesC("resource");
     data.initiator_type = dupeBytesC(initiator_type);
     data.initiator_url = getDocLocationHrefC(ctx);
+    data.render_blocking = render_blocking;
     data.start_time = now_ms;
     data.duration = 0.0;
     data.fetch_start = now_ms;
@@ -1077,7 +1095,9 @@ pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: [
 }
 @c fn qjs_perf_res_get_render_blocking_status(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (getResourcePtr(ctx, this_val) != null) return jsNewString(ctx, "non-blocking");
+    if (d := getResourcePtr(ctx, this_val)) {
+        return jsNewString(ctx, if (d.render_blocking) "blocking" else "non-blocking");
+    }
     return jsException();
 }
 @c fn qjs_perf_res_get_first_interim_response_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1118,7 +1138,7 @@ pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: [
             * = JS_SetPropertyStr(ctx, obj, "duration", jsFloat(d.duration));
             * = JS_SetPropertyStr(ctx, obj, "initiatorType", jsNewString(ctx, d.initiator_type));
             * = JS_SetPropertyStr(ctx, obj, "nextHopProtocol", jsNewString(ctx, d.next_hop_protocol));
-            * = JS_SetPropertyStr(ctx, obj, "renderBlockingStatus", jsNewString(ctx, "non-blocking"));
+            * = JS_SetPropertyStr(ctx, obj, "renderBlockingStatus", jsNewString(ctx, if (d.render_blocking) "blocking" else "non-blocking"));
             * = JS_SetPropertyStr(ctx, obj, "workerStart", jsFloat(d.worker_start));
             * = JS_SetPropertyStr(ctx, obj, "redirectStart", jsFloat(d.redirect_start));
             * = JS_SetPropertyStr(ctx, obj, "redirectEnd", jsFloat(d.redirect_end));

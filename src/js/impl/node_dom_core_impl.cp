@@ -79,7 +79,7 @@ import {
     webidlDefineMethod,
 } from "../webidl_runtime.cp";
 import { ttRequireHtml, ttRequireScript } from "./trusted_types_impl.cp";
-import { recordResourceTiming } from "./performance_impl.cp";
+import { recordResourceTiming, recordResourceTimingWithBlocking } from "./performance_impl.cp";
 
 @c {
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
@@ -1427,6 +1427,8 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
         const alloc = std.heap.c_allocator;
 
         let is_modulepreload = false;
+        let is_stylesheet = false;
+        let has_alternate_rel = false;
         if (!jsIsNull(rel_v) && !jsIsUndefined(rel_v)) {
             if (rel_s := jsValToAllocSlice(ctx, rel_v, alloc)) {
                 defer unsafe { alloc.free(rel_s); }
@@ -1434,7 +1436,42 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
                 while (rt := rt_it.next()) {
                     if (std.ascii.eqlIgnoreCase(rt, "modulepreload")) {
                         is_modulepreload = true;
-                        break;
+                    } else if (std.ascii.eqlIgnoreCase(rt, "alternate")) {
+                        has_alternate_rel = true;
+                    } else if (std.ascii.eqlIgnoreCase(rt, "stylesheet")) {
+                        is_stylesheet = true;
+                    }
+                }
+            }
+        }
+        if (has_alternate_rel) is_stylesheet = false;
+        let is_media_print = false;
+        {
+            const media_v = nodeGetAttr(ctx, node, "media");
+            defer JS_FreeValue(ctx, media_v);
+            if (!jsIsNull(media_v) && !jsIsUndefined(media_v)) {
+                if (media_s := jsValToAllocSlice(ctx, media_v, alloc)) {
+                    defer unsafe { alloc.free(media_s); }
+                    const media_trim = std.mem.trim(u8, media_s, " \t\r\n");
+                    if (std.ascii.eqlIgnoreCase(media_trim, "print")) {
+                        is_media_print = true;
+                    }
+                }
+            }
+        }
+        let has_blocking_render = false;
+        {
+            const blocking_v = nodeGetAttr(ctx, node, "blocking");
+            defer JS_FreeValue(ctx, blocking_v);
+            if (!jsIsNull(blocking_v) && !jsIsUndefined(blocking_v)) {
+                if (blocking_s := jsValToAllocSlice(ctx, blocking_v, alloc)) {
+                    defer unsafe { alloc.free(blocking_s); }
+                    let bt_it = std.mem.tokenizeAny(u8, blocking_s, " \t\r\n");
+                    while (bt := bt_it.next()) {
+                        if (std.ascii.eqlIgnoreCase(bt, "render")) {
+                            has_blocking_render = true;
+                            break;
+                        }
                     }
                 }
             }
@@ -1520,7 +1557,8 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
                     JS_FreeValue(ctx, g_rt);
                 }
                 if (!skip_dup_rt) {
-                    recordResourceTiming(ctx, timing_url, if (is_modulepreload) "other" else "link");
+                    const is_render_blocking = (is_stylesheet || has_blocking_render) && !is_media_print;
+                    recordResourceTimingWithBlocking(ctx, timing_url, if (is_modulepreload) "other" else "link", is_render_blocking);
                 }
             }
             let path_part = href_s;

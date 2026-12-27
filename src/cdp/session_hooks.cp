@@ -4156,7 +4156,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      return { responded: true, status: st, statusText: stxt, url: rurl, headers: hdrs, body: b };\n" ++
     "    });\n" ++
     "  };\n" ++
-    "  g.__capsurf_sw_lifecycle = function() {\n" ++
+    "  g.__capsurf_sw_lifecycle = function(waitForActive) {\n" ++
     "    if (!_isServiceWorker || _closing) return;\n" ++
     "    function _waitAll(ev) {\n" ++
     "      if (!ev._waitPromises || ev._waitPromises.length === 0) return Promise.resolve();\n" ++
@@ -4171,6 +4171,10 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      dispatchOnScope('install', ie);\n" ++
     "      return _waitAll(ie).then(function() {\n" ++
     "        if (_closing) return;\n" ++
+    "        if (waitForActive) {\n" ++
+    "          _swState = 'installed';\n" ++
+    "          return;\n" ++
+    "        }\n" ++
     "        _swState = 'activating';\n" ++
     "        var ae = new ExtendableEvent('activate', { _trusted: true });\n" ++
     "        dispatchOnScope('activate', ae);\n" ++
@@ -4361,6 +4365,31 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    }\n" ++
     "    return '';\n" ++
     "  };\n" ++
+    "  g.__capsurf_sw_host_is_waiting = function(wid, swScope) {\n" ++
+    "    if (!swScope) return 0;\n" ++
+    "    var stores = [];\n" ++
+    "    if (g.__capsurf_service_worker_instance) stores.push(g.__capsurf_service_worker_instance);\n" ++
+    "    if (g.navigator && g.navigator.serviceWorker && g.navigator.serviceWorker !== g.__capsurf_service_worker_instance) stores.push(g.navigator.serviceWorker);\n" ++
+    "    for (var s = 0; s < stores.length; s++) {\n" ++
+    "      var regs = stores[s]._sw_regs;\n" ++
+    "      if (!regs || typeof regs !== 'object') continue;\n" ++
+    "      var ks = Object.keys(regs);\n" ++
+    "      for (var k = 0; k < ks.length; k++) {\n" ++
+    "        var reg = regs[ks[k]];\n" ++
+    "        if (!reg || reg._sw_unregistered || reg.scope !== swScope) continue;\n" ++
+    "        if (reg.active && reg.active._sw_worker_id !== wid) {\n" ++
+    "          var activeWid = reg.active._sw_worker_id || 0;\n" ++
+    "          var wins = _collectWindows(g);\n" ++
+    "          for (var wi = 0; wi < wins.length; wi++) {\n" ++
+    "            var w = wins[wi].win;\n" ++
+    "            var wurl = _entryUrl(wins[wi]);\n" ++
+    "            if (w.__capsurf_sw_controller_wid === activeWid || wurl.indexOf(swScope) === 0) return 1;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    return 0;\n" ++
+    "  };\n" ++
     "  g.__capsurf_sw_host_claim = function(wid, swScope) {\n" ++
     "    var found = _findSwReg(wid);\n" ++
     "    var effScope = swScope || (found ? found.scope : '');\n" ++
@@ -4372,6 +4401,24 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      var url = _entryUrl(wins[i]);\n" ++
     "      if (swOrig !== 'null' && _originOf(url) !== swOrig) continue;\n" ++
     "      if (effScope && url.indexOf(effScope) !== 0) continue;\n" ++
+    "      var longerReg = false;\n" ++
+    "      var cStores = [];\n" ++
+    "      if (g.__capsurf_service_worker_instance) cStores.push(g.__capsurf_service_worker_instance);\n" ++
+    "      if (g.navigator && g.navigator.serviceWorker && g.navigator.serviceWorker !== g.__capsurf_service_worker_instance) cStores.push(g.navigator.serviceWorker);\n" ++
+    "      for (var cs = 0; cs < cStores.length && !longerReg; cs++) {\n" ++
+    "        var cRegs = cStores[cs]._sw_regs;\n" ++
+    "        if (!cRegs || typeof cRegs !== 'object') continue;\n" ++
+    "        var cks = Object.keys(cRegs);\n" ++
+    "        for (var ck = 0; ck < cks.length; ck++) {\n" ++
+    "          var cReg = cRegs[cks[ck]];\n" ++
+    "          if (!cReg || cReg._sw_unregistered || !cReg.scope) continue;\n" ++
+    "          if (url.indexOf(cReg.scope) === 0 && cReg.scope.length > effScope.length) {\n" ++
+    "            longerReg = true;\n" ++
+    "            break;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      if (longerReg) continue;\n" ++
     "      var prevWid = w.__capsurf_sw_controller_wid || 0;\n" ++
     "      try {\n" ++
     "        Object.defineProperty(w, '__capsurf_sw_controller_wid', { value: wid, configurable: true, writable: true, enumerable: false });\n" ++
@@ -4964,11 +5011,32 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
         JS_FreeValue(w_ctx, conn_fn);
     }
     if (is_service_worker) {
+        let sw_is_waiting: i32 = 0;
+        if (sw_scope_s.len > 0) {
+            ensureSwClientHost(ctx);
+            const wait_fn = getGlobalProp(ctx, "__capsurf_sw_host_is_waiting");
+            if (JS_IsFunction(ctx, wait_fn)) {
+                const pg_w = JS_GetGlobalObject(ctx);
+                let wargs: [2]JSValue = [jsInt(wid), jsNewString(ctx, sw_scope_s)];
+                const wr = JS_Call(ctx, wait_fn, pg_w, 2, &wargs);
+                JS_FreeValue(ctx, wargs[1]);
+                if (jsIsException(wr)) {
+                    const exc_w = JS_GetException(ctx);
+                    JS_FreeValue(ctx, exc_w);
+                    JS_FreeValue(ctx, wr);
+                } else {
+                    * = JS_ToInt32(ctx, &sw_is_waiting, wr);
+                    JS_FreeValue(ctx, wr);
+                }
+                JS_FreeValue(ctx, pg_w);
+            }
+            JS_FreeValue(ctx, wait_fn);
+        }
         const sw_lc_fn = getGlobalProp(w_ctx, "__capsurf_sw_lifecycle");
         if (JS_IsFunction(w_ctx, sw_lc_fn)) {
             const wg5 = JS_GetGlobalObject(w_ctx);
-            let no_args_sw: [1]JSValue = [jsUndefined()];
-            const lr = unsafe { JS_Call(w_ctx, sw_lc_fn, wg5, 0, @ptrCast(&no_args_sw[0])) };
+            let lc_args: [1]JSValue = [jsInt(sw_is_waiting)];
+            const lr = unsafe { JS_Call(w_ctx, sw_lc_fn, wg5, 1, @ptrCast(&lc_args[0])) };
             JS_FreeValue(w_ctx, lr);
             JS_FreeValue(w_ctx, wg5);
         }

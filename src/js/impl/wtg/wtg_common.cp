@@ -94,25 +94,13 @@ pub @c fn wtgIsProxyFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]c
 }
 
 pub @c fn wtgIsNativeObjFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
     * = this_val;
     if (argc > 0 && wtgIsObj(unsafe { argv[0] })) {
         const obj = unsafe { argv[0] };
         const cid = JS_GetClassID(obj);
         // JS_CLASS_INIT_COUNT in QuickJS-NG is 67; custom native classes have cid >= 67.
         if (cid >= 67) return jsBool(true);
-        // Native CharacterData (Text=3, CDATASection=4, Comment=8) nodes may not carry a custom class_id.
-        const nt = unsafe { JS_GetPropertyStr(ctx, obj, "nodeType") };
-        if (jsIsException(nt)) {
-            wtgClearExc(ctx);
-        } else {
-            defer JS_FreeValue(ctx, nt);
-            if (nt.tag == JS_TAG_INT) {
-                let nt_num: f64 = 0.0;
-                if (JS_ToFloat64(ctx, &nt_num, nt) == 0 && (nt_num == 3.0 || nt_num == 4.0 || nt_num == 8.0)) {
-                    return jsBool(true);
-                }
-            }
-        }
     }
     return jsBool(false);
 }
