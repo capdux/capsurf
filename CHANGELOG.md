@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3053 (2026-12-28) — **`CSP inheritance/window.html` `1/4 -> 3/4`（`blob:` & `javascript:` 双绿！`CSP` `470/567`）**
+- `src/eval/wpt_native_runner.cp`：`_collectIframeCspPolicies` 新增 `blob:` / `about:blank` / popup (`_capsurf_isTopLevelPopup` / `opener`) CSP 继承，并优先从 `win.opener` 解析父窗口；同步补充 `Node.prototype.insertBefore` CSP 守卫。
+- `src/js/impl/html_image_iframe_impl.cp`：`javascript:` 与 `blob:` 分支在调用 `__capsurf_apply_iframe_html` 时同步透传 `inheritCsp`；**`content-security-policy/inheritance/window.html`** **`1/4 -> 3/4`**（5/5 回归全绿零回归）。
+- `test/stats.db`：`wpt-tier1` **1,707 / 1,935 (88.22%)** | 子测试 **`7,273 / 9,059` (80.28%)** | `content-security-policy` **219 / 245 (89.39%, 470/567)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3052 (2026-12-28) — 🏆 **`CSP` 三线齐升（+5 子测试）！`script-sample` `5/6`、`script-sample-no-opt-in` `3/4`、`auxiliary-blank-document` `2/3`！**
 - `src/eval/wpt_native_runner.cp` + `src/js/impl/node_dom_core_impl.cp`：新增 `wptDispatchCspViolationWithTarget`，`__capsurf_native_check_script_csp` 透传第 6 参数 `<script>` 元素作为 SPV 派发目标（保持 `bubbles: true`）。
 - `src/js/impl/html_image_iframe_impl.cp`：`__capsurf_check_js_url_csp` 补传第 3 参数 `iframeEl`；`iiCreateIframePlaceholderDoc` 同步覆盖自有 `"URL"` 与 `"documentURI"` 为占位文档 `eff_url`（`"about:blank"`）。

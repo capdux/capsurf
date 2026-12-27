@@ -4583,8 +4583,8 @@ const WPT_SHIM_P7: []const u8 =
     "          var feInh = (win && win.frameElement) || null;\n" ++
     "          var feSrcInh = String((feInh && typeof feInh.getAttribute === 'function' && feInh.getAttribute('src')) || '').trim().toLowerCase();\n" ++
     "          var du = String((doc.URL || doc.baseURI || (win && win.location && win.location.href) || '')).toLowerCase();\n" ++
-    "          if (du.indexOf('about:srcdoc') === 0 || du.indexOf('javascript:') === 0 || doc._cspInheritedFromParent || feSrcInh.indexOf('javascript:') === 0) {\n" ++
-    "            var pWin = (win && win.parent && win.parent !== win) ? win.parent : null;\n" ++
+    "          if (du.indexOf('about:srcdoc') === 0 || du.indexOf('javascript:') === 0 || du.indexOf('blob:') === 0 || du === 'about:blank' || du.indexOf('about:blank#') === 0 || (win && (win._capsurf_isTopLevelPopup || (win.opener && win.opener !== win))) || doc._cspInheritedFromParent || feSrcInh.indexOf('javascript:') === 0) {\n" ++
+    "            var pWin = (win && win.opener && win.opener !== win) ? win.opener : ((win && win.parent && win.parent !== win) ? win.parent : null);\n" ++
     "            var pDoc = (pWin && pWin.document) || root.document;\n" ++
     "            if (pDoc && pDoc._cspHeader) addPol(pDoc._cspHeader);\n" ++
     "            if (pWin && pWin._cspHdr) addPol(pWin._cspHdr);\n" ++
@@ -4753,6 +4753,27 @@ const WPT_SHIM_P7: []const u8 =
     "      };\n" ++
     "      try { _wrappedAppendChildCsp.__capsurf_iframe_csp_wrapped = true; } catch (_eAw) {}\n" ++
     "      try { root.Node.prototype.appendChild = _wrappedAppendChildCsp; } catch (_eAp) {}\n" ++
+    "    }\n" ++
+    "    if (typeof root.Node === 'function' && root.Node.prototype && typeof root.Node.prototype.insertBefore === 'function' && !root.Node.prototype.insertBefore.__capsurf_iframe_csp_wrapped) {\n" ++
+    "      var _origInsertBeforeCsp = root.Node.prototype.insertBefore;\n" ++
+    "      var _wrappedInsertBeforeCsp = function(child) {\n" ++
+    "        var res = _origInsertBeforeCsp.apply(this, arguments);\n" ++
+    "        if (child && child.nodeType === 1) {\n" ++
+    "          var _cspTag = String(child.tagName || '').toUpperCase();\n" ++
+    "          var _cspDir = (_cspTag === 'IFRAME' || _cspTag === 'FRAME') ? 'frame-src' : (_cspTag === 'IMG' ? 'img-src' : '');\n" ++
+    "          if (_cspDir) {\n" ++
+    "            var od = this && this.ownerDocument;\n" ++
+    "            if (od && od !== root.document) {\n" ++
+    "              var ow = od.defaultView || null;\n" ++
+    "              var ps = _collectIframeCspPolicies(ow, od, null);\n" ++
+    "              if (ps.length > 0) _checkSingleElCsp(ow, od, child, _cspDir, ps);\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        return res;\n" ++
+    "      };\n" ++
+    "      try { _wrappedInsertBeforeCsp.__capsurf_iframe_csp_wrapped = true; } catch (_eIw) {}\n" ++
+    "      try { root.Node.prototype.insertBefore = _wrappedInsertBeforeCsp; } catch (_eIp) {}\n" ++
     "    }\n" ++
     "    var _origWrappedExecIframeScripts = _wrappedExecIframeScripts;\n" ++
     "    _wrappedExecIframeScripts = function(win, doc, opts) {\n" ++

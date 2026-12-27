@@ -8908,7 +8908,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      }
             \\      if (typeof evalRes === "string") {
             \\        var _jsCspInherited = !!(wasInitialJsLoad || (iWin.document && iWin.document._cspInheritedFromParent));
-            \\        var _jsApplyOpts = wasInitialJsLoad ? undefined : { navType: "replace" };
+            \\        var _jsApplyOpts = wasInitialJsLoad ? { inheritCsp: _jsCspInherited } : { navType: "replace", inheritCsp: _jsCspInherited };
             \\        if (!wasInitialJsLoad && iWin.navigation && iWin.navigation.__nav_act_pending_url) {
             \\          delete iWin.navigation.__nav_act_pending_url;
             \\        }
@@ -8989,13 +8989,13 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    var pText = blobObj && typeof blobObj.text === "function" ? blobObj.text() : Promise.resolve("");
             \\    pText.then(function (html) {
             \\      if (iframeEl._navSeq !== seq) return;
-            \\      return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, html, { isBlob: true, navType: navType, targetIdx: navTargetIdx })).then(function () {
+            \\      return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, html, { isBlob: true, inheritCsp: true, navType: navType, targetIdx: navTargetIdx })).then(function () {
             \\        if (iframeEl._navSeq !== seq) return;
             \\        globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\      });
             \\    }).catch(function () {
             \\      if (iframeEl._navSeq !== seq) return;
-            \\      return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, "", { isBlob: true, navType: navType, targetIdx: navTargetIdx })).then(function () {
+            \\      return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, "", { isBlob: true, inheritCsp: true, navType: navType, targetIdx: navTargetIdx })).then(function () {
             \\        if (iframeEl._navSeq !== seq) return;
             \\        globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\      });

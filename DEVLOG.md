@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3053 (2026-12-28) — **`CSP inheritance/window.html` `3/4`（`CSP` `470/567`）**
+- 打通 `window.open('blob:...')` 与 `window.open('javascript:...')` 同步 CSP 继承（`_collectIframeCspPolicies` 识别 `opener`/`about:blank`/`blob:` + `inheritCsp` 透传），收复 2 个子测试。
+
 ### Phase 3052 (2026-12-28) — **`CSP` 三线齐升（+5 子测试，`CSP` `468/567`）**
 - 打通 `<script>` 与 `<iframe>` `javascript:` URL 的 `targetEl` SPV 事件派发（`script-sample` `5/6`、`script-sample-no-opt-in` `3/4`，各仅剩运行期 `onclick` 事件处理器 1 项）；修复 `iiCreateIframePlaceholderDoc` 遗留自有 `"URL"` / `"documentURI"` 遮蔽问题（`auxiliary-blank-document` `2/3`）。
 
