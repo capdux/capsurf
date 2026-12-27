@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3080 (2026-12-28) — **`resource-timing` `69 / 77 (89.61%)`，`wpt-tier1` `1,749 / 1,936 (90.34%)`**
+- `WORKER_BOOTSTRAP_JS` 补齐 `PerformanceObserver` + `initiatorUrl` + `g.fetch` 上报，一次收官 `post-message-worker.html` 与 `post-message-shared-worker.html` 双满分（距 `resource-timing` `90%` 仅差 1 文件）。
+
 ### Phase 3078 (2026-12-28) — **`navigation-api` 突破 `94.0%`（`417/443`），`resource-timing` `87.01%`，`wpt-tier1` `1,747 / 1,936 (90.24%)`**
 - `WORKER_BOOTSTRAP_JS` 补齐 `XMLHttpRequest` + worker 独立 `performance` 收官 `resource_dedicated_worker.html` **`1/1 PASS`**；`wrapCrossOriginWin` 同源放行 `parent.navigation` 拿下 `sandboxing-navigate-parent.html` **`1/1 PASS`**。
 

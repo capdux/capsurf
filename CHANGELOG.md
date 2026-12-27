@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3080 (2026-12-28) — 🏆 **2/2 满贯！`resource-timing` 达 `69 / 77 (89.61%)`！`wpt-tier1` `1,749 / 1,936 (90.34%)`！**
+- `src/cdp/session_hooks.cp`：`WORKER_BOOTSTRAP_JS` 补齐轻量 `PerformanceObserver`（微任务批量派发，`observe({ type, buffered })` / `entryTypes` / `disconnect` / `takeRecords`）、为 `_recordWorkerResourceEntry` 新增 `initiatorUrl`（默认回退 worker 脚本 URL），并在 Worker `g.fetch` 三条返回路径上报资源条目。
+- **`resource-timing/tentative/initiator-url/post-message-worker.html`**：`0/1 -> 1/1 PASS`！
+- **`resource-timing/tentative/initiator-url/post-message-shared-worker.html`**：`0/1 -> 1/1 PASS`！
+- 2/2 回归全绿（`resource_dedicated_worker` **1/1**、`unregister.https.html` **4/4**）。
+- `test/stats.db`：`wpt-tier1` **`1,749 / 1,936 (90.34%)`** | 子测试 **`7,866 / 9,091` (86.53%)** | `resource-timing` **69 / 77 (89.61%, 158/242)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3078 (2026-12-28) — 🏆 **2/2 满贯！`wpt-tier1` `1,747 / 1,936 (90.24%)`！`navigation-api` 破 `94.0%`！**
 - `src/cdp/session_hooks.cp`：`WORKER_BOOTSTRAP_JS` 补齐最小 `XMLHttpRequest` 实现与 worker 作用域独立 `performance` 资源条目（不写入主文档 `window.performance`）。
 - `src/js/impl/html_image_iframe_impl.cp`：`wrapCrossOriginWin` 在 `callerWin` 为空、`!isOpaqueSandboxedFrame()` 且 `isSameOriginDomainWin(boundOwnerWin, rawTargetWin)` 时对 `prop !== "location"`（如 `navigation`）放行同源访问，保留 `location` 的 sandbox top-nav 拦截。

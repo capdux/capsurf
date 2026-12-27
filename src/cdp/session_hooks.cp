@@ -3132,8 +3132,83 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  var _timers = [], _nextTimerId = 1;\n" ++
     "  var _startHr = g.__capsurf_hr_now(), _timeOrigin = Date.now();\n" ++
     "  var _perfEntries = [];\n" ++
-    "  function _recordWorkerResourceEntry(url, initiatorType, startTime, endTime) {\n" ++
-    "    _perfEntries.push({ name: String(url || ''), entryType: 'resource', startTime: startTime, duration: Math.max(0, endTime - startTime), initiatorType: initiatorType || 'other', nextHopProtocol: '', workerStart: 0, redirectStart: 0, redirectEnd: 0, fetchStart: startTime, domainLookupStart: startTime, domainLookupEnd: startTime, connectStart: startTime, secureConnectionStart: 0, connectEnd: startTime, requestStart: startTime, responseStart: endTime, responseEnd: endTime, transferSize: 0, encodedBodySize: 0, decodedBodySize: 0 });\n" ++
+    "  var _perfObservers = [];\n" ++
+    "  function _makePerfObserverList(entries) {\n" ++
+    "    var list = entries.slice();\n" ++
+    "    return {\n" ++
+    "      getEntries: function() { return list.slice(); },\n" ++
+    "      getEntriesByType: function(t) { var ts = String(t); return list.filter(function(e) { return e.entryType === ts; }); },\n" ++
+    "      getEntriesByName: function(n, t) { var ns = String(n); return list.filter(function(e) { return e.name === ns && (t === undefined || e.entryType === String(t)); }); }\n" ++
+    "    };\n" ++
+    "  }\n" ++
+    "  function _schedulePerfObserver(obs) {\n" ++
+    "    if (obs._scheduled) return;\n" ++
+    "    obs._scheduled = true;\n" ++
+    "    Promise.resolve().then(function() {\n" ++
+    "      obs._scheduled = false;\n" ++
+    "      if (!obs._active || obs._queue.length === 0) return;\n" ++
+    "      var batch = obs._queue;\n" ++
+    "      obs._queue = [];\n" ++
+    "      try { obs._callback(_makePerfObserverList(batch), obs); } catch (e) { reportException(e); }\n" ++
+    "    });\n" ++
+    "  }\n" ++
+    "  function _notifyPerfObservers(entry) {\n" ++
+    "    if (_perfObservers.length === 0) return;\n" ++
+    "    var snap = _perfObservers.slice();\n" ++
+    "    for (var oi = 0; oi < snap.length; oi++) {\n" ++
+    "      var obs = snap[oi];\n" ++
+    "      if (!obs._active || obs._types.indexOf(entry.entryType) === -1) continue;\n" ++
+    "      obs._queue.push(entry);\n" ++
+    "      _schedulePerfObserver(obs);\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  function PerformanceObserver(callback) {\n" ++
+    "    if (typeof callback !== 'function') throw new TypeError(\"Failed to construct 'PerformanceObserver': parameter 1 is not of type 'Function'.\");\n" ++
+    "    this._callback = callback;\n" ++
+    "    this._types = [];\n" ++
+    "    this._queue = [];\n" ++
+    "    this._active = false;\n" ++
+    "    this._scheduled = false;\n" ++
+    "  }\n" ++
+    "  PerformanceObserver.supportedEntryTypes = ['resource'];\n" ++
+    "  PerformanceObserver.prototype.observe = function(options) {\n" ++
+    "    if (!options || typeof options !== 'object') throw new TypeError(\"Failed to execute 'observe' on 'PerformanceObserver': parameter 1 is not an object.\");\n" ++
+    "    var types = [];\n" ++
+    "    if (options.type !== undefined) {\n" ++
+    "      types.push(String(options.type));\n" ++
+    "    } else if (Array.isArray(options.entryTypes)) {\n" ++
+    "      for (var i = 0; i < options.entryTypes.length; i++) types.push(String(options.entryTypes[i]));\n" ++
+    "    } else {\n" ++
+    "      throw new TypeError(\"Failed to execute 'observe' on 'PerformanceObserver': Either 'type' or 'entryTypes' must be provided.\");\n" ++
+    "    }\n" ++
+    "    this._types = types;\n" ++
+    "    this._active = true;\n" ++
+    "    if (_perfObservers.indexOf(this) === -1) _perfObservers.push(this);\n" ++
+    "    if (options.buffered && types.length > 0) {\n" ++
+    "      var buffered = _perfEntries.filter(function(e) { return types.indexOf(e.entryType) !== -1; });\n" ++
+    "      if (buffered.length > 0) {\n" ++
+    "        for (var bi = 0; bi < buffered.length; bi++) this._queue.push(buffered[bi]);\n" ++
+    "        _schedulePerfObserver(this);\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "  };\n" ++
+    "  PerformanceObserver.prototype.disconnect = function() {\n" ++
+    "    this._active = false;\n" ++
+    "    this._queue = [];\n" ++
+    "    var idx = _perfObservers.indexOf(this);\n" ++
+    "    if (idx !== -1) _perfObservers.splice(idx, 1);\n" ++
+    "  };\n" ++
+    "  PerformanceObserver.prototype.takeRecords = function() {\n" ++
+    "    var recs = this._queue;\n" ++
+    "    this._queue = [];\n" ++
+    "    return recs;\n" ++
+    "  };\n" ++
+    "  g.PerformanceObserver = PerformanceObserver;\n" ++
+    "  function _recordWorkerResourceEntry(url, initiatorType, startTime, endTime, initiatorUrl) {\n" ++
+    "    var initUrl = (initiatorUrl !== undefined && initiatorUrl !== null) ? String(initiatorUrl) : (_scriptUrl || (g.location && g.location.href) || '');\n" ++
+    "    var entry = { name: String(url || ''), entryType: 'resource', startTime: startTime, duration: Math.max(0, endTime - startTime), initiatorType: initiatorType || 'other', initiatorUrl: initUrl, nextHopProtocol: '', workerStart: 0, redirectStart: 0, redirectEnd: 0, fetchStart: startTime, domainLookupStart: startTime, domainLookupEnd: startTime, connectStart: startTime, secureConnectionStart: 0, connectEnd: startTime, requestStart: startTime, responseStart: endTime, responseEnd: endTime, transferSize: 0, encodedBodySize: 0, decodedBodySize: 0 };\n" ++
+    "    _perfEntries.push(entry);\n" ++
+    "    _notifyPerfObservers(entry);\n" ++
     "  }\n" ++
     "  g.performance = {\n" ++
     "    get timeOrigin() { return _timeOrigin; },\n" ++
@@ -3783,6 +3858,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  g.MessagePort = MessagePort;\n" ++
     "  g.MessageChannel = MessageChannel;\n" ++
     "  g.fetch = function(resource, init) {\n" ++
+    "    var _fetchStart = g.performance.now();\n" ++
+    "    var _fetchInitiatorUrl = _scriptUrl || (g.location && g.location.href) || '';\n" ++
     "    var uStr = typeof resource === 'string' ? resource : String(resource && resource.url ? resource.url : resource);\n" ++
     "    var base = (_creatorOrigin && _creatorOrigin !== 'null') ? (_creatorOrigin + '/') : 'http://127.0.0.1:8787/';\n" ++
     "    if (g.location && (g.location.protocol === 'http:' || g.location.protocol === 'https:')) base = g.location.href;\n" ++
@@ -4088,6 +4165,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          Object.defineProperty(o, '_capsurf_opaque_headers', { value: hdrMap, enumerable: false, configurable: false, writable: false });\n" ++
     "          return o;\n" ++
     "        };\n" ++
+    "        _recordWorkerResourceEntry(finalUrl, 'fetch', _fetchStart, g.performance.now(), _fetchInitiatorUrl);\n" ++
     "        return Promise.resolve(_makeOpaque());\n" ++
     "      }\n" ++
     "      var reqCreds = (init && init.credentials) ? String(init.credentials) : ((resource && typeof resource === 'object' && resource.credentials) ? String(resource.credentials) : 'same-origin');\n" ++
@@ -4119,6 +4197,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (meta && typeof meta.bodyBase64 === 'string' && meta.bodyBase64.length > 0) {\n" ++
     "        Object.defineProperty(_resp, '_capsurf_body_b64', { value: meta.bodyBase64, enumerable: false, configurable: false, writable: false });\n" ++
     "      }\n" ++
+    "      _recordWorkerResourceEntry(finalUrl, 'fetch', _fetchStart, g.performance.now(), _fetchInitiatorUrl);\n" ++
     "      return Promise.resolve(_resp);\n" ++
     "    }\n" ++
     "    var body = rawResp;\n" ++
@@ -4127,6 +4206,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    }\n" ++
     "    var hasBody = (body !== null && body !== undefined);\n" ++
     "    var txt = hasBody ? String(body) : '';\n" ++
+    "    _recordWorkerResourceEntry(absUrl, 'fetch', _fetchStart, g.performance.now(), _fetchInitiatorUrl);\n" ++
     "    return Promise.resolve({\n" ++
     "      ok: hasBody, status: hasBody ? 200 : 404, statusText: hasBody ? 'OK' : 'Not Found', url: absUrl, type: sameOrig ? 'basic' : 'cors',\n" ++
     "      bodyUsed: false,\n" ++
