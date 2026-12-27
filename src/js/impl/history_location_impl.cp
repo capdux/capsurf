@@ -1538,7 +1538,11 @@ fn hlMaybeReloadIframe(ctx: *JSContext, global: JSValue, target_url: []const u8)
         return false;
     }
     defer JS_FreeValue(ctx, opts);
-    unsafe { * = JS_SetPropertyStr(ctx, opts, "type", jsNewString(ctx, "reload")); }
+    unsafe {
+        * = JS_SetPropertyStr(ctx, opts, "type", jsNewString(ctx, "reload"));
+        * = JS_SetPropertyStr(ctx, opts, "cache", jsNewString(ctx, "no-cache"));
+        * = JS_SetPropertyStr(ctx, opts, "isReloadNavigation", jsBool(true));
+    }
     let nargs: [3]JSValue = [iframe_el, url_val, opts];
     const nr = unsafe { JS_Call(ctx, nav_iframe_fn, global, 3, @ptrCast(&nargs[0])) };
     if (jsIsException(nr)) JS_FreeValue(ctx, JS_GetException(ctx));

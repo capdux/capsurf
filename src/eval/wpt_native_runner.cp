@@ -10150,15 +10150,61 @@ fn wptMakeHttpMetaJson(
     }
     defer if (n_ptr != null) JS_FreeCString(raw_ctx, n_ptr);
 
+    let is_prefetch = false;
+    if (argc >= 3 && unsafe { argv[2] }.tag == JS_TAG_STRING) {
+        let rl: usize = 0;
+        const r_ptr = JS_ToCStringLen2(raw_ctx, &rl, unsafe { argv[2] }, 0);
+        if (r_ptr != null) {
+            is_prefetch = std.ascii.eqlIgnoreCase(unsafe { r_ptr.?[0..rl] }, "prefetch");
+            JS_FreeCString(raw_ctx, r_ptr);
+        }
+    }
+
     let allowed = true;
     let pi: usize = 0;
     while (pi < g_wpt_csp_count) : (pi += 1) {
-        if (!wptIsExternalStyleAllowed(&g_wpt_csp_policies[pi], wptDocOrigin(), target_url, nonce_str)) {
-            allowed = false;
-            wptDispatchCspViolationEx(raw_ctx, target_url, "style-src-elem", "style-src-elem", "", g_wpt_csp_policies[pi].raw_text, false);
+        if (is_prefetch) {
+            const pol = &g_wpt_csp_policies[pi];
+            let default_idx: usize? = null;
+            let di: usize = 0;
+            while (di < pol.directive_count) : (di += 1) {
+                if (std.ascii.eqlIgnoreCase(pol.directives[di].name, "default-src")) {
+                    default_idx = di;
+                    break;
+                }
+            }
+            if (d_idx := default_idx) {
+                const dir = &pol.directives[d_idx];
+                let pf_ok = false;
+                if (dir.count > 0) {
+                    const doc_origin = wptDocOrigin();
+                    let vi: usize = 0;
+                    while (vi < dir.count) : (vi += 1) {
+                        const src = dir.values[vi];
+                        if (std.ascii.eqlIgnoreCase(src, "'self'") && doc_origin.len > 0 && target_url.len >= doc_origin.len && std.ascii.startsWithIgnoreCase(target_url, doc_origin)) {
+                            if (target_url.len == doc_origin.len || target_url[doc_origin.len] == '/' || target_url[doc_origin.len] == '?' || target_url[doc_origin.len] == '#') {
+                                pf_ok = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!pf_ok) {
+                        pf_ok = isSourceAllowed(pol, "default-src", target_url);
+                    }
+                }
+                if (!pf_ok) {
+                    allowed = false;
+                    wptDispatchCspViolationEx(raw_ctx, target_url, "default-src", "default-src", "", pol.raw_text, false);
+                }
+            }
+        } else {
+            if (!wptIsExternalStyleAllowed(&g_wpt_csp_policies[pi], wptDocOrigin(), target_url, nonce_str)) {
+                allowed = false;
+                wptDispatchCspViolationEx(raw_ctx, target_url, "style-src-elem", "style-src-elem", "", g_wpt_csp_policies[pi].raw_text, false);
+            }
         }
     }
-    if (allowed) {
+    if (allowed && !is_prefetch) {
         let css_buf = OwnedBytes.init(std.heap.c_allocator);
         defer css_buf.deinit();
         if (wptLoadFixtureUrlIntoOwned(target_url, &css_buf)) {
@@ -14227,7 +14273,7 @@ fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document) {
             }
             if (chosen_url.len == 0 || wptIsSlowPyUrl(chosen_url)) continue;
             const target_url = wptResolveUrlWithDots(base_url, chosen_url, &url_buf);
-            if (!wptIsSkippableRtUrl(target_url)) {
+            if (!wptIsSkippableRtUrl(target_url) && !wptPerfHasResourceEntry(ctx, target_url)) {
                 recordResourceTiming(ctx, target_url, "img");
             }
         } else if (std.ascii.eqlIgnoreCase(node.tag_name, "input")) {
@@ -15782,7 +15828,7 @@ pub struct WptNativeRunner {
             defer ctx.freeValue(g_csp_hooks);
             const script_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckScriptCsp, "__capsurf_native_check_script_csp", 5, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_hooks, "__capsurf_native_check_script_csp", script_csp_fn);
-            const link_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckLinkCsp, "__capsurf_native_check_link_csp", 2, JS_CFUNC_generic, 0);
+            const link_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckLinkCsp, "__capsurf_native_check_link_csp", 3, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_hooks, "__capsurf_native_check_link_csp", link_csp_fn);
             const img_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckImgCsp, "__capsurf_native_check_img_csp", 2, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_hooks, "__capsurf_native_check_img_csp", img_csp_fn);

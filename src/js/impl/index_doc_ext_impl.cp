@@ -1253,7 +1253,26 @@ fn deExtractOptCustomElementRegistry(ctx: *JSContext, global: JSValue, opts_arg:
         if (is_html_ns && local_is_lower) {
             deWeakSetDelete(ctx, up_set, el);
             const skip_ce_lookup = opt_cer.has_cer && jsIsNull(opt_cer.cer);
-            const registry = if (skip_ce_lookup) jsNull() else if (opt_cer.has_cer) JS_DupValue(ctx, opt_cer.cer) else deGetGlobalOrFallback(ctx, global, "customElements");
+            let registry = jsNull();
+            if (skip_ce_lookup) {
+                registry = jsNull();
+            } else if (opt_cer.has_cer) {
+                registry = JS_DupValue(ctx, opt_cer.cer);
+            } else {
+                const dv = if (deIsObj(this_val)) JS_GetPropertyStr(ctx, this_val, "defaultView") else jsUndefined();
+                if (deIsObj(dv)) {
+                    const dv_ce = JS_GetPropertyStr(ctx, dv, "customElements");
+                    if (deIsObj(dv_ce)) {
+                        registry = dv_ce;
+                    } else {
+                        JS_FreeValue(ctx, dv_ce);
+                    }
+                }
+                JS_FreeValue(ctx, dv);
+                if (!deIsObj(registry)) {
+                    registry = deGetGlobalOrFallback(ctx, global, "customElements");
+                }
+            }
             let upgraded_ce = false;
             if (!skip_ce_lookup && deIsObj(registry)) {
                 const get_fn = JS_GetPropertyStr(ctx, registry, "get");
@@ -2902,6 +2921,93 @@ fn deAppendCheckedWriteArgs(
     return true;
 }
 
+fn deElementIsCustomCandidate(ctx: *JSContext, node: JSValue): bool {
+    if (!deIsObj(node) || deGetNodeType(ctx, node) != 1) return false;
+    const ln_v = JS_GetPropertyStr(ctx, node, "localName");
+    defer JS_FreeValue(ctx, ln_v);
+    let ln_len: usize = 0;
+    const ln_ptr = JS_ToCStringLen2(ctx, &ln_len, ln_v, 0);
+    if (ln_ptr == null) return false;
+    defer JS_FreeCString(ctx, ln_ptr);
+    const ln_slice = unsafe { ln_ptr.?[0..ln_len] };
+    return std.mem.indexOfScalar(u8, ln_slice, '-') != null;
+}
+
+fn deSubtreeHasCustomElement(ctx: *JSContext, node: JSValue): bool {
+    if (!deIsObj(node) || deGetNodeType(ctx, node) != 1) return false;
+    if (deElementIsCustomCandidate(ctx, node)) return true;
+    const ch = JS_GetPropertyStr(ctx, node, "childNodes");
+    defer JS_FreeValue(ctx, ch);
+    const len = deGetArrayLen(ctx, ch);
+    let i: i32 = 0;
+    while (i < len) : (i += 1) {
+        const kid = JS_GetPropertyUint32(ctx, ch, @as(u32, @intCast(i)));
+        const found = deSubtreeHasCustomElement(ctx, kid);
+        JS_FreeValue(ctx, kid);
+        if (found) return true;
+    }
+    return false;
+}
+
+fn deInsertParsedNode(ctx: *JSContext, parent: JSValue, before: JSValue, node: JSValue, use_ib: bool) {
+    if (!deIsObj(node)) return;
+    const has_ce = deSubtreeHasCustomElement(ctx, node);
+    const saved = if (has_ce) JS_NewArray(ctx) else jsUndefined();
+    defer if (has_ce) JS_FreeValue(ctx, saved);
+    let saved_len: u32 = 0;
+    if (has_ce) {
+        const rm = JS_GetPropertyStr(ctx, node, "removeChild");
+        if (JS_IsFunction(ctx, rm)) {
+            let guard: i32 = 0;
+            while (guard < 4096) : (guard += 1) {
+                const fc = JS_GetPropertyStr(ctx, node, "firstChild");
+                if (!deIsObj(fc)) {
+                    JS_FreeValue(ctx, fc);
+                    break;
+                }
+                let rargs: [1]JSValue = [fc];
+                JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, rm, node, 1, &rargs)));
+                * = JS_SetPropertyUint32(ctx, saved, saved_len, JS_DupValue(ctx, fc));
+                saved_len += 1;
+                JS_FreeValue(ctx, fc);
+            }
+        }
+        JS_FreeValue(ctx, rm);
+    }
+
+    if (use_ib) {
+        const ib = JS_GetPropertyStr(ctx, parent, "insertBefore");
+        if (JS_IsFunction(ctx, ib)) {
+            let iargs: [2]JSValue = [node, before];
+            JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, ib, parent, 2, &iargs)));
+        } else {
+            const ac = JS_GetPropertyStr(ctx, parent, "appendChild");
+            if (JS_IsFunction(ctx, ac)) {
+                let aargs: [1]JSValue = [node];
+                JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, ac, parent, 1, &aargs)));
+            }
+            JS_FreeValue(ctx, ac);
+        }
+        JS_FreeValue(ctx, ib);
+    } else {
+        const ac = JS_GetPropertyStr(ctx, parent, "appendChild");
+        if (JS_IsFunction(ctx, ac)) {
+            let aargs: [1]JSValue = [node];
+            JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, ac, parent, 1, &aargs)));
+        }
+        JS_FreeValue(ctx, ac);
+    }
+
+    if (has_ce && saved_len > 0) {
+        let idx: u32 = 0;
+        while (idx < saved_len) : (idx += 1) {
+            const kid = JS_GetPropertyUint32(ctx, saved, idx);
+            deInsertParsedNode(ctx, node, jsNull(), kid, false);
+            JS_FreeValue(ctx, kid);
+        }
+    }
+}
+
 @c fn qjs_de_doc_write_impl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -3004,7 +3110,9 @@ fn deAppendCheckedWriteArgs(
                             inserted_into_head = true;
                         } else {
                             if (in_reopen_head) in_reopen_head = false;
-                            if (JS_IsFunction(ctx, ib)) {
+                            if (deSubtreeHasCustomElement(ctx, fc)) {
+                                deInsertParsedNode(ctx, host, before, fc, JS_IsFunction(ctx, ib));
+                            } else if (JS_IsFunction(ctx, ib)) {
                                 let iargs: [2]JSValue = [fc, before];
                                 JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, ib, host, 2, &iargs)));
                             } else if (JS_IsFunction(ctx, ac)) {

@@ -2981,7 +2981,7 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\    try {
             \\      if (typeof globalThis.__capsurf_navigate_iframe === "function") {
             \\        if (navMode === "reload") {
-            \\          globalThis.__capsurf_navigate_iframe(iframeEl, resolved, { type: "reload" });
+            \\          globalThis.__capsurf_navigate_iframe(iframeEl, resolved, { type: "reload", cache: "no-cache", isReloadNavigation: true });
             \\        } else if (navMode === "replace") {
             \\          globalThis.__capsurf_navigate_iframe(iframeEl, resolved, { type: "replace" });
             \\        } else {
@@ -3576,7 +3576,7 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
     \\    "CustomElementRegistry",
             \\    "setTimeout", "clearTimeout", "setInterval", "clearInterval",
             \\    "requestAnimationFrame", "cancelAnimationFrame", "console", "fetch",
-            \\    "History", "WebSocket", "CloseEvent", "XMLHttpRequest", "XMLHttpRequestEventTarget", "XMLHttpRequestUpload",
+            \\    "History", "WebSocket", "CloseEvent", "XMLHttpRequest", "XMLHttpRequestEventTarget", "XMLHttpRequestUpload", "EventSource",
             \\    "performance", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure",
             \\    "PerformanceResourceTiming", "PerformanceNavigationTiming", "PerformanceTiming", "PerformanceNavigation",
             \\    "Worker", "SharedWorker", "ErrorEvent",
@@ -3682,6 +3682,26 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    FrameXHR.prototype = BaseXHR.prototype;
             \\    FrameXHR.UNSENT = 0; FrameXHR.OPENED = 1; FrameXHR.HEADERS_RECEIVED = 2; FrameXHR.LOADING = 3; FrameXHR.DONE = 4;
             \\    win.XMLHttpRequest = FrameXHR;
+            \\  }
+            \\  if (typeof pageGlobal.EventSource === "function") {
+            \\    var BaseES = pageGlobal.EventSource;
+            \\    var FrameEventSource = function EventSource(url, eventSourceInitDict) {
+            \\      var stk = globalThis.__capsurf_active_window_stack;
+            \\      if (Array.isArray(stk)) stk.push(win);
+            \\      var es;
+            \\      try {
+            \\        es = arguments.length >= 2 ? new BaseES(url, eventSourceInitDict) : new BaseES(url);
+            \\      } finally {
+            \\        if (Array.isArray(stk) && stk[stk.length - 1] === win) stk.pop();
+            \\      }
+            \\      try { Object.defineProperty(es, "_ownerWindow", { value: win, configurable: true, writable: true }); } catch (e) {}
+            \\      return es;
+            \\    };
+            \\    FrameEventSource.prototype = BaseES.prototype;
+            \\    Object.setPrototypeOf(FrameEventSource, BaseES);
+            \\    FrameEventSource.CONNECTING = 0; FrameEventSource.OPEN = 1; FrameEventSource.CLOSED = 2;
+            \\    markNativeFn(FrameEventSource, "EventSource");
+            \\    win.EventSource = FrameEventSource;
             \\  }
             \\  if (typeof pageGlobal.WebSocket === "function" && (!win.WebSocket || win.WebSocket === pageGlobal.WebSocket)) {
             \\    var BaseWS = pageGlobal.WebSocket;
@@ -8161,6 +8181,9 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      if (navOpts && navOpts.body !== undefined) fetchInit.body = navOpts.body;
             \\      if (navOpts && navOpts.headers) fetchInit.headers = navOpts.headers;
             \\      if (navOpts && navOpts.referrerPolicy) fetchInit.referrerPolicy = navOpts.referrerPolicy;
+            \\      if (navOpts && navOpts.cache) fetchInit.cache = navOpts.cache;
+            \\      else if (navType === "reload") fetchInit.cache = "no-cache";
+            \\      if (navType === "reload" || (navOpts && navOpts.isReloadNavigation)) fetchInit._isReloadNavigation = true;
             \\      loadPromise = nativeFetch(resolvedUrl, fetchInit).then(function (res) {
             \\        var finalResUrl = (res && res.url) ? String(res.url) : resolvedUrl;
             \\        var ct = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-type") : null;

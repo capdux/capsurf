@@ -79,7 +79,7 @@ import {
     webidlDefineMethod,
 } from "../webidl_runtime.cp";
 import { ttRequireHtml, ttRequireScript } from "./trusted_types_impl.cp";
-import { recordResourceTiming, recordResourceTimingWithBlocking } from "./performance_impl.cp";
+import { recordResourceTiming, recordResourceTimingWithBlocking, recordResourceTimingWithSizes } from "./performance_impl.cp";
 
 @c {
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
@@ -1345,14 +1345,15 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
                 JS_FreeValue(ctx, mt_v);
                 const ssrc_s = jsValToAllocSlice(ctx, src_val, alloc);
                 defer if (ss := ssrc_s) unsafe { alloc.free(ss); }
-                const sfn_z = if (ss := ssrc_s) ndcDupeZ(alloc, ss) else null;
+                const is_data_src = if (ss := ssrc_s) (ss.len >= 5 && std.ascii.eqlIgnoreCase(ss[0..5], "data:")) else false;
+                const sfn_z = if (!is_data_src) (if (ss := ssrc_s) ndcDupeZ(alloc, ss) else null) else null;
                 defer if (sz := sfn_z) unsafe { alloc.free(sz); }
                 let ev_r = jsUndefined();
                 if (is_mod_eval) {
-                    const mfn_ptr: [*:0]const u8 = if (sz := sfn_z) sz.ptr else "<module>";
+                    const mfn_ptr: [*:0]const u8 = if (is_data_src) "data:" else if (sz := sfn_z) sz.ptr else "<module>";
                     ev_r = JS_Eval(ctx, cs.ptr, code_str.len, mfn_ptr, 1);
                 } else {
-                    const sfn_ptr: [*:0]const u8 = if (sz := sfn_z) sz.ptr else "<script>";
+                    const sfn_ptr: [*:0]const u8 = if (is_data_src) "data:" else if (sz := sfn_z) sz.ptr else "<script>";
                     ev_r = JS_Eval(ctx, cs.ptr, code_str.len, sfn_ptr, 0);
                 }
                 if (jsIsException(ev_r)) {
@@ -1428,6 +1429,7 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
         const alloc = std.heap.c_allocator;
 
         let is_modulepreload = false;
+        let is_prefetch = false;
         let is_stylesheet = false;
         let has_alternate_rel = false;
         if (!jsIsNull(rel_v) && !jsIsUndefined(rel_v)) {
@@ -1437,6 +1439,8 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
                 while (rt := rt_it.next()) {
                     if (std.ascii.eqlIgnoreCase(rt, "modulepreload")) {
                         is_modulepreload = true;
+                    } else if (std.ascii.eqlIgnoreCase(rt, "prefetch")) {
+                        is_prefetch = true;
                     } else if (std.ascii.eqlIgnoreCase(rt, "alternate")) {
                         has_alternate_rel = true;
                     } else if (std.ascii.eqlIgnoreCase(rt, "stylesheet")) {
@@ -1526,7 +1530,7 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
             }
             defer if (rt_url_s.len > 0) unsafe { alloc.free(rt_url_s); }
             const timing_url = if (rt_url_s.len > 0) rt_url_s else href_s;
-            if (timing_url.len > 0 && !is_err && is_stylesheet) {
+            if (timing_url.len > 0 && !is_err && (is_stylesheet || is_prefetch)) {
                 const g_lcsp = JS_GetGlobalObject(ctx);
                 const lcsp_fn = JS_GetPropertyStr(ctx, g_lcsp, "__capsurf_native_check_link_csp");
                 if (JS_IsFunction(ctx, lcsp_fn)) {
@@ -1536,10 +1540,12 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
                         lnonce_v = nodeGetAttr(ctx, node, "nonce");
                     }
                     const lurl_v = jsNewString(ctx, timing_url);
-                    let lcargs: [2]JSValue = [lurl_v, lnonce_v];
-                    const lcr = unsafe { JS_Call(ctx, lcsp_fn, g_lcsp, 2, @ptrCast(&lcargs[0])) };
+                    const lkind_v = jsNewString(ctx, if (is_prefetch) "prefetch" else "stylesheet");
+                    let lcargs: [3]JSValue = [lurl_v, lnonce_v, lkind_v];
+                    const lcr = unsafe { JS_Call(ctx, lcsp_fn, g_lcsp, 3, @ptrCast(&lcargs[0])) };
                     JS_FreeValue(ctx, lurl_v);
                     JS_FreeValue(ctx, lnonce_v);
+                    JS_FreeValue(ctx, lkind_v);
                     if (jsIsException(lcr)) {
                         clearExc(ctx);
                     } else {
@@ -1583,7 +1589,33 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
                 }
                 if (!skip_dup_rt) {
                     const is_render_blocking = (is_stylesheet || has_blocking_render) && !is_media_print;
-                    recordResourceTimingWithBlocking(ctx, timing_url, if (is_modulepreload) "other" else "link", is_render_blocking);
+                    let prefetch_body_size: usize = 0;
+                    if (is_prefetch) {
+                        const g_pf = JS_GetGlobalObject(ctx);
+                        const lf_pf = JS_GetPropertyStr(ctx, g_pf, "__capsurf_native_load_fixture");
+                        if (JS_IsFunction(ctx, lf_pf)) {
+                            const pf_url_v = jsNewString(ctx, timing_url);
+                            let pf_args: [1]JSValue = [pf_url_v];
+                            const pf_body_v = unsafe { JS_Call(ctx, lf_pf, g_pf, 1, @ptrCast(&pf_args[0])) };
+                            JS_FreeValue(ctx, pf_url_v);
+                            if (jsIsException(pf_body_v)) {
+                                clearExc(ctx);
+                            } else {
+                                if (bs_pf := jsValToAllocSlice(ctx, pf_body_v, alloc)) {
+                                    prefetch_body_size = bs_pf.len;
+                                    unsafe { alloc.free(bs_pf); }
+                                }
+                                JS_FreeValue(ctx, pf_body_v);
+                            }
+                        }
+                        JS_FreeValue(ctx, lf_pf);
+                        JS_FreeValue(ctx, g_pf);
+                    }
+                    if (prefetch_body_size > 0) {
+                        recordResourceTimingWithSizes(ctx, timing_url, "link", is_render_blocking, prefetch_body_size);
+                    } else {
+                        recordResourceTimingWithBlocking(ctx, timing_url, if (is_modulepreload) "other" else "link", is_render_blocking);
+                    }
                 }
             }
             let path_part = href_s;
@@ -3569,6 +3601,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
             }
         }
     }
+    const parent_connected = getPropBool(ctx, this_val, "isConnected");
     const old_kids = snapshotChildNodes(ctx, this_val);
     defer JS_FreeValue(ctx, old_kids);
     const old_len = getArrayLen(ctx, old_kids);
@@ -3577,6 +3610,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
         const k = JS_GetPropertyUint32(ctx, old_kids, @as(u32, @intCast(i)));
         if (k.tag == JS_TAG_OBJECT) {
             if (JS_DefinePropertyValueStr(ctx, k, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) < 0) clearExc(ctx);
+            if (parent_connected) notifyDisconnectedCustomElementsHelper(ctx, k);
         }
         JS_FreeValue(ctx, k);
     }

@@ -2321,3 +2321,9 @@
 - `src/net/csp.cp` `parseCspUrl` 检查 `first_colon < proto_sep` 修复 `blob:http://...` 协议解析，`source-file-blob-scheme.html` 转绿。
 - `html_element_impl.cp` + `history_location_impl.cp` 收官 `ElementInternals-form` 2/2、`registries/define` 70/70、`focus-restoration-in-different-site-iframes-window` 1/1、`focus-contenteditable-element-in-iframe-scroll-into-view` 1/1。
 - 距离转绿仅 1 行：`source-file-data-scheme.html`（QuickJS `Error.stack` 截断超长 `data:` URL）、`cached-image-gets-single-entry.html`（`7->4->3`，剩 `wpt_native_runner.cp:14229`）。
+
+### Phase 2943 (2026-12-28) — **单轮 `+6 PASS / 0 回归`，`wpt-tier1` 达 `1,441 / 1,933 (74.55%)`，总计 `13,138 / 13,734 (95.66%)`**
+- `source-file-data-scheme.html` 1/1：`data:` URL 向 `JS_Eval` 传短字面量 `"data:"` 避免 QuickJS `Error.stack` 截断。
+- `resource-hints/prefetch-*` +3 PASS：`recordResourceTimingWithSizes` + `wptNativeCheckLinkCsp(..., "prefetch")` + `qjs_ndc_link_load_cb`。
+- `CustomElementRegistry-constructor-and-callbacks-are-held-strongly` 5/5（`innerHTML` 清空调 `notifyDisconnectedCustomElementsHelper`）+ `parser-constructs-custom-element-in-document-write` 2/2。
+- `fetch-event.https.html` **`26 -> 27/43`**：`FrameEventSource` 与 reload `cache: "no-cache"` 生效。

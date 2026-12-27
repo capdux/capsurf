@@ -959,13 +959,25 @@ pub fn recordResourceTimingForWindow(
         }
     }
     const pdata = pdata_opt ?? getGlobalPerfData(ctx) ?? return;
-    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, false, start_mono_ns);
+    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, false, start_mono_ns, 0);
 }
 
 pub fn recordResourceTimingWithBlocking(ctx: *JSContext, name: []const u8, initiator_type: []const u8, render_blocking: bool) {
     if (name.len == 0) return;
     const pdata = getGlobalPerfData(ctx) ?? return;
-    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0);
+    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0, 0);
+}
+
+pub fn recordResourceTimingWithSizes(
+    ctx: *JSContext,
+    name: []const u8,
+    initiator_type: []const u8,
+    render_blocking: bool,
+    body_size: usize,
+) {
+    if (name.len == 0) return;
+    const pdata = getGlobalPerfData(ctx) ?? return;
+    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0, body_size);
 }
 
 fn recordResourceTimingIntoPerf(
@@ -975,6 +987,7 @@ fn recordResourceTimingIntoPerf(
     initiator_type: []const u8,
     render_blocking: bool,
     start_mono_ns: u64,
+    body_size: usize,
 ) {
     const data = allocPerfEntryData() ?? return;
     const obj = JS_NewObjectClass(ctx, g_perf_resource_class_id);
@@ -1010,7 +1023,14 @@ fn recordResourceTimingIntoPerf(
         data.connect_end = start_ms;
         data.request_start = start_ms;
         data.response_start = now_ms;
-        data.transfer_size = 300.0;
+        if (body_size > 0) {
+            const size_f = @as(f64, @floatFromInt(body_size));
+            data.encoded_body_size = size_f;
+            data.decoded_body_size = size_f;
+            data.transfer_size = size_f + 300.0;
+        } else {
+            data.transfer_size = 300.0;
+        }
     }
     data.response_end = now_ms;
     * = JS_SetOpaque(obj, data);
