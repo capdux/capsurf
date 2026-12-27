@@ -2405,3 +2405,6 @@
 
 ### Phase 2965 (2026-12-28) — **🚀 `navigate-multiple-*` 3/3 满贯（`1,583 / 1,933 = 81.89%`，本会话 `+185 PASS`）**
 - 去除 `!jsIsUndefined(pending_non_intr_ev) &&` 恢复 `location.href` `navigatesuccess #2`（`626ms` 增量重编），`navigate-multiple-{navigation-navigate,history-pushState,location}` **3/3 全绿**，`navigation-api/` 达 **`383 / 443 = 86.5%`**。
+
+### Phase 2966 (2026-12-28) — **🚀 `+6 PASS / 0 回归`，跨文档事件序 4/4 满贯（`1,589 / 1,933 = 82.20%`，本会话 `+191 PASS`）**
+- 移除 `qjs_wld_doc_onreadystatechange_set` 重复 `addEventListener` 与 `iiFireIframeLoadEvent` 冗余回退（`358ms` 增量重编），`{back,navigate}-cross-document-event-order{,-with-pagehide}` **4/4 全绿** + `precommitHandler-uncancelable` **1/1** + `dispose-skip-current-on-truncate` **1/1**。

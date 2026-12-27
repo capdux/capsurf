@@ -3242,22 +3242,8 @@ fn wldElHasNonVisibleOverflow(ctx: *JSContext, g: JSValue, el: JSValue): bool {
 
 @c fn qjs_wld_doc_onreadystatechange_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!wldRequireDocBrand(ctx, this_val)) return jsUndefined();
-    const prev = unsafe { JS_GetPropertyStr(ctx, this_val, "_onreadystatechange") };
-    if (JS_IsFunction(ctx, prev)) {
-        const ev_name = jsNewString(ctx, "readystatechange");
-        const rm = wldCallMethod2(ctx, this_val, "removeEventListener", ev_name, prev);
-        JS_FreeValue(ctx, rm);
-        JS_FreeValue(ctx, ev_name);
-    }
-    JS_FreeValue(ctx, prev);
     const val = if (argc >= 1) unsafe { argv[0] } else jsNull();
-    if (JS_IsFunction(ctx, val)) {
-        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "_onreadystatechange", JS_DupValue(ctx, val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
-        const ev_name = jsNewString(ctx, "readystatechange");
-        const ad = wldCallMethod2(ctx, this_val, "addEventListener", ev_name, val);
-        JS_FreeValue(ctx, ad);
-        JS_FreeValue(ctx, ev_name);
-    } else if (wldIsObj(val)) {
+    if (JS_IsFunction(ctx, val) || wldIsObj(val)) {
         unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "_onreadystatechange", JS_DupValue(ctx, val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     } else {
         unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "_onreadystatechange", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }

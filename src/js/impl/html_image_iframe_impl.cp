@@ -5561,13 +5561,74 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
         JS_FreeValue(ctx, q);
         return;
     }
-    const cd_load = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_contentDocument") };
-    if (iiIsObjectOrFunction(cd_load)) {
-        unsafe { * = JS_SetPropertyStr(ctx, cd_load, "_readyState", jsNewString(ctx, "complete")); }
-    }
-    JS_FreeValue(ctx, cd_load);
     const ev_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Event") };
     defer JS_FreeValue(ctx, ev_ctor);
+    const cd_load = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_contentDocument") };
+    if (iiIsObjectOrFunction(cd_load)) {
+        if (JS_IsFunction(ctx, ev_ctor)) {
+            const cd_disp = unsafe { JS_GetPropertyStr(ctx, cd_load, "dispatchEvent") };
+            const rs_name = jsNewString(ctx, "readystatechange");
+            const rs_opts = JS_NewObject(ctx);
+            unsafe { * = JS_SetPropertyStr(ctx, rs_opts, "bubbles", jsBool(false)); }
+            unsafe { * = JS_SetPropertyStr(ctx, rs_opts, "cancelable", jsBool(false)); }
+
+            // 1. readyState = "interactive" + readystatechange
+            unsafe { * = JS_SetPropertyStr(ctx, cd_load, "_readyState", jsNewString(ctx, "interactive")); }
+            {
+                let rs_args: [2]JSValue = [rs_name, rs_opts];
+                const rs_ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&rs_args[0])) };
+                if (!jsIsException(rs_ev)) {
+                    unsafe { * = JS_SetPropertyStr(ctx, rs_ev, "_isTrusted", jsBool(true)); }
+                    if (JS_IsFunction(ctx, cd_disp)) {
+                        const r = iiCall1(ctx, cd_disp, cd_load, rs_ev);
+                        JS_FreeValue(ctx, r);
+                    }
+                }
+                JS_FreeValue(ctx, rs_ev);
+            }
+
+            // 2. DOMContentLoaded
+            {
+                const dcl_name = jsNewString(ctx, "DOMContentLoaded");
+                const dcl_opts = JS_NewObject(ctx);
+                unsafe { * = JS_SetPropertyStr(ctx, dcl_opts, "bubbles", jsBool(true)); }
+                unsafe { * = JS_SetPropertyStr(ctx, dcl_opts, "cancelable", jsBool(false)); }
+                let dcl_args: [2]JSValue = [dcl_name, dcl_opts];
+                const dcl_ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&dcl_args[0])) };
+                if (!jsIsException(dcl_ev)) {
+                    unsafe { * = JS_SetPropertyStr(ctx, dcl_ev, "_isTrusted", jsBool(true)); }
+                    if (JS_IsFunction(ctx, cd_disp)) {
+                        const r = iiCall1(ctx, cd_disp, cd_load, dcl_ev);
+                        JS_FreeValue(ctx, r);
+                    }
+                }
+                JS_FreeValue(ctx, dcl_ev);
+                JS_FreeValue(ctx, dcl_opts);
+                JS_FreeValue(ctx, dcl_name);
+            }
+
+            // 3. readyState = "complete" + readystatechange
+            unsafe { * = JS_SetPropertyStr(ctx, cd_load, "_readyState", jsNewString(ctx, "complete")); }
+            {
+                let rs2_args: [2]JSValue = [rs_name, rs_opts];
+                const rs2_ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&rs2_args[0])) };
+                if (!jsIsException(rs2_ev)) {
+                    unsafe { * = JS_SetPropertyStr(ctx, rs2_ev, "_isTrusted", jsBool(true)); }
+                    if (JS_IsFunction(ctx, cd_disp)) {
+                        const r = iiCall1(ctx, cd_disp, cd_load, rs2_ev);
+                        JS_FreeValue(ctx, r);
+                    }
+                }
+                JS_FreeValue(ctx, rs2_ev);
+            }
+            JS_FreeValue(ctx, rs_opts);
+            JS_FreeValue(ctx, rs_name);
+            JS_FreeValue(ctx, cd_disp);
+        } else {
+            unsafe { * = JS_SetPropertyStr(ctx, cd_load, "_readyState", jsNewString(ctx, "complete")); }
+        }
+    }
+    JS_FreeValue(ctx, cd_load);
     if (!JS_IsFunction(ctx, ev_ctor)) {
         if (dbg_iframe) {
             std.debug.print("[WPT_IFRAME] fireLoad entry should_defer=false ev_ctor_fn=false\n", .{});
@@ -5705,6 +5766,34 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
         }
     }
     unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_loadEventFired", jsBool(true)); }
+    if (iiIsObjectOrFunction(win)) {
+        const ps_name = jsNewString(ctx, "pageshow");
+        let ps_args: [2]JSValue = [ps_name, ev_opts];
+        const ps_ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&ps_args[0])) };
+        if (!jsIsException(ps_ev)) {
+            unsafe { * = JS_SetPropertyStr(ctx, ps_ev, "_isTrusted", jsBool(true)); }
+            let ps_handled = false;
+            const ps_disp = unsafe { JS_GetPropertyStr(ctx, win, "dispatchEvent") };
+            if (JS_IsFunction(ctx, ps_disp)) {
+                const pr = iiCall1(ctx, ps_disp, win, ps_ev);
+                JS_FreeValue(ctx, pr);
+                const hv = unsafe { JS_GetPropertyStr(ctx, ps_ev, "_handledByOnProp") };
+                ps_handled = iiIsTruthy(ctx, hv);
+                JS_FreeValue(ctx, hv);
+            }
+            JS_FreeValue(ctx, ps_disp);
+            if (!ps_handled) {
+                const w_onps = unsafe { JS_GetPropertyStr(ctx, win, "onpageshow") };
+                if (JS_IsFunction(ctx, w_onps)) {
+                    const pr = iiCall1(ctx, w_onps, win, ps_ev);
+                    JS_FreeValue(ctx, pr);
+                }
+                JS_FreeValue(ctx, w_onps);
+            }
+        }
+        JS_FreeValue(ctx, ps_ev);
+        JS_FreeValue(ctx, ps_name);
+    }
 }
 
 @c fn qjs_ii_fire_iframe_load(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

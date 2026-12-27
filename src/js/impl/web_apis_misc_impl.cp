@@ -3009,6 +3009,13 @@ fn navEvGetProp(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8, fallback
                 JS_FreeValue(ctx, pc);
                 return webidlThrowTypeError(ctx, "Failed to execute 'intercept' on 'NavigateEvent': Failed to read the 'precommitHandler' property from 'NavigationInterceptOptions': The provided value is not of type 'Function'.");
             }
+            const c_v = unsafe { JS_GetPropertyStr(ctx, this_val, "cancelable") };
+            const is_cancelable = jsToBool(ctx, c_v);
+            JS_FreeValue(ctx, c_v);
+            if (!is_cancelable) {
+                JS_FreeValue(ctx, pc);
+                return webidlThrowDOMException(ctx, "Failed to execute 'intercept' on 'NavigateEvent': Cannot use precommitHandler on a non-cancelable NavigateEvent.", "InvalidStateError");
+            }
             precommit_val = pc;
         } else {
             JS_FreeValue(ctx, pc);
@@ -4981,7 +4988,9 @@ fn navCommitDeferredSwap(
     let nt_len: usize = 0;
     const nt_ptr = wmToStringSlice(ctx, nt_val, &nt_len);
     const nt_slice = if (nt_ptr != null) unsafe { nt_ptr.?[0..nt_len] } else "";
-    navDispatchSimpleEvent(ctx, realm_g, "pagehide");
+    if (!navRealmWillNavigateIframe(ctx, top_g, realm_g)) {
+        navDispatchSimpleEvent(ctx, realm_g, "pagehide");
+    }
     navMaybeNavigateIframe(ctx, top_g, realm_g, target_url_val, nt_slice);
     if (nt_ptr != null) JS_FreeCString(ctx, nt_ptr);
 }
@@ -5989,6 +5998,37 @@ fn navUpdateLocationHash(ctx: *JSContext, realm_g: JSValue, target_url_val: JSVa
     }
 }
 
+fn navRealmWillNavigateIframe(ctx: *JSContext, top_g: JSValue, realm_g: JSValue): bool {
+    if (realm_g.tag != JS_TAG_OBJECT || top_g.tag != JS_TAG_OBJECT) return false;
+    let iframe_el = unsafe { JS_GetPropertyStr(ctx, realm_g, "_frameElement") };
+    if (jsIsException(iframe_el)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        iframe_el = jsUndefined();
+    }
+    if (iframe_el.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, iframe_el);
+        iframe_el = jsUndefined();
+        const doc = unsafe { JS_GetPropertyStr(ctx, realm_g, "document") };
+        if (jsIsException(doc)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else if (doc.tag == JS_TAG_OBJECT) {
+            iframe_el = unsafe { JS_GetPropertyStr(ctx, doc, "_iframeElement") };
+            if (jsIsException(iframe_el)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                iframe_el = jsUndefined();
+            }
+        }
+        JS_FreeValue(ctx, doc);
+    }
+    const has_iframe = iframe_el.tag == JS_TAG_OBJECT;
+    JS_FreeValue(ctx, iframe_el);
+    if (!has_iframe) return false;
+    const nav_iframe_fn = unsafe { JS_GetPropertyStr(ctx, top_g, "__capsurf_navigate_iframe") };
+    const is_fn = JS_IsFunction(ctx, nav_iframe_fn);
+    JS_FreeValue(ctx, nav_iframe_fn);
+    return is_fn;
+}
+
 fn navMaybeNavigateIframe(
     ctx: *JSContext,
     top_g: JSValue,
@@ -6619,7 +6659,9 @@ fn navPerformNavigationWithCaps(
             if (realm_g.tag == JS_TAG_OBJECT) {
                 unsafe { * = JS_DefinePropertyValueStr(ctx, realm_g, "_nav_unloading", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
             }
-            navDispatchSimpleEvent(ctx, realm_g, "pagehide");
+            if (!navRealmWillNavigateIframe(ctx, g, realm_g)) {
+                navDispatchSimpleEvent(ctx, realm_g, "pagehide");
+            }
             if (realm_g.tag == JS_TAG_OBJECT) {
                 unsafe { * = JS_DefinePropertyValueStr(ctx, realm_g, "_nav_unloading", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
             }
