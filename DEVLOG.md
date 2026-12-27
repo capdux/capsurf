@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3028 (2026-12-28) — `wpt-tier1` **87.02%** (`1,682/1,933`) & `parser-uses-registry-of-owner-document` `10/10`
+- **无窗口文档 & XML `ParsedElement` 双闭环**：`qjs_de_doc_query_selector` 委托 `documentElement` + `pe_proto` 链接 `Element.prototype` 后，**`parser-uses-registry-of-owner-document.html` 达成 10/10 PASS**（`custom-elements` 升至 **`116 / 161 = 72.0%`**）。
+- **`Text[Symbol.hasInstance]` 被 early return 跳过**：已定位 `index_boot_impl.cp:4794-4811` 处于 `ntp == text_proto` 早退之后，`P3029` 上移 18 行即可收复 `parser-sets-attributes-and-children.html` **5/5 PASS**。
+
 ### Phase 3027 (2026-12-28) — `event-source-timing` `1/1 PASS`（`RT` **63/77, 81.8%**）
 - **`/eventsource/resources/message.py` 路由补齐**：打通 EventSource 首次 fetch 与重连闭环，`event-source-timing.html` 立即 **1/1 PASS**（`P3016-P3027` 累计 **`RT +9 PASS / +40 subtests`**，`54/77 -> 63/77`！）。
 

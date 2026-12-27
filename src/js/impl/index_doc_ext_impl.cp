@@ -1938,6 +1938,39 @@ fn deIsSimpleIdSelector(sel: []const u8): ([]const u8)? {
         }
     }
 
+    if (deIsJsDocument(ctx, this_val)) {
+        const doc_el = JS_GetPropertyStr(ctx, this_val, "documentElement");
+        if (!deIsObj(doc_el)) {
+            JS_FreeValue(ctx, doc_el);
+            return jsNull();
+        }
+        let sargs: [1]JSValue = [sel_arg];
+        const matches_fn = JS_GetPropertyStr(ctx, doc_el, "matches");
+        if (JS_IsFunction(ctx, matches_fn)) {
+            const m_res = JS_Call(ctx, matches_fn, doc_el, 1, &sargs);
+            JS_FreeValue(ctx, matches_fn);
+            if (jsIsException(m_res)) {
+                JS_FreeValue(ctx, doc_el);
+                return m_res;
+            }
+            const matched = jsToBool(ctx, m_res);
+            JS_FreeValue(ctx, m_res);
+            if (matched) return doc_el;
+        } else {
+            JS_FreeValue(ctx, matches_fn);
+        }
+        const qs_fn = JS_GetPropertyStr(ctx, doc_el, "querySelector");
+        if (JS_IsFunction(ctx, qs_fn)) {
+            const q_res = JS_Call(ctx, qs_fn, doc_el, 1, &sargs);
+            JS_FreeValue(ctx, qs_fn);
+            JS_FreeValue(ctx, doc_el);
+            return q_res;
+        }
+        JS_FreeValue(ctx, qs_fn);
+        JS_FreeValue(ctx, doc_el);
+        return jsNull();
+    }
+
     let args: [1]JSValue = [sel_arg];
     let raw = JS_Call(ctx, orig, this_val, 1, &args);
     if (jsIsException(raw)) return raw;

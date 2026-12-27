@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3028 (2026-12-28) — 🏆 **`wpt-tier1` 正式突破 `87.0%`（`1,682 / 1,933 = 87.02%`）！`parser-uses-registry-of-owner-document.html` `10/10 PASS`！**
+- `src/js/impl/index_doc_ext_impl.cp`：`qjs_de_doc_query_selector` 对无 opaque `deIsJsDocument`（`new Document()`）委托 `documentElement.matches` / `querySelector`。
+- `src/js/impl/html_shim_parser_impl.cp`：将 `pe_proto`（`ParsedElement.prototype`）挂载到 `Element.prototype`（修复 XMLHttpRequest `text/xml` 文档的 `instanceof Element`）。
+- 实测：**`custom-elements/parser/parser-uses-registry-of-owner-document.html`** **`8/10 -> 10/10 PASS`**（全部 6/6 核心 CE/RT/SW 回归零回归）！
+- `test/stats.db`：`wpt-tier1` **1,682 / 1,933 (87.02%)** | 子测试 **6,870 / 8,973 (76.56%)** | `custom-elements` **116 / 161 (72.0%)**（子测试 **3,357 / 4,280**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3027 (2026-12-28) — 🏆 **`RT` 破 `81.8%`（`63 / 77`）！`event-source-timing.html` `1/1 PASS`！`wpt-tier1` `1,681 / 1,933 (86.96%)`！**
 - `src/eval/wpt_native_runner.cp`：新增 `/eventsource/resources/message.py` 动态路由（支持 `mime`、`message`、`newline` 参数）；**`resource-timing/event-source-timing.html`** **`0/1 -> 1/1 PASS`**（全部 5/5 核心回归零回归）！
 - `src/js/impl/index_boot_impl.cp`：新增 `qjs_ib_text_has_instance` 为 `Text` 定义 `Symbol.hasInstance`（零回归，待确认 `customElement.firstChild` 的 `nodeType` 分支）。
