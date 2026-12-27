@@ -2168,14 +2168,6 @@ fn initRegistryVisitSubtree(ctx: *JSContext, registry_val: JSValue, node: JSValu
         }
     }
 
-    if (nt == 1) {
-        const sr = unsafe { JS_GetPropertyStr(ctx, node, "_shadowRoot") };
-        if (isObjectOrFunction(sr)) {
-            initRegistryVisitSubtree(ctx, registry_val, sr);
-        }
-        JS_FreeValue(ctx, sr);
-    }
-
     let kids = unsafe { JS_GetPropertyStr(ctx, node, "childNodes") };
     if (!isObjectOrFunction(kids)) {
         JS_FreeValue(ctx, kids);
@@ -2326,6 +2318,7 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, registry_val: JSVa
     if (!isObjectOrFunction(root) || getPropIntOrNeg1(ctx, root, "nodeType") < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'initialize' on 'CustomElementRegistry': parameter 1 is not of type 'Node'.");
     }
+    const is_document = getPropIntOrNeg1(ctx, root, "nodeType") == 9;
     let is_scoped = false;
     const scoped_val = unsafe { JS_GetPropertyStr(ctx, this_val, "_scoped") };
     if (jsIsException(scoped_val)) {
@@ -2335,12 +2328,14 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, registry_val: JSVa
         is_scoped = JS_ToBool(ctx, scoped_val) > 0;
         JS_FreeValue(ctx, scoped_val);
     }
-    if (!is_scoped) {
+    if (!is_scoped && is_document) {
         return webidlThrowDOMException(ctx, "Failed to execute 'initialize' on 'CustomElementRegistry': Not a scoped CustomElementRegistry.", "NotSupportedError");
     }
-    if (global_state := getCeRealmState(ctx)) {
-        if (jsSameObj(this_val, global_state.current_custom_elements)) {
-            return webidlThrowDOMException(ctx, "Failed to execute 'initialize' on 'CustomElementRegistry': Global CustomElementRegistry cannot be used with initialize().", "NotSupportedError");
+    if (is_document) {
+        if (global_state := getCeRealmState(ctx)) {
+            if (jsSameObj(this_val, global_state.current_custom_elements)) {
+                return webidlThrowDOMException(ctx, "Failed to execute 'initialize' on 'CustomElementRegistry': Global CustomElementRegistry cannot be used with initialize().", "NotSupportedError");
+            }
         }
     }
     const state = getCerState(ctx, this_val) orelse return jsUndefined();

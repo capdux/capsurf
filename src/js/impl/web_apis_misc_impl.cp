@@ -2081,6 +2081,7 @@ fn vttSetPct(ctx: *JSContext, this_val: JSValue, val: JSValue, slot: i32): JSVal
         * = JS_DefinePropertyValueStr(ctx, obj, "__ne_sourceElement", source_el, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, obj, "_intercepted", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, obj, "_interceptHandlers", JS_NewArray(ctx), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, obj, "_precommitHandlers", JS_NewArray(ctx), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, obj, "_deferPageSwap", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, obj, "_deferPageSwapHandlers", JS_NewArray(ctx), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, obj, "_deferRestoreCallbacks", JS_NewArray(ctx), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
@@ -2199,6 +2200,8 @@ fn navEvGetProp(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8, fallback
     const opts = wmGetArg(argc, argv, 0);
     let handler_val = jsUndefined();
     defer JS_FreeValue(ctx, handler_val);
+    let precommit_val = jsUndefined();
+    defer JS_FreeValue(ctx, precommit_val);
     let focus_reset_manual: i32 = -1; // -1 = unset, 0 = after-transition, 1 = manual
     if (opts.tag == JS_TAG_OBJECT) {
         const fr = unsafe { JS_GetPropertyStr(ctx, opts, "focusReset") };
@@ -2246,6 +2249,17 @@ fn navEvGetProp(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8, fallback
         } else {
             JS_FreeValue(ctx, h);
         }
+        const pc = unsafe { JS_GetPropertyStr(ctx, opts, "precommitHandler") };
+        if (jsIsException(pc)) return pc;
+        if (!jsIsUndefined(pc)) {
+            if (!JS_IsFunction(ctx, pc)) {
+                JS_FreeValue(ctx, pc);
+                return webidlThrowTypeError(ctx, "Failed to execute 'intercept' on 'NavigateEvent': Failed to read the 'precommitHandler' property from 'NavigationInterceptOptions': The provided value is not of type 'Function'.");
+            }
+            precommit_val = pc;
+        } else {
+            JS_FreeValue(ctx, pc);
+        }
     }
     const dp = unsafe { JS_GetPropertyStr(ctx, this_val, "defaultPrevented") };
     const def_p = jsToBool(ctx, dp);
@@ -2263,6 +2277,17 @@ fn navEvGetProp(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8, fallback
         const push_fn = unsafe { JS_GetPropertyStr(ctx, arr, "push") };
         if (JS_IsFunction(ctx, push_fn)) {
             let pargs: [1]JSValue = [handler_val];
+            const pr = JS_Call(ctx, push_fn, arr, 1, unsafe { @ptrCast(&pargs[0]) });
+            JS_FreeValue(ctx, pr);
+        }
+        JS_FreeValue(ctx, push_fn);
+        JS_FreeValue(ctx, arr);
+    }
+    if (JS_IsFunction(ctx, precommit_val)) {
+        const arr = unsafe { JS_GetPropertyStr(ctx, this_val, "_precommitHandlers") };
+        const push_fn = unsafe { JS_GetPropertyStr(ctx, arr, "push") };
+        if (JS_IsFunction(ctx, push_fn)) {
+            let pargs: [1]JSValue = [precommit_val];
             const pr = JS_Call(ctx, push_fn, arr, 1, unsafe { @ptrCast(&pargs[0]) });
             JS_FreeValue(ctx, pr);
         }
@@ -3408,6 +3433,504 @@ fn navCommitDeferredSwap(
     return jsUndefined();
 }
 
+@c fn qjs_nav_precommit_redirect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = magic;
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'redirect' on 'NavigationPrecommitController': 1 argument required, but only 0 present.");
+    }
+    const pstate = unsafe { func_data[0] };
+    const nav_obj = unsafe { JS_GetPropertyStr(ctx, pstate, "nav_obj") };
+    const ev = unsafe { JS_GetPropertyStr(ctx, pstate, "ev") };
+    defer {
+        JS_FreeValue(ctx, nav_obj);
+        JS_FreeValue(ctx, ev);
+    }
+    const realm_g = navGetRealmGlobal(ctx, nav_obj);
+    defer JS_FreeValue(ctx, realm_g);
+    const base_url = navGetWindowBaseUrl(ctx, realm_g);
+    defer JS_FreeValue(ctx, base_url);
+    const url_arg = wmGetArg(argc, argv, 0);
+    const resolved_url = navResolveUrl(ctx, url_arg, base_url);
+    if (jsIsException(resolved_url)) return resolved_url;
+
+    unsafe {
+        * = JS_SetPropertyStr(ctx, pstate, "redirect_url", JS_DupValue(ctx, resolved_url));
+    }
+    const dest = unsafe { JS_GetPropertyStr(ctx, ev, "__ne_destination") };
+    if (dest.tag == JS_TAG_OBJECT) {
+        unsafe {
+            * = JS_DefinePropertyValueStr(ctx, dest, "__nd_url", JS_DupValue(ctx, resolved_url), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        }
+    }
+    JS_FreeValue(ctx, dest);
+    JS_FreeValue(ctx, resolved_url);
+    return jsUndefined();
+}
+
+fn navPrecommitFail(ctx: *JSContext, pstate: JSValue, err_val: JSValue) {
+    if (navStateIsFailed(ctx, pstate)) return;
+    unsafe { * = JS_SetPropertyStr(ctx, pstate, "failed", jsBool(true)); }
+    const nav_obj = unsafe { JS_GetPropertyStr(ctx, pstate, "nav_obj") };
+    const ev = unsafe { JS_GetPropertyStr(ctx, pstate, "ev") };
+    const rej_c = unsafe { JS_GetPropertyStr(ctx, pstate, "rej_c") };
+    const rej_f = unsafe { JS_GetPropertyStr(ctx, pstate, "rej_f") };
+    defer {
+        JS_FreeValue(ctx, nav_obj);
+        JS_FreeValue(ctx, ev);
+        JS_FreeValue(ctx, rej_c);
+        JS_FreeValue(ctx, rej_f);
+    }
+    navClearOngoing(ctx, nav_obj);
+    if (ev.tag == JS_TAG_OBJECT) {
+        navAbortEventSignal(ctx, ev, err_val);
+    }
+    navDispatchErrorEvent(ctx, nav_obj, err_val);
+    navClearTransition(ctx, nav_obj);
+    if (JS_IsFunction(ctx, rej_c)) {
+        let a: [1]JSValue = [err_val];
+        const r = unsafe { JS_Call(ctx, rej_c, jsUndefined(), 1, @ptrCast(&a[0])) };
+        if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r);
+    }
+    if (JS_IsFunction(ctx, rej_f)) {
+        let a: [1]JSValue = [err_val];
+        const r = unsafe { JS_Call(ctx, rej_f, jsUndefined(), 1, @ptrCast(&a[0])) };
+        if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r);
+    }
+}
+
+fn navPrecommitCommit(ctx: *JSContext, pstate: JSValue) {
+    if (navStateIsFailed(ctx, pstate)) return;
+    const nav_obj = unsafe { JS_GetPropertyStr(ctx, pstate, "nav_obj") };
+    const ev = unsafe { JS_GetPropertyStr(ctx, pstate, "ev") };
+    const nt_val = unsafe { JS_GetPropertyStr(ctx, pstate, "nt_val") };
+    const prev_entry = unsafe { JS_GetPropertyStr(ctx, pstate, "prev_entry") };
+    const entries = unsafe { JS_GetPropertyStr(ctx, pstate, "entries") };
+    const target_url_init = unsafe { JS_GetPropertyStr(ctx, pstate, "target_url") };
+    const redirect_url = unsafe { JS_GetPropertyStr(ctx, pstate, "redirect_url") };
+    const dest_key = unsafe { JS_GetPropertyStr(ctx, pstate, "dest_key") };
+    const dest_id = unsafe { JS_GetPropertyStr(ctx, pstate, "dest_id") };
+    const state_val = unsafe { JS_GetPropertyStr(ctx, pstate, "state_val") };
+    const res_c = unsafe { JS_GetPropertyStr(ctx, pstate, "res_c") };
+    const res_f = unsafe { JS_GetPropertyStr(ctx, pstate, "res_f") };
+    const rej_f = unsafe { JS_GetPropertyStr(ctx, pstate, "rej_f") };
+    const focus_reset_v = unsafe { JS_GetPropertyStr(ctx, pstate, "focus_reset") };
+    defer {
+        JS_FreeValue(ctx, nav_obj);
+        JS_FreeValue(ctx, ev);
+        JS_FreeValue(ctx, nt_val);
+        JS_FreeValue(ctx, prev_entry);
+        JS_FreeValue(ctx, entries);
+        JS_FreeValue(ctx, target_url_init);
+        JS_FreeValue(ctx, redirect_url);
+        JS_FreeValue(ctx, dest_key);
+        JS_FreeValue(ctx, dest_id);
+        JS_FreeValue(ctx, state_val);
+        JS_FreeValue(ctx, res_c);
+        JS_FreeValue(ctx, res_f);
+        JS_FreeValue(ctx, rej_f);
+        JS_FreeValue(ctx, focus_reset_v);
+    }
+
+    let cur_idx: i32 = 0;
+    let target_idx: i32 = 0;
+    let focus_seq: i32 = 0;
+    const ci_v = unsafe { JS_GetPropertyStr(ctx, pstate, "cur_idx") };
+    * = unsafe { JS_ToInt32(ctx, &cur_idx, ci_v) };
+    JS_FreeValue(ctx, ci_v);
+    const ti_v = unsafe { JS_GetPropertyStr(ctx, pstate, "target_idx") };
+    * = unsafe { JS_ToInt32(ctx, &target_idx, ti_v) };
+    JS_FreeValue(ctx, ti_v);
+    const fs_v = unsafe { JS_GetPropertyStr(ctx, pstate, "focus_seq") };
+    * = unsafe { JS_ToInt32(ctx, &focus_seq, fs_v) };
+    JS_FreeValue(ctx, fs_v);
+
+    const sd_v = unsafe { JS_GetPropertyStr(ctx, pstate, "same_doc") };
+    const same_doc = jsToBool(ctx, sd_v);
+    JS_FreeValue(ctx, sd_v);
+    const hc_v = unsafe { JS_GetPropertyStr(ctx, pstate, "hash_change") };
+    const orig_hash_change = jsToBool(ctx, hc_v);
+    JS_FreeValue(ctx, hc_v);
+    const hs_v = unsafe { JS_GetPropertyStr(ctx, pstate, "has_state") };
+    const has_state = jsToBool(ctx, hs_v);
+    JS_FreeValue(ctx, hs_v);
+    const bump_v = unsafe { JS_GetPropertyStr(ctx, pstate, "bump_joint") };
+    const bump_joint = jsToBool(ctx, bump_v);
+    JS_FreeValue(ctx, bump_v);
+
+    const has_redirect = redirect_url.tag == JS_TAG_STRING;
+    const final_url_val = if (has_redirect) redirect_url else target_url_init;
+
+    let nt_len: usize = 0;
+    const nt_ptr = wmToStringSlice(ctx, nt_val, &nt_len);
+    const nt_slice = if (nt_ptr != null) unsafe { nt_ptr.?[0..nt_len] } else "";
+    defer if (nt_ptr != null) JS_FreeCString(ctx, nt_ptr);
+
+    const realm_g = navGetRealmGlobal(ctx, nav_obj);
+    defer JS_FreeValue(ctx, realm_g);
+    const top_g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, top_g);
+
+    let committed_entry = JS_DupValue(ctx, prev_entry);
+    defer JS_FreeValue(ctx, committed_entry);
+    if (std.mem.eql(u8, nt_slice, "push")) {
+        const new_arr = JS_NewArray(ctx);
+        let i: i32 = 0;
+        while (i <= cur_idx) : (i += 1) {
+            const existing_e = unsafe { JS_GetPropertyUint32(ctx, entries, @intCast(i)) };
+            * = unsafe { JS_SetPropertyUint32(ctx, new_arr, @intCast(i), existing_e) };
+        }
+        const new_idx = cur_idx + 1;
+        const new_entry = navCreateEntry(ctx, final_url_val, dest_key, dest_id, new_idx, same_doc, state_val);
+        if (!jsIsException(new_entry)) {
+            JS_FreeValue(ctx, committed_entry);
+            committed_entry = JS_DupValue(ctx, new_entry);
+            unsafe {
+                * = JS_SetPropertyUint32(ctx, new_arr, @intCast(new_idx), new_entry);
+                * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_entries", new_arr, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_index", jsInt(new_idx), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            }
+            if (bump_joint) {
+                navBumpJointHistoryExtra(ctx, top_g, realm_g);
+            }
+        } else {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, new_arr);
+        }
+    } else if (std.mem.eql(u8, nt_slice, "replace")) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, prev_entry, "__nhe_index", jsInt(-1), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+        const new_entry = navCreateEntry(ctx, final_url_val, dest_key, dest_id, cur_idx, same_doc, state_val);
+        if (!jsIsException(new_entry)) {
+            JS_FreeValue(ctx, committed_entry);
+            committed_entry = JS_DupValue(ctx, new_entry);
+            unsafe {
+                * = JS_SetPropertyUint32(ctx, entries, @intCast(cur_idx), new_entry);
+                * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_index", jsInt(cur_idx), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            }
+        } else {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+    } else if (std.mem.eql(u8, nt_slice, "reload")) {
+        if (has_state) {
+            unsafe { * = JS_DefinePropertyValueStr(ctx, prev_entry, "__nhe_state", JS_DupValue(ctx, state_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+        }
+    } else if (std.mem.eql(u8, nt_slice, "traverse")) {
+        JS_FreeValue(ctx, committed_entry);
+        committed_entry = unsafe { JS_GetPropertyUint32(ctx, entries, @intCast(target_idx)) };
+        unsafe { * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_index", jsInt(target_idx), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    }
+
+    let do_hash_update = orig_hash_change;
+    if (!do_hash_update && has_redirect) {
+        const prev_url = unsafe { JS_GetPropertyStr(ctx, prev_entry, "__nhe_url") };
+        do_hash_update = navCheckHashChange(ctx, prev_url, final_url_val);
+        JS_FreeValue(ctx, prev_url);
+    }
+    if (do_hash_update) {
+        navUpdateLocationHash(ctx, realm_g, final_url_val);
+    }
+
+    const new_act = navCreateActivation(ctx, committed_entry, prev_entry, nt_val);
+    if (!jsIsException(new_act)) {
+        unsafe {
+            * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_activation", new_act, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        }
+    } else {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+
+    navDispatchCurrentEntryChange(ctx, nav_obj, nt_val, prev_entry);
+
+    const state_obj = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, state_obj);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, state_obj, "pending", jsInt(0));
+        * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(false));
+        * = JS_SetPropertyStr(ctx, state_obj, "focusSeq", jsInt(focus_seq));
+        if (focus_reset_v.tag == JS_TAG_STRING) {
+            * = JS_SetPropertyStr(ctx, state_obj, "focusReset", JS_DupValue(ctx, focus_reset_v));
+        } else {
+            * = JS_SetPropertyStr(ctx, state_obj, "focusReset", jsNewString(ctx, "after-transition"));
+        }
+    }
+    navSetOngoing(ctx, nav_obj, ev, state_obj, rej_f);
+
+    const handlers = unsafe { JS_GetPropertyStr(ctx, ev, "_interceptHandlers") };
+    defer JS_FreeValue(ctx, handlers);
+    const h_len = navGetArrayLen(ctx, handlers);
+
+    const p_ctor = unsafe { JS_GetPropertyStr(ctx, realm_g, "Promise") };
+    const p_resolve_fn = if (JS_IsFunction(ctx, p_ctor)) unsafe { JS_GetPropertyStr(ctx, p_ctor, "resolve") } else jsUndefined();
+    defer {
+        JS_FreeValue(ctx, p_ctor);
+        JS_FreeValue(ctx, p_resolve_fn);
+    }
+    let pending: i32 = 0;
+    let sync_failed = false;
+    let sync_err = jsUndefined();
+
+    let hi: u32 = 0;
+    while (hi < h_len) : (hi += 1) {
+        const hfn = unsafe { JS_GetPropertyUint32(ctx, handlers, hi) };
+        if (JS_IsFunction(ctx, hfn)) {
+            let empty_args: [1]JSValue = [jsUndefined()];
+            const hr = unsafe { JS_Call(ctx, hfn, jsUndefined(), 0, @ptrCast(&empty_args[0])) };
+            if (jsIsException(hr)) {
+                sync_failed = true;
+                sync_err = JS_GetException(ctx);
+                JS_FreeValue(ctx, hfn);
+                break;
+            }
+            if (JS_IsFunction(ctx, p_resolve_fn)) {
+                let r_args: [1]JSValue = [hr];
+                const hp = unsafe { JS_Call(ctx, p_resolve_fn, p_ctor, 1, @ptrCast(&r_args[0])) };
+                JS_FreeValue(ctx, hr);
+                if (jsIsException(hp)) {
+                    sync_failed = true;
+                    sync_err = JS_GetException(ctx);
+                    JS_FreeValue(ctx, hfn);
+                    break;
+                }
+                const hp_then = unsafe { JS_GetPropertyStr(ctx, hp, "then") };
+                if (JS_IsFunction(ctx, hp_then)) {
+                    pending += 1;
+                    unsafe { * = JS_SetPropertyStr(ctx, state_obj, "pending", jsInt(pending)); }
+                    let ok_data: [4]JSValue = [nav_obj, res_f, state_obj, committed_entry];
+                    let err_data: [4]JSValue = [nav_obj, rej_f, state_obj, ev];
+                    const on_ok = unsafe { JS_NewCFunctionData2(ctx, qjs_nav_intercept_on_ok, "onFulfilled", 1, 0, 4, @ptrCast(&ok_data[0])) };
+                    const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_nav_intercept_on_err, "onRejected", 1, 0, 4, @ptrCast(&err_data[0])) };
+                    let targs: [2]JSValue = [on_ok, on_err];
+                    const tr = unsafe { JS_Call(ctx, hp_then, hp, 2, @ptrCast(&targs[0])) };
+                    if (jsIsException(tr)) JS_FreeValue(ctx, JS_GetException(ctx));
+                    JS_FreeValue(ctx, tr);
+                    JS_FreeValue(ctx, on_ok);
+                    JS_FreeValue(ctx, on_err);
+                }
+                JS_FreeValue(ctx, hp_then);
+                JS_FreeValue(ctx, hp);
+            } else {
+                JS_FreeValue(ctx, hr);
+            }
+        }
+        JS_FreeValue(ctx, hfn);
+    }
+
+    if (JS_IsFunction(ctx, res_c)) {
+        let ca: [1]JSValue = [committed_entry];
+        const cr = unsafe { JS_Call(ctx, res_c, jsUndefined(), 1, @ptrCast(&ca[0])) };
+        if (jsIsException(cr)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, cr);
+    }
+
+    if (sync_failed) {
+        if (!navStateIsFailed(ctx, state_obj)) {
+            unsafe { * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(true)); }
+            navClearOngoing(ctx, nav_obj);
+            navAbortEventSignal(ctx, ev, sync_err);
+            navMaybeResetFocus(ctx, nav_obj, state_obj);
+            navDispatchErrorEvent(ctx, nav_obj, sync_err);
+            navClearTransition(ctx, nav_obj);
+            let a: [1]JSValue = [sync_err];
+            const r = unsafe { JS_Call(ctx, rej_f, jsUndefined(), 1, @ptrCast(&a[0])) };
+            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r);
+        }
+        JS_FreeValue(ctx, sync_err);
+    } else if (pending == 0) {
+        if (!navStateIsFailed(ctx, state_obj)) {
+            navClearOngoing(ctx, nav_obj);
+            navMaybeResetFocus(ctx, nav_obj, state_obj);
+            navDispatchSimpleEvent(ctx, nav_obj, "navigatesuccess");
+            navClearTransition(ctx, nav_obj);
+            let a: [1]JSValue = [committed_entry];
+            const r = unsafe { JS_Call(ctx, res_f, jsUndefined(), 1, @ptrCast(&a[0])) };
+            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r);
+        }
+    }
+}
+
+@c fn qjs_nav_precommit_on_ok(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    const pstate = unsafe { func_data[0] };
+    if (navStateIsFailed(ctx, pstate)) return jsUndefined();
+    const pv = unsafe { JS_GetPropertyStr(ctx, pstate, "pending") };
+    let pending: i32 = 0;
+    * = unsafe { JS_ToInt32(ctx, &pending, pv) };
+    JS_FreeValue(ctx, pv);
+    pending -= 1;
+    unsafe { * = JS_SetPropertyStr(ctx, pstate, "pending", jsInt(pending)); }
+    if (pending <= 0) {
+        navPrecommitCommit(ctx, pstate);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_nav_precommit_on_err(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = magic;
+    const pstate = unsafe { func_data[0] };
+    const err_val = wmGetArg(argc, argv, 0);
+    navPrecommitFail(ctx, pstate, err_val);
+    return jsUndefined();
+}
+
+fn navStartPrecommit(
+    ctx: *JSContext,
+    nav_obj: JSValue,
+    ev: JSValue,
+    nt_val: JSValue,
+    prev_entry: JSValue,
+    entries: JSValue,
+    cur_idx: i32,
+    target_idx: i32,
+    target_url_val: JSValue,
+    dest_key: JSValue,
+    dest_id: JSValue,
+    same_doc: bool,
+    hash_change: bool,
+    has_state: bool,
+    state_val: JSValue,
+    bump_joint: bool,
+    committed_p: JSValue,
+    finished_p: JSValue,
+    res_c: JSValue,
+    rej_c: JSValue,
+    res_f: JSValue,
+    rej_f: JSValue,
+) {
+    const realm_g = navGetRealmGlobal(ctx, nav_obj);
+    defer JS_FreeValue(ctx, realm_g);
+
+    const trans_obj = navCreateTransition(ctx, nt_val, prev_entry, committed_p, finished_p);
+    if (!jsIsException(trans_obj)) {
+        unsafe {
+            * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_transition", trans_obj, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        }
+    } else {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+
+    const pstate = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, pstate);
+    const ev_fr = unsafe { JS_GetPropertyStr(ctx, ev, "_focusReset") };
+    let start_focus_seq: i32 = 0;
+    {
+        const doc_s = unsafe { JS_GetPropertyStr(ctx, realm_g, "document") };
+        if (doc_s.tag == JS_TAG_OBJECT) {
+            const sv = unsafe { JS_GetPropertyStr(ctx, doc_s, "_focusChangeSeq") };
+            if (!jsIsUndefined(sv) && !jsIsNull(sv)) * = unsafe { JS_ToInt32(ctx, &start_focus_seq, sv) };
+            JS_FreeValue(ctx, sv);
+        }
+        JS_FreeValue(ctx, doc_s);
+    }
+    unsafe {
+        * = JS_SetPropertyStr(ctx, pstate, "pending", jsInt(0));
+        * = JS_SetPropertyStr(ctx, pstate, "failed", jsBool(false));
+        * = JS_SetPropertyStr(ctx, pstate, "nav_obj", JS_DupValue(ctx, nav_obj));
+        * = JS_SetPropertyStr(ctx, pstate, "ev", JS_DupValue(ctx, ev));
+        * = JS_SetPropertyStr(ctx, pstate, "nt_val", JS_DupValue(ctx, nt_val));
+        * = JS_SetPropertyStr(ctx, pstate, "prev_entry", JS_DupValue(ctx, prev_entry));
+        * = JS_SetPropertyStr(ctx, pstate, "entries", JS_DupValue(ctx, entries));
+        * = JS_SetPropertyStr(ctx, pstate, "cur_idx", jsInt(cur_idx));
+        * = JS_SetPropertyStr(ctx, pstate, "target_idx", jsInt(target_idx));
+        * = JS_SetPropertyStr(ctx, pstate, "target_url", JS_DupValue(ctx, target_url_val));
+        * = JS_SetPropertyStr(ctx, pstate, "redirect_url", jsUndefined());
+        * = JS_SetPropertyStr(ctx, pstate, "dest_key", JS_DupValue(ctx, dest_key));
+        * = JS_SetPropertyStr(ctx, pstate, "dest_id", JS_DupValue(ctx, dest_id));
+        * = JS_SetPropertyStr(ctx, pstate, "same_doc", jsBool(same_doc));
+        * = JS_SetPropertyStr(ctx, pstate, "hash_change", jsBool(hash_change));
+        * = JS_SetPropertyStr(ctx, pstate, "has_state", jsBool(has_state));
+        * = JS_SetPropertyStr(ctx, pstate, "state_val", JS_DupValue(ctx, state_val));
+        * = JS_SetPropertyStr(ctx, pstate, "bump_joint", jsBool(bump_joint));
+        * = JS_SetPropertyStr(ctx, pstate, "focus_seq", jsInt(start_focus_seq));
+        if (ev_fr.tag == JS_TAG_STRING) {
+            * = JS_SetPropertyStr(ctx, pstate, "focus_reset", ev_fr);
+        } else {
+            JS_FreeValue(ctx, ev_fr);
+            * = JS_SetPropertyStr(ctx, pstate, "focus_reset", jsNewString(ctx, "after-transition"));
+        }
+        * = JS_SetPropertyStr(ctx, pstate, "res_c", JS_DupValue(ctx, res_c));
+        * = JS_SetPropertyStr(ctx, pstate, "rej_c", JS_DupValue(ctx, rej_c));
+        * = JS_SetPropertyStr(ctx, pstate, "res_f", JS_DupValue(ctx, res_f));
+        * = JS_SetPropertyStr(ctx, pstate, "rej_f", JS_DupValue(ctx, rej_f));
+    }
+    navSetOngoing(ctx, nav_obj, ev, pstate, rej_f);
+
+    const controller = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, controller);
+    let rdata: [1]JSValue = [pstate];
+    const redir_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_nav_precommit_redirect, "redirect", 1, 0, 1, @ptrCast(&rdata[0])) };
+    unsafe { * = JS_SetPropertyStr(ctx, controller, "redirect", redir_fn); }
+
+    const pc_handlers = unsafe { JS_GetPropertyStr(ctx, ev, "_precommitHandlers") };
+    defer JS_FreeValue(ctx, pc_handlers);
+    const pc_len = navGetArrayLen(ctx, pc_handlers);
+
+    const p_ctor = unsafe { JS_GetPropertyStr(ctx, realm_g, "Promise") };
+    const p_resolve_fn = if (JS_IsFunction(ctx, p_ctor)) unsafe { JS_GetPropertyStr(ctx, p_ctor, "resolve") } else jsUndefined();
+    defer {
+        JS_FreeValue(ctx, p_ctor);
+        JS_FreeValue(ctx, p_resolve_fn);
+    }
+
+    let pending: i32 = 0;
+    let sync_failed = false;
+    let sync_err = jsUndefined();
+
+    let pi: u32 = 0;
+    while (pi < pc_len) : (pi += 1) {
+        const pfn = unsafe { JS_GetPropertyUint32(ctx, pc_handlers, pi) };
+        if (JS_IsFunction(ctx, pfn)) {
+            let cargs: [1]JSValue = [controller];
+            const pr = unsafe { JS_Call(ctx, pfn, jsUndefined(), 1, @ptrCast(&cargs[0])) };
+            if (jsIsException(pr)) {
+                sync_failed = true;
+                sync_err = JS_GetException(ctx);
+                JS_FreeValue(ctx, pfn);
+                break;
+            }
+            if (JS_IsFunction(ctx, p_resolve_fn)) {
+                let r_args: [1]JSValue = [pr];
+                const pp = unsafe { JS_Call(ctx, p_resolve_fn, p_ctor, 1, @ptrCast(&r_args[0])) };
+                JS_FreeValue(ctx, pr);
+                if (jsIsException(pp)) {
+                    sync_failed = true;
+                    sync_err = JS_GetException(ctx);
+                    JS_FreeValue(ctx, pfn);
+                    break;
+                }
+                const pp_then = unsafe { JS_GetPropertyStr(ctx, pp, "then") };
+                if (JS_IsFunction(ctx, pp_then)) {
+                    pending += 1;
+                    unsafe { * = JS_SetPropertyStr(ctx, pstate, "pending", jsInt(pending)); }
+                    let cb_data: [1]JSValue = [pstate];
+                    const on_ok = unsafe { JS_NewCFunctionData2(ctx, qjs_nav_precommit_on_ok, "onFulfilled", 1, 0, 1, @ptrCast(&cb_data[0])) };
+                    const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_nav_precommit_on_err, "onRejected", 1, 0, 1, @ptrCast(&cb_data[0])) };
+                    let targs: [2]JSValue = [on_ok, on_err];
+                    const tr = unsafe { JS_Call(ctx, pp_then, pp, 2, @ptrCast(&targs[0])) };
+                    if (jsIsException(tr)) JS_FreeValue(ctx, JS_GetException(ctx));
+                    JS_FreeValue(ctx, tr);
+                    JS_FreeValue(ctx, on_ok);
+                    JS_FreeValue(ctx, on_err);
+                }
+                JS_FreeValue(ctx, pp_then);
+                JS_FreeValue(ctx, pp);
+            } else {
+                JS_FreeValue(ctx, pr);
+            }
+        }
+        JS_FreeValue(ctx, pfn);
+    }
+
+    if (sync_failed) {
+        navPrecommitFail(ctx, pstate, sync_err);
+        JS_FreeValue(ctx, sync_err);
+    } else if (pending == 0) {
+        navPrecommitCommit(ctx, pstate);
+    }
+}
+
 fn navIsUsableBaseUrl(ctx: *JSContext, val: JSValue): bool {
     if (val.tag != JS_TAG_STRING) return false;
     let s_len: usize = 0;
@@ -3803,6 +4326,67 @@ fn navPerformNavigationWithCaps(
 
     const realm_g = navGetRealmGlobal(ctx, nav_obj);
     defer JS_FreeValue(ctx, realm_g);
+
+    const int_v_pre = unsafe { JS_GetPropertyStr(ctx, ev, "_intercepted") };
+    const intercepted_pre = jsToBool(ctx, int_v_pre);
+    JS_FreeValue(ctx, int_v_pre);
+    if (intercepted_pre) {
+        const pc_arr = unsafe { JS_GetPropertyStr(ctx, ev, "_precommitHandlers") };
+        const pc_len = if (JS_IsArray(pc_arr)) navGetArrayLen(ctx, pc_arr) else 0;
+        JS_FreeValue(ctx, pc_arr);
+        if (pc_len > 0) {
+            let committed_p_pc = jsUndefined();
+            let finished_p_pc = jsUndefined();
+            let rfc: [2]JSValue = [jsUndefined(), jsUndefined()];
+            let rff: [2]JSValue = [jsUndefined(), jsUndefined()];
+            if (has_outer) {
+                committed_p_pc = JS_DupValue(ctx, outer_committed_p);
+                finished_p_pc = JS_DupValue(ctx, outer_finished_p);
+                rfc[0] = JS_DupValue(ctx, outer_res_c);
+                rfc[1] = JS_DupValue(ctx, outer_rej_c);
+                rff[0] = JS_DupValue(ctx, outer_res_f);
+                rff[1] = JS_DupValue(ctx, outer_rej_f);
+            } else {
+                committed_p_pc = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rfc[0])) };
+                finished_p_pc = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rff[0])) };
+            }
+            navStartPrecommit(
+                ctx,
+                nav_obj,
+                ev,
+                nt_val,
+                prev_entry,
+                entries,
+                cur_idx,
+                target_idx,
+                target_url_val,
+                dest_key,
+                dest_id,
+                same_doc,
+                hash_change,
+                has_state,
+                state_val,
+                true,
+                committed_p_pc,
+                finished_p_pc,
+                rfc[0],
+                rfc[1],
+                rff[0],
+                rff[1],
+            );
+            JS_FreeValue(ctx, rfc[0]);
+            JS_FreeValue(ctx, rfc[1]);
+            JS_FreeValue(ctx, rff[0]);
+            JS_FreeValue(ctx, rff[1]);
+            JS_FreeValue(ctx, nt_val);
+            if (has_outer) {
+                JS_FreeValue(ctx, committed_p_pc);
+                JS_FreeValue(ctx, finished_p_pc);
+                return jsUndefined();
+            }
+            return navMakeResultPair(ctx, realm_g, committed_p_pc, finished_p_pc);
+        }
+    }
 
     // Update session history entries and current index.
     const nt_slice = std.mem.span(nav_type_str);
@@ -5025,6 +5609,47 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
         }
         JS_FreeValue(ctx, dest_id);
         dest_id = jsNewString(ctx, navNextUid("nav-id", ib[0..]));
+    }
+
+    const pc_arr = unsafe { JS_GetPropertyStr(ctx, ev, "_precommitHandlers") };
+    const pc_len = if (JS_IsArray(pc_arr)) navGetArrayLen(ctx, pc_arr) else 0;
+    JS_FreeValue(ctx, pc_arr);
+    if (pc_len > 0) {
+        let rfc: [2]JSValue = [jsUndefined(), jsUndefined()];
+        let rff: [2]JSValue = [jsUndefined(), jsUndefined()];
+        const committed_p_pc = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rfc[0])) };
+        const finished_p_pc = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rff[0])) };
+        navStartPrecommit(
+            ctx,
+            nav_obj,
+            ev,
+            nt_val,
+            prev_entry,
+            entries,
+            cur_idx,
+            cur_idx,
+            url_val,
+            dest_key,
+            dest_id,
+            true,
+            false,
+            argc >= 5,
+            state_val,
+            false,
+            committed_p_pc,
+            finished_p_pc,
+            rfc[0],
+            rfc[1],
+            rff[0],
+            rff[1],
+        );
+        JS_FreeValue(ctx, rfc[0]);
+        JS_FreeValue(ctx, rfc[1]);
+        JS_FreeValue(ctx, rff[0]);
+        JS_FreeValue(ctx, rff[1]);
+        JS_FreeValue(ctx, committed_p_pc);
+        JS_FreeValue(ctx, finished_p_pc);
+        return jsUndefined();
     }
 
     let committed_entry = JS_DupValue(ctx, prev_entry);

@@ -3109,6 +3109,7 @@ fn hmtProcessSubtreeTemplates(ctx: *JSContext, root: JSValue) {
                         let df = false;
                         let ser = false;
                         let clo = false;
+                        let has_reg_attr = false;
                         if (JS_IsFunction(ctx, has_fn)) {
                             const k1 = jsNewString(ctx, "shadowrootdelegatesfocus");
                             const r1 = hmtCall1(ctx, has_fn, tpl, k1);
@@ -3127,6 +3128,12 @@ fn hmtProcessSubtreeTemplates(ctx: *JSContext, root: JSValue) {
                             clo = JS_ToBool(ctx, r3) > 0;
                             JS_FreeValue(ctx, r3);
                             JS_FreeValue(ctx, k3);
+
+                            const k4 = jsNewString(ctx, "shadowrootcustomelementregistry");
+                            const r4 = hmtCall1(ctx, has_fn, tpl, k4);
+                            has_reg_attr = JS_ToBool(ctx, r4) > 0;
+                            JS_FreeValue(ctx, r4);
+                            JS_FreeValue(ctx, k4);
                         }
                         JS_FreeValue(ctx, has_fn);
                         unsafe {
@@ -3134,6 +3141,9 @@ fn hmtProcessSubtreeTemplates(ctx: *JSContext, root: JSValue) {
                             * = JS_SetPropertyStr(ctx, opts, "delegatesFocus", jsBool(df));
                             * = JS_SetPropertyStr(ctx, opts, "serializable", jsBool(ser));
                             * = JS_SetPropertyStr(ctx, opts, "clonable", jsBool(clo));
+                            if (has_reg_attr) {
+                                * = JS_SetPropertyStr(ctx, opts, "customElementRegistry", jsNull());
+                            }
                         }
                         shadow = hmtCall1(ctx, attach_fn, host, opts);
                         JS_FreeValue(ctx, opts);

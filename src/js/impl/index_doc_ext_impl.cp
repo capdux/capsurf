@@ -3307,6 +3307,19 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     * = argc;
     * = argv;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const has_cer = JS_GetPropertyStr(ctx, this_val, "_hasCustomElementRegistry");
+    if (jsIsException(has_cer)) return has_cer;
+    const has_explicit = jsToBool(ctx, has_cer);
+    JS_FreeValue(ctx, has_cer);
+    if (has_explicit) {
+        const reg = JS_GetPropertyStr(ctx, this_val, "_customElementRegistry");
+        if (jsIsException(reg)) return reg;
+        if (jsIsUndefined(reg)) {
+            JS_FreeValue(ctx, reg);
+            return jsNull();
+        }
+        return reg;
+    }
     const dv = JS_GetPropertyStr(ctx, this_val, "defaultView");
     if (jsIsException(dv)) return dv;
     if (jsIsNull(dv) || jsIsUndefined(dv)) {
