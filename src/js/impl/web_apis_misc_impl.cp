@@ -813,9 +813,27 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
     if (wid > 0) {
         const g = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, g);
+        const raw_msg = unsafe { argv[0] };
+        const xfer_or_opts = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+        let encoded = JS_DupValue(ctx, raw_msg);
+        const enc_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_encodeForWorker") };
+        if (!jsIsException(enc_fn) && JS_IsFunction(ctx, enc_fn)) {
+            let eargs: [2]JSValue = [raw_msg, xfer_or_opts];
+            const er = unsafe { JS_Call(ctx, enc_fn, g, 2, @ptrCast(&eargs[0])) };
+            if (jsIsException(er)) {
+                JS_FreeValue(ctx, enc_fn);
+                JS_FreeValue(ctx, encoded);
+                return er;
+            }
+            JS_FreeValue(ctx, encoded);
+            encoded = er;
+        }
+        if (jsIsException(enc_fn)) swClearExc(ctx) else JS_FreeValue(ctx, enc_fn);
+        defer JS_FreeValue(ctx, encoded);
+
         const post_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_worker_post") };
         if (!jsIsException(post_fn) && JS_IsFunction(ctx, post_fn)) {
-            let pargs: [3]JSValue = [jsInt(wid), unsafe { argv[0] }, jsBool(false)];
+            let pargs: [3]JSValue = [jsInt(wid), encoded, jsBool(false)];
             const pr = unsafe { JS_Call(ctx, post_fn, g, 3, @ptrCast(&pargs[0])) };
             if (jsIsException(pr)) swClearExc(ctx) else JS_FreeValue(ctx, pr);
         }
@@ -846,6 +864,17 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
             JS_FreeValue(ctx, term_fn);
             JS_FreeValue(ctx, g);
             unsafe { * = JS_SetPropertyStr(ctx, this_val, "_sw_worker_id", jsInt(0)); }
+        }
+        // Transition existing worker slots to "redundant" and fire statechange before clearing.
+        const slots: [3][]const u8 = ["installing", "waiting", "active"];
+        let si: usize = 0;
+        while (si < slots.len) : (si += 1) {
+            const old_sw = unsafe { JS_GetPropertyStr(ctx, this_val, slots[si].ptr) };
+            if (!jsIsException(old_sw) && old_sw.tag == JS_TAG_OBJECT && !jsIsNull(old_sw)) {
+                unsafe { * = JS_SetPropertyStr(ctx, old_sw, "state", jsNewString(ctx, "redundant")); }
+                * = cwDispatchEvent(ctx, old_sw, "statechange", false);
+            }
+            if (jsIsException(old_sw)) swClearExc(ctx) else JS_FreeValue(ctx, old_sw);
         }
         unsafe {
             * = JS_SetPropertyStr(ctx, this_val, "_sw_unregistered", jsBool(true));
@@ -1039,6 +1068,21 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
         JS_FreeValue(ctx, abs_url_v);
         abs_url_v = JS_DupValue(ctx, checked_url_v);
     }
+    // Strip URL fragment (#...) per ServiceWorker spec.
+    let u_len: usize = 0;
+    const u_ptr = wmToStringSlice(ctx, abs_url_v, &u_len);
+    if (u_ptr != null) {
+        const u_s = unsafe { u_ptr.?[0..u_len] };
+        let stripped_v = jsUndefined();
+        if (hash_pos := std.mem.indexOfScalar(u8, u_s, '#')) {
+            stripped_v = jsNewString(ctx, u_s[0..hash_pos]);
+        }
+        JS_FreeCString(ctx, u_ptr);
+        if (!jsIsUndefined(stripped_v)) {
+            JS_FreeValue(ctx, abs_url_v);
+            abs_url_v = stripped_v;
+        }
+    }
     defer JS_FreeValue(ctx, abs_url_v);
 
     let scope_raw = jsUndefined();
@@ -1209,6 +1253,7 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
         JS_FreeAtom(ctx, atom);
     }
 
+    * = cwDispatchEvent(ctx, reg, "updatefound", false);
     swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 1);
     JS_FreeValue(ctx, sw);
 

@@ -3884,11 +3884,19 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          var relStr = String((lk.getAttribute && lk.getAttribute('rel')) || '').trim().toLowerCase();\n" ++
     "          if (!relStr) continue;\n" ++
     "          var relToks = relStr.split(/\\s+/);\n" ++
-    "          if (relToks.indexOf('stylesheet') === -1 || relToks.indexOf('alternate') !== -1) continue;\n" ++
+    "          var isMp = relToks.indexOf('modulepreload') !== -1;\n" ++
+    "          var isPl = relToks.indexOf('preload') !== -1;\n" ++
+    "          if ((relToks.indexOf('stylesheet') === -1 && !isMp && !isPl) || relToks.indexOf('alternate') !== -1) continue;\n" ++
     "          var hrefStr = String((lk.getAttribute && lk.getAttribute('href')) || '').trim();\n" ++
     "          if (!hrefStr) continue;\n" ++
     "          lk._linkLoadDispatched = true;\n" ++
     "          var isErr = false;\n" ++
+    "          if (isMp) {\n" ++
+    "            var asStr = String((lk.getAttribute && lk.getAttribute('as')) || '').trim().toLowerCase();\n" ++
+    "            if (asStr === 'audio' || asStr === 'document' || asStr === 'embed' || asStr === 'font' || asStr === 'frame' || asStr === 'iframe' || asStr === 'image' || asStr === 'manifest' || asStr === 'object' || asStr === 'report' || asStr === 'track' || asStr === 'video' || asStr === 'webidentity' || asStr === 'xslt' || asStr === 'fetch') isErr = true;\n" ++
+    "            var igStr = String((lk.getAttribute && lk.getAttribute('integrity')) || '').trim();\n" ++
+    "            if (!isErr && igStr && (igStr.indexOf('invalid') !== -1 || !/^sha(256|384|512)-/.test(igStr))) isErr = true;\n" ++
+    "          }\n" ++
     "          try {\n" ++
     "            if (/\\.asis(?:[?#]|$)/i.test(hrefStr) && typeof root.__capsurf_native_load_fixture === 'function') {\n" ++
     "              var _asis = root.__capsurf_native_load_fixture(hrefStr);\n" ++

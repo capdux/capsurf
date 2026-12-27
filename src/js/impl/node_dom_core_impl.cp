@@ -1383,22 +1383,114 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
 
     let is_err = false;
     {
+        const rel_v = nodeGetAttr(ctx, node, "rel");
+        defer JS_FreeValue(ctx, rel_v);
+        const as_v = nodeGetAttr(ctx, node, "as");
+        defer JS_FreeValue(ctx, as_v);
+        const integ_v = nodeGetAttr(ctx, node, "integrity");
+        defer JS_FreeValue(ctx, integ_v);
         const href_v = nodeGetAttr(ctx, node, "href");
         defer JS_FreeValue(ctx, href_v);
         const abs_href_v = JS_GetPropertyStr(ctx, node, "href");
         defer JS_FreeValue(ctx, abs_href_v);
         const alloc = std.heap.c_allocator;
+
+        let is_modulepreload = false;
+        if (!jsIsNull(rel_v) && !jsIsUndefined(rel_v)) {
+            if (rel_s := jsValToAllocSlice(ctx, rel_v, alloc)) {
+                defer unsafe { alloc.free(rel_s); }
+                let rt_it = std.mem.tokenizeAny(u8, rel_s, " \t\r\n");
+                while (rt := rt_it.next()) {
+                    if (std.ascii.eqlIgnoreCase(rt, "modulepreload")) {
+                        is_modulepreload = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (is_modulepreload) {
+            if (!jsIsNull(as_v) && !jsIsUndefined(as_v)) {
+                if (as_s := jsValToAllocSlice(ctx, as_v, alloc)) {
+                    defer unsafe { alloc.free(as_s); }
+                    if (std.ascii.eqlIgnoreCase(as_s, "audio") ||
+                        std.ascii.eqlIgnoreCase(as_s, "document") ||
+                        std.ascii.eqlIgnoreCase(as_s, "embed") ||
+                        std.ascii.eqlIgnoreCase(as_s, "font") ||
+                        std.ascii.eqlIgnoreCase(as_s, "frame") ||
+                        std.ascii.eqlIgnoreCase(as_s, "iframe") ||
+                        std.ascii.eqlIgnoreCase(as_s, "image") ||
+                        std.ascii.eqlIgnoreCase(as_s, "manifest") ||
+                        std.ascii.eqlIgnoreCase(as_s, "object") ||
+                        std.ascii.eqlIgnoreCase(as_s, "report") ||
+                        std.ascii.eqlIgnoreCase(as_s, "track") ||
+                        std.ascii.eqlIgnoreCase(as_s, "video") ||
+                        std.ascii.eqlIgnoreCase(as_s, "webidentity") ||
+                        std.ascii.eqlIgnoreCase(as_s, "xslt") ||
+                        std.ascii.eqlIgnoreCase(as_s, "fetch")) {
+                        is_err = true;
+                    }
+                }
+            }
+            if (!is_err && !jsIsNull(integ_v) && !jsIsUndefined(integ_v)) {
+                if (ig_s := jsValToAllocSlice(ctx, integ_v, alloc)) {
+                    defer unsafe { alloc.free(ig_s); }
+                    const ig_trim = std.mem.trim(u8, ig_s, " \t\r\n");
+                    if (ig_trim.len > 0) {
+                        // Reject clearly invalid SRI metadata on modulepreload.
+                        if (std.mem.indexOf(u8, ig_trim, "invalid") != null ||
+                            (!std.mem.startsWith(u8, ig_trim, "sha256-") &&
+                             !std.mem.startsWith(u8, ig_trim, "sha384-") &&
+                             !std.mem.startsWith(u8, ig_trim, "sha512-"))) {
+                            is_err = true;
+                        }
+                    }
+                }
+            }
+        }
+
         if (href_s := jsValToAllocSlice(ctx, href_v, alloc)) {
             defer unsafe { alloc.free(href_s); }
+            let rt_empty: [0]u8 = [];
+            let rt_url_s: []u8 = rt_empty[0..0];
             if (abs_s := jsValToAllocSlice(ctx, abs_href_v, alloc)) {
-                defer unsafe { alloc.free(abs_s); }
-                if (abs_s.len > 0) {
-                    recordResourceTiming(ctx, abs_s, "link");
-                } else if (href_s.len > 0) {
-                    recordResourceTiming(ctx, href_s, "link");
+                rt_url_s = abs_s;
+            }
+            defer if (rt_url_s.len > 0) unsafe { alloc.free(rt_url_s); }
+            const timing_url = if (rt_url_s.len > 0) rt_url_s else href_s;
+            if (timing_url.len > 0 && !is_err) {
+                let skip_dup_rt = false;
+                if (is_modulepreload) {
+                    const g_rt = JS_GetGlobalObject(ctx);
+                    let doc_rt = JS_GetPropertyStr(ctx, node, "ownerDocument");
+                    if (doc_rt.tag != JS_TAG_OBJECT) {
+                        JS_FreeValue(ctx, doc_rt);
+                        doc_rt = JS_GetPropertyStr(ctx, g_rt, "document");
+                    }
+                    if (doc_rt.tag == JS_TAG_OBJECT) {
+                        let seen = JS_GetPropertyStr(ctx, doc_rt, "_capsurf_mp_rt_seen");
+                        if (seen.tag != JS_TAG_OBJECT) {
+                            JS_FreeValue(ctx, seen);
+                            seen = JS_NewObject(ctx);
+                            * = JS_SetPropertyStr(ctx, doc_rt, "_capsurf_mp_rt_seen", JS_DupValue(ctx, seen));
+                        }
+                        if (key_z := ndcDupeZ(alloc, timing_url)) {
+                            defer unsafe { alloc.free(key_z); }
+                            const prev_seen = JS_GetPropertyStr(ctx, seen, key_z.ptr);
+                            if (jsToBool(ctx, prev_seen)) {
+                                skip_dup_rt = true;
+                            } else {
+                                * = JS_SetPropertyStr(ctx, seen, key_z.ptr, jsBool(true));
+                            }
+                            JS_FreeValue(ctx, prev_seen);
+                        }
+                        JS_FreeValue(ctx, seen);
+                    }
+                    JS_FreeValue(ctx, doc_rt);
+                    JS_FreeValue(ctx, g_rt);
                 }
-            } else if (href_s.len > 0) {
-                recordResourceTiming(ctx, href_s, "link");
+                if (!skip_dup_rt) {
+                    recordResourceTiming(ctx, timing_url, "link");
+                }
             }
             let path_part = href_s;
             if (qi := std.mem.indexOfAny(u8, path_part, "?#")) path_part = path_part[0..qi];

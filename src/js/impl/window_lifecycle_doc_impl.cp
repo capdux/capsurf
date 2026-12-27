@@ -783,7 +783,7 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
                         const rs = wldToSliceLower(ctx, alloc, rel_v);
                         let it = std.mem.tokenizeAny(u8, rs, " \t\n\r\x0c");
                         while (tok := it.next()) {
-                            if (std.mem.eql(u8, tok, "stylesheet")) {
+                            if (std.mem.eql(u8, tok, "stylesheet") || std.mem.eql(u8, tok, "modulepreload") || std.mem.eql(u8, tok, "preload")) {
                                 has_stylesheet = true;
                                 break;
                             }

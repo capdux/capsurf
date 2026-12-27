@@ -2247,3 +2247,8 @@
 - 定位 `shim_boot_bridges_impl.cp:528/532` 启动顺序把 13 个内置构造器覆盖回 `Illegal constructor`，在注册完成后重调 `__capsurf_wrap_builtin_html_ctors` 一次性清零全部 12 个 FAIL（`28/28 = 203/203`）。
 - 用 `_capsurf_tt_script_trusted_text` 精确比对 `TrustedScript` 文本未被后续 DOM 操作篡改，避免误拦 `script-messages.js` 的 `"DONE"` 哨兵脚本，`script-enforcement-012~015.html` 全绿且 `001.html` 跃升至 `32/35`。
 - `web_apis_misc_impl.cp` 修复 `navIsDetached` 读 `realm._detached` 与 `navEnsureEntries` 读所属 realm 的 `location.href`，连过 7 个 detached/initial-about-blank 用例。
+
+### Phase 2861–2863 (2026-12-27) — 🚀 **`preload/` `25/27 (92.6%)` + `script-enforcement-001` `34/35`（`wpt-tier1` `920 / 1,933 = 47.59%`）**
+- `service-workers/` 全量复测实锤 **31 例** 统一撞上 `whpEncodeForWorker` 的 `"CapSurf can only transfer ArrayBuffers to a worker"`（待接入 `MessagePort` transfer 桥接）。
+- `preload/` 打通解析期 `modulepreload`/`preload`、`as`/`integrity` 校验、`recordResourceTiming` 去重与 `srcdoc` `<link>` `load` 派发，跃升至 `25/27 (92.6%)`（仅余 2 个 SRI + module1.js 用例）；`node_dom_core_impl.cp` 补齐 `!jsIsNull` 守卫防 `jsValToAllocSlice(jsNull())` 返回 `"null"` 误触发 SRI 失败。
+- `script-enforcement-001.html` 推至 `34/35`（仅余 `setHTMLUnsafe` 二次 `ttRequireHtml` 改为 `__capsurf_raw_setInnerHTML` 即可 `35/35`）。

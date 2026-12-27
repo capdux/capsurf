@@ -83,6 +83,7 @@ import {
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
+import { recordResourceTiming } from "./performance_impl.cp";
 import {
     htmlReflectGetStr,
     htmlReflectSetStr,
@@ -1931,6 +1932,10 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
     defer JS_FreeValue(ctx, resolved_val);
     const resolved = iiToSliceAlloc(ctx, resolved_val, alloc) orelse "";
     defer if (resolved.len > 0) unsafe { alloc.free(resolved); }
+    const rt_img_url = if (resolved.len > 0) resolved else src;
+    if (rt_img_url.len > 0) {
+        recordResourceTiming(ctx, rt_img_url, "img");
+    }
 
     const fx = iiGetKnownFixtureImageInfo(if (resolved.len > 0) resolved else src);
     if (fx.ok) {
@@ -7057,6 +7062,23 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\            var imgLoadAttr = String(el.getAttribute("loading") || "").trim().toLowerCase();
             \\            if (imgSrc && imgLoadAttr !== "lazy") {
             \\              try { globalThis.__capsurf_triggerImageLoad(el, imgSrc); } catch (_eImg) {}
+            \\            }
+            \\          }
+            \\          if (tagLower === "link") {
+            \\            var lnkHref = el.getAttribute("href");
+            \\            var lnkRel = String(el.getAttribute("rel") || "").toLowerCase().split(/\s+/);
+            \\            if (lnkHref && (lnkRel.indexOf("preload") !== -1 || lnkRel.indexOf("modulepreload") !== -1 || lnkRel.indexOf("stylesheet") !== -1)) {
+            \\              (function (targetEl) {
+            \\                var fireLnk = function () {
+            \\                  try {
+            \\                    var ev = new Event("load");
+            \\                    if (typeof targetEl.dispatchEvent === "function") targetEl.dispatchEvent(ev);
+            \\                    if (typeof targetEl.onload === "function") targetEl.onload(ev);
+            \\                  } catch (_eLnk) {}
+            \\                };
+            \\                if (typeof setTimeout === "function") setTimeout(fireLnk, 0);
+            \\                else queueMicrotask(fireLnk);
+            \\              })(el);
             \\            }
             \\          }
             \\        }

@@ -73,6 +73,7 @@ import {
 import { OwnedBytes } from "cap:col";
 import { replaceChildrenOnParent } from "./fragment_shadow_impl.cp";
 import { webidlDefineMethod, webidlThrowTypeError, webidlThrowDOMException } from "../webidl_runtime.cp";
+import { ttRequireHtml } from "./trusted_types_impl.cp";
 
 @c {
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
@@ -8302,8 +8303,11 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
     if (argc == 0) {
         return webidlThrowTypeError(ctx, "Failed to execute 'setHTMLUnsafe' on 'Element': 1 argument required, but only 0 present.");
     }
-    const s = extToStringVal(ctx, unsafe { argv[0] });
-    * = JS_SetPropertyStr(ctx, this_val, "innerHTML", s);
+    const checked_v = ttRequireHtml(ctx, unsafe { argv[0] }, "Element setHTMLUnsafe");
+    if (jsIsException(checked_v)) return jsException();
+    defer JS_FreeValue(ctx, checked_v);
+    const s = extToStringVal(ctx, checked_v);
+    if (JS_SetPropertyStr(ctx, this_val, "innerHTML", s) < 0) return jsException();
     const r = extCallGlobal1(ctx, "__capsurf_processSubtreeTemplates", this_val);
     if (jsIsException(r)) return r;
     JS_FreeValue(ctx, r);

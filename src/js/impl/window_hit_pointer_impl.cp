@@ -2170,6 +2170,15 @@ fn whpEncodeVal(ctx: *JSContext, global: JSValue, v: JSValue, seen_abs: *const M
     return out;
 }
 
+@c fn qjs_whp_encode_for_worker(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const val = whpGetArg(argc, argv, 0);
+    const opts = whpGetArg(argc, argv, 1);
+    return whpEncodeForWorker(ctx, g, val, opts);
+}
+
 fn whpEncodeForWorker(ctx: *JSContext, global: JSValue, value: JSValue, transfer_or_opts: JSValue): JSValue {
     let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
@@ -3748,11 +3757,15 @@ fn installDedicatedWorkers(ctx: *JSContext, global: JSValue) {
     let wdata: [1]JSValue = [ wstate ];
     const up_fn = unsafe { JS_NewCFunctionData2(ctx, whpWorkerOnUpstreamFn, "", 3, 0, 1, @ptrCast(&wdata[0])) };
     unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_worker_on_upstream", JS_DupValue(ctx, up_fn)); }
+    const enc_fn = JS_NewCFunction2(ctx, qjs_whp_encode_for_worker, "__capsurf_encodeForWorker", 2, JS_CFUNC_generic, 0);
+    unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_encodeForWorker", JS_DupValue(ctx, enc_fn)); }
     const gt = unsafe { JS_GetPropertyStr(ctx, global, "globalThis") };
     if (whpIsObj(gt) && !whpSameObj(gt, global)) {
         unsafe { * = JS_SetPropertyStr(ctx, gt, "__capsurf_worker_on_upstream", JS_DupValue(ctx, up_fn)); }
+        unsafe { * = JS_SetPropertyStr(ctx, gt, "__capsurf_encodeForWorker", JS_DupValue(ctx, enc_fn)); }
     }
     JS_FreeValue(ctx, gt);
+    JS_FreeValue(ctx, enc_fn);
     JS_FreeValue(ctx, up_fn);
 
     const w_ctor = unsafe { JS_NewCFunctionData2(ctx, whpWorkerCtorFn, "Worker", 1, 0, 1, @ptrCast(&wdata[0])) };

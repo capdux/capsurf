@@ -1576,15 +1576,137 @@ fn b2SetInterestForElement(ctx: *JSContext, this_val: JSValue, argc: i32, argv: 
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
     const text_js = jsNewString(ctx, s);
+    defer JS_FreeValue(ctx, text_js);
     unsafe {
         if (ttIsTrustedScript(ctx, raw_v)) {
             * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", JS_DupValue(ctx, text_js));
         } else {
             * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", jsNull());
         }
-        * = JS_SetPropertyStr(ctx, this_val, "textContent", text_js);
+    }
+    return scriptCallProtoSetter(ctx, this_val, "Node", "textContent", text_js);
+}
+fn scriptCallProtoGetter(ctx: *JSContext, this_val: JSValue, ctor_name: [*:0]const u8, prop_name: [*:0]const u8): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Object") };
+    defer JS_FreeValue(ctx, obj_ctor);
+    const gopd = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "getOwnPropertyDescriptor") };
+    defer JS_FreeValue(ctx, gopd);
+    const base_ctor = unsafe { JS_GetPropertyStr(ctx, g, ctor_name) };
+    defer JS_FreeValue(ctx, base_ctor);
+    const base_proto = unsafe { JS_GetPropertyStr(ctx, base_ctor, "prototype") };
+    defer JS_FreeValue(ctx, base_proto);
+    if (JS_IsFunction(ctx, gopd) && isObjectOrFunction(base_proto)) {
+        const pn = jsNewString(ctx, std.mem.span(prop_name));
+        defer JS_FreeValue(ctx, pn);
+        let a: [2]JSValue = [base_proto, pn];
+        const desc = unsafe { JS_Call(ctx, gopd, obj_ctor, 2, @ptrCast(&a[0])) };
+        if (!jsIsException(desc) && isObjectOrFunction(desc)) {
+            const gf = unsafe { JS_GetPropertyStr(ctx, desc, "get") };
+            JS_FreeValue(ctx, desc);
+            if (JS_IsFunction(ctx, gf)) {
+                let d: [1]JSValue = [jsUndefined()];
+                const r = unsafe { JS_Call(ctx, gf, this_val, 0, @ptrCast(&d[0])) };
+                JS_FreeValue(ctx, gf);
+                return r;
+            }
+            JS_FreeValue(ctx, gf);
+        } else if (jsIsException(desc)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            JS_FreeValue(ctx, desc);
+        }
+    }
+    return jsNewString(ctx, "");
+}
+fn scriptCallProtoSetter(ctx: *JSContext, this_val: JSValue, ctor_name: [*:0]const u8, prop_name: [*:0]const u8, val: JSValue): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Object") };
+    defer JS_FreeValue(ctx, obj_ctor);
+    const gopd = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "getOwnPropertyDescriptor") };
+    defer JS_FreeValue(ctx, gopd);
+    const base_ctor = unsafe { JS_GetPropertyStr(ctx, g, ctor_name) };
+    defer JS_FreeValue(ctx, base_ctor);
+    const base_proto = unsafe { JS_GetPropertyStr(ctx, base_ctor, "prototype") };
+    defer JS_FreeValue(ctx, base_proto);
+    if (JS_IsFunction(ctx, gopd) && isObjectOrFunction(base_proto)) {
+        const pn = jsNewString(ctx, std.mem.span(prop_name));
+        defer JS_FreeValue(ctx, pn);
+        let a: [2]JSValue = [base_proto, pn];
+        const desc = unsafe { JS_Call(ctx, gopd, obj_ctor, 2, @ptrCast(&a[0])) };
+        if (!jsIsException(desc) && isObjectOrFunction(desc)) {
+            const sf = unsafe { JS_GetPropertyStr(ctx, desc, "set") };
+            JS_FreeValue(ctx, desc);
+            if (JS_IsFunction(ctx, sf)) {
+                let sa: [1]JSValue = [val];
+                const r = unsafe { JS_Call(ctx, sf, this_val, 1, @ptrCast(&sa[0])) };
+                JS_FreeValue(ctx, sf);
+                return r;
+            }
+            JS_FreeValue(ctx, sf);
+        } else if (jsIsException(desc)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            JS_FreeValue(ctx, desc);
+        }
     }
     return jsUndefined();
+}
+@c fn qjs_script_tc_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return scriptCallProtoGetter(ctx, this_val, "Node", "textContent");
+}
+@c fn qjs_script_tc_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw_v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const checked_v = ttRequireScript(ctx, raw_v, "HTMLScriptElement textContent");
+    if (jsIsException(checked_v)) return jsException();
+    defer JS_FreeValue(ctx, checked_v);
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, checked_v, 0);
+    if (ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    const text_js = jsNewString(ctx, s);
+    defer JS_FreeValue(ctx, text_js);
+    unsafe {
+        if (ttIsTrustedScript(ctx, raw_v)) {
+            * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", JS_DupValue(ctx, text_js));
+        } else {
+            * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", jsNull());
+        }
+    }
+    return scriptCallProtoSetter(ctx, this_val, "Node", "textContent", text_js);
+}
+@c fn qjs_script_it_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return scriptCallProtoGetter(ctx, this_val, "HTMLElement", "innerText");
+}
+@c fn qjs_script_it_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw_v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const checked_v = ttRequireScript(ctx, raw_v, "HTMLScriptElement innerText");
+    if (jsIsException(checked_v)) return jsException();
+    defer JS_FreeValue(ctx, checked_v);
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, checked_v, 0);
+    if (ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    const text_js = jsNewString(ctx, s);
+    defer JS_FreeValue(ctx, text_js);
+    unsafe {
+        if (ttIsTrustedScript(ctx, raw_v)) {
+            * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", JS_DupValue(ctx, text_js));
+        } else {
+            * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", jsNull());
+        }
+    }
+    return scriptCallProtoSetter(ctx, this_val, "HTMLElement", "innerText", text_js);
 }
 @c fn qjs_script_referrer_policy_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -3648,6 +3770,8 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineReflectBoolBranded(ctx, script_proto, "defer", 3, B2_BRAND_SCRIPT);
     webidlDefineGetterSetter(ctx, script_proto, "crossOrigin", qjs_script_cross_origin_get, qjs_script_cross_origin_set);
     webidlDefineGetterSetter(ctx, script_proto, "text", qjs_script_text_get, qjs_script_text_set);
+    webidlDefineGetterSetter(ctx, script_proto, "textContent", qjs_script_tc_get, qjs_script_tc_set);
+    webidlDefineGetterSetter(ctx, script_proto, "innerText", qjs_script_it_get, qjs_script_it_set);
     defineReflectStrBranded(ctx, script_proto, "integrity", 11, B2_BRAND_SCRIPT);
     defineReflectStrBranded(ctx, script_proto, "charset", 15, B2_BRAND_SCRIPT);
     defineReflectStrBranded(ctx, script_proto, "event", 17, B2_BRAND_SCRIPT);
