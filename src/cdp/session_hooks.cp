@@ -3016,12 +3016,13 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.preloadResponse = (init && init.preloadResponse !== undefined) ? init.preloadResponse : Promise.resolve(undefined);\n" ++
     "    this.handled = Promise.resolve(undefined);\n" ++
     "    this._respondWithCalled = false;\n" ++
+    "    this._dispatchDone = false;\n" ++
     "    this._responsePromise = null;\n" ++
     "  }\n" ++
     "  FetchEvent.prototype = Object.create(ExtendableEvent.prototype);\n" ++
     "  FetchEvent.prototype.constructor = FetchEvent;\n" ++
     "  FetchEvent.prototype.respondWith = function(r) {\n" ++
-    "    if (this._respondWithCalled) throw new DOMException(\"Failed to execute 'respondWith' on 'FetchEvent': The fetch event has already been responded to.\", 'InvalidStateError');\n" ++
+    "    if (this._dispatchDone || this._respondWithCalled) throw new DOMException(\"Failed to execute 'respondWith' on 'FetchEvent': The fetch event has already been responded to.\", 'InvalidStateError');\n" ++
     "    this._respondWithCalled = true;\n" ++
     "    var pr = Promise.resolve(r);\n" ++
     "    this._responsePromise = pr;\n" ++
@@ -4365,6 +4366,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      _trusted: true\n" ++
     "    });\n" ++
     "    dispatchOnScope('fetch', fe);\n" ++
+    "    Promise.resolve().then(function() { fe._dispatchDone = true; });\n" ++
     "    if (!fe._respondWithCalled || !fe._responsePromise) {\n" ++
     "      return Promise.resolve({ responded: false, response: null });\n" ++
     "    }\n" ++
@@ -4644,6 +4646,16 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    for (var j = 0; j < matched.length; j++) out.push(_winInfo(matched[j]));\n" ++
     "    return JSON.stringify(out);\n" ++
     "  };\n" ++
+    "  function _effectiveWinOrigin(entry, url) {\n" ++
+    "    var w = entry && entry.win;\n" ++
+    "    var fe = entry && entry.frameEl;\n" ++
+    "    try {\n" ++
+    "      if ((w && w._opaqueSandbox) || (fe && fe._opaqueSandbox)) return 'null';\n" ++
+    "      if (w && w.document && w.document._opaqueSandbox) return 'null';\n" ++
+    "      if (w && String(w.origin || '') === 'null') return 'null';\n" ++
+    "    } catch (e) {}\n" ++
+    "    return _originOf(url);\n" ++
+    "  }\n" ++
     "  g.__capsurf_sw_host_get = function(wid, swScope, clientId) {\n" ++
     "    if (!clientId) return '';\n" ++
     "    var swOrig = _swOrigin(wid, swScope);\n" ++
@@ -4652,7 +4664,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      var entry = wins[i];\n" ++
     "      if (String(entry.win.__capsurf_sw_client_id || '') !== clientId) continue;\n" ++
     "      var info = _winInfo(entry);\n" ++
-    "      if (swOrig !== 'null' && _originOf(info.url) !== swOrig) return '';\n" ++
+    "      if (swOrig !== 'null' && _effectiveWinOrigin(entry, info.url) !== swOrig) return '';\n" ++
     "      return JSON.stringify(info);\n" ++
     "    }\n" ++
     "    var pendUrl = _pendingResulting[clientId];\n" ++
@@ -4663,7 +4675,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        var pInfo = _winInfo(pe);\n" ++
     "        var pUrlBase = String(pInfo.url || '').split('#')[0];\n" ++
     "        if (pUrlBase && (pInfo.url === pendUrl || pUrlBase === pendBase)) {\n" ++
-    "          if (swOrig !== 'null' && _originOf(pInfo.url) !== swOrig) return '';\n" ++
+    "          if (swOrig !== 'null' && _effectiveWinOrigin(pe, pInfo.url) !== swOrig) return '';\n" ++
     "          pInfo.id = clientId;\n" ++
     "          return JSON.stringify(pInfo);\n" ++
     "        }\n" ++

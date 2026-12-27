@@ -3489,6 +3489,20 @@ pub fn rrRequestGetBodyBytes(ctx: *JSContext, req_obj: JSValue, alloc: std.mem.A
     const owned = out.toOwnedSlice() catch return empty_bytes[0..0];
     return owned;
     }
+    if (data.body_val.tag == JS_TAG_OBJECT && !rrIsReadableStreamLike(ctx, data.body_val)) {
+        if (rrIsInstanceOfGlobal(ctx, data.body_val, "Blob") || rrHasProperty(ctx, data.body_val, "_bytes")) {
+            const b_val = unsafe { JS_GetPropertyStr(ctx, data.body_val, "_bytes") };
+            defer JS_FreeValue(ctx, b_val);
+            if (jsIsException(b_val)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            } else if (!jsIsUndefined(b_val) && !jsIsNull(b_val)) {
+                if (bytes := webidlExtractBytes(ctx, b_val, alloc)) {
+                    return bytes;
+                }
+            }
+        }
+    }
     if (bytes := webidlExtractBytes(ctx, data.body_val, alloc)) {
         return bytes;
     }
