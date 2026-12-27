@@ -1933,12 +1933,12 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
     const resolved = iiToSliceAlloc(ctx, resolved_val, alloc) orelse "";
     defer if (resolved.len > 0) unsafe { alloc.free(resolved); }
     const rt_img_url = if (resolved.len > 0) resolved else src;
-    if (rt_img_url.len > 0) {
-        recordResourceTiming(ctx, rt_img_url, "img");
-    }
 
     const fx = iiGetKnownFixtureImageInfo(if (resolved.len > 0) resolved else src);
     if (fx.ok) {
+        if (rt_img_url.len > 0) {
+            recordResourceTiming(ctx, rt_img_url, "img");
+        }
         if (fx.has_solid_red) {
             const arr = JS_NewArray(ctx);
             * = JS_SetPropertyUint32(ctx, arr, 0, jsInt(255));
@@ -1978,6 +1978,9 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
                         // (including missing files like brokenimg.jpg); fall through to fetch
                         // so HTTP status distinguishes 200 load vs 404 error.
                     } else {
+                        if (rt_img_url.len > 0) {
+                            recordResourceTiming(ctx, rt_img_url, "img");
+                        }
                         const rd = iiSniffRasterImageBytes(fbytes);
                         if (rd.ok) {
                             iiSetImageLoadedState(ctx, img, src_val, rd.w, rd.h, false, false);
@@ -2000,6 +2003,9 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
                         return jsUndefined();
                     }
                 } else {
+                    if (rt_img_url.len > 0) {
+                        recordResourceTiming(ctx, rt_img_url, "img");
+                    }
                     iiSetImageLoadedState(ctx, img, src_val, 0, 0, false, true);
                     iiDispatchImageEvent(ctx, img, "error");
                     return jsUndefined();
@@ -2019,6 +2025,9 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
         return jsUndefined();
     }
 
+    if (rt_img_url.len > 0) {
+        recordResourceTiming(ctx, rt_img_url, "img");
+    }
     iiSetImageLoadedState(ctx, img, src_val, 0, 0, false, true);
     iiDispatchImageEvent(ctx, img, "error");
     return jsUndefined();
@@ -2069,6 +2078,7 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
     * = JS_ToInt32(ctx, &seq, prev_seq);
     JS_FreeValue(ctx, prev_seq);
     seq += 1;
+    unsafe { * = JS_SetPropertyStr(ctx, img, "_imgLoadStarted", jsBool(true)); }
     unsafe { * = JS_SetPropertyStr(ctx, img, "_imgLoadSeq", jsInt(seq)); }
     unsafe { * = JS_SetPropertyStr(ctx, img, "_imgComplete", jsBool(false)); }
     unsafe { * = JS_SetPropertyStr(ctx, img, "_imgError", jsBool(false)); }
@@ -4481,10 +4491,16 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\        }
             \\      }
             \\    }
-            \\    var kids = node._children || node.childNodes || [];
+            \\    var kids = (node._children && node._children.length > 0) ? node._children : (node.childNodes || []);
             \\    for (var i = 0; i < kids.length; i++) scanMeta(kids[i]);
             \\  }
             \\  scanMeta(doc);
+            \\  if (!metaRefresh && typeof doc.querySelectorAll === "function") {
+            \\    try {
+            \\      var allMetas = doc.querySelectorAll("meta");
+            \\      for (var mi = 0; mi < allMetas.length; mi++) scanMeta(allMetas[mi]);
+            \\    } catch (_eMrQsa) {}
+            \\  }
             \\  if (metaRefresh && win && win.frameElement && typeof globalThis.__capsurf_navigate_iframe === "function" && typeof setTimeout === "function") {
             \\    var mrFrame = win.frameElement;
             \\    var mrSeq = mrFrame._navSeq || 0;
@@ -7736,7 +7752,13 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    }
             \\  } else if (!isJsUrlEarly && navType !== "replace" && typeof resolvedUrl === "string" && resolvedUrl) {
             \\    if (iframeEl._contentWindow && iframeEl._contentWindow.history && typeof iframeEl._contentWindow.history._capsurf_recordDocNav === "function") {
+            \\      if (iframeEl._pendingInitNavUrl) {
+            \\        try { iframeEl._contentWindow.history._capsurf_recordDocNav(iframeEl._pendingInitNavUrl); } catch (_) {}
+            \\        iframeEl._pendingInitNavUrl = "";
+            \\      }
             \\      try { iframeEl._contentWindow.history._capsurf_recordDocNav(resolvedUrl); } catch (_) {}
+            \\    } else if (!iframeEl._pendingInitNavUrl) {
+            \\      iframeEl._pendingInitNavUrl = resolvedUrl;
             \\    }
             \\  }
             \\  if (__hasUnloadTiming && iframeEl._contentWindow && iframeEl._contentWindow.performance && typeof globalThis.__capsurf_perf_record_unload === "function") {
@@ -10145,7 +10167,7 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\      img.dispatchEvent(new Event("error"));
         \\      return;
         \\    }
-        \\    nativeFetch(resolvedSrc).then(function(resp) {
+        \\    nativeFetch(resolvedSrc, { _resourceType: "img" }).then(function(resp) {
         \\      if (img._imgLoadSeq !== seq) return null;
         \\      if (!resp || !resp.ok) throw new Error("http");
         \\      return resp.arrayBuffer();

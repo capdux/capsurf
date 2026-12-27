@@ -1525,6 +1525,30 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
             }
             defer if (rt_url_s.len > 0) unsafe { alloc.free(rt_url_s); }
             const timing_url = if (rt_url_s.len > 0) rt_url_s else href_s;
+            if (timing_url.len > 0 && !is_err && is_stylesheet) {
+                const g_lcsp = JS_GetGlobalObject(ctx);
+                const lcsp_fn = JS_GetPropertyStr(ctx, g_lcsp, "__capsurf_native_check_link_csp");
+                if (JS_IsFunction(ctx, lcsp_fn)) {
+                    let lnonce_v = JS_GetPropertyStr(ctx, node, "nonce");
+                    if (!jsToBool(ctx, lnonce_v)) {
+                        JS_FreeValue(ctx, lnonce_v);
+                        lnonce_v = nodeGetAttr(ctx, node, "nonce");
+                    }
+                    const lurl_v = jsNewString(ctx, timing_url);
+                    let lcargs: [2]JSValue = [lurl_v, lnonce_v];
+                    const lcr = unsafe { JS_Call(ctx, lcsp_fn, g_lcsp, 2, @ptrCast(&lcargs[0])) };
+                    JS_FreeValue(ctx, lurl_v);
+                    JS_FreeValue(ctx, lnonce_v);
+                    if (jsIsException(lcr)) {
+                        clearExc(ctx);
+                    } else {
+                        if (!jsToBool(ctx, lcr)) is_err = true;
+                        JS_FreeValue(ctx, lcr);
+                    }
+                }
+                JS_FreeValue(ctx, lcsp_fn);
+                JS_FreeValue(ctx, g_lcsp);
+            }
             if (timing_url.len > 0 && !is_err) {
                 let skip_dup_rt = false;
                 if (is_modulepreload) {
@@ -1825,6 +1849,35 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                         * = JS_SetPropertyStr(ctx, node, "_capsurf_script_executed", jsBool(true));
                         * = JS_SetPropertyStr(ctx, node, "_capsurfScriptFetched", jsBool(true));
                         const g = JS_GetGlobalObject(ctx);
+                        const csp_ext_fn = JS_GetPropertyStr(ctx, g, "__capsurf_native_check_script_csp");
+                        if (JS_IsFunction(ctx, csp_ext_fn)) {
+                            let n_val = JS_GetPropertyStr(ctx, node, "nonce");
+                            if (!jsToBool(ctx, n_val)) {
+                                JS_FreeValue(ctx, n_val);
+                                n_val = nodeGetAttr(ctx, node, "nonce");
+                            }
+                            const int_val = nodeGetAttr(ctx, node, "integrity");
+                            let cargs: [5]JSValue = [jsBool(false), resolved_src_val, n_val, int_val, jsBool(false)];
+                            const cr = unsafe { JS_Call(ctx, csp_ext_fn, g, 5, @ptrCast(&cargs[0])) };
+                            JS_FreeValue(ctx, n_val);
+                            JS_FreeValue(ctx, int_val);
+                            if (jsIsException(cr)) {
+                                clearExc(ctx);
+                            } else {
+                                const allowed = jsToBool(ctx, cr);
+                                JS_FreeValue(ctx, cr);
+                                if (!allowed) {
+                                    JS_FreeValue(ctx, csp_ext_fn);
+                                    JS_FreeValue(ctx, g);
+                                    let fdata: [1]JSValue = [node];
+                                    const err_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_ndc_script_error_dispatch_cb, "scriptErrDispatch", 0, 0, 1, @ptrCast(&fdata[0])) };
+                                    scheduleMicrotaskOrTimeout(ctx, err_cb, false);
+                                    JS_FreeValue(ctx, err_cb);
+                                    return;
+                                }
+                            }
+                        }
+                        JS_FreeValue(ctx, csp_ext_fn);
                         let native_fetch = JS_GetPropertyStr(ctx, g, "__capsurf_native_fetch");
                         if (!JS_IsFunction(ctx, native_fetch)) {
                             JS_FreeValue(ctx, native_fetch);
@@ -1887,6 +1940,30 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                             if (code_str.len > 0) {
                                 const g = JS_GetGlobalObject(ctx);
                                 defer JS_FreeValue(ctx, g);
+                                const csp_inl_fn = JS_GetPropertyStr(ctx, g, "__capsurf_native_check_script_csp");
+                                if (JS_IsFunction(ctx, csp_inl_fn)) {
+                                    let n_val = JS_GetPropertyStr(ctx, node, "nonce");
+                                    if (!jsToBool(ctx, n_val)) {
+                                        JS_FreeValue(ctx, n_val);
+                                        n_val = nodeGetAttr(ctx, node, "nonce");
+                                    }
+                                    const empty_int = jsNewString(ctx, "");
+                                    let cargs: [5]JSValue = [jsBool(true), code_val, n_val, empty_int, jsBool(false)];
+                                    const cr = unsafe { JS_Call(ctx, csp_inl_fn, g, 5, @ptrCast(&cargs[0])) };
+                                    JS_FreeValue(ctx, n_val);
+                                    JS_FreeValue(ctx, empty_int);
+                                    if (jsIsException(cr)) {
+                                        clearExc(ctx);
+                                    } else {
+                                        const allowed = jsToBool(ctx, cr);
+                                        JS_FreeValue(ctx, cr);
+                                        if (!allowed) {
+                                            JS_FreeValue(ctx, csp_inl_fn);
+                                            return;
+                                        }
+                                    }
+                                }
+                                JS_FreeValue(ctx, csp_inl_fn);
                                 let doc = JS_GetPropertyStr(ctx, node, "ownerDocument");
                                 if (jsIsNull(doc) || jsIsUndefined(doc)) {
                                     JS_FreeValue(ctx, doc);

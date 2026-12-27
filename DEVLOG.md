@@ -2299,3 +2299,9 @@
 ### Phase 2938 (2026-12-28) — **新会话接力首提交（`1,399 / 1,933 = 72.37%`，总计 `13,096 / 13,734`）**
 - 验收 `temp/p2938_ready.patch`：`transition-realms-and-identity.html` 转绿（`+1 PASS`），`fetch-event.https.html` `25 -> 26/43`，`activeelement-after-focusing-same-site-iframe.html` 保持 `2/2`。
 - 实锤 `activeelement-after-immediately-focusing-*-iframe.html` 仍失败根因：CapSurf 解析 `<iframe src>` 同步执行脚本，`outer.html` 在 `</iframe>` 后紧跟的同步 `<script>` 调 `focus()`/`blur()` 时 `body.onfocus`/`onblur` 已赋值；区别在于此时外层 `document.readyState === "loading"`（对比 `activeelement-after-focusing-*` 在 `window.onload` 内调用）。
+
+### Phase 2939 (2026-12-28) — **单轮 `+11 PASS / 0 回归`，`wpt-tier1` 突破 `1,410 / 1,933 (72.94%)`，总计 `13,107 / 13,734 (95.43%)`**
+- **CSP `1/2` 集群 6/6 一网打尽**：`wpt_native_runner.cp` + `node_dom_core_impl.cp` 补齐 `g.eval` 非字符串放行、`.sub.headers` + 独立 `report-only` CSP 策略表与动态 `<script>`/`<link>`/`@import` CSP 校验。
+- **SW `claim` & `url-parsing` 双转绿**：`qjs_sw_container_get_controller` 遍历 `_sw_regs` 按同 `_sw_storage_key` 选取最长匹配 scope 且允许未激活更长 scope 阻断短 scope（`claim-not-using-registration.https.html` 2/2）；默认 scope 相对 `abs_url_v` 解析 `"./"`（`url-parsing.https.html` 3/3）。
+- **回归即撤**：`html_element_impl.cp` 外层 `document.readyState === "loading"` 门控误伤 `activeelement-after-focusing-same-site-iframe.html`（`2/2 -> 1/2`），当轮回退恢复 **2/2 PASS**。
+- **推进中**：`CustomElementRegistry-upgrade.html` `2->3/5`、`cached-image-gets-single-entry.html` `7->4` 条、`performance-timeline.https.html` `undefined->NaN`。

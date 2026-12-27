@@ -5136,8 +5136,7 @@ fn heScheduleIframeBodyFocusEvent(ctx: *JSContext, global: JSValue, target: JSVa
     if (!isObjectOrFunction(body)) return;
 
     // Do not defer a synthetic focus/blur task onto an inner iframe body that has no
-    // handler registered yet at the moment focus()/blur() runs (e.g. when focus()/blur()
-    // is called synchronously during outer parsing before the iframe's scripts execute).
+    // handler registered yet at the moment focus()/blur() runs.
     if (std.mem.eql(u8, ev_name, "focus")) {
         const on_fn = unsafe { JS_GetPropertyStr(ctx, body, "onfocus") };
         if (jsIsException(on_fn)) {
@@ -5857,7 +5856,7 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
         if (!heResetStickyScrollIfNeeded(ctx, global, this_val)) {
             const siv_if = unsafe { JS_GetPropertyStr(ctx, this_val, "scrollIntoViewIfNeeded") };
             if (JS_IsFunction(ctx, siv_if)) {
-                const sres = jsCall1(ctx, siv_if, this_val, jsBool(false));
+                const sres = jsCall1(ctx, siv_if, this_val, jsBool(true));
                 if (jsIsException(sres)) heClearExc(ctx);
                 JS_FreeValue(ctx, sres);
                 JS_FreeValue(ctx, siv_if);

@@ -314,6 +314,17 @@ fn isCtxCrossOriginIsolated(ctx: *JSContext): bool {
     return jsToBool(ctx, flag);
 }
 
+pub fn perfMonotonicNs(): u64 {
+    return osMonotonicNs();
+}
+
+fn monotonicNsToMs(target_ns: u64, origin_ns: u64, isolated: bool): f64 {
+    const diff_ns: u64 = if (target_ns >= origin_ns) target_ns - origin_ns else 0;
+    const res_ns: u64 = if (isolated) 5000 else 125000;
+    const coarsened_ns = (diff_ns / res_ns) * res_ns;
+    return @as(f64, @floatFromInt(coarsened_ns)) / 1000000.0;
+}
+
 fn monotonicNowMs(origin_ns: u64, isolated: bool): f64 {
     const now_ns = osMonotonicNs();
     const diff_ns: u64 = if (now_ns >= origin_ns) now_ns - origin_ns else 0;
@@ -927,9 +938,44 @@ pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: [
     recordResourceTimingWithBlocking(ctx, name, initiator_type, false);
 }
 
+pub fn recordResourceTimingForWindow(
+    ctx: *JSContext,
+    owner_win: JSValue,
+    name: []const u8,
+    initiator_type: []const u8,
+    start_mono_ns: u64,
+) {
+    if (name.len == 0) return;
+    let pdata_opt: (*PerfData)? = null;
+    if (owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) {
+        const perf_val = unsafe { JS_GetPropertyStr(ctx, owner_win, "performance") };
+        if (jsIsException(perf_val)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            if (perf_val.tag == JS_TAG_OBJECT && !jsIsNull(perf_val)) {
+                pdata_opt = getPerfPtr(ctx, perf_val);
+            }
+            JS_FreeValue(ctx, perf_val);
+        }
+    }
+    const pdata = pdata_opt ?? getGlobalPerfData(ctx) ?? return;
+    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, false, start_mono_ns);
+}
+
 pub fn recordResourceTimingWithBlocking(ctx: *JSContext, name: []const u8, initiator_type: []const u8, render_blocking: bool) {
     if (name.len == 0) return;
     const pdata = getGlobalPerfData(ctx) ?? return;
+    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0);
+}
+
+fn recordResourceTimingIntoPerf(
+    ctx: *JSContext,
+    pdata: *PerfData,
+    name: []const u8,
+    initiator_type: []const u8,
+    render_blocking: bool,
+    start_mono_ns: u64,
+) {
     const data = allocPerfEntryData() ?? return;
     const obj = JS_NewObjectClass(ctx, g_perf_resource_class_id);
     if (jsIsException(obj)) {
@@ -940,22 +986,29 @@ pub fn recordResourceTimingWithBlocking(ctx: *JSContext, name: []const u8, initi
         unsafe { std.heap.c_allocator.destroy(data); }
         return;
     }
-    const now_ms = monotonicNowMs(pdata.origin_mono_ns, isCtxCrossOriginIsolated(ctx));
+    const isolated = isCtxCrossOriginIsolated(ctx);
+    const now_ms = monotonicNowMs(pdata.origin_mono_ns, isolated);
+    let start_ms = now_ms;
+    if (start_mono_ns > 0) {
+        const cand = monotonicNsToMs(start_mono_ns, pdata.origin_mono_ns, isolated);
+        start_ms = if (cand <= now_ms) cand else now_ms;
+    }
+    const dur_ms = if (now_ms >= start_ms) now_ms - start_ms else 0.0;
     const same_origin = isSameOriginUrl(ctx, name);
     data.name = dupeBytesC(name);
     data.entry_type = dupeBytesC("resource");
     data.initiator_type = dupeBytesC(initiator_type);
     data.initiator_url = getDocLocationHrefC(ctx);
     data.render_blocking = render_blocking;
-    data.start_time = now_ms;
-    data.duration = 0.0;
-    data.fetch_start = now_ms;
+    data.start_time = start_ms;
+    data.duration = dur_ms;
+    data.fetch_start = start_ms;
     if (same_origin) {
-        data.domain_lookup_start = now_ms;
-        data.domain_lookup_end = now_ms;
-        data.connect_start = now_ms;
-        data.connect_end = now_ms;
-        data.request_start = now_ms;
+        data.domain_lookup_start = start_ms;
+        data.domain_lookup_end = start_ms;
+        data.connect_start = start_ms;
+        data.connect_end = start_ms;
+        data.request_start = start_ms;
         data.response_start = now_ms;
         data.transfer_size = 300.0;
     }

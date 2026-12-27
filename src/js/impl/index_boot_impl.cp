@@ -877,6 +877,97 @@ fn ibGetLowerTag(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): []u8! 
     return ibAsciiLowerAlloc(alloc, raw);
 }
 
+fn ibCopyCloneCustomElementRegistry(ctx: *JSContext, src: JSValue, dst: JSValue, deep: bool) {
+    if (!ibIsObj(src) || !ibIsObj(dst)) return;
+    let has_cer = false;
+    let cer_val = jsNull();
+    const src_has_v = JS_GetPropertyStr(ctx, src, "_hasCustomElementRegistry");
+    if (jsIsException(src_has_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else {
+        if (jsToBool(ctx, src_has_v)) {
+            has_cer = true;
+            let cv = JS_GetPropertyStr(ctx, src, "_customElementRegistry");
+            if (jsIsException(cv)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                cv = jsNull();
+            } else if (jsIsUndefined(cv)) {
+                JS_FreeValue(ctx, cv);
+                cv = jsNull();
+            }
+            cer_val = cv;
+        }
+        JS_FreeValue(ctx, src_has_v);
+    }
+    if (!has_cer) {
+        const get_root = JS_GetPropertyStr(ctx, src, "getRootNode");
+        if (JS_IsFunction(ctx, get_root)) {
+            const n_root = JS_Call(ctx, get_root, src, 0, unsafe { @ptrCast(&ib_dummy_argv[0]) });
+            if (jsIsException(n_root)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else if (ibIsObj(n_root)) {
+                const r_has_v = JS_GetPropertyStr(ctx, n_root, "_hasCustomElementRegistry");
+                if (jsIsException(r_has_v)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else {
+                    if (jsToBool(ctx, r_has_v)) {
+                        has_cer = true;
+                        let cv = JS_GetPropertyStr(ctx, n_root, "_customElementRegistry");
+                        if (jsIsException(cv)) {
+                            JS_FreeValue(ctx, JS_GetException(ctx));
+                            cv = jsNull();
+                        } else if (jsIsUndefined(cv)) {
+                            JS_FreeValue(ctx, cv);
+                            cv = jsNull();
+                        }
+                        cer_val = cv;
+                    }
+                    JS_FreeValue(ctx, r_has_v);
+                }
+            }
+            JS_FreeValue(ctx, n_root);
+        }
+        JS_FreeValue(ctx, get_root);
+    }
+    if (has_cer) {
+        unsafe {
+            * = JS_DefinePropertyValueStr(ctx, dst, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            * = JS_DefinePropertyValueStr(ctx, dst, "_customElementRegistry", cer_val, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        }
+    } else {
+        JS_FreeValue(ctx, cer_val);
+    }
+    if (deep) {
+        let s_kids = JS_GetPropertyStr(ctx, src, "childNodes");
+        if (!ibIsObj(s_kids)) {
+            JS_FreeValue(ctx, s_kids);
+            s_kids = JS_GetPropertyStr(ctx, src, "_children");
+        }
+        let d_kids = JS_GetPropertyStr(ctx, dst, "childNodes");
+        if (!ibIsObj(d_kids)) {
+            JS_FreeValue(ctx, d_kids);
+            d_kids = JS_GetPropertyStr(ctx, dst, "_children");
+        }
+        if (ibIsObj(s_kids) && ibIsObj(d_kids)) {
+            const s_len = ibGetArrayLen(ctx, s_kids);
+            const d_len = ibGetArrayLen(ctx, d_kids);
+            const min_len = if (s_len < d_len) s_len else d_len;
+            let ci: i32 = 0;
+            while (ci < min_len) : (ci += 1) {
+                const sc = JS_GetPropertyUint32(ctx, s_kids, @as(u32, ci));
+                const dc = JS_GetPropertyUint32(ctx, d_kids, @as(u32, ci));
+                if (ibGetNodeType(ctx, sc) == 1 && ibGetNodeType(ctx, dc) == 1) {
+                    ibCopyCloneCustomElementRegistry(ctx, sc, dc, true);
+                }
+                JS_FreeValue(ctx, sc);
+                JS_FreeValue(ctx, dc);
+            }
+        }
+        JS_FreeValue(ctx, s_kids);
+        JS_FreeValue(ctx, d_kids);
+    }
+}
+
 fn ibCopyCloneFormState(ctx: *JSContext, src: JSValue, dst: JSValue, deep: bool): JSValue {
     if (!ibIsObj(src) || !ibIsObj(dst)) return JS_DupValue(ctx, dst);
     const via_ns_v = JS_GetPropertyStr(ctx, src, "_viaNS");
@@ -938,16 +1029,8 @@ fn ibCopyCloneFormState(ctx: *JSContext, src: JSValue, dst: JSValue, deep: bool)
         JS_FreeValue(ctx, as_val);
     }
 
-    // Custom element registry (scoped / null registry)
-    const has_cer = JS_GetPropertyStr(ctx, src, "_hasCustomElementRegistry");
-    if (jsToBool(ctx, has_cer)) {
-        const cer_val = JS_GetPropertyStr(ctx, src, "_customElementRegistry");
-        unsafe {
-            * = JS_DefinePropertyValueStr(ctx, dst, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
-            * = JS_DefinePropertyValueStr(ctx, dst, "_customElementRegistry", cer_val, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
-        }
-    }
-    JS_FreeValue(ctx, has_cer);
+    // Custom element registry (scoped / null registry, including root inheritance)
+    ibCopyCloneCustomElementRegistry(ctx, src, dst, false);
 
     // ShadowRoot clonable
     const sr = JS_GetPropertyStr(ctx, src, "_shadowRoot");
@@ -1312,6 +1395,9 @@ fn ibUpgradeCustomTree(ctx: *JSContext, node: JSValue, deep: bool, get_def: JSVa
         JS_FreeValue(ctx, cloned);
         upgraded = ur;
     }
+
+    // Propagate scoped/null customElementRegistry before upgrading cloned custom elements.
+    ibCopyCloneCustomElementRegistry(ctx, this_val, upgraded, deep);
 
     const get_def = JS_GetPropertyStr(ctx, gt, "__capsurf_getCustomElementDefinition");
     const up_ce = JS_GetPropertyStr(ctx, gt, "upgradeCustomElement");

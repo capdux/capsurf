@@ -2706,8 +2706,8 @@ fn getScrollChainParent(ctx: *JSContext, node: JSValue): JSValue {
     return pn;
 }
 
-fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inline_align: []const u8, only_if_needed: bool) {
-    if (el.tag != JS_TAG_OBJECT) return;
+fn scrollIntoViewInternalDepth(ctx: *JSContext, el: JSValue, block: []const u8, inline_align: []const u8, only_if_needed: bool, frame_depth: u32) {
+    if (el.tag != JS_TAG_OBJECT || frame_depth >= 16) return;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     let doc = JS_GetPropertyStr(ctx, el, "ownerDocument");
@@ -2899,6 +2899,54 @@ fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inlin
         if (jsIsException(res)) clearPendingException(ctx);
         JS_FreeValue(ctx, res);
     }
+
+    // CSSOM View: propagate scroll-into-view to enclosing browsing context container (iframe).
+    let frame_el = if (doc.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc, "_iframeElement") else jsNull();
+    if (jsIsException(frame_el)) {
+        clearPendingException(ctx);
+        frame_el = jsNull();
+    }
+    if (frame_el.tag != JS_TAG_OBJECT && win.tag == JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, frame_el);
+        frame_el = JS_GetPropertyStr(ctx, win, "_frameElement");
+        if (jsIsException(frame_el)) {
+            clearPendingException(ctx);
+            frame_el = jsNull();
+        }
+    }
+    if (frame_el.tag != JS_TAG_OBJECT && win.tag == JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, frame_el);
+        frame_el = JS_GetPropertyStr(ctx, win, "frameElement");
+        if (jsIsException(frame_el)) {
+            clearPendingException(ctx);
+            frame_el = jsNull();
+        }
+    }
+    defer JS_FreeValue(ctx, frame_el);
+    if (frame_el.tag == JS_TAG_OBJECT) {
+        const is_popup_v = JS_GetPropertyStr(ctx, frame_el, "_isTopLevelPopup");
+        const is_popup = if (jsIsException(is_popup_v)) blk: {
+            clearPendingException(ctx);
+            break :blk false;
+        } else JS_ToBool(ctx, is_popup_v) > 0;
+        JS_FreeValue(ctx, is_popup_v);
+        if (!is_popup) {
+            const p_doc = JS_GetPropertyStr(ctx, frame_el, "ownerDocument");
+            if (jsIsException(p_doc)) {
+                clearPendingException(ctx);
+            } else {
+                const diff_doc = p_doc.tag == JS_TAG_OBJECT && !isSameJsObj(p_doc, doc);
+                JS_FreeValue(ctx, p_doc);
+                if (diff_doc) {
+                    scrollIntoViewInternalDepth(ctx, frame_el, block, inline_align, only_if_needed, frame_depth + 1);
+                }
+            }
+        }
+    }
+}
+
+fn scrollIntoViewInternal(ctx: *JSContext, el: JSValue, block: []const u8, inline_align: []const u8, only_if_needed: bool) {
+    scrollIntoViewInternalDepth(ctx, el, block, inline_align, only_if_needed, 0);
 }
 
 @c fn qjs_element_scroll_into_view(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

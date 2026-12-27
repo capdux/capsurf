@@ -50,7 +50,7 @@ import {
     responseGetClassId,
     rrRequestHasBodyStream,
 } from "./request_response_impl.cp";
-import { recordResourceTiming } from "./performance_impl.cp";
+import { perfMonotonicNs, recordResourceTiming, recordResourceTimingForWindow } from "./performance_impl.cp";
 import { privateNetworkRefusal } from "../../net/private_network.cp";
 import {
     JSRuntime,
@@ -163,6 +163,7 @@ pub struct FetchAsyncState {
     is_navigation: bool,
     initiator_type: []u8,
     settled: bool,
+    start_mono_ns: u64,
     sw_wid: i32,
     sw_ctrl_win: JSValue,
     sw_url: []u8,
@@ -1357,7 +1358,7 @@ fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
     st.settled = true;
     if (!st.is_navigation) {
         const init_type = if (st.initiator_type.len > 0) st.initiator_type else "fetch";
-        recordResourceTiming(ctx, st.url, init_type);
+        recordResourceTimingForWindow(ctx, st.sw_ctrl_win, st.url, init_type, st.start_mono_ns);
     } else if (std.mem.eql(u8, st.initiator_type, "iframe") || std.mem.eql(u8, st.initiator_type, "document")) {
         if (st.url.len > 0 && !std.ascii.startsWithIgnoreCase(st.url, "about:") && !std.ascii.startsWithIgnoreCase(st.url, "data:")) {
             recordResourceTiming(ctx, st.url, "iframe");
@@ -2639,6 +2640,7 @@ fn fcExecuteHttpFetch(
         is_navigation: is_navigation,
         initiator_type: fcAllocCopy(alloc, initiator_type),
         settled: false,
+        start_mono_ns: perfMonotonicNs(),
         sw_wid: sw_wid,
         sw_ctrl_win: JS_DupValue(ctx, ctrl_win),
         sw_url: if (sw_wid > 0) fcAllocCopy(alloc, initial_url) else g_empty_u8[0..0],
