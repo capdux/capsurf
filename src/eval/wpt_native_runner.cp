@@ -10618,7 +10618,25 @@ fn wptMakeHttpMetaJson(
     const raw_url = std.mem.trim(u8, unsafe { u_ptr.?[0..u_len] }, " \t\r\n");
     if (raw_url.len < 11 || !std.ascii.startsWithIgnoreCase(raw_url, "javascript:")) return jsBool(true);
     const code = raw_url[11..];
-    const checked = ttRequireScriptForNavigation(raw_ctx, code, "HTMLAnchorElement href");
+    let sink_buf: [64]u8 = [0; 64];
+    let sink_name: []const u8 = "HTMLAnchorElement href";
+    if (argc >= 2) {
+        const sarg = unsafe { argv[1] };
+        if (!jsIsUndefined(sarg) && !jsIsNull(sarg)) {
+            let slen: usize = 0;
+            const scstr = unsafe { JS_ToCStringLen2(raw_ctx, &slen, sarg, 0) };
+            if (scstr != null) {
+                const copy_len = @min(slen, sink_buf.len);
+                let i: usize = 0;
+                while (i < copy_len) : (i += 1) {
+                    sink_buf[i] = unsafe { scstr.?[i] };
+                }
+                unsafe { JS_FreeCString(raw_ctx, scstr); }
+                if (copy_len > 0) sink_name = sink_buf[0..copy_len];
+            }
+        }
+    }
+    const checked = ttRequireScriptForNavigation(raw_ctx, code, sink_name);
     if (jsIsNull(checked)) {
         return jsBool(false);
     }

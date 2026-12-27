@@ -369,6 +369,11 @@ fn fcAsciiEqIgnoreCase(a: []const u8, b: []const u8): bool {
     return true;
 }
 
+fn fcAsciiStartsWithIgnoreCase(s: []const u8, prefix: []const u8): bool {
+    if (s.len < prefix.len) return false;
+    return fcAsciiEqIgnoreCase(s[0..prefix.len], prefix);
+}
+
 fn fcTrimAscii(s: []const u8): []const u8 {
     let start: usize = 0;
     while (start < s.len && (s[start] == ' ' || s[start] == '\t' || s[start] == '\n' || s[start] == '\r' || s[start] == '\x0c')) : (start += 1) {}
@@ -2173,6 +2178,19 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
 
     if (!is_post) {
         // GET submission
+        if (fcAsciiStartsWithIgnoreCase(fcTrimAscii(target_url_s), "javascript:")) {
+            if (fcIsObj(target_iframe) && has_nav_iframe) {
+                let is_same_doc_hash = false;
+                if (!fcDispatchTargetIframeNavigateEvent(ctx, g, target_iframe, form, submitter, target_url_v, false, jsNull(), &is_same_doc_hash)) return;
+                const res = fcCall2(ctx, nav_iframe_fn, holder, target_iframe, target_url_v);
+                JS_FreeValue(ctx, res);
+                return;
+            }
+            fcDeleteProp(ctx, holder, "__capsurf_pending_navigation_post");
+            if (!fcDispatchFormNavigateEvent(ctx, g, form, submitter, target_url_v, false, jsNull())) return;
+            navigateTo(ctx, target_url_v);
+            return;
+        }
         let base_end: usize = target_url_s.len;
         if (q_idx := std.mem.indexOfScalar(u8, target_url_s, '?')) base_end = q_idx;
         if (h_idx := std.mem.indexOfScalar(u8, target_url_s[0..base_end], '#')) base_end = h_idx;
@@ -4003,6 +4021,52 @@ fn computeSelectedIndex(ctx: *JSContext, select_el: JSValue): i32 {
     return jsBool(fcIsSameElement(ctx, opt_at, this_val));
 }
 
+fn fcSyncSelectedContent(ctx: *JSContext, owner: JSValue) {
+    if (!fcIsObj(owner)) return;
+    const sel_q = jsNewString(ctx, "selectedcontent");
+    const sc = fcCallMethod1(ctx, owner, "querySelector", sel_q);
+    JS_FreeValue(ctx, sel_q);
+    defer JS_FreeValue(ctx, sc);
+    if (!fcIsObj(sc)) return;
+
+    let rm_guard: u32 = 0;
+    while (rm_guard < 1024) : (rm_guard += 1) {
+        const fc = unsafe { JS_GetPropertyStr(ctx, sc, "firstChild") };
+        if (!fcIsObj(fc)) {
+            JS_FreeValue(ctx, fc);
+            break;
+        }
+        const rm_res = fcCallMethod1(ctx, sc, "removeChild", fc);
+        JS_FreeValue(ctx, rm_res);
+        JS_FreeValue(ctx, fc);
+    }
+
+    const sel_idx = fcGetPropI32(ctx, owner, "selectedIndex", -1);
+    if (sel_idx < 0) return;
+    const opts = unsafe { JS_GetPropertyStr(ctx, owner, "options") };
+    defer JS_FreeValue(ctx, opts);
+    const sel_opt = JS_GetPropertyUint32(ctx, opts, @as(u32, @intCast(sel_idx)));
+    defer JS_FreeValue(ctx, sel_opt);
+    if (!fcIsObj(sel_opt)) return;
+
+    const child_nodes = unsafe { JS_GetPropertyStr(ctx, sel_opt, "childNodes") };
+    defer JS_FreeValue(ctx, child_nodes);
+    const cn_len = fcGetPropU32(ctx, child_nodes, "length");
+    let k: u32 = 0;
+    while (k < cn_len) : (k += 1) {
+        const ch = JS_GetPropertyUint32(ctx, child_nodes, k);
+        if (fcIsObj(ch)) {
+            const cloned = fcCallMethod1(ctx, ch, "cloneNode", jsBool(true));
+            if (fcIsObj(cloned)) {
+                const app_res = fcCallMethod1(ctx, sc, "appendChild", cloned);
+                JS_FreeValue(ctx, app_res);
+            }
+            JS_FreeValue(ctx, cloned);
+        }
+        JS_FreeValue(ctx, ch);
+    }
+}
+
 @c fn qjs_option_set_selected(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!fcRequireOptionBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v_bool = webidlToBoolean(ctx, fcArgAt(argc, argv, 0));
@@ -4070,6 +4134,7 @@ fn computeSelectedIndex(ctx: *JSContext, select_el: JSValue): i32 {
                     }
                 }
             }
+            fcSyncSelectedContent(ctx, owner);
         } else {
             fcSetProp(ctx, sel_state, "selectedIndex", jsUndefined());
         }

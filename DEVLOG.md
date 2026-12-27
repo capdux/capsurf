@@ -2457,3 +2457,8 @@
 
 ### Phase 2983 (2026-12-28) — **🎉🎉 `navigation-api/` 正式突破 `90.0%`（`399/443 = 90.07%`），总计 `13,330 / 13,734 (97.06%)`！**
 - `win.history.go(delta)` 跨文档 `entry.docNav` 派发 `NavigateEvent("navigate", { navigationType: "traverse" })`（**`navigate-history-back-cross-document.html` 1/1 PASS**！）；**6/6 核心 NavAPI 回归全绿**。
+
+### Phase 2984-2985 (2026-12-28) — **🎉🎉 `navigation-api/` 突破 `403/443 (91.0%)`，`wpt-tier1` 达 `1,638 / 1,933 (84.74%)`（总计 `13,335 / 13,734 = 97.09%`）！**
+- **单轮 `navigation-api/` +4 满绿**：`resolveAndNavigate` 跨源 `callerBase` 兜底 + 覆盖前预读 `currentEntry` + `back_forward` 透传 `targetIdx` 同步 `traverse`（`activation-replace-cross-origin`、`dispose-cross-document`、`entries-after-cross-document-forward-pruning`、`key-id-back-cross-document` 4/4 全绿！）。
+- **`custom-elements/` +1 满绿（`110/161 = 68.3%`）**：`fcSyncSelectedContent` 实现 `<selectedcontent>` 深克隆同步（`reactions/HTMLOptionElement.html` **2/2 PASS**）。
+- **回归拦截战果**：及时回滚引发 `reactions/Node` (`14->11`) 回归的 `html_element_impl.cp` / `index_boot_impl.cp` / `fragment_shadow_impl.cp`，378ms 重编实现 **0 回归**（`Node` 14/14、`Range` 9/10、`Document-importNode` 2/2）。

@@ -3995,3 +3995,14 @@
 ## Phase 2983 (2026-12-28) — **🎉🎉 `navigation-api/` 正式突破 `90.0%`（`399/443 = 90.07%`）！`wpt-tier1` 达 `1,633 / 1,933 (84.48%)`！**
 - [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)：`win.history.go(delta)` 的 `entry.docNav` 分支在调用 `__capsurf_navigate_iframe` 前派发不可取消的 `NavigateEvent("navigate", { navigationType: "traverse", ... })`（**`navigation-api/navigate-event/navigate-history-back-cross-document.html` 1/1 PASS**！）；并在 `iframeEl._contentWindow.document = newDoc` 前预热 `currentEntry`。
 - **兄弟回归（6/6 全绿）**：`document-open-after-replaceState` **1/1**、`replaceState-inside-back-handler` **1/1**、`navigate-meta-refresh` **1/1**、`navigate-to-srcdoc` **1/1**、`navigate-cross-document-event-order` **1/1**、`navigate-multiple-location` **1/1**。
+
+## Phase 2984-2985 (2026-12-28) — **🎉🎉 `navigation-api/` 四连满绿突破 `403/443 (91.0%)`！`wpt-tier1` 达 `1,638 / 1,933 (84.74%)`（本会话 `+240 PASS`）！**
+- [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)：
+  - `resolveAndNavigate` 跨源 `callerBase` 兜底取 `ownerDocument.defaultView || globalThis`（**`activation-replace-cross-origin.html` 1/1 PASS**！）；
+  - 覆盖 `current` 前记录 `_prevLocationHref` 并预读 `contentWindow.navigation.currentEntry`（**`dispose-cross-document.html` 1/1 PASS**！）；
+  - `win.history.go(delta)` 透传 `targetIdx` 至 `iiApplyIframeHtml` 并放行 `back_forward` 同步 `traverse`（**`entries-after-cross-document-forward-pruning.html` 1/1 PASS**、**`key-id-back-cross-document.html` 1/1 PASS**！`navigation-api/` 跃至 **`403/443 = 91.0%`**！）；
+  - `isJsUrlEarly` 接入 `__capsurf_native_check_js_url_tt(resolvedUrl.trim(), "Location href")`。
+- [html_forms_core_impl.cp](file:///data/dev/capsurf/src/js/impl/html_forms_core_impl.cp) + [wpt_native_runner.cp](file:///data/dev/capsurf/src/eval/wpt_native_runner.cp)：
+  - `fcSyncSelectedContent` 实现 `<option selected>` 深克隆同步至 `<selectedcontent>`（**`custom-elements/reactions/HTMLOptionElement.html` 1/2 -> 2/2 满绿**！`custom-elements/` 达 **`110/161 = 68.3%`**！）；
+  - `submitForm` GET 分支放行 `javascript:` URL 免截断；`wptNativeCheckJsUrlTt` 支持可选第 2 参数 `sink_name`。
+- **回归拦截**：快速拦截并回滚 `qjs_helper_get_ce_def` / `ibUpgradeCustomTree` / `fragment_shadow_impl.cp` 引起的 `reactions/Node` (`14->11`) 回归，378ms 重编恢复 **`reactions/Node` 14/14、`reactions/Range` 9/10、`Document-importNode` 2/2** 及全部 3/3 NavAPI 兄弟回归全绿！
