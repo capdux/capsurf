@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3032-3033 (2026-12-28) — **`CE` 五连满分（单批 `+5` 满分 / `13/14 PASS`！）**
+- **Scoped Registry 全链路闭环**：一次拿下 `scoped-registry-initialize-upgrades` **12/12**、`scoped-registry-define-upgrade-criteria` **14/14**、`per-document` **4/4**、`ShadowRoot-innerHTML` **4/4**、`Element-innerHTML` **12/12**，推动 `custom-elements` 从 `120 -> 124 / 161 (77.0%)`、`wpt-tier1` 跨过 **`1,690 / 1,933`**！
+- **待恢复回归**：`reactions/Range.html` 两条跨文档 `insertNode`/`surroundContents` 缺 `connected` 反应（`10/10 -> 8/10`），下轮 `P3034` 立即恢复。
+
 ### Phase 3030-3031 (2026-12-28) — **`CE` 三连满分 (`120 / 161`) & `9/9 PASS`**
 - **单轮连收 3 份 `CE` 满分（0 回归）**：`disconnected-callbacks.html` **40/40**（XHR `ParsedElement.removeChild` 派发断开回调）、`reactions/HTMLOptionsCollection.html` **6/6**（`selectedIndex` 同步 `<selectedcontent>`）、`registries/Element-customElementRegistry.html` **11/11**（跨文档领养重置 null-registry）。
 - **子测试逼近 `80%`**：`wpt-tier1` 达 **`1,686 / 1,933 (87.22%)`** | 子测试 **`7,121 / 9,000 (79.12%)`**！

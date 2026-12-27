@@ -2590,13 +2590,30 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
     defer JS_FreeValue(ctx, is_attr);
 
     const g = JS_GetGlobalObject(ctx);
-    const od = JS_GetPropertyStr(ctx, node, "ownerDocument");
-    const reg = getCeRegistryForDoc(ctx, od);
-    JS_FreeValue(ctx, od);
+    const has_cer_v = JS_GetPropertyStr(ctx, node, "_hasCustomElementRegistry");
+    const has_cer = !jsIsException(has_cer_v) && jsToBool(ctx, has_cer_v);
+    if (jsIsException(has_cer_v)) clearExc(ctx) else JS_FreeValue(ctx, has_cer_v);
+    let reg = jsUndefined();
+    if (has_cer) {
+        const cer_v = JS_GetPropertyStr(ctx, node, "_customElementRegistry");
+        if (jsIsException(cer_v)) {
+            clearExc(ctx);
+            reg = jsNull();
+        } else if (jsIsNull(cer_v) || jsIsUndefined(cer_v)) {
+            JS_FreeValue(ctx, cer_v);
+            reg = jsNull();
+        } else {
+            reg = cer_v;
+        }
+    } else {
+        const od = JS_GetPropertyStr(ctx, node, "ownerDocument");
+        reg = getCeRegistryForDoc(ctx, od);
+        JS_FreeValue(ctx, od);
+    }
     defer JS_FreeValue(ctx, reg);
     const get_def = JS_GetPropertyStr(ctx, g, "__capsurf_getCustomElementDefinition");
     let def_val = jsNull();
-    if (JS_IsFunction(ctx, get_def)) {
+    if (reg.tag == JS_TAG_OBJECT && JS_IsFunction(ctx, get_def)) {
         const has_hyphen = std.mem.indexOfScalar(u8, tag_str, '-') != null;
         if (!has_hyphen && !jsIsNull(is_attr) && !jsIsUndefined(is_attr)) {
             let args: [2]JSValue = [is_attr, reg];
@@ -2674,6 +2691,27 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
         }
         JS_FreeValue(ctx, ce_name);
         JS_FreeValue(ctx, ctor);
+    } else if (has_cer) {
+        const st_v = JS_GetPropertyStr(ctx, node, "_customElementState");
+        let is_custom = false;
+        if (jsIsException(st_v)) {
+            clearExc(ctx);
+        } else {
+            if (st_s := jsValToAllocSlice(ctx, st_v, alloc)) {
+                is_custom = std.mem.eql(u8, st_s, "custom");
+                unsafe { alloc.free(st_s); }
+            }
+            JS_FreeValue(ctx, st_v);
+        }
+        if (is_custom) {
+            const cc = getCeLifecycleCallback(ctx, node, "connectedCallback", "connectedCallback");
+            if (JS_IsFunction(ctx, cc)) {
+                let dummy: [1]JSValue = [jsUndefined()];
+                const cr = unsafe { JS_Call(ctx, cc, node, 0, @ptrCast(&dummy[0])) };
+                if (jsIsException(cr)) clearExc(ctx) else JS_FreeValue(ctx, cr);
+            }
+            JS_FreeValue(ctx, cc);
+        }
     }
     JS_FreeValue(ctx, def_val);
     JS_FreeValue(ctx, g);
@@ -3913,6 +3951,37 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
     }
 }
 
+fn stampCeRegistryOnSubtree(ctx: *JSContext, node: JSValue, reg: JSValue) {
+    if (node.tag != JS_TAG_OBJECT) return;
+    if (getNodeType(ctx, node) == ELEMENT_NODE) {
+        const has_v = JS_GetPropertyStr(ctx, node, "_hasCustomElementRegistry");
+        const already = !jsIsException(has_v) && jsToBool(ctx, has_v);
+        if (jsIsException(has_v)) clearExc(ctx) else JS_FreeValue(ctx, has_v);
+        if (!already) {
+            if (JS_DefinePropertyValueStr(ctx, node, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) < 0) clearExc(ctx);
+            if (JS_DefinePropertyValueStr(ctx, node, "_customElementRegistry", JS_DupValue(ctx, reg), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) < 0) clearExc(ctx);
+        }
+    }
+    let kids = JS_GetPropertyStr(ctx, node, "childNodes");
+    if (!jsToBool(ctx, kids) || getArrayLen(ctx, kids) == 0) {
+        const alt_kids = JS_GetPropertyStr(ctx, node, "_children");
+        if (alt_kids.tag == JS_TAG_OBJECT && getArrayLen(ctx, alt_kids) > 0) {
+            JS_FreeValue(ctx, kids);
+            kids = alt_kids;
+        } else {
+            JS_FreeValue(ctx, alt_kids);
+        }
+    }
+    defer JS_FreeValue(ctx, kids);
+    const len = getArrayLen(ctx, kids);
+    let i: i32 = 0;
+    while (i < len) : (i += 1) {
+        const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
+        stampCeRegistryOnSubtree(ctx, k, reg);
+        JS_FreeValue(ctx, k);
+    }
+}
+
 @c fn qjs_ndc_inner_html_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const raw_v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const v = ttRequireHtml(ctx, raw_v, "Element innerHTML");
@@ -4084,7 +4153,30 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
     if (!is_inert_tpl) {
         const upgrade_fn = JS_GetPropertyStr(ctx, g, "upgradeCustomElement");
         const get_def = JS_GetPropertyStr(ctx, g, "__capsurf_getCustomElementDefinition");
-        const reg = getCeRegistryForDoc(ctx, od);
+        const has_cer_v = JS_GetPropertyStr(ctx, this_val, "_hasCustomElementRegistry");
+        const has_cer = !jsIsException(has_cer_v) && jsToBool(ctx, has_cer_v);
+        if (jsIsException(has_cer_v)) clearExc(ctx) else JS_FreeValue(ctx, has_cer_v);
+        let reg = jsUndefined();
+        if (has_cer) {
+            const cer_v = JS_GetPropertyStr(ctx, this_val, "_customElementRegistry");
+            if (jsIsException(cer_v)) {
+                clearExc(ctx);
+                reg = jsNull();
+            } else if (jsIsNull(cer_v) || jsIsUndefined(cer_v)) {
+                JS_FreeValue(ctx, cer_v);
+                reg = jsNull();
+            } else {
+                reg = cer_v;
+            }
+            let si: i32 = 0;
+            while (si < new_len) : (si += 1) {
+                const nk = JS_GetPropertyUint32(ctx, new_kids, @as(u32, @intCast(si)));
+                stampCeRegistryOnSubtree(ctx, nk, reg);
+                JS_FreeValue(ctx, nk);
+            }
+        } else {
+            reg = getCeRegistryForDoc(ctx, od);
+        }
         if (reg.tag == JS_TAG_OBJECT && JS_IsFunction(ctx, upgrade_fn) && JS_IsFunction(ctx, get_def)) {
             let ni: i32 = 0;
             while (ni < new_len) : (ni += 1) {

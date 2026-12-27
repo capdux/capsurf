@@ -44,6 +44,8 @@ import {
     JS_SetOpaque,
     JS_GetException,
     JS_IsFunction,
+    JS_PROP_CONFIGURABLE,
+    JS_PROP_WRITABLE,
     JS_PROP_C_W_E,
     jsInt,
     jsFloat,
@@ -2509,6 +2511,32 @@ fn cfGetCeRegistryForDoc(ctx: *JSContext, doc: JSValue): JSValue {
     return ce;
 }
 
+fn cfStampCeRegistryOnSubtree(ctx: *JSContext, node: JSValue, reg: JSValue) {
+    if (!jsIsObj(node)) return;
+    if (getNodeType(ctx, node) == 1) {
+        const has_v = jsGetProp(ctx, node, "_hasCustomElementRegistry");
+        const already = jsToBool(ctx, has_v);
+        JS_FreeValue(ctx, has_v);
+        if (!already) {
+            if (unsafe { JS_DefinePropertyValueStr(ctx, node, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) } < 0) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+            if (unsafe { JS_DefinePropertyValueStr(ctx, node, "_customElementRegistry", JS_DupValue(ctx, reg), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) } < 0) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+        }
+    }
+    let child = getFirstChild(ctx, node);
+    let guard: usize = 0;
+    while (jsIsObj(child) && guard < 100000) : (guard += 1) {
+        const next = getNextSibling(ctx, child);
+        cfStampCeRegistryOnSubtree(ctx, child, reg);
+        JS_FreeValue(ctx, child);
+        child = next;
+    }
+    JS_FreeValue(ctx, child);
+}
+
 fn cfUpgradeCustomElementsInSubtree(
     ctx: *JSContext,
     node: JSValue,
@@ -2873,12 +2901,37 @@ fn cfUpgradeCustomElementsInSubtree(
         JS_FreeValue(ctx, ch);
     }
 
+    let has_cer = false;
+    let reg = jsUndefined();
+    if (std.mem.eql(u8, tag, "template")) {
+        has_cer = true;
+        reg = jsNull();
+    } else if (jsIsObj(element)) {
+        const has_cer_v = jsGetProp(ctx, element, "_hasCustomElementRegistry");
+        has_cer = jsToBool(ctx, has_cer_v);
+        JS_FreeValue(ctx, has_cer_v);
+        if (has_cer) {
+            const cer_v = jsGetProp(ctx, element, "_customElementRegistry");
+            if (jsIsNull(cer_v) || jsIsUndefined(cer_v)) {
+                JS_FreeValue(ctx, cer_v);
+                reg = jsNull();
+            } else {
+                reg = cer_v;
+            }
+        }
+    }
+    if (!has_cer) {
+        reg = cfGetCeRegistryForDoc(ctx, doc);
+    }
+    defer JS_FreeValue(ctx, reg);
+    if (has_cer) {
+        cfStampCeRegistryOnSubtree(ctx, frag, reg);
+    }
+
     const upgrade_ce_fn = jsGetProp(ctx, global, "upgradeCustomElement");
     const get_def_fn = jsGetProp(ctx, global, "__capsurf_getCustomElementDefinition");
-    if (JS_IsFunction(ctx, upgrade_ce_fn) && JS_IsFunction(ctx, get_def_fn)) {
-        const reg = cfGetCeRegistryForDoc(ctx, doc);
+    if (jsIsObj(reg) && JS_IsFunction(ctx, upgrade_ce_fn) && JS_IsFunction(ctx, get_def_fn)) {
         cfUpgradeCustomElementsInSubtree(ctx, frag, get_def_fn, upgrade_ce_fn, global, reg);
-        JS_FreeValue(ctx, reg);
     }
     JS_FreeValue(ctx, get_def_fn);
     JS_FreeValue(ctx, upgrade_ce_fn);

@@ -8052,7 +8052,22 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\          _hasPreCurNavEnt = true;
             \\        } catch (_ePreCurNav) {}
             \\      }
+            \\      var _prevFrameDoc = iframeEl._contentWindow.document;
             \\      iframeEl._contentWindow.document = newDoc;
+            \\      var _isBlankNavUrl = !opts.isSrcdoc && (!resolvedUrl || resolvedUrl === "about:blank" || String(resolvedUrl).startsWith("about:blank?") || String(resolvedUrl).startsWith("about:blank#"));
+            \\      if (!_isBlankNavUrl && newDoc !== _prevFrameDoc && typeof globalThis.CustomElementRegistry === "function") {
+            \\        try {
+            \\          var _newFrameCER = new globalThis.CustomElementRegistry();
+            \\          try { Object.defineProperty(_newFrameCER, "_ownerDocument", { value: newDoc, configurable: true, writable: true }); } catch (_cerDoc2) {}
+            \\          try { Object.defineProperty(newDoc, "_customElementRegistry", { value: _newFrameCER, configurable: true, writable: true }); } catch (_docCer2) {}
+            \\          Object.defineProperty(iframeEl._contentWindow, "customElements", {
+            \\            value: _newFrameCER,
+            \\            writable: true,
+            \\            enumerable: true,
+            \\            configurable: true
+            \\          });
+            \\        } catch (_cerErr2) {}
+            \\      }
             \\      if (iframeEl._hasLoadedDocument && opts.navType !== "reload" && iframeEl._contentWindow.navigation && typeof globalThis.__capsurf_nav_sync_history === "function") {
             \\        try {
             \\          var _navSyncUrl = opts.isSrcdoc ? "about:srcdoc" : (resolvedUrl ? String(resolvedUrl) : "about:blank");

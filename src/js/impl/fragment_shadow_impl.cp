@@ -3127,7 +3127,22 @@ fn fsCollectAncestorXmlns(ctx: *JSContext, host: JSValue, alloc: std.mem.Allocat
             } else if (fsGetIntProp(ctx, ch, "nodeType", 0) == ELEMENT_NODE) {
                 fsStampAndUpgradeParsedSubtree(ctx, ch, sr_has_cer, sr_cer, doc_reg, get_def, up_ce, 0);
             }
-            const app = fsCallMethod1(ctx, this_val, "appendChild", ch);
+            let app = jsUndefined();
+            if (sr_has_cer) {
+                // Skip post-insertion notifyConnectedCustomElements (which uses the
+                // document's global customElements registry and would overwrite the
+                // scoped-registry upgrade just applied above).
+                const prev_defer = fsGetIntProp(ctx, global, "__capsurf_deferPostInsertionDepth", 0);
+                * = JS_SetPropertyStr(ctx, global, "__capsurf_deferPostInsertionDepth", jsInt(prev_defer + 1));
+                fsSetHiddenProp(ctx, ch, "_ownerFragment", this_val);
+                app = fsCallProtoMethod1(ctx, "Node", "appendChild", this_val, ch);
+                if (!jsIsException(app)) {
+                    fsSetHiddenProp(ctx, ch, "_ownerFragment", this_val);
+                }
+                * = JS_SetPropertyStr(ctx, global, "__capsurf_deferPostInsertionDepth", jsInt(prev_defer));
+            } else {
+                app = fsCallMethod1(ctx, this_val, "appendChild", ch);
+            }
             JS_FreeValue(ctx, ch);
             if (jsIsException(app)) return app;
             JS_FreeValue(ctx, app);

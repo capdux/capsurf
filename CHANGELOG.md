@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3032-3033 (2026-12-28) — 🏆 **`CE` 五连满分！`wpt-tier1` 破 `1,690 / 1,933 (87.43%)`！`CE` `124 / 161 (77.0%)`！**
+- `src/js/impl/html_element_impl.cp`：`upgradeCustomElementInternal` 识别 `options.isScoped` 阻止 scoped 升级污染 `upgraded_node_ids`；`upgradeMatchingInShadowTreeDepth` 遍历同源 iframe 与 `window.open` popup。实测：**`scoped-registry-initialize-upgrades.html`** **`10/12 -> 12/12 PASS`**、**`scoped-registry-define-upgrade-criteria.html`** **`12/14 -> 14/14 PASS`**！
+- `src/js/impl/html_image_iframe_impl.cp`：`applyLoadedIframeHtmlImpl` 在非 `about:blank` 新文档提交时重建 `win.customElements`；实测：**`per-document.html`** **`2/4 -> 4/4 PASS`**！
+- `src/js/impl/fragment_shadow_impl.cp`：`qjs_sr_set_inner_html` 在 `sr_has_cer` 为真时临时递增 `__capsurf_deferPostInsertionDepth` 并直调 `Node.prototype.appendChild`；实测：**`ShadowRoot-innerHTML.html`** **`2/4 -> 4/4 PASS`**！
+- `src/js/impl/node_dom_core_impl.cp`, `src/js/impl/range_impl.cp`：`qjs_ndc_inner_html_set`、`notifyConnectedCustomElementsHelper`、`qjs_range_create_contextual_fragment` 全链支持 scoped / `null` registry 与 `<template>` 强制 `null` registry；实测：**`Element-innerHTML.html`** **`6/12 -> 12/12 PASS`**（全部 8/8 核心 CE/RT/SW 回归零回归；仅 `reactions/Range.html` `10->8/10` 列为 `P3034` 优先恢复）。
+- `test/stats.db`：`wpt-tier1` **1,690 / 1,933 (87.43%)** | 子测试 **7,131 / 9,000 (79.23%)** | `custom-elements` **124 / 161 (77.0%)**（子测试 **3,618 / 4,307**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3030-3031 (2026-12-28) — 🏆 **`9/9 PASS`！`CE` 三连满分突破 `120 / 161 (74.5%)`！`wpt-tier1` `1,686 / 1,933 (87.22%)`！**
 - `src/js/impl/html_shim_parser_impl.cp`：`qjs_parsed_element_remove_child` 新增 `parsedIsNodeConnected` + `parsedCallNotifyDisconnectedCE`，修复 XMLHttpRequest `text/xml` 文档 `removeChild` 派发 `disconnectedCallback`；**`custom-elements/disconnected-callbacks.html`** **`37/40 -> 40/40 PASS`**！
 - `src/js/impl/html_forms_core_impl.cp`：`qjs_select_set_selected_index` 末尾补调 `fcSyncSelectedContent`；**`custom-elements/reactions/HTMLOptionsCollection.html`** **`5/6 -> 6/6 PASS`**！
