@@ -1605,6 +1605,7 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
                 if (!jsIsException(nd) && wtgIsObj(nd)) {
                     unsafe {
                         * = JS_SetPropertyStr(ctx, nd, "_mutable", jsBool(true));
+                        * = JS_SetPropertyStr(ctx, nd, "_readyState", jsNewString(ctx, "loading"));
                         * = JS_SetPropertyStr(ctx, nd, "_url", JS_DupValue(ctx, full_url));
                         * = JS_SetPropertyStr(ctx, nd, "_documentURI", JS_DupValue(ctx, full_url));
                         * = JS_SetPropertyStr(ctx, nd, "baseURI", JS_DupValue(ctx, full_url));
@@ -1794,6 +1795,7 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
                         JS_FreeValue(ctx, scripts);
                     }
                     JS_FreeValue(ctx, qsa_fn);
+                    unsafe { * = JS_SetPropertyStr(ctx, nd, "_readyState", jsNewString(ctx, "interactive")); }
                 } else {
                     wtgClearExc(ctx);
                 }
@@ -1907,6 +1909,7 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
             wtgClearExc(ctx);
         }
         JS_FreeValue(ctx, bind_fn);
+        unsafe { * = JS_SetPropertyStr(ctx, cur_popup_doc, "_readyState", jsNewString(ctx, "complete")); }
     }
 
     wtgPopupDispatchSimpleEvent(ctx, global, popup_win, "load");

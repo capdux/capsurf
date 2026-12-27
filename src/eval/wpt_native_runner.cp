@@ -4425,12 +4425,13 @@ const WPT_SHIM_P7: []const u8 =
     "      var fallback = null;\n" ++
     "      var childFallback = null;\n" ++
     "      for (var i = 0; i < parts.length; i++) {\n" ++
-    "        var p = parts[i].trim();\n" ++
+    "        var p = parts[i].replace(/^[ \\t\\r\\n\\f]+|[ \\t\\r\\n\\f]+$/g, '');\n" ++
     "        if (!p) continue;\n" ++
-    "        var sp = p.search(/\\s/);\n" ++
+    "        if (/[\\x0B\\u0080-\\uFFFF]/.test(p)) continue;\n" ++
+    "        var sp = p.search(/[ \\t\\r\\n\\f]/);\n" ++
     "        var name = (sp === -1 ? p : p.slice(0, sp)).toLowerCase();\n" ++
-    "        var rest = sp === -1 ? '' : p.slice(sp + 1).trim();\n" ++
-    "        var vals = rest ? rest.split(/\\s+/) : [];\n" ++
+    "        var rest = sp === -1 ? '' : p.slice(sp + 1).replace(/^[ \\t\\r\\n\\f]+|[ \\t\\r\\n\\f]+$/g, '');\n" ++
+    "        var vals = rest ? rest.split(/[ \\t\\r\\n\\f]+/) : [];\n" ++
     "        if (name === dirName) return { name: name, vals: vals };\n" ++
     "        if (dirName === 'frame-src' && name === 'child-src' && childFallback === null) {\n" ++
     "          childFallback = { name: name, vals: vals };\n" ++

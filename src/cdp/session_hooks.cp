@@ -4859,7 +4859,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        return resp.text().then(function(txt) {\n" ++
     "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: String(txt) };\n" ++
     "        }, function(err) {\n" ++
-    "          return { responded: true, error: String(err && err.message ? err.message : err) };\n" ++
+    "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: '', bodyError: String(err && err.message ? err.message : err) };\n" ++
     "        });\n" ++
     "      }\n" ++
     "      var b = (resp._body === undefined || resp._body === null) ? '' : String(resp._body);\n" ++

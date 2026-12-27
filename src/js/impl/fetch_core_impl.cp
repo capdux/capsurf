@@ -2252,6 +2252,15 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
     return jsUndefined();
 }
 
+@c fn qjs_fetch_body_error_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    const msg_val = unsafe { func_data[0] };
+    const alloc = std.heap.c_allocator;
+    const msg_s = fcJsStrDup(ctx, msg_val, alloc);
+    defer fcFreeSlice(alloc, msg_s);
+    return fcRejectTypeError(ctx, if (msg_s.len > 0) msg_s else "Stream error");
+}
+
 @c fn qjs_fetch_sw_on_resolve(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val; * = magic;
     const state_val = unsafe { func_data[0] };
@@ -2383,6 +2392,25 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                             fcRejectFetchState(ctx, st, exc);
                             return jsUndefined();
                         }
+                        const body_err_v = unsafe { JS_GetPropertyStr(ctx, res, "bodyError") };
+                        if (body_err_v.tag == JS_TAG_STRING) {
+                            const be_s = fcJsStrDup(ctx, body_err_v, alloc);
+                            const has_be = be_s.len > 0;
+                            fcFreeSlice(alloc, be_s);
+                            if (has_be) {
+                                * = unsafe { JS_SetPropertyStr(ctx, built, "_bodyError", JS_DupValue(ctx, body_err_v)) };
+                                let fdata: [1]JSValue = [body_err_v];
+                                const text_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_fetch_body_error_cb, "text", 0, 0, 1, @ptrCast(&fdata[0])) };
+                                const ab_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_fetch_body_error_cb, "arrayBuffer", 0, 0, 1, @ptrCast(&fdata[0])) };
+                                const blob_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_fetch_body_error_cb, "blob", 0, 0, 1, @ptrCast(&fdata[0])) };
+                                const json_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_fetch_body_error_cb, "json", 0, 0, 1, @ptrCast(&fdata[0])) };
+                                * = unsafe { JS_SetPropertyStr(ctx, built, "text", text_fn) };
+                                * = unsafe { JS_SetPropertyStr(ctx, built, "arrayBuffer", ab_fn) };
+                                * = unsafe { JS_SetPropertyStr(ctx, built, "blob", blob_fn) };
+                                * = unsafe { JS_SetPropertyStr(ctx, built, "json", json_fn) };
+                            }
+                        }
+                        JS_FreeValue(ctx, body_err_v);
                         fcResolveFetchState(ctx, st, built);
                         return jsUndefined();
                     }

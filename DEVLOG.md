@@ -2462,3 +2462,6 @@
 - **单轮 `navigation-api/` +4 满绿**：`resolveAndNavigate` 跨源 `callerBase` 兜底 + 覆盖前预读 `currentEntry` + `back_forward` 透传 `targetIdx` 同步 `traverse`（`activation-replace-cross-origin`、`dispose-cross-document`、`entries-after-cross-document-forward-pruning`、`key-id-back-cross-document` 4/4 全绿！）。
 - **`custom-elements/` +1 满绿（`110/161 = 68.3%`）**：`fcSyncSelectedContent` 实现 `<selectedcontent>` 深克隆同步（`reactions/HTMLOptionElement.html` **2/2 PASS**）。
 - **回归拦截战果**：及时回滚引发 `reactions/Node` (`14->11`) 回归的 `html_element_impl.cp` / `index_boot_impl.cp` / `fragment_shadow_impl.cp`，378ms 重编实现 **0 回归**（`Node` 14/14、`Range` 9/10、`Document-importNode` 2/2）。
+
+### Phase 2986 (2026-12-28) — **🎉🎉 `wpt-tier1` 突破 `1,640`（`1,640/1,933 = 84.84%`），总计 `13,337 / 13,734 (97.11%)`！**
+- **CSP 双满绿（`content-security-policy/` `216/245 = 88.2%`）**：`_cspExtractDirectiveValues` 改用 ASCII 空白 `[ \t\r\n\f]` 并过滤 `\x0B`/非 ASCII 字符，一举拿下 `invalid-characters-in-policy.html` **12/12** 与 `only-valid-whitespaces-are-allowed.html` **28/28**（`+11` 子测试全清！）；**7/7 核心回归全绿**。

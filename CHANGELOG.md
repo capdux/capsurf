@@ -4006,3 +4006,8 @@
   - `fcSyncSelectedContent` 实现 `<option selected>` 深克隆同步至 `<selectedcontent>`（**`custom-elements/reactions/HTMLOptionElement.html` 1/2 -> 2/2 满绿**！`custom-elements/` 达 **`110/161 = 68.3%`**！）；
   - `submitForm` GET 分支放行 `javascript:` URL 免截断；`wptNativeCheckJsUrlTt` 支持可选第 2 参数 `sink_name`。
 - **回归拦截**：快速拦截并回滚 `qjs_helper_get_ce_def` / `ibUpgradeCustomTree` / `fragment_shadow_impl.cp` 引起的 `reactions/Node` (`14->11`) 回归，378ms 重编恢复 **`reactions/Node` 14/14、`reactions/Range` 9/10、`Document-importNode` 2/2** 及全部 3/3 NavAPI 兄弟回归全绿！
+
+## Phase 2986 (2026-12-28) — **🎉🎉 突破 `wpt-tier1` `1,640`（`1,640/1,933 = 84.84%`）！`CSP` 双满绿 `+11` 子测试全清！**
+- [wpt_native_runner.cp](file:///data/dev/capsurf/src/eval/wpt_native_runner.cp)：`_cspExtractDirectiveValues` 改用 ASCII 空白 `[ \t\r\n\f]` 替代 `.trim()`/`/\s/`，并同步过滤 `\x0B` 与非 ASCII 字符（**`content-security-policy/generic/invalid-characters-in-policy.html` 9/12 -> 12/12 满绿**、**`only-valid-whitespaces-are-allowed.html` 20/28 -> 28/28 满绿**！`content-security-policy/` 达 **`216/245 = 88.2%`**！）。
+- [wtg_cache_popup.cp](file:///data/dev/capsurf/src/js/impl/wtg/wtg_cache_popup.cp) + [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp) + [session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp) + [fetch_core_impl.cp](file:///data/dev/capsurf/src/js/impl/fetch_core_impl.cp)：popup `nd._readyState` 生命周期推进；`activating` 状态允许控制新文档及 `_sw_activated_gen` 记录；SW 流式响应体 `bodyError` 构造 rejected `TypeError` `Response` 方法。
+- **兄弟回归（7/7 全绿）**：`focus/activeelement-after-focusing-{same,different}-site-iframe.html` **2/2**、`iframe-srcdoc-inheritance` **2/2**、`fetch-event` **43/43**、`postmessage` **5/5**、`unregister-controller` **3/3**、`clients-matchall-include-uncontrolled` **2/2**。

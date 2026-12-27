@@ -879,6 +879,10 @@ fn swNotifyWorkerUpdateFound(ctx: *JSContext, reg: JSValue) {
             * = JS_SetPropertyStr(ctx, reg, "waiting", jsNull());
             * = JS_SetPropertyStr(ctx, reg, "active", JS_DupValue(ctx, sw));
         }
+        if (swGetGenProp(ctx, reg, "_sw_activated_gen") < 0) {
+            const act_gen = swBumpGen(ctx);
+            unsafe { * = JS_SetPropertyStr(ctx, reg, "_sw_activated_gen", jsInt(act_gen)); }
+        }
         if (jsIsException(old_active)) {
             swClearExc(ctx);
         } else {
@@ -1982,7 +1986,7 @@ fn swIsOwnerWindowDetached(ctx: *JSContext, owner_win: JSValue): bool {
                                                         if (sc_s.len > 0 && sc_s.len >= best_len && std.mem.startsWith(u8, wh_s, sc_s)) {
                                                             const act = unsafe { JS_GetPropertyStr(ctx, reg, "active") };
                                                             if (!jsIsException(act) && act.tag == JS_TAG_OBJECT && !jsIsNull(act)) {
-                                                                if (swStrPropEquals(ctx, act, "state", "activated")) {
+                                                                if (swStrPropEquals(ctx, act, "state", "activated") || swStrPropEquals(ctx, act, "state", "activating")) {
                                                                     JS_FreeValue(ctx, best_act);
                                                                     best_act = act;
                                                                     best_len = sc_s.len;
