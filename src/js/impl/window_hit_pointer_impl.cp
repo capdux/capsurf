@@ -85,6 +85,7 @@ import {
     wasmModuleCloneId,
     wasmModuleFromCloneId,
 } from "./window_tail_globals_impl.cp";
+import { ttRequireScriptUrl } from "./trusted_types_impl.cp";
 
 @c {
     "quickjs.h",
@@ -3374,7 +3375,10 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     defer JS_FreeValue(ctx, url_ctor);
     const base_v = whpCurrentDocBase(ctx, global);
     defer JS_FreeValue(ctx, base_v);
-    const su_s = whpToStr(ctx, alloc, script_url_v);
+    const checked_url_v = ttRequireScriptUrl(ctx, script_url_v, "Worker constructor");
+    if (jsIsException(checked_url_v)) return checked_url_v;
+    defer JS_FreeValue(ctx, checked_url_v);
+    const su_s = whpToStr(ctx, alloc, checked_url_v);
     const su_v = jsNewString(ctx, su_s);
     const uargs: [2]JSValue = [ su_v, base_v ];
     const parsed_url = unsafe { JS_CallConstructor(ctx, url_ctor, 2, @ptrCast(&uargs[0])) };

@@ -375,10 +375,6 @@ fn svgAnimStrAttrNameLen(ctx: *JSContext, this_val: JSValue, out_buf: *[128]u8):
 
 @c fn qjs_svg_anim_str_set_baseVal(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const val = if (argc > 0) unsafe { argv[0] } else jsUndefined();
-    const str_val = jsToStringVal(ctx, val);
-    if (jsIsException(str_val)) return str_val;
-    defer JS_FreeValue(ctx, str_val);
-
     const el = JS_GetPropertyStr(ctx, this_val, "_element");
     defer JS_FreeValue(ctx, el);
     if (JS_ToBool(ctx, el) > 0) {
@@ -389,28 +385,56 @@ fn svgAnimStrAttrNameLen(ctx: *JSContext, this_val: JSValue, out_buf: *[128]u8):
             let attr_buf: [128]u8 = [0; 128];
             const attr_len = svgAnimStrAttrNameLen(ctx, this_val, &attr_buf);
             const attr = attr_buf[0..attr_len];
+            // Preserve TrustedScriptURL brand when assigning href on SVGScriptElement so setAttribute/setAttributeNS can enforce Trusted Types.
+            let is_svg_script_href = false;
+            if (sliceEquals(attr, "href")) {
+                const tag_v = JS_GetPropertyStr(ctx, el, "localName");
+                if (!jsIsException(tag_v) && tag_v.tag == JS_TAG_STRING) {
+                    let tlen: usize = 0;
+                    const tptr = JS_ToCStringLen2(ctx, &tlen, tag_v, 0);
+                    if (tptr != null) {
+                        const tag = unsafe { tptr.?[0..tlen] };
+                        if (sliceEquals(tag, "script")) {
+                            is_svg_script_href = true;
+                        }
+                        JS_FreeCString(ctx, tptr);
+                    }
+                }
+                JS_FreeValue(ctx, tag_v);
+            }
+            const pass_val = if (is_svg_script_href) JS_DupValue(ctx, val) else jsToStringVal(ctx, val);
+            if (jsIsException(pass_val)) return pass_val;
+            defer JS_FreeValue(ctx, pass_val);
             if (sliceEquals(attr, "href")) {
                 if (!jsHasAttr(ctx, el, "href") && (jsHasAttrNS(ctx, el, XLINK_NS, "href") || jsHasAttr(ctx, el, "xlink:href"))) {
                     const set_ns_fn = JS_GetPropertyStr(ctx, el, "setAttributeNS");
                     const has_set_ns = JS_IsFunction(ctx, set_ns_fn);
                     JS_FreeValue(ctx, set_ns_fn);
                     if (has_set_ns) {
-                        * = jsSetAttrNS(ctx, el, XLINK_NS, "xlink:href", str_val);
+                        if (!jsSetAttrNS(ctx, el, XLINK_NS, "xlink:href", pass_val)) {
+                            return jsException();
+                        }
                     } else {
-                        const r = jsSetAttr(ctx, el, "xlink:href", str_val);
+                        const r = jsSetAttr(ctx, el, "xlink:href", pass_val);
+                        if (jsIsException(r)) return r;
                         JS_FreeValue(ctx, r);
                     }
                 } else {
-                    const r = jsSetAttr(ctx, el, "href", str_val);
+                    const r = jsSetAttr(ctx, el, "href", pass_val);
+                    if (jsIsException(r)) return r;
                     JS_FreeValue(ctx, r);
                 }
             } else {
-                const r = jsSetAttr(ctx, el, attr, str_val);
+                const r = jsSetAttr(ctx, el, attr, pass_val);
+                if (jsIsException(r)) return r;
                 JS_FreeValue(ctx, r);
             }
             return jsUndefined();
         }
     }
+    const str_val = jsToStringVal(ctx, val);
+    if (jsIsException(str_val)) return str_val;
+    defer JS_FreeValue(ctx, str_val);
     * = JS_SetPropertyStr(ctx, this_val, "_baseVal", JS_DupValue(ctx, str_val));
     return jsUndefined();
 }
@@ -1756,13 +1780,13 @@ fn registerSvgClassesImpl(ctx: *JSContext, global_obj: JSValue) {
     registerGlobalCtor(ctx, global_obj, "MathMLElement", mathml_ctor);
 
     // 9. SVG href descriptors
-    const href_classes: [7][]const u8 = [
+    const href_classes: [8][]const u8 = [
         "SVGUseElement", "SVGAElement", "SVGImageElement",
         "SVGLinearGradientElement", "SVGRadialGradientElement",
-        "SVGPatternElement", "SVGTextPathElement",
+        "SVGPatternElement", "SVGTextPathElement", "SVGScriptElement",
     ];
     let hi: usize = 0;
-    while (hi < 7) : (hi += 1) {
+    while (hi < 8) : (hi += 1) {
         let hbuf: [64]u8 = [0; 64];
         const cname = toCStrBuf(href_classes[hi], &hbuf);
         const cls_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, cname) };

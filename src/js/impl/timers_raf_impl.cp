@@ -63,6 +63,7 @@ import {
 } from "../webidl_runtime.cp";
 import { getHostMilliTimestamp } from "../../eval/host_clock.cp";
 import { flushIntersectionObserversForCtx } from "./observer_impl.cp";
+import { ttRequireScript } from "./trusted_types_impl.cp";
 
 @c {
     "quickjs.h",
@@ -315,7 +316,11 @@ fn invokeTimerCallback(ctx: *JSContext, global: JSValue, task: *const TimerTask)
         return;
     }
     if (task.cb.tag == JS_TAG_STRING) {
-        const fn_ctor = JS_GetPropertyStr(ctx, global, "Function");
+        let fn_ctor = JS_GetPropertyStr(ctx, global, "__capsurf_orig_Function");
+        if (!JS_IsFunction(ctx, fn_ctor)) {
+            JS_FreeValue(ctx, fn_ctor);
+            fn_ctor = JS_GetPropertyStr(ctx, global, "Function");
+        }
         defer JS_FreeValue(ctx, fn_ctor);
         if (!JS_IsFunction(ctx, fn_ctor)) return;
         let ctor_args: [1]JSValue = [task.cb];
@@ -650,8 +655,12 @@ fn scheduleTimerCommon(
         if (JS_IsFunction(ctx, cb_arg)) {
             handler = JS_DupValue(ctx, cb_arg);
         } else {
+            const sink_name: []const u8 = if (is_interval) "Window setInterval" else "Window setTimeout";
+            const checked = ttRequireScript(ctx, cb_arg, sink_name);
+            if (jsIsException(checked)) return error.JsException;
+            defer JS_FreeValue(ctx, checked);
             let slen: usize = 0;
-            const sptr = JS_ToCStringLen2(ctx, &slen, cb_arg, 0);
+            const sptr = JS_ToCStringLen2(ctx, &slen, checked, 0);
             if (sptr == null) return error.JsException;
             defer JS_FreeCString(ctx, sptr);
             handler = unsafe { JS_NewStringLen(ctx, @ptrCast(sptr.?), slen) };

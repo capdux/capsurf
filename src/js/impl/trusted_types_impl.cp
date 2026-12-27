@@ -1356,7 +1356,7 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
         "if(typeof origEval==='function'&&!g.eval.__capsurf_tt_wrapped){" ++
         "var wEval=function eval(x){" ++
         "if(tt.isScript(x))return origEval.call(this,x.toString());" ++
-        "if(typeof x==='string'){var checked=req(x,'eval');return origEval.call(this,checked);}" ++
+        "if(typeof x==='string'){var checked=req(x,'eval');if(checked!==x)throw new g.EvalError('Refused to evaluate a string as JavaScript because a Trusted Types default policy modified it.');return origEval.call(this,checked);}" ++
         "return origEval.apply(this,arguments);" ++
         "};" ++
         "wEval.__capsurf_tt_wrapped=true;" ++
@@ -1378,7 +1378,7 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
         "var body=rawArgs[len-1];" ++
         "var fullSrc=fnPrefix+params+'\\n) {\\n'+body+'\\n}';" ++
         "var checked=req(fullSrc,'Function');" ++
-        "if(checked!==fullSrc)return origEval('('+checked+')');" ++
+        "if(checked!==fullSrc)throw new g.EvalError('Refused to evaluate a string as JavaScript because a Trusted Types default policy modified it.');" ++
         "}" ++
         "return origCtor.apply(this,rawArgs);" ++
         "}" ++

@@ -3814,6 +3814,30 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      var st = meta.status;\n" ++
     "      var stText = typeof meta.statusText === 'string' ? meta.statusText : '';\n" ++
     "      var finalUrl = typeof meta.url === 'string' && meta.url ? meta.url : absUrl;\n" ++
+    "      var redirectMode = (init && init.redirect) ? String(init.redirect) : ((resource && typeof resource === 'object' && resource.redirect) ? String(resource.redirect) : 'follow');\n" ++
+    "      var isRedirStatus = (st === 301 || st === 302 || st === 303 || st === 307 || st === 308);\n" ++
+    "      if (isRedirStatus) {\n" ++
+    "        if (redirectMode === 'error') {\n" ++
+    "          return Promise.reject(new TypeError('Failed to fetch: redirect mode is error'));\n" ++
+    "        }\n" ++
+    "        if (redirectMode === 'manual') {\n" ++
+    "          var opResp = {\n" ++
+    "            ok: false,\n" ++
+    "            status: 0,\n" ++
+    "            statusText: '',\n" ++
+    "            url: finalUrl,\n" ++
+    "            redirected: false,\n" ++
+    "            type: 'opaqueredirect',\n" ++
+    "            headers: (typeof g.Headers === 'function') ? new g.Headers() : { get: function() { return null; }, has: function() { return false; }, forEach: function() {} },\n" ++
+    "            text: function() { return Promise.resolve(''); },\n" ++
+    "            json: function() { return Promise.reject(new TypeError('Cannot parse opaqueredirect response as JSON')); },\n" ++
+    "            arrayBuffer: function() { return Promise.resolve(new ArrayBuffer(0)); },\n" ++
+    "            blob: function() { return Promise.resolve(typeof Blob !== 'undefined' ? new Blob([]) : { size: 0, type: '', text: function() { return Promise.resolve(''); } }); },\n" ++
+    "            clone: function() { return Object.assign({}, opResp); }\n" ++
+    "          };\n" ++
+    "          return Promise.resolve(opResp);\n" ++
+    "        }\n" ++
+    "      }\n" ++
     "      return Promise.resolve({\n" ++
     "        ok: st >= 200 && st < 300,\n" ++
     "        status: st,\n" ++
@@ -4052,6 +4076,109 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        g.Request.prototype.json = function() { return this.text().then(function(t) { return JSON.parse(t); }); };\n" ++
     "        g.Request.prototype.arrayBuffer = function() { return this.text().then(function(s) { var b = new ArrayBuffer(s.length); var u = new Uint8Array(b); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 0xff; return b; }); };\n" ++
     "      }\n" ++
+    "      if (typeof g.FormData !== 'function') {\n" ++
+    "        g.FormData = function() {\n" ++
+    "          this._entries = [];\n" ++
+    "        };\n" ++
+    "        g.FormData.prototype.append = function(name, value) {\n" ++
+    "          this._entries.push([String(name), (typeof Blob !== 'undefined' && value instanceof Blob) ? value : String(value)]);\n" ++
+    "        };\n" ++
+    "        g.FormData.prototype.set = function(name, value) {\n" ++
+    "          var k = String(name);\n" ++
+    "          var v = (typeof Blob !== 'undefined' && value instanceof Blob) ? value : String(value);\n" ++
+    "          var replaced = false;\n" ++
+    "          var next = [];\n" ++
+    "          for (var i = 0; i < this._entries.length; i++) {\n" ++
+    "            if (this._entries[i][0] === k) {\n" ++
+    "              if (!replaced) { next.push([k, v]); replaced = true; }\n" ++
+    "            } else {\n" ++
+    "              next.push(this._entries[i]);\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "          if (!replaced) next.push([k, v]);\n" ++
+    "          this._entries = next;\n" ++
+    "        };\n" ++
+    "        g.FormData.prototype.get = function(name) {\n" ++
+    "          var k = String(name);\n" ++
+    "          for (var i = 0; i < this._entries.length; i++) {\n" ++
+    "            if (this._entries[i][0] === k) return this._entries[i][1];\n" ++
+    "          }\n" ++
+    "          return null;\n" ++
+    "        };\n" ++
+    "        g.FormData.prototype.getAll = function(name) {\n" ++
+    "          var k = String(name);\n" ++
+    "          var out = [];\n" ++
+    "          for (var i = 0; i < this._entries.length; i++) {\n" ++
+    "            if (this._entries[i][0] === k) out.push(this._entries[i][1]);\n" ++
+    "          }\n" ++
+    "          return out;\n" ++
+    "        };\n" ++
+    "        g.FormData.prototype.has = function(name) {\n" ++
+    "          var k = String(name);\n" ++
+    "          for (var i = 0; i < this._entries.length; i++) {\n" ++
+    "            if (this._entries[i][0] === k) return true;\n" ++
+    "          }\n" ++
+    "          return false;\n" ++
+    "        };\n" ++
+    "        g.FormData.prototype.delete = function(name) {\n" ++
+    "          var k = String(name);\n" ++
+    "          var next = [];\n" ++
+    "          for (var i = 0; i < this._entries.length; i++) {\n" ++
+    "            if (this._entries[i][0] !== k) next.push(this._entries[i]);\n" ++
+    "          }\n" ++
+    "          this._entries = next;\n" ++
+    "        };\n" ++
+    "        g.FormData.prototype.entries = function() {\n" ++
+    "          var list = this._entries.slice();\n" ++
+    "          var idx = 0;\n" ++
+    "          var it = {\n" ++
+    "            next: function() {\n" ++
+    "              if (idx < list.length) return { value: [list[idx][0], list[idx++][1]], done: false };\n" ++
+    "              return { value: undefined, done: true };\n" ++
+    "            }\n" ++
+    "          };\n" ++
+    "          if (typeof Symbol === 'function' && Symbol.iterator) {\n" ++
+    "            it[Symbol.iterator] = function() { return it; };\n" ++
+    "          }\n" ++
+    "          return it;\n" ++
+    "        };\n" ++
+    "        g.FormData.prototype.keys = function() {\n" ++
+    "          var list = this._entries.slice();\n" ++
+    "          var idx = 0;\n" ++
+    "          var it = {\n" ++
+    "            next: function() {\n" ++
+    "              if (idx < list.length) return { value: list[idx++][0], done: false };\n" ++
+    "              return { value: undefined, done: true };\n" ++
+    "            }\n" ++
+    "          };\n" ++
+    "          if (typeof Symbol === 'function' && Symbol.iterator) {\n" ++
+    "            it[Symbol.iterator] = function() { return it; };\n" ++
+    "          }\n" ++
+    "          return it;\n" ++
+    "        };\n" ++
+    "        g.FormData.prototype.values = function() {\n" ++
+    "          var list = this._entries.slice();\n" ++
+    "          var idx = 0;\n" ++
+    "          var it = {\n" ++
+    "            next: function() {\n" ++
+    "              if (idx < list.length) return { value: list[idx++][1], done: false };\n" ++
+    "              return { value: undefined, done: true };\n" ++
+    "            }\n" ++
+    "          };\n" ++
+    "          if (typeof Symbol === 'function' && Symbol.iterator) {\n" ++
+    "            it[Symbol.iterator] = function() { return it; };\n" ++
+    "          }\n" ++
+    "          return it;\n" ++
+    "        };\n" ++
+    "        g.FormData.prototype.forEach = function(cb, ctx) {\n" ++
+    "          for (var i = 0; i < this._entries.length; i++) {\n" ++
+    "            cb.call(ctx, this._entries[i][1], this._entries[i][0], this);\n" ++
+    "          }\n" ++
+    "        };\n" ++
+    "        if (typeof Symbol === 'function' && Symbol.iterator) {\n" ++
+    "          g.FormData.prototype[Symbol.iterator] = g.FormData.prototype.entries;\n" ++
+    "        }\n" ++
+    "      }\n" ++
     "      if (typeof g.Response !== 'function') {\n" ++
     "        g.Response = function(body, init) {\n" ++
     "          var opts = init || {};\n" ++
@@ -4061,8 +4188,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          this.statusText = (opts.statusText !== undefined) ? String(opts.statusText) : '';\n" ++
     "          this.ok = st >= 200 && st < 300;\n" ++
     "          this.url = (opts.url !== undefined) ? String(opts.url) : '';\n" ++
-    "          this.type = 'default';\n" ++
-    "          this.redirected = false;\n" ++
+    "          this.type = (opts._allowAnyStatus && opts.type !== undefined) ? String(opts.type) : 'default';\n" ++
+    "          this.redirected = (opts._allowAnyStatus && opts.redirected !== undefined) ? Boolean(opts.redirected) : false;\n" ++
     "          this.headers = (opts.headers instanceof g.Headers) ? opts.headers : new g.Headers(opts.headers);\n" ++
     "          this._body = null;\n" ++
     "          this._rawBytes = null;\n" ++
@@ -4191,6 +4318,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          var hk = Object.keys(resp.headers);\n" ++
     "          for (var hi = 0; hi < hk.length; hi++) hdrs[String(hk[hi]).toLowerCase()] = String(resp.headers[hk[hi]]);\n" ++
     "        }\n" ++
+    "      }\n" ++
+    "      if (rtype === 'opaqueredirect') {\n" ++
+    "        return { responded: true, status: 0, statusText: '', url: rurl, type: 'opaqueredirect', redirected: false, headers: {}, body: null };\n" ++
     "      }\n" ++
     "      if (st === 204 || st === 205 || st === 304) {\n" ++
     "        return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null };\n" ++

@@ -4858,10 +4858,16 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                                     loc = getPropStr(ctx, win_ref, "location");
                                 }
                                 if (loc.tag == JS_TAG_OBJECT) {
+                                    unsafe {
+                                        * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_nav_source_element", JS_DupValue(ctx, act_el), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                    }
                                     if (hstr[0] == '#') {
                                         * = unsafe { JS_SetPropertyStr(ctx, loc, "hash", JS_DupValue(ctx, href_val)) };
                                     } else {
                                         * = unsafe { JS_SetPropertyStr(ctx, loc, "href", JS_DupValue(ctx, href_val)) };
+                                    }
+                                    unsafe {
+                                        * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_nav_source_element", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                                     }
                                 }
                                 JS_FreeValue(ctx, loc);

@@ -2199,9 +2199,6 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                     if (JS_IsFunction(ctx, resp_ctor)) {
                         const body_v = unsafe { JS_GetPropertyStr(ctx, res, "body") };
                         const init_obj = JS_NewObject(ctx);
-                        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "status", jsInt(@as(i32, @intFromFloat(status_num)))) };
-                        const stxt_v = unsafe { JS_GetPropertyStr(ctx, res, "statusText") };
-                        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "statusText", stxt_v) };
                         const url_v = unsafe { JS_GetPropertyStr(ctx, res, "url") };
                         let rurl_owned: []u8 = [];
                         let rurl_is_owned = false;
@@ -2228,29 +2225,53 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                         defer {
                             if (sw_type_is_owned) fcFreeSlice(alloc, sw_type_owned);
                         }
+                        const status_u16: u16 = if (status_num >= 0.0 && status_num <= 65535.0) @as(u16, @intFromFloat(status_num)) else 0;
+                        const is_sw_opaque_redirect = std.mem.eql(u8, sw_type_owned, "opaqueredirect") ||
+                            (std.mem.eql(u8, st.redirect_mode, "manual") && isRedirectStatus(status_u16));
                         const final_is_cross = if (st.doc_origin.len == 0 || std.mem.eql(u8, st.doc_origin, "null")) true else isCrossOrigin(if (st.doc_url.len > 0) st.doc_url else st.doc_origin, eff_url);
-                        const eff_res_type: []const u8 = if (std.mem.eql(u8, sw_type_owned, "cors"))
+                        const eff_res_type: []const u8 = if (is_sw_opaque_redirect)
+                            "opaqueredirect"
+                        else if (std.mem.eql(u8, sw_type_owned, "cors"))
                             "cors"
                         else if (std.mem.eql(u8, sw_type_owned, "basic"))
                             "basic"
+                        else if (std.mem.eql(u8, sw_type_owned, "opaque"))
+                            "opaque"
+                        else if (std.mem.eql(u8, sw_type_owned, "error"))
+                            "error"
                         else if (final_is_cross && std.mem.eql(u8, st.mode, "cors"))
                             "cors"
                         else
                             "basic";
-                        const creds_include = std.mem.eql(u8, st.credentials, "include");
-                        const hdrs_v = unsafe { JS_GetPropertyStr(ctx, res, "headers") };
-                        if (hdrs_v.tag == JS_TAG_OBJECT) {
-                            let resp_hdrs = ManagedVec<FetchHeaderEntry>.init(alloc);
-                            defer fcFreeHeaderEntries(alloc, &resp_hdrs);
-                            fcExtractHeadersFromJS(ctx, hdrs_v, alloc, &resp_hdrs);
-                            JS_FreeValue(ctx, hdrs_v);
-                            const filtered_hdrs = fcBuildFilteredResponseHeadersObj(ctx, resp_hdrs.items, eff_res_type, creds_include);
-                            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "headers", filtered_hdrs) };
+                        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "type", jsNewString(ctx, eff_res_type)) };
+                        const redir_v = unsafe { JS_GetPropertyStr(ctx, res, "redirected") };
+                        const resp_redir = if (is_sw_opaque_redirect) false else jsToBool(ctx, redir_v);
+                        JS_FreeValue(ctx, redir_v);
+                        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "redirected", jsBool(resp_redir)) };
+                        if (is_sw_opaque_redirect) {
+                            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "status", jsInt(0)) };
+                            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "statusText", jsNewString(ctx, "")) };
+                            const empty_h = JS_NewObject(ctx);
+                            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "headers", empty_h) };
                         } else {
-                            JS_FreeValue(ctx, hdrs_v);
+                            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "status", jsInt(@as(i32, @intFromFloat(status_num)))) };
+                            const stxt_v = unsafe { JS_GetPropertyStr(ctx, res, "statusText") };
+                            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "statusText", stxt_v) };
+                            const creds_include = std.mem.eql(u8, st.credentials, "include");
+                            const hdrs_v = unsafe { JS_GetPropertyStr(ctx, res, "headers") };
+                            if (hdrs_v.tag == JS_TAG_OBJECT) {
+                                let resp_hdrs = ManagedVec<FetchHeaderEntry>.init(alloc);
+                                defer fcFreeHeaderEntries(alloc, &resp_hdrs);
+                                fcExtractHeadersFromJS(ctx, hdrs_v, alloc, &resp_hdrs);
+                                JS_FreeValue(ctx, hdrs_v);
+                                const filtered_hdrs = fcBuildFilteredResponseHeadersObj(ctx, resp_hdrs.items, eff_res_type, creds_include);
+                                * = unsafe { JS_SetPropertyStr(ctx, init_obj, "headers", filtered_hdrs) };
+                            } else {
+                                JS_FreeValue(ctx, hdrs_v);
+                            }
                         }
                         * = unsafe { JS_SetPropertyStr(ctx, init_obj, "_allowAnyStatus", jsBool(true)) };
-                        const body_arg = if (status_num == 204.0 || status_num == 205.0 || status_num == 304.0 || jsIsUndefined(body_v)) jsNull() else body_v;
+                        const body_arg = if (is_sw_opaque_redirect || status_num == 204.0 || status_num == 205.0 || status_num == 304.0 || jsIsUndefined(body_v)) jsNull() else body_v;
                         let rargs: [2]JSValue = [body_arg, init_obj];
                         const built = unsafe { JS_CallConstructor(ctx, resp_ctor, 2, @ptrCast(&rargs[0])) };
                         JS_FreeValue(ctx, body_v);
