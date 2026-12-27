@@ -3943,3 +3943,8 @@
 - **免费收割（+1 PASS）**：`service-workers/service-worker/postmessage-from-waiting-serviceworker.https.html` **1/1 PASS**。
 - [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp) + [session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp)：导航请求默认 `credentials: "include"` / `redirect: "manual"`、`Headers` `_immutable` 守卫（`request-end-to-end.https.html` 连续通过 `credentials` 与 `TypeError` 断言，推进至 `User-Agent`）；`__capsurf_sw_host_client_post_message` 支持 `w.MessageEvent` 与 `portsJson` bridge；`cssom_rules_impl.cp` 支持 `_responseType` 判定。
 - **兄弟回归（5/5 全绿）**：`fetch-event` **43/43**、`fetch-event-redirect` **56/56**、`fetch-event-referrer-policy` **42/42**、`fetch-event-handled` **8/8**、`fetch-waits-for-activate` **2/2**。
+
+## Phase 2974 (2026-12-28) — **🏆 `8/8` 满分全扫（+3/3 目标 + 5/5 回归）+ 1 免费收割！`service-workers/` 跃至 `79/193 (40.9%)`，`wpt-tier1` 达 `1,613 / 1,933 (83.45%)`！**
+- **免费收割（+1 PASS）**：`service-workers/service-worker/skip-waiting.https.html` **1/1 PASS**。
+- [session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp)：`__capsurf_sw_dispatch_fetch` 剔除默认 `user-agent` header（**`service-workers/service-worker/request-end-to-end.https.html` 1/1 PASS**！）；`__capsurf_sw_host_client_post_message` 改为 `setTimeout(0)` 宏任务派发并显式触发 `curNavSw.onmessage`（**`postmessage-to-client.https.html` 1/1 PASS**、**`postmessage-msgport-to-client.https.html` 1/1 PASS**！）。
+- **兄弟回归（5/5 全绿）**：`fetch-event` **43/43**、`fetch-event-redirect` **56/56**、`fetch-event-referrer-policy` **42/42**、`fetch-event-handled` **8/8**、`fetch-waits-for-activate` **2/2**。

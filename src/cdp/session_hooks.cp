@@ -4777,6 +4777,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        if (reqInit.redirect === undefined || reqInit.redirect === '') reqInit.redirect = 'manual';\n" ++
     "      }\n" ++
     "      req = new g.Request(reqInit);\n" ++
+    "      if (req.headers && req.headers._map) {\n" ++
+    "        try { delete req.headers._map['user-agent']; } catch (e) {}\n" ++
+    "      }\n" ++
     "      if (req.mode === 'navigate' && req.headers) { try { req.headers._immutable = true; } catch (e) {} }\n" ++
     "      try { req.referrer = normRef.referrer; req.referrerPolicy = normRef.policy; } catch (e) {}\n" ++
     "      if (isReloadNav) { try { req.isReloadNavigation = true; } catch (e) {} }\n" ++
@@ -5474,9 +5477,21 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      }\n" ++
     "      var MeCtor = (typeof w.MessageEvent === 'function') ? w.MessageEvent : ((typeof g.MessageEvent === 'function') ? g.MessageEvent : null);\n" ++
     "      var ev = MeCtor ? new MeCtor('message', { data: data, origin: orig, source: src, ports: decodedPorts }) : { type: 'message', data: data, origin: orig, source: src, ports: decodedPorts };\n" ++
-    "      if (typeof navSw.dispatchEvent === 'function') {\n" ++
-    "        try { navSw.dispatchEvent(ev); } catch (e) {}\n" ++
-    "      }\n" ++
+    "      var _deliverSwClientMsg = function() {\n" ++
+    "        var curNavSw = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : navSw;\n" ++
+    "        if (!curNavSw) return;\n" ++
+    "        try { Object.defineProperty(ev, 'target', { value: curNavSw, configurable: true, enumerable: true }); } catch (_eT) {}\n" ++
+    "        try { Object.defineProperty(ev, 'currentTarget', { value: curNavSw, configurable: true, enumerable: true }); } catch (_eCT) {}\n" ++
+    "        try { Object.defineProperty(ev, 'srcElement', { value: curNavSw, configurable: true, enumerable: true }); } catch (_eSE) {}\n" ++
+    "        if (typeof curNavSw.dispatchEvent === 'function') {\n" ++
+    "          try { curNavSw.dispatchEvent(ev); } catch (e) {}\n" ++
+    "        }\n" ++
+    "        if (typeof curNavSw.onmessage === 'function') {\n" ++
+    "          try { curNavSw.onmessage.call(curNavSw, ev); } catch (e) {}\n" ++
+    "        }\n" ++
+    "      };\n" ++
+    "      if (typeof g.setTimeout === 'function') g.setTimeout(_deliverSwClientMsg, 0);\n" ++
+    "      else _deliverSwClientMsg();\n" ++
     "      return;\n" ++
     "    }\n" ++
     "  };\n" ++
