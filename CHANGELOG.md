@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3084 (2026-12-28) — 🏆 **5/5 大满贯（`31/31` 子测试）！`CSP` 破 `91.0%` (`224/245`)！`wpt-tier1` 达 `1,752 / 1,936 (90.50%)`！**
+- `src/js/impl/events_core_impl.cp`：在 `qjs_capsurf_sync_content_event_handler_attr`（`setAttribute` 同步编译入口）与 `isWindowBodyHandlerProp` 分支补齐 `checkScriptAttrCspAllowed` 门禁。
+- **`content-security-policy/securitypolicyviolation/script-sample.html`**：`5/6 -> 6/6 PASS`！
+- **`content-security-policy/securitypolicyviolation/script-sample-no-opt-in.html`**：`3/4 -> 4/4 PASS`！
+- 3/3 回归全绿（`strict_dynamic_parser_inserted` **10/10**、`auxiliary-blank-document` **3/3**、`correct_nonce` **8/8**）。
+- `test/stats.db`：`wpt-tier1` **`1,752 / 1,936 (90.50%)`** | 子测试 **`7,869 / 9,091` (86.56%)** | `content-security-policy` **224 / 245 (91.43%, 491/567)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3082 (2026-12-28) — 🏆 **`CE reactions/Document.html` `11/12 -> 12/12 PASS`！`wpt-tier1` 达 `1,750 / 1,936 (90.39%)`！**
 - `src/js/impl/index_boot_impl.cp`：新增 `ibShouldSkipGlobalUceProtoRestore`，在 `qjs_ib_upgrade_element` 快/慢路径恢复全局 `__capsurf_upgradedCustomNodeIds` 原型前跳过 `_hasCustomElementRegistry` 或 `_customElementState` 已为 `"custom"`/`"failed"` 的元素，根除同 `_nid` 旧原型覆写。
 - `src/js/impl/html_image_iframe_impl.cp`：`fetchExternalScript` 调用 `nativeFetch` 时绑定 `this = fetchThis` 并传入 `{ _resourceType: "script" }`。

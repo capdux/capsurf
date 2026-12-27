@@ -2526,6 +2526,10 @@ fn hydrateContentAttrHandler(ctx: *JSContext, core: *EventsCoreState, target: JS
     }
     if (body := jsValToString(ctx, attr_val, alloc)) {
         defer freeSlice(alloc, body);
+        if (!checkScriptAttrCspAllowed(ctx, body, el)) {
+            setEventHandlerSlotNative(ctx, el, t, jsNull());
+            return jsUndefined();
+        }
         const fn_val = compileContentHandlerFn(ctx, p, body);
         if (jsIsException(fn_val)) {
             setEventHandlerSlotNative(ctx, el, t, jsNull());
@@ -3727,11 +3731,13 @@ fn invokePhaseEntry(
                                 if (cur_nullish) {
                                     if (bstr := jsValToString(ctx, bav, alloc)) {
                                         if (bstr.len > 0) {
-                                            const fn_val = compileContentHandlerFn(ctx, prop_buf, bstr);
-                                            if (!jsIsException(fn_val)) {
-                                                * = unsafe { JS_SetPropertyStr(ctx, entry, prop_cptr, fn_val) };
-                                            } else {
-                                                clearPendingException(ctx);
+                                            if (checkScriptAttrCspAllowed(ctx, bstr, body)) {
+                                                const fn_val = compileContentHandlerFn(ctx, prop_buf, bstr);
+                                                if (!jsIsException(fn_val)) {
+                                                    * = unsafe { JS_SetPropertyStr(ctx, entry, prop_cptr, fn_val) };
+                                                } else {
+                                                    clearPendingException(ctx);
+                                                }
                                             }
                                         }
                                         freeSlice(alloc, bstr);

@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3084 (2026-12-28) — **`CSP` 突破 `91.0%`（`224/245`），`wpt-tier1` `1,752 / 1,936 (90.50%)`**
+- `qjs_capsurf_sync_content_event_handler_attr` 与 `isWindowBodyHandlerProp` 补齐 `checkScriptAttrCspAllowed` 门禁，一次双杀 `script-sample.html` **`6/6`** 与 `script-sample-no-opt-in.html` **`4/4`**。
+
 ### Phase 3082 (2026-12-28) — **`custom-elements` `141 / 161 (87.58%)`，`wpt-tier1` `1,750 / 1,936 (90.39%)`**
 - `ibShouldSkipGlobalUceProtoRestore` 根除 `qjs_ib_upgrade_element` 同 `_nid` 旧原型覆写，收官 `reactions/Document.html` **`12/12 PASS`**。
 
