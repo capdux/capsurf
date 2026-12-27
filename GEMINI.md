@@ -191,7 +191,12 @@
    - **聚类优先 & 对比表只放变化**：选型前先对 `test/stats.db`（`test_files` / `test_subtests`）按报错指纹、`diff_pixels` 或 `(subtests_total - subtests_passed) <= 2` 聚类，优先打「1 处根因翻盘多文件」集群；阶段对比汇报表格**只放相对上次发生变化的项**（持平项不入表）。
    - **零重编 Reftest 定位 + `-ref.html` 反向证伪**：优先用 `WPT_DEBUG_DIFF=1`（输出 `DIFF_BBOX`）与 `WPT_DEBUG_DIFF_ROWS=1`（RGBA + ASCII 差异）定位；当 test 端数学验证无误但仍有小像素差时，**第一时间检查 `-ref.html` 自身渲染/合成路径**。
    - **挂起/超时 2s 抓栈**：直接 `timeout -s INT 4s env WPT_THREADS=1 gdb -batch -ex run -ex 'bt 30'`，禁止多轮静态盲猜。
-   - **「1 构建/验收 + 1~2 只读快照诊断或正交 `NoBuild` 修改」流水线**：最大化吞吐，消除重复编译与锁冲突。
+   - **「1 构建/验收 + 3 路正交子智能体满编并行」五项加速铁律**：
+     1. **批跑默认 `WPT_THREADS=16`**（相比 `WPT_THREADS=4` 提速 3–4×：`service-workers/` 193 例 ~90s → ~22s，`resource-timing/` ~34s → ~10s）；
+     2. **严格合批编译**（严禁改 1 个小点编 1 次）：攒齐 2–3 个正交模块的修复后，统一跑 1 次 `cap build -p wpt_dbg` 同时拿 15–30+ PASS；
+     3. **先 1s 定向探针、后全目录扫盘**：编译后先只跑目标失败用例（`WPT_FILES_LIST` 1–3 文件，`< 1s`），确认翻盘后再跑 `72/72` 冒烟 + 整目录回归，杜绝无效全扫；
+     4. **满编 3 路严格正交子智能体**（规则上限 `<= 3`）：同时派 3 路文件集互不重叠的簇（如 `navigation-api/` + `trusted-types/` + `custom-elements/` 或 `resource-timing/` + `focus/` + `custom-elements/`），主智能体专注合批门禁、`cap build -p wpt_dbg`、入库与提交；
+     5. **常驻增量 `cap build -p wpt_dbg`**：依赖 `cap __zigd` 原地增量链接（改 1.5 万行 `wpt_native_runner.cp` 仅 `0.75s` 链接 / 端到端 `6.3s`；无改码 `touch` `0.9s`），彻底停用旧 `temp/fast_build.sh`。
    - **回退当轮即撤**：验收前对比 `stats.db` 原状态；任何引入 `PASS -> FAIL` 回退或无收益的改动当轮立即 `git checkout` 回滚（若为单文件罪魁，仅单文件回滚保其余收益），绝不带回归提交。
    - **上游 WPT 规范护栏**：严禁为凑分篡改规范默认值（如 `styleWithCSS: false` / `defaultParagraphSeparator: "div"`）；直接读原文实锤的 WPT 自身 bug / `subsetTest` 跨分片缺陷归类 `UPSTREAM_BUG`。
    - **CapSurf 专项高危禁区**：
