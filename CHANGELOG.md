@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3046 (2026-12-28) — 🏆 **35 子测试大满分！`fetch-request-redirect.https.html` `32/35 -> 35/35 PASS`！`wpt-tier1` `1,702 / 1,935`（`79.91%` 子测试）！**
+- `src/cdp/session_hooks.cp`：Worker `g.fetch` 返回的 plain `Response` 对象挂载不可枚举 `_capsurf_body_b64`（直接保留 `meta.bodyBase64`）；`__capsurf_sw_dispatch_fetch_flat` 的 `_isBin` 分支短路直返 `_capsurf_body_b64`，消除 `atob -> Uint8Array -> arrayBuffer -> btoa` 往返损耗；**`service-workers/service-worker/fetch-request-redirect.https.html`** **`32/35 -> 35/35 PASS`**（从 `P3010` 的 `9/13` 一路打通至 **35/35 全满分**！）！
+- `test/stats.db`：`wpt-tier1` **1,702 / 1,935 (87.96%)** | 子测试 **`7,239 / 9,059` (79.91%)** | `service-workers` **103 / 193 (53.37%, 425/707)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3045 (2026-12-28) — 🏆 **`ServiceWorkerGlobalScope/unregister` `0/4 -> 3/4` + `getregistration` `4/6 -> 5/6`！SW 子测试破 `420`（`422/707`）！**
 - `src/cdp/session_hooks.cp`：补齐 `g.__capsurf_sw_host_unregister`、`js_capsurf_sw_reg_unregister` 并接入 `ServiceWorkerGlobalScope.registration.unregister()`（支持 `?evaluation` 阶段 `__capsurf_sw_pending_unregister[wid]` 延迟注销）。
 - `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_reg_unregister` 支持跨 realm clone 按 `_sw_reg_key` 校验同一注册并置 `_sw_unregistered = true` 后删除；`qjs_sw_container_register` 写入 `_sw_regs` 后消费 `__capsurf_sw_pending_unregister[wid]`。

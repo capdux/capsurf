@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3046 (2026-12-28) — **`fetch-request-redirect.https.html` `35/35 PASS`（`SW` 103/193, `wpt-tier1` 1,702/1,935）**
+- 为 Worker `g.fetch` 的 `basic` 二进制响应补齐 `_capsurf_body_b64` 零往返通道（对齐 `opaque` 分支），一次打通最后 3 个 `default` PNG `load_image` 子测试，**35/35 全满贯收官**！
+
 ### Phase 3045 (2026-12-28) — **SW `unregister` `3/4` & `getregistration` `5/6`（`service-workers` 子测试 `422/707`）**
 - 镜像 `update` 桥接补齐 `ServiceWorkerGlobalScope.registration.unregister()` -> 宿主 `reg.unregister()`，并修复跨 realm clone `_sw_reg_key` 删除校验（`unregister` `0/4 -> 3/4`、`getregistration` `4/6 -> 5/6`）。
 
