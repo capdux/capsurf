@@ -9010,6 +9010,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      !(typeof globalThis.__capsurf_sw_find_controller_for_url === "function" && globalThis.__capsurf_sw_find_controller_for_url(resolvedUrl) > 0) &&
             \\      !/\.py(?:[?#]|$)/i.test(resolvedUrl) &&
             \\      !/[?&]pipe=header(?:%28|\()/i.test(resolvedUrl) &&
+            \\      !/[?&]pipe=status(?:%28|\()(?:204|205)(?:%29|\))/i.test(resolvedUrl) &&
             \\      !(navOpts && navOpts.method && String(navOpts.method).toUpperCase() !== "GET") &&
             \\      typeof globalThis.__capsurf_native_load_fixture === "function") {
             \\    var fixtureHtml = globalThis.__capsurf_native_load_fixture(resolvedUrl);
@@ -9319,6 +9320,10 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\          swRedirErr._capsurf_no_fallback = true;
             \\          throw swRedirErr;
             \\        }
+            \\        var cdHdr = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-disposition") : null;
+            \\        if ((res && (res.status === 204 || res.status === 205)) || (cdHdr && /attachment/i.test(String(cdHdr)))) {
+            \\          return { ignore: true };
+            \\        }
             \\        var ct = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-type") : null;
             \\        var rp = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("referrer-policy") : null;
             \\        var cspHdr = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-security-policy") : null;
@@ -9389,8 +9394,11 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\            try {
             \\              var meta = JSON.parse(body);
             \\              if (meta && typeof meta === "object" && typeof meta.status === "number" && typeof meta.bodyBase64 === "string") {
+            \\                if (meta.status === 204 || meta.status === 205) return { ignore: true };
             \\                if (typeof meta.url === "string" && meta.url) hdrFinalUrl = meta.url;
             \\                if (meta.headers && typeof meta.headers === "object") {
+            \\                  var cd2 = meta.headers["content-disposition"] || meta.headers["Content-Disposition"];
+            \\                  if (cd2 && /attachment/i.test(String(cd2))) return { ignore: true };
             \\                  var ct2 = meta.headers["content-type"] || meta.headers["Content-Type"];
             \\                  var rp2 = meta.headers["referrer-policy"] || meta.headers["Referrer-Policy"];
             \\                  if (rp2) hdrRefPol = String(rp2).trim();
@@ -9437,6 +9445,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  }
             \\  loadPromise.then(function (result) {
             \\    if (iframeEl._navSeq !== seq) return;
+            \\    if (result && result.ignore) return;
             \\    var finalNavUrl = (result && result.finalUrl) ? result.finalUrl : resolvedUrl;
             \\    var navHashIdx = resolvedUrl ? resolvedUrl.indexOf("#") : -1;
             \\    if (navHashIdx !== -1 && finalNavUrl && finalNavUrl.indexOf("#") === -1) {

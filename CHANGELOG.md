@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3069 (2026-12-28) — 🏆 **`NavAPI navigate-204-205-download` `0/3 -> 3/3 PASS`！`wpt-tier1` `1,731 / 1,935 (89.46%)`！**
+- `src/js/impl/html_image_iframe_impl.cp`：fixture 快路径排除 `pipe=status(204|205)`；`processNavRes` 与 `__capsurf_http_request` 兜底路径识别 `204`/`205`/`Content-Disposition: attachment` 返回 `{ ignore: true }`，在 `loadPromise.then` 入口短路保持原 `location.href` 不变；**`navigation-api/navigation-methods/return-value/navigate-204-205-download.html`** **`0/3 -> 3/3 PASS`**！
+- 3/3 核心回归全绿（`precommitHandler-traverse` **3/3**、`nested-context-navigations-iframe` **9/9**、`policy-creation-001` **24/24**）。
+- `test/stats.db`：`wpt-tier1` **1,731 / 1,935 (89.46%)** | 子测试 **`7,814 / 9,085` (86.01%)** | `navigation-api` **412 / 443 (93.00%, 467/493)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3068 (2026-12-28) — 🏆 **六连满贯（`6/6 PASS`, `236/236` 子测试）！`connected-callbacks` `40/40` & `adopted-callback` `71/71` 双大满分！**
 - `src/js/impl/fragment_shadow_impl.cp`：移除 `qjs_df_append_child` / `qjs_df_insert_before` / `qjs_df_replace_child` 中在 `Node.prototype.*` 之后的重复 `fsNotifyConnectedCeIfNeeded` 调用及 3 个死辅助函数（`-49` 行！）。
 - `src/js/impl/html_shim_parser_impl.cp`：`qjs_parsed_element_append_child` / `qjs_parsed_element_insert_before` 补齐 `parsedCallAdoptSubtree`（优先 `adoptSubtreeOnInsert`）与 `parsedCallNotifyConnectedCE`（覆盖全部 XHR XML/HTML 文档收养与连接反应）。

@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3069 (2026-12-28) — **`NavAPI navigate-204-205-download` `3/3 PASS`（`navigation-api` 突破 `93.0%`！）**
+- 三条 iframe 导航路径统一识别 `204`/`205`/`Content-Disposition: attachment` 并以 `{ ignore: true }` 短路，推进 **`wpt-tier1` `1,731 / 1,935 (89.46%)`** / 子测试破 **`86.0%`**。
+
 ### Phase 3068 (2026-12-28) — **`connected-callbacks` `40/40` & `adopted-callback` `71/71` 双大满分（`236/236` 子测试！）**
 - `fragment_shadow_impl.cp`（`-49` 行消除双 `connectedCallback`）+ `html_shim_parser_impl.cp`（`ParsedElement` 接入 `adoptSubtreeOnInsert` + `notifyConnectedCustomElements`），`custom-elements` 跃升至 **`138 / 161 (85.71%)`**、`wpt-tier1` **`1,730 / 1,935 (89.41%)`**！
 
