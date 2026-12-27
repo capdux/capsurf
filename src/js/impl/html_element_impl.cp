@@ -5257,6 +5257,13 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
                 }
             }
             JS_FreeValue(ctx, blur_fn);
+            const post_blur_active = unsafe { JS_GetPropertyStr(ctx, doc, "_activeElement") };
+            const changed_in_blur = isObjectOrFunction(post_blur_active) && !heIsSameObj(post_blur_active, prev_active);
+            JS_FreeValue(ctx, post_blur_active);
+            if (changed_in_blur) {
+                if (isObjectOrFunction(prev_active)) JS_FreeValue(ctx, prev_active);
+                return jsUndefined();
+            }
         }
 
         unsafe { * = JS_SetPropertyStr(ctx, doc, "_activeElement", JS_DupValue(ctx, this_val)); }

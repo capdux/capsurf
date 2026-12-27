@@ -78,6 +78,7 @@ import {
     webidlThrowDOMException,
     webidlDefineMethod,
 } from "../webidl_runtime.cp";
+import { ttRequireHtml } from "./trusted_types_impl.cp";
 import { recordResourceTiming } from "./performance_impl.cp";
 
 @c {
@@ -1357,10 +1358,19 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
     {
         const href_v = nodeGetAttr(ctx, node, "href");
         defer JS_FreeValue(ctx, href_v);
+        const abs_href_v = JS_GetPropertyStr(ctx, node, "href");
+        defer JS_FreeValue(ctx, abs_href_v);
         const alloc = std.heap.c_allocator;
         if (href_s := jsValToAllocSlice(ctx, href_v, alloc)) {
             defer unsafe { alloc.free(href_s); }
-            if (href_s.len > 0) {
+            if (abs_s := jsValToAllocSlice(ctx, abs_href_v, alloc)) {
+                defer unsafe { alloc.free(abs_s); }
+                if (abs_s.len > 0) {
+                    recordResourceTiming(ctx, abs_s, "link");
+                } else if (href_s.len > 0) {
+                    recordResourceTiming(ctx, href_s, "link");
+                }
+            } else if (href_s.len > 0) {
                 recordResourceTiming(ctx, href_s, "link");
             }
             let path_part = href_s;
@@ -3206,7 +3216,10 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
 }
 
 @c fn qjs_ndc_inner_html_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const raw_v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const v = ttRequireHtml(ctx, raw_v, "Element innerHTML");
+    if (jsIsException(v)) return jsException();
+    defer JS_FreeValue(ctx, v);
     const od_chk = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
     let is_xml_doc_set = false;
     if (od_chk.tag == JS_TAG_OBJECT) {

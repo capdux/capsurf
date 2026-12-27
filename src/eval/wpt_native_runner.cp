@@ -80,6 +80,7 @@ import {
 } from "../net/cors.cp";
 import { registerWorkerHooksOnly, registerWorkerImportScriptHook, terminateAllWorkers } from "../cdp/session_hooks.cp";
 import { recordResourceTiming } from "../js/impl/performance_impl.cp";
+import { ttConfigureCspFromHeader } from "../js/impl/trusted_types_impl.cp";
 import { OwnedBytes, ManagedVec } from "cap:col";
 
 @c {
@@ -5913,6 +5914,41 @@ fn wptHeadersHasOpaqueSandbox(
         }
     }
     return false;
+}
+
+fn wptConfigureTrustedTypesFromHeaders(
+    ctx: *JSContext,
+    allocator: std.mem.Allocator,
+    wpt_root: []const u8,
+    rel_path: []const u8,
+) {
+    if (wpt_root.len == 0 || rel_path.len == 0) return;
+    let clean_rel = rel_path;
+    if (qpos := std.mem.indexOfScalar(u8, clean_rel, '?')) {
+        clean_rel = clean_rel[0..qpos];
+    }
+    if (hpos := std.mem.indexOfScalar(u8, clean_rel, '#')) {
+        clean_rel = clean_rel[0..hpos];
+    }
+    if (clean_rel.len == 0) return;
+
+    const full_path = wptJoinPath(allocator, wpt_root, clean_rel) catch return;
+    defer unsafe { allocator.free(full_path); }
+    const hdr_path = std.fmt.allocPrint(allocator, "{s}.headers", .{full_path}) catch return;
+    defer unsafe { allocator.free(hdr_path); }
+    const hdr_bytes = wptReadFileAlloc(allocator, hdr_path) catch return;
+    defer unsafe { allocator.free(hdr_bytes); }
+
+    let it = std.mem.splitScalar(u8, hdr_bytes, '\n');
+    while (line_raw := it.next()) {
+        const line = std.mem.trim(u8, line_raw, " \t\r");
+        if (line.len >= 24 && std.ascii.startsWithIgnoreCase(line, "content-security-policy:")) {
+            const raw_val = std.mem.trim(u8, line[24..], " \t\r\n");
+            if (raw_val.len > 0) {
+                ttConfigureCspFromHeader(ctx, raw_val);
+            }
+        }
+    }
 }
 
 fn wptHeadersIsCrossOriginIsolated(
@@ -13768,12 +13804,16 @@ pub struct WptNativeRunner {
                             if (c_attr := doc.getAttribute(@as(NodeId, @intCast(mi)), "content")) {
                                 g_wpt_csp_policies[g_wpt_csp_count] = parseCsp(c_attr);
                                 g_wpt_csp_count += 1;
+                                ttConfigureCspFromHeader(ctx.raw_ctx, c_attr);
                             }
                         }
                     }
                 }
             }
         }
+
+        // Propagate Trusted Types CSP directives from .headers
+        wptConfigureTrustedTypesFromHeaders(ctx.raw_ctx, allocator, wpt_root, name);
 
         // Propagate CSP sandbox (without allow-same-origin) from .headers or <meta> to globalThis/document._opaqueSandbox
         {

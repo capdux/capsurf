@@ -2216,3 +2216,6 @@
 
 ### Phase 2845 (2026-12-27) — **`IndexedDB/` `433/442 (98.0%)` + `modulepreload` 解挂起 + `trusted-types` CSP 底座**
 - 共享 `JSRuntime` 下 Worker 挂载 `IDB*` 类前必须加 `if (g_idb_*_class_id == 0)` 守卫防覆盖主窗口 class ID；挂载后 `idb_webworkers.htm` 立即转绿（`433/442`，超 Moli `427/442`）。
+
+### Phase 2846 (2026-12-27) — **`trusted-types/` +8、`preload/` +3（`wpt-tier1` `858 / 1,933 = 44.39%`）**
+- 接入 `ttConfigureCspFromHeader` + `ttRequireHtml`（`innerHTML`）立即翻盘 `8` 个 `trusted-types/` 用例；`qjs_ndc_link_load_cb` 改用绝对 `href` 后 `preload/` 跃升至 **`21/27 (77.8%)`**。`39/39 = 1,057/1,057` 零回归。

@@ -3613,3 +3613,9 @@
 - [src/js/impl/node_dom_core_impl.cp](file:///data/dev/capsurf/src/js/impl/node_dom_core_impl.cp)：补充 `rel="modulepreload"` 调度（7 个 `modulepreload-*.html` 挂起全部解除，整批复测 `2.0s` 完结）。
 - [src/js/impl/trusted_types_impl.cp](file:///data/dev/capsurf/src/js/impl/trusted_types_impl.cp)：新增每 realm `TrustedTypesCspState`、`createPolicy` allowlist/`allow-duplicates` 校验及 `ttConfigureCspFromHeader`/`ttRequireHtml` 导出函数。
 - 回归门禁（`WPT_THREADS=4`, `1.8s`）：**`19/19 = 957/957` 零回归**；`wpt-tier1` 达 **`847 / 1,933`（`43.82%`）**。
+
+## Phase 2846 (2026-12-27) — 🚀 **单批 `+11 PASS`（`trusted-types` `+8 -> 85/213`、`preload` `+3 -> 21/27 = 77.8%`），`wpt-tier1` 达 `858 / 1,933 = 44.39%`**
+- **`trusted-types/` `77 -> 85/213`（`+8`）**：[wpt_native_runner.cp](file:///data/dev/capsurf/src/eval/wpt_native_runner.cp)（CSP 响应头/`<meta>` 接入 `ttConfigureCspFromHeader`）+ [node_dom_core_impl.cp](file:///data/dev/capsurf/src/js/impl/node_dom_core_impl.cp)（`Element.prototype.innerHTML` setter 接入 `ttRequireHtml`）。
+- **`preload/` `18 -> 21/27`（`77.8%`, `+3`）**：[node_dom_core_impl.cp](file:///data/dev/capsurf/src/js/impl/node_dom_core_impl.cp)（`qjs_ndc_link_load_cb` 使用解析后绝对 `href` 上报 `recordResourceTiming`）。
+- [html_element_impl.cp](file:///data/dev/capsurf/src/js/impl/html_element_impl.cp)：`blur()` 回调期间若已重设焦点，不再覆盖 `_activeElement`。
+- **回归门禁（`WPT_THREADS=4`, `4.1s`）**：`custom-elements/` (`17/17 = 148/148`)、`html/dom/idlharness.any.html` (`1/1 = 808/808`)、`performance-timeline/` (`21/21 = 101/101`)，合计 **`39/39 = 1,057/1,057` 零回归**。
