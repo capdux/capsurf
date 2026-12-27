@@ -2562,6 +2562,18 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, node: JSValue) {
 @c fn qjs_helper_get_ce_def(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsNull();
+    if (argc >= 2) {
+        const reg = unsafe { argv[1] };
+        if (isObjectOrFunction(reg)) {
+            if (st := getCerState(ctx, reg)) {
+                const sdef = jsCollGet(ctx, st.registry_map, unsafe { argv[0] });
+                if (!jsIsUndefined(sdef)) {
+                    return sdef;
+                }
+                JS_FreeValue(ctx, sdef);
+            }
+        }
+    }
     const state = getCeRealmState(ctx) orelse return jsNull();
     const def = jsCollGet(ctx, state.registry_map, unsafe { argv[0] });
     if (jsIsUndefined(def)) {
@@ -5395,6 +5407,12 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
         }
 
         if (isObjectOrFunction(prev_active) && !heIsSameObj(prev_active, this_val)) {
+            let seq_before: i32 = 0;
+            {
+                const sv = unsafe { JS_GetPropertyStr(ctx, doc, "_focusChangeSeq") };
+                if (sv.tag == JS_TAG_INT) * = unsafe { JS_ToInt32(ctx, &seq_before, sv) };
+                JS_FreeValue(ctx, sv);
+            }
             const blur_fn = unsafe { JS_GetPropertyStr(ctx, prev_active, "blur") };
             if (JS_IsFunction(ctx, blur_fn)) {
                 if (same_owner_doc) {
@@ -5410,8 +5428,15 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
                 }
             }
             JS_FreeValue(ctx, blur_fn);
+            let post_seq: i32 = 0;
+            {
+                const sv2 = unsafe { JS_GetPropertyStr(ctx, doc, "_focusChangeSeq") };
+                if (sv2.tag == JS_TAG_INT) * = unsafe { JS_ToInt32(ctx, &post_seq, sv2) };
+                JS_FreeValue(ctx, sv2);
+            }
             const post_blur_active = unsafe { JS_GetPropertyStr(ctx, doc, "_activeElement") };
-            const changed_in_blur = isObjectOrFunction(post_blur_active) && !heIsSameObj(post_blur_active, prev_active);
+            const changed_in_blur = (post_seq != seq_before && isObjectOrFunction(post_blur_active)) ||
+                (isObjectOrFunction(post_blur_active) && !heIsSameObj(post_blur_active, prev_active));
             JS_FreeValue(ctx, post_blur_active);
             if (changed_in_blur) {
                 if (isObjectOrFunction(prev_active)) JS_FreeValue(ctx, prev_active);

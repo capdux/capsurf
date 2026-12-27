@@ -125,6 +125,7 @@ struct PerfEntryData {
     detail: JSValue,
     // ResourceTiming fields
     initiator_type: []u8,
+    initiator_url: []u8,
     next_hop_protocol: []u8,
     worker_start: f64,
     redirect_start: f64,
@@ -368,6 +369,7 @@ fn allocPerfEntryData(): (*PerfEntryData)? {
         duration: 0.0,
         detail: jsUndefined(),
         initiator_type: emptyU8Slice(),
+        initiator_url: emptyU8Slice(),
         next_hop_protocol: emptyU8Slice(),
         worker_start: 0.0,
         redirect_start: 0.0,
@@ -415,6 +417,7 @@ fn getEntryOpaqueAny(val: JSValue): *!? {
         freeBytesC(data.name);
         freeBytesC(data.entry_type);
         freeBytesC(data.initiator_type);
+        freeBytesC(data.initiator_url);
         freeBytesC(data.next_hop_protocol);
         freeBytesC(data.nav_type);
         if (!jsIsUndefined(data.detail)) {
@@ -870,6 +873,43 @@ fn dispatchBufferFullEvent(ctx: *JSContext, perf_val: JSValue, pdata: *PerfData)
     return jsUndefined();
 }
 
+fn getDocLocationHrefC(ctx: *JSContext): []u8 {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const loc = unsafe { JS_GetPropertyStr(ctx, global, "location") };
+    defer JS_FreeValue(ctx, loc);
+    if (loc.tag == JS_TAG_OBJECT) {
+        const href = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
+        defer JS_FreeValue(ctx, href);
+        if (href.tag == JS_TAG_STRING) {
+            return jsValToCAllocString(ctx, href);
+        }
+    }
+    return emptyU8Slice();
+}
+
+fn isSameOriginUrl(ctx: *JSContext, url: []const u8): bool {
+    const has_http = std.mem.startsWith(u8, url, "http://");
+    const has_https = std.mem.startsWith(u8, url, "https://");
+    if (!has_http && !has_https) return true;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const loc = unsafe { JS_GetPropertyStr(ctx, global, "location") };
+    defer JS_FreeValue(ctx, loc);
+    if (loc.tag != JS_TAG_OBJECT) return true;
+    const orig_val = unsafe { JS_GetPropertyStr(ctx, loc, "origin") };
+    defer JS_FreeValue(ctx, orig_val);
+    if (orig_val.tag != JS_TAG_STRING) return true;
+    const origin = jsValToCAllocString(ctx, orig_val);
+    defer freeBytesC(origin);
+    if (origin.len == 0 || std.mem.eql(u8, origin, "null")) return true;
+    if (url.len < origin.len) return false;
+    if (!std.ascii.eqlIgnoreCase(url[0..origin.len], origin)) return false;
+    if (url.len == origin.len) return true;
+    const ch = url[origin.len];
+    return ch == '/' || ch == '?' || ch == '#';
+}
+
 pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: []const u8) {
     if (name.len == 0) return;
     const pdata = getGlobalPerfData(ctx) ?? return;
@@ -879,17 +919,28 @@ pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: [
         freeBytesC(data.name);
         freeBytesC(data.entry_type);
         freeBytesC(data.initiator_type);
+        freeBytesC(data.initiator_url);
         unsafe { std.heap.c_allocator.destroy(data); }
         return;
     }
     const now_ms = monotonicNowMs(pdata.origin_mono_ns, isCtxCrossOriginIsolated(ctx));
+    const same_origin = isSameOriginUrl(ctx, name);
     data.name = dupeBytesC(name);
     data.entry_type = dupeBytesC("resource");
     data.initiator_type = dupeBytesC(initiator_type);
+    data.initiator_url = getDocLocationHrefC(ctx);
     data.start_time = now_ms;
     data.duration = 0.0;
     data.fetch_start = now_ms;
-    data.response_start = now_ms;
+    if (same_origin) {
+        data.domain_lookup_start = now_ms;
+        data.domain_lookup_end = now_ms;
+        data.connect_start = now_ms;
+        data.connect_end = now_ms;
+        data.request_start = now_ms;
+        data.response_start = now_ms;
+        data.transfer_size = 300.0;
+    }
     data.response_end = now_ms;
     * = JS_SetOpaque(obj, data);
     notifyPerfObservers(ctx, pdata, OBS_TYPE_RESOURCE, obj);
@@ -1017,6 +1068,81 @@ pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: [
 @c fn qjs_perf_res_get_decoded_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.decoded_body_size);
+    return jsException();
+}
+@c fn qjs_perf_res_get_initiator_url(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsNewString(ctx, d.initiator_url);
+    return jsException();
+}
+@c fn qjs_perf_res_get_render_blocking_status(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (getResourcePtr(ctx, this_val) != null) return jsNewString(ctx, "non-blocking");
+    return jsException();
+}
+@c fn qjs_perf_res_get_first_interim_response_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (getResourcePtr(ctx, this_val) != null) return jsFloat(0.0);
+    return jsException();
+}
+@c fn qjs_perf_res_get_final_response_headers_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.response_start);
+    return jsException();
+}
+@c fn qjs_perf_res_get_response_status(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (getResourcePtr(ctx, this_val) != null) return jsInt(0);
+    return jsException();
+}
+@c fn qjs_perf_res_get_content_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (getResourcePtr(ctx, this_val) != null) return jsNewString(ctx, "");
+    return jsException();
+}
+@c fn qjs_perf_res_get_server_timing(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (getResourcePtr(ctx, this_val) != null) return JS_NewArray(ctx);
+    return jsException();
+}
+
+@c fn qjs_perf_res_to_json(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) {
+        const obj = JS_NewObject(ctx);
+        if (jsIsException(obj)) return obj;
+        unsafe {
+            * = JS_SetPropertyStr(ctx, obj, "name", jsNewString(ctx, d.name));
+            * = JS_SetPropertyStr(ctx, obj, "entryType", jsNewString(ctx, d.entry_type));
+            * = JS_SetPropertyStr(ctx, obj, "startTime", jsFloat(d.start_time));
+            * = JS_SetPropertyStr(ctx, obj, "duration", jsFloat(d.duration));
+            * = JS_SetPropertyStr(ctx, obj, "initiatorType", jsNewString(ctx, d.initiator_type));
+            * = JS_SetPropertyStr(ctx, obj, "nextHopProtocol", jsNewString(ctx, d.next_hop_protocol));
+            * = JS_SetPropertyStr(ctx, obj, "renderBlockingStatus", jsNewString(ctx, "non-blocking"));
+            * = JS_SetPropertyStr(ctx, obj, "workerStart", jsFloat(d.worker_start));
+            * = JS_SetPropertyStr(ctx, obj, "redirectStart", jsFloat(d.redirect_start));
+            * = JS_SetPropertyStr(ctx, obj, "redirectEnd", jsFloat(d.redirect_end));
+            * = JS_SetPropertyStr(ctx, obj, "fetchStart", jsFloat(d.fetch_start));
+            * = JS_SetPropertyStr(ctx, obj, "domainLookupStart", jsFloat(d.domain_lookup_start));
+            * = JS_SetPropertyStr(ctx, obj, "domainLookupEnd", jsFloat(d.domain_lookup_end));
+            * = JS_SetPropertyStr(ctx, obj, "connectStart", jsFloat(d.connect_start));
+            * = JS_SetPropertyStr(ctx, obj, "secureConnectionStart", jsFloat(d.secure_connection_start));
+            * = JS_SetPropertyStr(ctx, obj, "connectEnd", jsFloat(d.connect_end));
+            * = JS_SetPropertyStr(ctx, obj, "requestStart", jsFloat(d.request_start));
+            * = JS_SetPropertyStr(ctx, obj, "responseStart", jsFloat(d.response_start));
+            * = JS_SetPropertyStr(ctx, obj, "firstInterimResponseStart", jsFloat(0.0));
+            * = JS_SetPropertyStr(ctx, obj, "finalResponseHeadersStart", jsFloat(d.response_start));
+            * = JS_SetPropertyStr(ctx, obj, "responseEnd", jsFloat(d.response_end));
+            * = JS_SetPropertyStr(ctx, obj, "transferSize", jsFloat(d.transfer_size));
+            * = JS_SetPropertyStr(ctx, obj, "encodedBodySize", jsFloat(d.encoded_body_size));
+            * = JS_SetPropertyStr(ctx, obj, "decodedBodySize", jsFloat(d.decoded_body_size));
+            * = JS_SetPropertyStr(ctx, obj, "responseStatus", jsInt(0));
+            * = JS_SetPropertyStr(ctx, obj, "contentType", jsNewString(ctx, ""));
+            * = JS_SetPropertyStr(ctx, obj, "initiatorUrl", jsNewString(ctx, d.initiator_url));
+            * = JS_SetPropertyStr(ctx, obj, "serverTiming", JS_NewArray(ctx));
+        }
+        return obj;
+    }
     return jsException();
 }
 
@@ -2738,6 +2864,14 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     webidlDefineGetterSetter(ctx, res_proto, "transferSize", qjs_perf_res_get_transfer_size, null);
     webidlDefineGetterSetter(ctx, res_proto, "encodedBodySize", qjs_perf_res_get_encoded_size, null);
     webidlDefineGetterSetter(ctx, res_proto, "decodedBodySize", qjs_perf_res_get_decoded_size, null);
+    webidlDefineGetterSetter(ctx, res_proto, "initiatorUrl", qjs_perf_res_get_initiator_url, null);
+    webidlDefineGetterSetter(ctx, res_proto, "renderBlockingStatus", qjs_perf_res_get_render_blocking_status, null);
+    webidlDefineGetterSetter(ctx, res_proto, "firstInterimResponseStart", qjs_perf_res_get_first_interim_response_start, null);
+    webidlDefineGetterSetter(ctx, res_proto, "finalResponseHeadersStart", qjs_perf_res_get_final_response_headers_start, null);
+    webidlDefineGetterSetter(ctx, res_proto, "responseStatus", qjs_perf_res_get_response_status, null);
+    webidlDefineGetterSetter(ctx, res_proto, "contentType", qjs_perf_res_get_content_type, null);
+    webidlDefineGetterSetter(ctx, res_proto, "serverTiming", qjs_perf_res_get_server_timing, null);
+    webidlDefineMethod(ctx, res_proto, "toJSON", qjs_perf_res_to_json, 0);
     webidlDefineToStringTag(ctx, res_proto, "PerformanceResourceTiming");
     JS_SetClassProto(ctx, g_perf_resource_class_id, JS_DupValue(ctx, res_proto));
     const res_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_res_ctor, "PerformanceResourceTiming", 2, JS_CFUNC_constructor, 0) };

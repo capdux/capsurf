@@ -1105,6 +1105,17 @@ fn ibCopyCloneFormState(ctx: *JSContext, src: JSValue, dst: JSValue, deep: bool)
     return JS_DupValue(ctx, dst);
 }
 
+fn ibResolveDocCeRegistry(ctx: *JSContext, doc: JSValue): JSValue {
+    if (!ibIsObj(doc)) return jsUndefined();
+    const dv = JS_GetPropertyStr(ctx, doc, "defaultView");
+    defer JS_FreeValue(ctx, dv);
+    if (!ibIsObj(dv)) return jsUndefined();
+    const reg = JS_GetPropertyStr(ctx, dv, "customElements");
+    if (ibIsObj(reg)) return reg;
+    JS_FreeValue(ctx, reg);
+    return jsUndefined();
+}
+
 fn ibUpgradeCustomTree(ctx: *JSContext, node: JSValue, deep: bool, get_def: JSValue, up_ce: JSValue) {
     if (!ibIsObj(node) || ibGetNodeType(ctx, node) != 1) return;
     const alloc = std.heap.c_allocator;
@@ -1113,20 +1124,19 @@ fn ibUpgradeCustomTree(ctx: *JSContext, node: JSValue, deep: bool, get_def: JSVa
     const ln_val = jsNewString(ctx, ln);
     defer JS_FreeValue(ctx, ln_val);
 
-    let is_attr = jsNull();
-    const ga = JS_GetPropertyStr(ctx, node, "getAttribute");
-    if (JS_IsFunction(ctx, ga)) {
-        const is_str = jsNewString(ctx, "is");
-        let g_args: [1]JSValue = [is_str];
-        JS_FreeValue(ctx, is_attr);
-        is_attr = JS_Call(ctx, ga, node, 1, &g_args);
-        JS_FreeValue(ctx, is_str);
-    }
-    JS_FreeValue(ctx, ga);
-    defer JS_FreeValue(ctx, is_attr);
+    const owner_doc = JS_GetPropertyStr(ctx, node, "ownerDocument");
+    defer JS_FreeValue(ctx, owner_doc);
+    const ce_reg = ibResolveDocCeRegistry(ctx, owner_doc);
+    defer JS_FreeValue(ctx, ce_reg);
 
-    let gd_args: [2]JSValue = [ln_val, is_attr];
-    const def = JS_Call(ctx, get_def, jsUndefined(), 2, &gd_args);
+    let def = jsNull();
+    if (ibIsObj(ce_reg)) {
+        let gd_args: [2]JSValue = [ln_val, ce_reg];
+        def = JS_Call(ctx, get_def, jsUndefined(), 2, &gd_args);
+    } else {
+        let gd_args: [1]JSValue = [ln_val];
+        def = JS_Call(ctx, get_def, jsUndefined(), 1, &gd_args);
+    }
     if (!jsIsException(def) && ibIsObj(def)) {
         const ce_ctor = JS_GetPropertyStr(ctx, def, "constructor");
         if (JS_IsFunction(ctx, ce_ctor)) {
@@ -4028,11 +4038,18 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
         }
 
         const get_def = JS_GetPropertyStr(ctx, gt, "__capsurf_getCustomElementDefinition");
+        const ce_reg = ibResolveDocCeRegistry(ctx, this_val);
         let def = jsNull();
         if (is_html_doc && !is_inert_tpl && JS_IsFunction(ctx, get_def)) {
             if (!jsIsNull(is_opt)) {
-                let d_args: [1]JSValue = [is_opt];
-                const ed = JS_Call(ctx, get_def, jsUndefined(), 1, &d_args);
+                let ed = jsNull();
+                if (ibIsObj(ce_reg)) {
+                    let d_args: [2]JSValue = [is_opt, ce_reg];
+                    ed = JS_Call(ctx, get_def, jsUndefined(), 2, &d_args);
+                } else {
+                    let d_args: [1]JSValue = [is_opt];
+                    ed = JS_Call(ctx, get_def, jsUndefined(), 1, &d_args);
+                }
                 if (!jsIsException(ed) && ibIsObj(ed)) {
                     const ext_v = JS_GetPropertyStr(ctx, ed, "extendsTag");
                     if (ibIsStr(ext_v)) {
@@ -4049,8 +4066,14 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
                 JS_FreeValue(ctx, ed);
             } else {
                 const lt_v = jsNewString(ctx, lower_tag);
-                let d_args: [1]JSValue = [lt_v];
-                const ad = JS_Call(ctx, get_def, jsUndefined(), 1, &d_args);
+                let ad = jsNull();
+                if (ibIsObj(ce_reg)) {
+                    let d_args: [2]JSValue = [lt_v, ce_reg];
+                    ad = JS_Call(ctx, get_def, jsUndefined(), 2, &d_args);
+                } else {
+                    let d_args: [1]JSValue = [lt_v];
+                    ad = JS_Call(ctx, get_def, jsUndefined(), 1, &d_args);
+                }
                 JS_FreeValue(ctx, lt_v);
                 if (!jsIsException(ad) && ibIsObj(ad)) {
                     const ext_v = JS_GetPropertyStr(ctx, ad, "extendsTag");
@@ -4063,6 +4086,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
                 JS_FreeValue(ctx, ad);
             }
         }
+        JS_FreeValue(ctx, ce_reg);
         JS_FreeValue(ctx, get_def);
         JS_FreeValue(ctx, is_opt);
 

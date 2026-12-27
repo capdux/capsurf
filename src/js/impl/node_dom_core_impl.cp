@@ -1197,6 +1197,13 @@ fn ndcEvalCodeInSubframe(ctx: *JSContext, g: JSValue, win: JSValue, doc: JSValue
         JS_FreeValue(ctx, lf);
         JS_FreeValue(ctx, g);
     }
+    {
+        const rt_alloc = std.heap.c_allocator;
+        if (rt_s := jsValToAllocSlice(ctx, src_val, rt_alloc)) {
+            defer unsafe { rt_alloc.free(rt_s); }
+            if (rt_s.len > 0) recordResourceTiming(ctx, rt_s, "script");
+        }
+    }
     const evt = createSimpleEvent(ctx, "error");
     dispatchEventOnNode(ctx, node, evt, "onerror");
     JS_FreeValue(ctx, evt);
@@ -2049,6 +2056,27 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
 // Custom Elements & Subtree Adoption
 // ============================================================================
 
+fn getCeRegistryForDoc(ctx: *JSContext, doc: JSValue): JSValue {
+    if (doc.tag != JS_TAG_OBJECT) return jsUndefined();
+    const dv = JS_GetPropertyStr(ctx, doc, "defaultView");
+    if (jsIsException(dv)) {
+        clearExc(ctx);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, dv);
+    if (dv.tag != JS_TAG_OBJECT) return jsUndefined();
+    const ce = JS_GetPropertyStr(ctx, dv, "customElements");
+    if (jsIsException(ce)) {
+        clearExc(ctx);
+        return jsUndefined();
+    }
+    if (ce.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, ce);
+        return jsUndefined();
+    }
+    return ce;
+}
+
 fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
     if (node.tag != JS_TAG_OBJECT) return;
     const nt = getNodeType(ctx, node);
@@ -2084,12 +2112,16 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
     defer JS_FreeValue(ctx, is_attr);
 
     const g = JS_GetGlobalObject(ctx);
+    const od = JS_GetPropertyStr(ctx, node, "ownerDocument");
+    const reg = getCeRegistryForDoc(ctx, od);
+    JS_FreeValue(ctx, od);
+    defer JS_FreeValue(ctx, reg);
     const get_def = JS_GetPropertyStr(ctx, g, "__capsurf_getCustomElementDefinition");
     let def_val = jsNull();
     if (JS_IsFunction(ctx, get_def)) {
         if (!jsIsNull(is_attr) && !jsIsUndefined(is_attr)) {
-            let args: [1]JSValue = [is_attr];
-            const ext_def = unsafe { JS_Call(ctx, get_def, g, 1, @ptrCast(&args[0])) };
+            let args: [2]JSValue = [is_attr, reg];
+            const ext_def = unsafe { JS_Call(ctx, get_def, g, 2, @ptrCast(&args[0])) };
             if (!jsIsException(ext_def) && ext_def.tag == JS_TAG_OBJECT) {
                 const et = JS_GetPropertyStr(ctx, ext_def, "extendsTag");
                 if (ets := jsValToAllocSlice(ctx, et, alloc)) {
@@ -2101,8 +2133,8 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
             JS_FreeValue(ctx, ext_def);
         } else {
             const tval = jsNewString(ctx, tag_str);
-            let args: [1]JSValue = [tval];
-            const auto_def = unsafe { JS_Call(ctx, get_def, g, 1, @ptrCast(&args[0])) };
+            let args: [2]JSValue = [tval, reg];
+            const auto_def = unsafe { JS_Call(ctx, get_def, g, 2, @ptrCast(&args[0])) };
             JS_FreeValue(ctx, tval);
             if (!jsIsException(auto_def) && auto_def.tag == JS_TAG_OBJECT) {
                 const et = JS_GetPropertyStr(ctx, auto_def, "extendsTag");
@@ -3300,7 +3332,7 @@ fn fixSvgForeignObjectTree(ctx: *JSContext, parent: JSValue, doc: JSValue) {
     }
 }
 
-fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrade_fn: JSValue, g: JSValue) {
+fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrade_fn: JSValue, g: JSValue, reg: JSValue) {
     if (el.tag != JS_TAG_OBJECT || getNodeType(ctx, el) != 1) return;
     const alloc = std.heap.c_allocator;
     let ns_v = JS_GetPropertyStr(ctx, el, "_namespaceURI");
@@ -3321,8 +3353,8 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
         defer JS_FreeValue(ctx, is_attr);
         let def_val = jsNull();
         if (!jsIsNull(is_attr) && !jsIsUndefined(is_attr)) {
-            let args: [1]JSValue = [is_attr];
-            const ext_def = unsafe { JS_Call(ctx, get_def, g, 1, @ptrCast(&args[0])) };
+            let args: [2]JSValue = [is_attr, reg];
+            const ext_def = unsafe { JS_Call(ctx, get_def, g, 2, @ptrCast(&args[0])) };
             if (!jsIsException(ext_def) && ext_def.tag == JS_TAG_OBJECT) {
                 const et = JS_GetPropertyStr(ctx, ext_def, "extendsTag");
                 if (ets := jsValToAllocSlice(ctx, et, alloc)) {
@@ -3334,8 +3366,8 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
             JS_FreeValue(ctx, ext_def);
         } else {
             const tv = jsNewString(ctx, tag_str);
-            let args: [1]JSValue = [tv];
-            const auto_def = unsafe { JS_Call(ctx, get_def, g, 1, @ptrCast(&args[0])) };
+            let args: [2]JSValue = [tv, reg];
+            const auto_def = unsafe { JS_Call(ctx, get_def, g, 2, @ptrCast(&args[0])) };
             JS_FreeValue(ctx, tv);
             if (!jsIsException(auto_def) && auto_def.tag == JS_TAG_OBJECT) {
                 const et = JS_GetPropertyStr(ctx, auto_def, "extendsTag");
@@ -3379,7 +3411,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
     let i: i32 = 0;
     while (i < len) : (i += 1) {
         const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
-        upgradeTreeOnInnerHtml(ctx, k, get_def, upgrade_fn, g);
+        upgradeTreeOnInnerHtml(ctx, k, get_def, upgrade_fn, g, reg);
         JS_FreeValue(ctx, k);
     }
 }
@@ -3553,14 +3585,16 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
     if (!is_inert_tpl) {
         const upgrade_fn = JS_GetPropertyStr(ctx, g, "upgradeCustomElement");
         const get_def = JS_GetPropertyStr(ctx, g, "__capsurf_getCustomElementDefinition");
+        const reg = getCeRegistryForDoc(ctx, od);
         if (JS_IsFunction(ctx, upgrade_fn) && JS_IsFunction(ctx, get_def)) {
             let ni: i32 = 0;
             while (ni < new_len) : (ni += 1) {
                 const nk = JS_GetPropertyUint32(ctx, new_kids, @as(u32, @intCast(ni)));
-                upgradeTreeOnInnerHtml(ctx, nk, get_def, upgrade_fn, g);
+                upgradeTreeOnInnerHtml(ctx, nk, get_def, upgrade_fn, g, reg);
                 JS_FreeValue(ctx, nk);
             }
         }
+        JS_FreeValue(ctx, reg);
         JS_FreeValue(ctx, get_def);
         JS_FreeValue(ctx, upgrade_fn);
         const pst_fn = JS_GetPropertyStr(ctx, g, "__capsurf_processSubtreeTemplates");

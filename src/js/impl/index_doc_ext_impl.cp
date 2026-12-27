@@ -3233,7 +3233,45 @@ fn deIsInvalidAttrName(name: []const u8): bool {
     * = argc;
     * = argv;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    return jsBool(true);
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const focused_win = deClearException(ctx, JS_GetPropertyStr(ctx, global, "__capsurf_focused_window"));
+    defer JS_FreeValue(ctx, focused_win);
+    if (!deIsObj(focused_win)) return jsBool(true);
+    const my_win = deClearException(ctx, JS_GetPropertyStr(ctx, this_val, "defaultView"));
+    defer JS_FreeValue(ctx, my_win);
+    if (!deIsObj(my_win)) return jsBool(false);
+    let cur = JS_DupValue(ctx, focused_win);
+    let depth: i32 = 0;
+    while (depth < 16) : (depth += 1) {
+        if (deSameObj(cur, my_win)) {
+            JS_FreeValue(ctx, cur);
+            return jsBool(true);
+        }
+        let next = deClearException(ctx, JS_GetPropertyStr(ctx, cur, "parent"));
+        if (!deIsObj(next) || deSameObj(next, cur)) {
+            JS_FreeValue(ctx, next);
+            next = jsUndefined();
+            const fe = deClearException(ctx, JS_GetPropertyStr(ctx, cur, "frameElement"));
+            if (deIsObj(fe)) {
+                const od = deClearException(ctx, JS_GetPropertyStr(ctx, fe, "ownerDocument"));
+                if (deIsObj(od)) {
+                    next = deClearException(ctx, JS_GetPropertyStr(ctx, od, "defaultView"));
+                }
+                JS_FreeValue(ctx, od);
+            }
+            JS_FreeValue(ctx, fe);
+        }
+        if (!deIsObj(next) || deSameObj(next, cur)) {
+            JS_FreeValue(ctx, next);
+            JS_FreeValue(ctx, cur);
+            return jsBool(false);
+        }
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return jsBool(false);
 }
 
 @c fn qjs_de_doc_custom_element_registry_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

@@ -1174,6 +1174,57 @@ fn wtgPopupDispatchSimpleEvent(ctx: *JSContext, global: JSValue, popup_win: JSVa
     JS_FreeValue(ctx, ev_obj);
 }
 
+fn wtgSameObj(a: JSValue, b: JSValue): bool {
+    return a.tag == b.tag && a.u.uint64 == b.u.uint64;
+}
+
+fn wtgIsSameOrDescendantWin(ctx: *JSContext, target_win: JSValue, candidate_win: JSValue): bool {
+    if (!wtgIsObj(target_win) || !wtgIsObj(candidate_win)) return false;
+    let cur = JS_DupValue(ctx, candidate_win);
+    let depth: i32 = 0;
+    while (depth < 16) : (depth += 1) {
+        if (wtgSameObj(cur, target_win)) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        let next = unsafe { JS_GetPropertyStr(ctx, cur, "parent") };
+        if (jsIsException(next)) {
+            wtgClearExc(ctx);
+            next = jsUndefined();
+        }
+        if (!wtgIsObj(next) || wtgSameObj(next, cur)) {
+            JS_FreeValue(ctx, next);
+            next = jsUndefined();
+            const fe = unsafe { JS_GetPropertyStr(ctx, cur, "frameElement") };
+            if (jsIsException(fe)) {
+                wtgClearExc(ctx);
+            } else if (wtgIsObj(fe)) {
+                const od = unsafe { JS_GetPropertyStr(ctx, fe, "ownerDocument") };
+                if (jsIsException(od)) {
+                    wtgClearExc(ctx);
+                } else if (wtgIsObj(od)) {
+                    next = unsafe { JS_GetPropertyStr(ctx, od, "defaultView") };
+                    if (jsIsException(next)) {
+                        wtgClearExc(ctx);
+                        next = jsUndefined();
+                    }
+                }
+                JS_FreeValue(ctx, od);
+            }
+            JS_FreeValue(ctx, fe);
+        }
+        if (!wtgIsObj(next) || wtgSameObj(next, cur)) {
+            JS_FreeValue(ctx, next);
+            JS_FreeValue(ctx, cur);
+            return false;
+        }
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
 @c fn wtgPopupClose(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -1236,6 +1287,36 @@ fn wtgPopupDispatchSimpleEvent(ctx: *JSContext, global: JSValue, popup_win: JSVa
     }
     JS_FreeValue(ctx, cmp_fn);
     unsafe { * = JS_SetPropertyStr(ctx, this_val, "closed", jsBool(true)); }
+    let focused_v = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_focused_window") };
+    if (jsIsException(focused_v)) {
+        wtgClearExc(ctx);
+        focused_v = jsUndefined();
+    }
+    if (wtgIsObj(focused_v) && wtgIsSameOrDescendantWin(ctx, popup_win, focused_v)) {
+        let restore = unsafe { JS_GetPropertyStr(ctx, popup_win, "opener") };
+        if (jsIsException(restore)) {
+            wtgClearExc(ctx);
+            restore = jsUndefined();
+        }
+        if (!wtgIsObj(restore) || wtgSameObj(restore, popup_win)) {
+            JS_FreeValue(ctx, restore);
+            restore = JS_DupValue(ctx, global);
+        }
+        const sw_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_switchFocusedWindow") };
+        if (JS_IsFunction(ctx, sw_fn) && wtgIsObj(restore)) {
+            const sw_args: [1]JSValue = [ restore ];
+            const sw_r = unsafe { JS_Call(ctx, sw_fn, global, 1, @ptrCast(&sw_args[0])) };
+            if (jsIsException(sw_r)) wtgClearExc(ctx);
+            JS_FreeValue(ctx, sw_r);
+        } else if (wtgIsObj(restore)) {
+            unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_focused_window", JS_DupValue(ctx, restore)); }
+        } else {
+            unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_focused_window", jsNull()); }
+        }
+        JS_FreeValue(ctx, sw_fn);
+        JS_FreeValue(ctx, restore);
+    }
+    JS_FreeValue(ctx, focused_v);
     return jsUndefined();
 }
 
@@ -2565,7 +2646,16 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
     }
     webidlDefineGetterSetter(ctx, popup_win, "length", wtgPopupLengthGet, null);
     // Reset tracked focused window whenever a fresh popup outer window is opened.
-    * = JS_SetPropertyStr(ctx, global, "__capsurf_focused_window", JS_DupValue(ctx, popup_win));
+    const sw_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_switchFocusedWindow") };
+    if (JS_IsFunction(ctx, sw_fn)) {
+        const sw_args: [1]JSValue = [ popup_win ];
+        const sw_r = unsafe { JS_Call(ctx, sw_fn, global, 1, @ptrCast(&sw_args[0])) };
+        if (jsIsException(sw_r)) wtgClearExc(ctx);
+        JS_FreeValue(ctx, sw_r);
+    } else {
+        * = JS_SetPropertyStr(ctx, global, "__capsurf_focused_window", JS_DupValue(ctx, popup_win));
+    }
+    JS_FreeValue(ctx, sw_fn);
     const g_focus_fn = unsafe { JS_GetPropertyStr(ctx, global, "focus") };
     if (JS_IsFunction(ctx, g_focus_fn)) {
         * = JS_SetPropertyStr(ctx, popup_win, "focus", JS_DupValue(ctx, g_focus_fn));

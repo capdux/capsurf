@@ -14233,6 +14233,11 @@ pub struct WptNativeRunner {
             else
                 "http://web-platform.test:8000/resources/testharness.js";
             recordResourceTiming(ctx.raw_ctx, rt_name, "script");
+            const rt_report_name = if (std.mem.indexOf(u8, name, ".https.") != null)
+                "https://web-platform.test:8443/resources/testharnessreport.js"
+            else
+                "http://web-platform.test:8000/resources/testharnessreport.js";
+            recordResourceTiming(ctx.raw_ctx, rt_report_name, "script");
         }
 
         // 1b. Mount HTML [id] named globals onto globalThis before scripts run
