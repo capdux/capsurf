@@ -2337,13 +2337,34 @@ fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncStat
         JS_FreeValue(ctx, hdrs_json_val);
     }
 
+    const opts_obj = JS_NewObject(ctx);
+    * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "mode", jsNewString(ctx, st.mode)) };
+    * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "credentials", jsNewString(ctx, st.credentials)) };
+    * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "redirect", jsNewString(ctx, st.redirect_mode)) };
+    const opts_json_val = JS_JSONStringify(ctx, opts_obj, jsUndefined(), jsUndefined());
+    JS_FreeValue(ctx, opts_obj);
+    let opts_json_str = jsNewString(ctx, "{}");
+    if (!jsIsException(opts_json_val) && opts_json_val.tag == JS_TAG_STRING) {
+        JS_FreeValue(ctx, opts_json_str);
+        opts_json_str = opts_json_val;
+    } else {
+        if (jsIsException(opts_json_val)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        }
+        JS_FreeValue(ctx, opts_json_val);
+    }
+
     const url_v = jsNewString(ctx, st.url);
     const method_v = jsNewString(ctx, st.method);
-    let args: [4]JSValue = [jsInt(sw_wid), url_v, method_v, hdrs_json_str];
-    const sw_prom = JS_Call(ctx, sw_fn, global, 4, unsafe { @ptrCast(&args[0]) });
+    const empty_cid_v = jsNewString(ctx, "");
+    let args: [6]JSValue = [jsInt(sw_wid), url_v, method_v, hdrs_json_str, empty_cid_v, opts_json_str];
+    const sw_prom = JS_Call(ctx, sw_fn, global, 6, unsafe { @ptrCast(&args[0]) });
     JS_FreeValue(ctx, url_v);
     JS_FreeValue(ctx, method_v);
     JS_FreeValue(ctx, hdrs_json_str);
+    JS_FreeValue(ctx, empty_cid_v);
+    JS_FreeValue(ctx, opts_json_str);
 
     if (jsIsException(sw_prom)) {
         const exc = JS_GetException(ctx);

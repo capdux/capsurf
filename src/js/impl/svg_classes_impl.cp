@@ -1779,6 +1779,23 @@ fn registerSvgClassesImpl(ctx: *JSContext, global_obj: JSValue) {
     * = JS_SetConstructor(ctx, mathml_ctor, mathml_proto);
     registerGlobalCtor(ctx, global_obj, "MathMLElement", mathml_ctor);
 
+    // 8b. SVGScriptElement (inherits SVGElement) so href_classes loop attaches href descriptor
+    {
+        const existing_svg_script = JS_GetPropertyStr(ctx, global_obj, "SVGScriptElement");
+        const has_svg_script = isObjectOrFunction(ctx, existing_svg_script);
+        JS_FreeValue(ctx, existing_svg_script);
+        if (!has_svg_script) {
+            const svg_script_proto = JS_NewObject(ctx);
+            * = JS_SetPrototype(ctx, svg_script_proto, svg_el_proto);
+            webidlDefineToStringTag(ctx, svg_script_proto, "SVGScriptElement");
+            const svg_script_ctor = unsafe { JS_NewCFunction2(ctx, qjs_svg_illegal_ctor, "SVGScriptElement", 0, JS_CFUNC_constructor, 0) };
+            * = JS_SetConstructor(ctx, svg_script_ctor, svg_script_proto);
+            * = JS_SetPrototype(ctx, svg_script_ctor, svg_el_ctor);
+            JS_FreeValue(ctx, svg_script_proto);
+            registerGlobalCtor(ctx, global_obj, "SVGScriptElement", svg_script_ctor);
+        }
+    }
+
     // 9. SVG href descriptors
     const href_classes: [8][]const u8 = [
         "SVGUseElement", "SVGAElement", "SVGImageElement",

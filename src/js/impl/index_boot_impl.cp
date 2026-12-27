@@ -2395,8 +2395,9 @@ struct IbTagMapping {
     ctor: [*:0]const u8,
 }
 
-const IB_SVG_EXACT_MAP: [56]IbTagMapping = [
+const IB_SVG_EXACT_MAP: [57]IbTagMapping = [
     IbTagMapping{ tag: "svg", ctor: "SVGSVGElement" },
+    IbTagMapping{ tag: "script", ctor: "SVGScriptElement" },
     IbTagMapping{ tag: "g", ctor: "SVGGElement" },
     IbTagMapping{ tag: "defs", ctor: "SVGDefsElement" },
     IbTagMapping{ tag: "desc", ctor: "SVGDescElement" },

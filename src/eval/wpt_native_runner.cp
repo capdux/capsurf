@@ -104,7 +104,7 @@ import {
 } from "../net/cors.cp";
 import { registerWorkerHooksOnly, registerWorkerImportScriptHook, terminateAllWorkers } from "../cdp/session_hooks.cp";
 import { recordResourceTiming, recordResourceTimingWithBlocking, setNavigationTimingSizes } from "../js/impl/performance_impl.cp";
-import { ttConfigureCspFromHeader, ttConfigureCspFromHeaderWithMode } from "../js/impl/trusted_types_impl.cp";
+import { ttConfigureCspFromHeader, ttConfigureCspFromHeaderWithMode, ttRequireScript, ttRequireScriptForNavigation } from "../js/impl/trusted_types_impl.cp";
 import { OwnedBytes, ManagedVec } from "cap:col";
 
 @c {
@@ -3776,6 +3776,9 @@ const WPT_SHIM_P6: []const u8 =
     "          var rawHrefTrim = String(rawHref || '').trim();\n" ++
     "          if (rawHrefTrim.toLowerCase().indexOf('javascript:') === 0) {\n" ++
     "            var oDocJs = this.ownerDocument || document;\n" ++
+    "            var oWinJs = (oDocJs && oDocJs.defaultView) || root;\n" ++
+    "            var ttNavFn = (oWinJs && oWinJs.__capsurf_native_check_js_url_tt) || root.__capsurf_native_check_js_url_tt;\n" ++
+    "            if (typeof ttNavFn === 'function' && !ttNavFn(rawHrefTrim)) return;\n" ++
     "            if (typeof root.__capsurf_check_js_url_csp === 'function' && !root.__capsurf_check_js_url_csp(oDocJs, rawHrefTrim)) return;\n" ++
     "          }\n" ++
     "          var hasDl = (typeof this.hasAttribute === 'function' && this.hasAttribute('download')) || (this.download !== undefined && this.download !== null && this.download !== '');\n" ++
@@ -6242,6 +6245,59 @@ fn wptHeadersHasOpaqueSandbox(
     return false;
 }
 
+fn wptAppendPipeCspHeaders(
+    allocator: std.mem.Allocator,
+    rel_path: []const u8,
+    out_pool: *OwnedBytes,
+) {
+    const qpos = std.mem.indexOfScalar(u8, rel_path, '?') ?? return;
+    const after_q = rel_path[qpos + 1 ..];
+    const hpos = std.mem.indexOfScalar(u8, after_q, '#') ?? after_q.len;
+    const query = after_q[0..hpos];
+    if (query.len == 0) return;
+
+    const pipe_val = wptQueryParamAlloc(allocator, query, "pipe") ?? return;
+    defer unsafe { allocator.free(pipe_val); }
+
+    let pit = std.mem.splitScalar(u8, pipe_val, '|');
+    while (seg_raw := pit.next()) {
+        const seg = std.mem.trim(u8, seg_raw, " \t");
+        if (std.mem.startsWith(u8, seg, "header(") && std.mem.endsWith(u8, seg, ")")) {
+            const inner = seg[7 .. seg.len - 1];
+            if (comma := std.mem.indexOfScalar(u8, inner, ',')) {
+                const hk = std.mem.trim(u8, inner[0..comma], " \t");
+                if (!std.ascii.eqlIgnoreCase(hk, "content-security-policy") &&
+                    !std.ascii.eqlIgnoreCase(hk, "content-security-policy-report-only"))
+                {
+                    continue;
+                }
+                let hv = inner[comma + 1 ..];
+                if (std.mem.endsWith(u8, hv, ",True") || std.mem.endsWith(u8, hv, ",true")) {
+                    hv = hv[0 .. hv.len - 5];
+                } else if (std.mem.endsWith(u8, hv, ",False") || std.mem.endsWith(u8, hv, ",false")) {
+                    hv = hv[0 .. hv.len - 6];
+                }
+                hv = std.mem.trim(u8, hv, " \t");
+                if (out_pool.items.len > 0 && out_pool.items[out_pool.items.len - 1] != '\n') {
+                    out_pool.appendByte('\n') catch return;
+                }
+                out_pool.appendSlice(hk) catch return;
+                out_pool.appendSlice(": ") catch return;
+                let hi: usize = 0;
+                while (hi < hv.len) : (hi += 1) {
+                    if (hv[hi] == '\\' && hi + 1 < hv.len) {
+                        hi += 1;
+                        out_pool.appendByte(hv[hi]) catch return;
+                    } else {
+                        out_pool.appendByte(hv[hi]) catch return;
+                    }
+                }
+                out_pool.appendByte('\n') catch return;
+            }
+        }
+    }
+}
+
 fn wptLoadCspFromHeaders(
     allocator: std.mem.Allocator,
     wpt_root: []const u8,
@@ -6249,6 +6305,8 @@ fn wptLoadCspFromHeaders(
     out_pool: *OwnedBytes,
 ) {
     if (wpt_root.len == 0 || rel_path.len == 0) return;
+    out_pool.clearRetainingCapacity();
+
     let clean_rel = rel_path;
     if (qpos := std.mem.indexOfScalar(u8, clean_rel, '?')) {
         clean_rel = clean_rel[0..qpos];
@@ -6256,18 +6314,22 @@ fn wptLoadCspFromHeaders(
     if (hpos := std.mem.indexOfScalar(u8, clean_rel, '#')) {
         clean_rel = clean_rel[0..hpos];
     }
-    if (clean_rel.len == 0) return;
-
-    const full_path = wptJoinPath(allocator, wpt_root, clean_rel) catch return;
-    defer unsafe { allocator.free(full_path); }
-    const hdr_path = std.fmt.allocPrint(allocator, "{s}.headers", .{full_path}) catch return;
-    defer unsafe { allocator.free(hdr_path); }
-    const hdr_bytes = wptReadFileAlloc(allocator, hdr_path) catch return;
-    defer unsafe { allocator.free(hdr_bytes); }
-
-    if (hdr_bytes.len == 0) return;
-    out_pool.clearRetainingCapacity();
-    out_pool.appendSlice(hdr_bytes) catch return;
+    if (clean_rel.len > 0) {
+        if (full_path := wptJoinPath(allocator, wpt_root, clean_rel) catch null) {
+            defer unsafe { allocator.free(full_path); }
+            if (hdr_path := std.fmt.allocPrint(allocator, "{s}.headers", .{full_path}) catch null) {
+                defer unsafe { allocator.free(hdr_path); }
+                if (hdr_bytes := wptReadFileAlloc(allocator, hdr_path) catch null) {
+                    defer unsafe { allocator.free(hdr_bytes); }
+                    if (hdr_bytes.len > 0) {
+                        out_pool.appendSlice(hdr_bytes) catch return;
+                    }
+                }
+            }
+        }
+    }
+    wptAppendPipeCspHeaders(allocator, rel_path, out_pool);
+    if (out_pool.items.len == 0) return;
 
     let it = std.mem.splitScalar(u8, out_pool.items, '\n');
     while (line_raw := it.next()) {
@@ -6340,6 +6402,9 @@ fn wptConfigureTrustedTypesFromHeaders(
     rel_path: []const u8,
 ) {
     if (wpt_root.len == 0 || rel_path.len == 0) return;
+    let combined = OwnedBytes.init(allocator);
+    defer combined.deinit();
+
     let clean_rel = rel_path;
     if (qpos := std.mem.indexOfScalar(u8, clean_rel, '?')) {
         clean_rel = clean_rel[0..qpos];
@@ -6347,16 +6412,24 @@ fn wptConfigureTrustedTypesFromHeaders(
     if (hpos := std.mem.indexOfScalar(u8, clean_rel, '#')) {
         clean_rel = clean_rel[0..hpos];
     }
-    if (clean_rel.len == 0) return;
+    if (clean_rel.len > 0) {
+        if (full_path := wptJoinPath(allocator, wpt_root, clean_rel) catch null) {
+            defer unsafe { allocator.free(full_path); }
+            if (hdr_path := std.fmt.allocPrint(allocator, "{s}.headers", .{full_path}) catch null) {
+                defer unsafe { allocator.free(hdr_path); }
+                if (hdr_bytes := wptReadFileAlloc(allocator, hdr_path) catch null) {
+                    defer unsafe { allocator.free(hdr_bytes); }
+                    if (hdr_bytes.len > 0) {
+                        combined.appendSlice(hdr_bytes) catch return;
+                    }
+                }
+            }
+        }
+    }
+    wptAppendPipeCspHeaders(allocator, rel_path, *combined);
+    if (combined.items.len == 0) return;
 
-    const full_path = wptJoinPath(allocator, wpt_root, clean_rel) catch return;
-    defer unsafe { allocator.free(full_path); }
-    const hdr_path = std.fmt.allocPrint(allocator, "{s}.headers", .{full_path}) catch return;
-    defer unsafe { allocator.free(hdr_path); }
-    const hdr_bytes = wptReadFileAlloc(allocator, hdr_path) catch return;
-    defer unsafe { allocator.free(hdr_bytes); }
-
-    let it = std.mem.splitScalar(u8, hdr_bytes, '\n');
+    let it = std.mem.splitScalar(u8, combined.items, '\n');
     while (line_raw := it.next()) {
         const line = std.mem.trim(u8, line_raw, " \t\r");
         if (line.len >= 24 && std.ascii.startsWithIgnoreCase(line, "content-security-policy:")) {
@@ -9813,6 +9886,49 @@ fn wptMakeHttpMetaJson(
     defer JS_FreeCString(raw_ctx, u_ptr);
     const raw_url = unsafe { u_ptr.?[0..u_len] };
     return jsBool(wptAreAllPoliciesAllowJsUrlWithTarget(g_wpt_csp_policies[0..g_wpt_csp_count], raw_url));
+}
+
+@c fn wptNativeCheckJsUrlTt(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsBool(true);
+    let u_len: usize = 0;
+    const u_ptr = JS_ToCStringLen2(raw_ctx, &u_len, unsafe { argv[0] }, 0);
+    if (u_ptr == null) return jsBool(true);
+    defer JS_FreeCString(raw_ctx, u_ptr);
+    const raw_url = std.mem.trim(u8, unsafe { u_ptr.?[0..u_len] }, " \t\r\n");
+    if (raw_url.len < 11 || !std.ascii.startsWithIgnoreCase(raw_url, "javascript:")) return jsBool(true);
+    const code = raw_url[11..];
+    const checked = ttRequireScriptForNavigation(raw_ctx, code, "HTMLAnchorElement href");
+    if (jsIsNull(checked)) {
+        return jsBool(false);
+    }
+    JS_FreeValue(raw_ctx, checked);
+    return jsBool(true);
+}
+
+@c fn wptNativeTtCheckScriptEval(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const val = unsafe { argv[0] };
+    let sink_buf: [64]u8 = [0; 64];
+    let sink_name: []const u8 = "eval";
+    if (argc >= 2) {
+        const sarg = unsafe { argv[1] };
+        if (!jsIsUndefined(sarg) && !jsIsNull(sarg)) {
+            let slen: usize = 0;
+            const scstr = unsafe { JS_ToCStringLen2(raw_ctx, &slen, sarg, 0) };
+            if (scstr != null) {
+                const copy_len = @min(slen, sink_buf.len);
+                let i: usize = 0;
+                while (i < copy_len) : (i += 1) {
+                    sink_buf[i] = unsafe { scstr.?[i] };
+                }
+                unsafe { JS_FreeCString(raw_ctx, scstr); }
+                if (copy_len > 0) sink_name = sink_buf[0..copy_len];
+            }
+        }
+    }
+    return ttRequireScript(raw_ctx, val, sink_name);
 }
 
 @c fn wptNativeCheckConnectSrc(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -15082,6 +15198,12 @@ pub struct WptNativeRunner {
 
         // 1c. Install JS-runtime CSP guards (eval, javascript: URL, connect-src).
         // Doc-level <style> blocking and inline attribute stripping already ran before mountDom.
+        {
+            const g_tt_nav = ctx.getGlobal();
+            defer ctx.freeValue(g_tt_nav);
+            const js_url_tt_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckJsUrlTt, "__capsurf_native_check_js_url_tt", 1, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_native_check_js_url_tt", js_url_tt_fn);
+        }
         if (g_wpt_csp_count > 0) {
             const allow_eval_all = wptAreAllPoliciesAllowEval(g_wpt_csp_policies[0..g_wpt_csp_count]);
             const allow_js_url_all = wptAreAllPoliciesAllowJsUrl(g_wpt_csp_policies[0..g_wpt_csp_count]);
@@ -15097,6 +15219,8 @@ pub struct WptNativeRunner {
                 * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_native_check_js_url_csp", js_url_csp_fn);
                 const connect_src_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckConnectSrc, "__capsurf_native_check_connect_src", 1, JS_CFUNC_generic, 0);
                 * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_native_check_connect_src", connect_src_csp_fn);
+                const tt_eval_check_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeTtCheckScriptEval, "__capsurf_native_tt_check_eval", 2, JS_CFUNC_generic, 0);
+                * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_native_tt_check_eval", tt_eval_check_fn);
             }
             if (!allow_eval_all) {
                 const eval_guard_js =
@@ -15106,9 +15230,29 @@ pub struct WptNativeRunner {
                     "    var stk = g.__capsurf_active_window_stack;\n" ++
                     "    return Array.isArray(stk) && stk.length > 0 && stk[stk.length - 1] !== g;\n" ++
                     "  }\n" ++
+                    "  var prevEval = g.eval;\n" ++
+                    "  var prevFn = g.Function;\n" ++
+                    "  var ttCheckEval = g.__capsurf_native_tt_check_eval;\n" ++
+                    "  var ttObj = g.trustedTypes;\n" ++
+                    "  function checkTtEval(src, sink) {\n" ++
+                    "    if (typeof ttCheckEval !== 'function') return;\n" ++
+                    "    var checked;\n" ++
+                    "    try {\n" ++
+                    "      checked = ttCheckEval(src, sink);\n" ++
+                    "    } catch (e) {\n" ++
+                    "      if (e && e.name === 'TypeError') {\n" ++
+                    "        throw new g.EvalError(e.message || \"Refused to evaluate a string as JavaScript because 'require-trusted-types-for' requires a TrustedScript.\");\n" ++
+                    "      }\n" ++
+                    "      throw e;\n" ++
+                    "    }\n" ++
+                    "    if (checked !== src) {\n" ++
+                    "      throw new g.EvalError('Refused to evaluate a string as JavaScript because a Trusted Types default policy modified it.');\n" ++
+                    "    }\n" ++
+                    "  }\n" ++
                     "  if (typeof g.__capsurf_orig_eval !== 'function') g.__capsurf_orig_eval = g.eval;\n" ++
                     "  if (typeof g.__capsurf_orig_Function !== 'function') g.__capsurf_orig_Function = g.Function;\n" ++
                     "  var origEval = g.__capsurf_orig_eval;\n" ++
+                    "  var evalFallback = (prevEval && prevEval.__capsurf_tt_wrapped) ? prevEval : origEval;\n" ++
                     "  function fireEvalSpv(sample) {\n" ++
                     "    try {\n" ++
                     "      var targetDoc = (typeof g.document !== 'undefined' && g.document) ? g.document : null;\n" ++
@@ -15155,15 +15299,35 @@ pub struct WptNativeRunner {
                     "    if (Object.prototype.hasOwnProperty.call(g.document, 'writeln')) wrapWriteMethod(g.document, 'writeln');\n" ++
                     "  }\n" ++
                     "  g.eval = function(code) {\n" ++
-                    "    if ((isChildWindowActive() || docWriteDepth > 0) && typeof origEval === 'function') return origEval.apply(this, arguments);\n" ++
+                    "    if ((isChildWindowActive() || docWriteDepth > 0) && typeof evalFallback === 'function') return evalFallback.apply(this, arguments);\n" ++
+                    "    if (typeof code === 'string' && !(ttObj && ttObj.isScript && ttObj.isScript(code))) {\n" ++
+                    "      checkTtEval(code, 'eval');\n" ++
+                    "    }\n" ++
                     "    fireEvalSpv(code);\n" ++
                     "    throw new g.EvalError(msg);\n" ++
                     "  };\n" ++
                     "  var origFn = g.__capsurf_orig_Function;\n" ++
+                    "  var fnFallback = (prevFn && prevFn.__capsurf_tt_wrapped) ? prevFn : origFn;\n" ++
                     "  if (typeof origFn === 'function') {\n" ++
                     "    var WrappedFn = function() {\n" ++
-                    "      if (isChildWindowActive()) return origFn.apply(this, arguments);\n" ++
-                    "      var sample = arguments.length > 0 ? arguments[arguments.length - 1] : '';\n" ++
+                    "      if (isChildWindowActive() && typeof fnFallback === 'function') return fnFallback.apply(this, arguments);\n" ++
+                    "      var len = arguments.length;\n" ++
+                    "      if (len > 0) {\n" ++
+                    "        var rawArgs = new Array(len);\n" ++
+                    "        var allTrusted = true;\n" ++
+                    "        for (var i = 0; i < len; i++) {\n" ++
+                    "          var a = arguments[i];\n" ++
+                    "          if (ttObj && ttObj.isScript && ttObj.isScript(a)) rawArgs[i] = a.toString();\n" ++
+                    "          else { allTrusted = false; rawArgs[i] = String(a); }\n" ++
+                    "        }\n" ++
+                    "        if (!allTrusted) {\n" ++
+                    "          var params = len > 1 ? rawArgs.slice(0, len - 1).join(',') : '';\n" ++
+                    "          var body = rawArgs[len - 1];\n" ++
+                    "          var fullSrc = 'function anonymous(' + params + '\\n) {\\n' + body + '\\n}';\n" ++
+                    "          checkTtEval(fullSrc, 'Function');\n" ++
+                    "        }\n" ++
+                    "      }\n" ++
+                    "      var sample = len > 0 ? arguments[len - 1] : '';\n" ++
                     "      fireEvalSpv(sample);\n" ++
                     "      throw new g.EvalError(msg);\n" ++
                     "    };\n" ++

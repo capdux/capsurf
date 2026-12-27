@@ -1778,7 +1778,7 @@ pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_open", js_capsurf_bc_open, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_post", js_capsurf_bc_post, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_close", js_capsurf_bc_close, 1);
-    defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_fetch", js_capsurf_sw_host_fetch, 4);
+    defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_fetch", js_capsurf_sw_host_fetch, 6);
 }
 
 pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
@@ -1796,7 +1796,7 @@ pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_open", js_capsurf_bc_open, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_post", js_capsurf_bc_post, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_close", js_capsurf_bc_close, 1);
-    defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_fetch", js_capsurf_sw_host_fetch, 4);
+    defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_fetch", js_capsurf_sw_host_fetch, 6);
 }
 
 const MAX_WORKER_SLOTS: usize = 16;
@@ -3814,9 +3814,11 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      var st = meta.status;\n" ++
     "      var stText = typeof meta.statusText === 'string' ? meta.statusText : '';\n" ++
     "      var finalUrl = typeof meta.url === 'string' && meta.url ? meta.url : absUrl;\n" ++
+    "      var reqMode = (init && init.mode) ? String(init.mode) : ((resource && typeof resource === 'object' && resource.mode) ? String(resource.mode) : 'cors');\n" ++
     "      var redirectMode = (init && init.redirect) ? String(init.redirect) : ((resource && typeof resource === 'object' && resource.redirect) ? String(resource.redirect) : 'follow');\n" ++
     "      var isRedirStatus = (st === 301 || st === 302 || st === 303 || st === 307 || st === 308);\n" ++
-    "      if (isRedirStatus) {\n" ++
+    "      var didRedir = Boolean(meta.redirected);\n" ++
+    "      if (isRedirStatus || didRedir) {\n" ++
     "        if (redirectMode === 'error') {\n" ++
     "          return Promise.reject(new TypeError('Failed to fetch: redirect mode is error'));\n" ++
     "        }\n" ++
@@ -3838,13 +3840,35 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          return Promise.resolve(opResp);\n" ++
     "        }\n" ++
     "      }\n" ++
+    "      var finalSameOrig = sameOrig;\n" ++
+    "      try { finalSameOrig = (_creatorOrigin !== 'null' && new URL(finalUrl).origin === _creatorOrigin); } catch (e) {}\n" ++
+    "      if (reqMode === 'same-origin' && !finalSameOrig) {\n" ++
+    "        return Promise.reject(new TypeError('Failed to fetch: cross-origin in same-origin mode'));\n" ++
+    "      }\n" ++
+    "      if (reqMode === 'no-cors' && !finalSameOrig) {\n" ++
+    "        var opaqueResp = {\n" ++
+    "          ok: false,\n" ++
+    "          status: 0,\n" ++
+    "          statusText: '',\n" ++
+    "          url: '',\n" ++
+    "          redirected: false,\n" ++
+    "          type: 'opaque',\n" ++
+    "          headers: (typeof g.Headers === 'function') ? new g.Headers() : { get: function() { return null; }, has: function() { return false; }, forEach: function() {} },\n" ++
+    "          text: function() { return Promise.resolve(''); },\n" ++
+    "          json: function() { return Promise.reject(new TypeError('Cannot parse opaque response as JSON')); },\n" ++
+    "          arrayBuffer: function() { return Promise.resolve(new ArrayBuffer(0)); },\n" ++
+    "          blob: function() { return Promise.resolve(typeof Blob !== 'undefined' ? new Blob([]) : { size: 0, type: '', text: function() { return Promise.resolve(''); } }); },\n" ++
+    "          clone: function() { return Object.assign({}, opaqueResp); }\n" ++
+    "        };\n" ++
+    "        return Promise.resolve(opaqueResp);\n" ++
+    "      }\n" ++
     "      return Promise.resolve({\n" ++
     "        ok: st >= 200 && st < 300,\n" ++
     "        status: st,\n" ++
     "        statusText: stText,\n" ++
     "        url: finalUrl,\n" ++
-    "        redirected: Boolean(meta.redirected),\n" ++
-    "        type: sameOrig ? 'basic' : 'cors',\n" ++
+    "        redirected: didRedir,\n" ++
+    "        type: finalSameOrig ? 'basic' : 'cors',\n" ++
     "        headers: {\n" ++
     "          get: function(n) { var k = String(n).toLowerCase(); return Object.prototype.hasOwnProperty.call(hdrMap, k) ? hdrMap[k] : null; },\n" ++
     "          has: function(n) { return Object.prototype.hasOwnProperty.call(hdrMap, String(n).toLowerCase()); },\n" ++
@@ -4869,6 +4893,40 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
             * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "clientId", jsNewString(w_ctx, cid_s)) };
             JS_FreeCString(ctx, cid_ptr);
         }
+    }
+
+    if (argc >= 6) {
+        let opts_len: usize = 0;
+        const opts_ptr = JS_ToCStringLen2(ctx, &opts_len, unsafe { argv[5] }, 0);
+        if (opts_ptr != null && opts_len > 0) {
+            const opts_s = unsafe { opts_ptr.?[0..opts_len] };
+            const opts_obj = JS_ParseJSON(w_ctx, opts_s.ptr, opts_s.len, "<sw-req-opts>");
+            if (!jsIsException(opts_obj) && opts_obj.tag == JS_TAG_OBJECT && !jsIsNull(opts_obj)) {
+                const mode_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "mode") };
+                if (mode_v.tag == JS_TAG_STRING) {
+                    * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "mode", mode_v) };
+                } else {
+                    JS_FreeValue(w_ctx, mode_v);
+                }
+                const cred_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "credentials") };
+                if (cred_v.tag == JS_TAG_STRING) {
+                    * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "credentials", cred_v) };
+                } else {
+                    JS_FreeValue(w_ctx, cred_v);
+                }
+                const redir_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "redirect") };
+                if (redir_v.tag == JS_TAG_STRING) {
+                    * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "redirect", redir_v) };
+                } else {
+                    JS_FreeValue(w_ctx, redir_v);
+                }
+            } else if (jsIsException(opts_obj)) {
+                const exc = JS_GetException(w_ctx);
+                JS_FreeValue(w_ctx, exc);
+            }
+            JS_FreeValue(w_ctx, opts_obj);
+        }
+        if (opts_ptr != null) JS_FreeCString(ctx, opts_ptr);
     }
 
     const wg = JS_GetGlobalObject(w_ctx);
