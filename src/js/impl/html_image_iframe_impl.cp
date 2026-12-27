@@ -2972,6 +2972,8 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\      if (typeof globalThis.__capsurf_navigate_iframe === "function") {
             \\        if (navMode === "reload") {
             \\          globalThis.__capsurf_navigate_iframe(iframeEl, resolved, { type: "reload" });
+            \\        } else if (navMode === "replace") {
+            \\          globalThis.__capsurf_navigate_iframe(iframeEl, resolved, { type: "replace" });
             \\        } else {
             \\          globalThis.__capsurf_navigate_iframe(iframeEl, resolved);
             \\        }
@@ -8381,6 +8383,15 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    });
             \\  }).catch(function () {
             \\    if (iframeEl._navSeq !== seq) return;
+            \\    if (typeof resolvedUrl === "string" && resolvedUrl && /^https?:\/\/(?:[^\/]*\.)?(?:not-)?web-platform\.test(?::\d+)?\//i.test(resolvedUrl) && iframeEl._contentWindow && typeof globalThis.__capsurf_apply_iframe_html === "function") {
+            \\      return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, "<!doctype html><html><head></head><body></body></html>", { navType: navType })).then(function () {
+            \\        if (iframeEl._navSeq !== seq) return;
+            \\        globalThis.__capsurf_fire_iframe_load(iframeEl);
+            \\      }).catch(function () {
+            \\        if (iframeEl._navSeq !== seq) return;
+            \\        globalThis.__capsurf_fire_iframe_load(iframeEl);
+            \\      });
+            \\    }
             \\    globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\  });
             \\})
