@@ -1520,7 +1520,7 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
                     JS_FreeValue(ctx, g_rt);
                 }
                 if (!skip_dup_rt) {
-                    recordResourceTiming(ctx, timing_url, "link");
+                    recordResourceTiming(ctx, timing_url, if (is_modulepreload) "other" else "link");
                 }
             }
             let path_part = href_s;

@@ -2815,10 +2815,7 @@ fn clearEntriesByTypeAndName(ctx: *JSContext, data: *PerfData, target_type: []co
     return jsBool(isCtxCrossOriginIsolated(ctx));
 }
 
-@c fn qjs_perf_mark_reload(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
-    if (argc < 1) return jsUndefined();
-    const perf_val = getArg(argc, argv, 0);
+fn perfMarkNavTypeImpl(ctx: *JSContext, perf_val: JSValue, nav_type_code: i32, nav_type_str: []const u8): JSValue {
     if (perf_val.tag != JS_TAG_OBJECT) return jsUndefined();
     const data = getPerfPtr(ctx, perf_val) ?? return jsUndefined();
     let new_base: f64 = @as(f64, @floatFromInt(getHostMilliTimestamp()));
@@ -2854,12 +2851,102 @@ fn clearEntriesByTypeAndName(ctx: *JSContext, data: *PerfData, target_type: []co
         * = JS_DefinePropertyValueStr(ctx, perf_val, "timeOrigin", jsFloat(new_base), JS_PROP_C_W_E);
     }
     if (nd := getNavPtr(ctx, data.navigation)) {
-        nd.nav_type = 1; // TYPE_RELOAD
+        nd.nav_type = nav_type_code;
     }
     for (ent of data.entries) {
         if (nt := getNavTimingPtr(ctx, ent)) {
             freeBytesC(nt.nav_type);
-            nt.nav_type = dupeBytesC("reload");
+            nt.nav_type = dupeBytesC(nav_type_str);
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_perf_mark_reload(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const perf_val = getArg(argc, argv, 0);
+    if (argc >= 2) {
+        const type_val = getArg(argc, argv, 1);
+        if (type_val.tag == JS_TAG_STRING) {
+            const ts = jsValToCAllocString(ctx, type_val);
+            defer freeBytesC(ts);
+            if (std.mem.eql(u8, ts, "back_forward")) {
+                return perfMarkNavTypeImpl(ctx, perf_val, 2, "back_forward");
+            } else if (std.mem.eql(u8, ts, "navigate")) {
+                return perfMarkNavTypeImpl(ctx, perf_val, 0, "navigate");
+            }
+        }
+    }
+    return perfMarkNavTypeImpl(ctx, perf_val, 1, "reload");
+}
+
+@c fn qjs_perf_mark_nav_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    const perf_val = getArg(argc, argv, 0);
+    let type_code_f: f64 = 0.0;
+    * = JS_ToFloat64(ctx, &type_code_f, getArg(argc, argv, 1));
+    const type_code: i32 = @as(i32, @intFromFloat(type_code_f));
+    if (argc >= 3) {
+        const sv = getArg(argc, argv, 2);
+        if (sv.tag == JS_TAG_STRING) {
+            const ts = jsValToCAllocString(ctx, sv);
+            defer freeBytesC(ts);
+            if (ts.len > 0) {
+                return perfMarkNavTypeImpl(ctx, perf_val, type_code, ts);
+            }
+        }
+    }
+    if (type_code == 1) return perfMarkNavTypeImpl(ctx, perf_val, 1, "reload");
+    if (type_code == 2) return perfMarkNavTypeImpl(ctx, perf_val, 2, "back_forward");
+    return perfMarkNavTypeImpl(ctx, perf_val, type_code, "navigate");
+}
+
+@c fn qjs_perf_record_unload(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsUndefined();
+    const perf_val = getArg(argc, argv, 0);
+    if (perf_val.tag != JS_TAG_OBJECT) return jsUndefined();
+    const data = getPerfPtr(ctx, perf_val) ?? return jsUndefined();
+    let start_ms: f64 = 0.0;
+    let end_ms: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &start_ms, getArg(argc, argv, 1)) < 0) return jsUndefined();
+    if (JS_ToFloat64(ctx, &end_ms, getArg(argc, argv, 2)) < 0) return jsUndefined();
+    if (start_ms < 0.0) start_ms = 0.0;
+    if (end_ms < start_ms) end_ms = start_ms;
+    if (td := getTimingPtr(ctx, data.timing)) {
+        let s = start_ms;
+        let e = end_ms;
+        if (s < td.navigation_start) s = td.navigation_start;
+        if (e < s) e = s;
+        td.unload_event_start = s;
+        td.unload_event_end = e;
+        if (td.fetch_start < e) {
+            const delta = e - td.fetch_start;
+            td.fetch_start = e;
+            if (td.domain_lookup_start < td.fetch_start) td.domain_lookup_start += delta;
+            if (td.domain_lookup_end < td.domain_lookup_start) td.domain_lookup_end = td.domain_lookup_start;
+            if (td.connect_start < td.domain_lookup_end) td.connect_start = td.domain_lookup_end;
+            if (td.connect_end < td.connect_start) td.connect_end = td.connect_start;
+            if (td.request_start < td.connect_end) td.request_start = td.connect_end;
+            if (td.response_start < td.request_start) td.response_start = td.request_start;
+            if (td.response_end < td.response_start) td.response_end = td.response_start;
+            if (td.dom_loading < td.response_end) td.dom_loading = td.response_end;
+            if (td.dom_interactive < td.dom_loading) td.dom_interactive = td.dom_loading;
+            if (td.dom_content_loaded_event_start < td.dom_interactive) td.dom_content_loaded_event_start = td.dom_interactive;
+            if (td.dom_content_loaded_event_end < td.dom_content_loaded_event_start) td.dom_content_loaded_event_end = td.dom_content_loaded_event_start;
+            if (td.dom_complete < td.dom_content_loaded_event_end) td.dom_complete = td.dom_content_loaded_event_end;
+            if (td.load_event_start < td.dom_complete) td.load_event_start = td.dom_complete;
+            if (td.load_event_end < td.load_event_start) td.load_event_end = td.load_event_start;
+        }
+    }
+    const rel_s = if (start_ms >= data.time_origin) start_ms - data.time_origin else 0.0;
+    const rel_e = if (end_ms >= data.time_origin) end_ms - data.time_origin else rel_s;
+    for (ent of data.entries) {
+        if (nt := getNavTimingPtr(ctx, ent)) {
+            nt.unload_event_start = rel_s;
+            nt.unload_event_end = rel_e;
         }
     }
     return jsUndefined();
@@ -3150,9 +3237,13 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     unsafe { JS_FreeAtom(ctx, perf_atom); }
     JS_FreeValue(ctx, perf_instance);
 
-    // 12. Internal reload hook for iframe/window location.reload()
-    const mark_reload_fn = unsafe { JS_NewCFunction2(ctx, qjs_perf_mark_reload, "__capsurf_perf_mark_reload", 1, 0, 0) };
+    // 12. Internal reload/nav_type/unload hooks for iframe/window navigation
+    const mark_reload_fn = unsafe { JS_NewCFunction2(ctx, qjs_perf_mark_reload, "__capsurf_perf_mark_reload", 2, 0, 0) };
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_perf_mark_reload", mark_reload_fn, JS_PROP_C_W_E); }
+    const mark_nav_type_fn = unsafe { JS_NewCFunction2(ctx, qjs_perf_mark_nav_type, "__capsurf_perf_mark_nav_type", 3, 0, 0) };
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_perf_mark_nav_type", mark_nav_type_fn, JS_PROP_C_W_E); }
+    const record_unload_fn = unsafe { JS_NewCFunction2(ctx, qjs_perf_record_unload, "__capsurf_perf_record_unload", 3, 0, 0) };
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_perf_record_unload", record_unload_fn, JS_PROP_C_W_E); }
 
     // 13. Default crossOriginIsolated getter (false for non-isolated contexts) if unset
     const existing_coi = unsafe { JS_GetPropertyStr(ctx, global_obj, "crossOriginIsolated") };

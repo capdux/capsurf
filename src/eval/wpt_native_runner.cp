@@ -9196,6 +9196,9 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
         }
         const mock_res = wptHandleScriptModulePy(allocator, rel, query_s);
         if (mock_res.handled) {
+            if (!wptIsSkippableRtUrl(raw_name)) {
+                recordResourceTiming(raw_ctx, raw_name, "script");
+            }
             if (mock_res.network_error || mock_res.status >= 400) {
                 * = JS_ThrowTypeError(raw_ctx, "Module fetch failed");
                 return null;
@@ -9218,6 +9221,9 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
                 return null;
             };
             defer unsafe { allocator.free(full_path); }
+            if (!wptIsSkippableRtUrl(raw_name)) {
+                recordResourceTiming(raw_ctx, raw_name, "script");
+            }
             raw_code_owned = wptReadFileAlloc(allocator, full_path) catch {
                 * = JS_ThrowTypeError(raw_ctx, "Failed to load module file");
                 return null;
@@ -12994,10 +13000,216 @@ fn wptPerfHasResourceEntry(ctx: *JSContext, target_url: []const u8): bool {
     return len_i > 0;
 }
 
+fn wptClassifyLinkRel(rel_attr: []const u8): ([]const u8)? {
+    let it = std.mem.tokenizeAny(u8, rel_attr, " \t\r\n");
+    let has_alternate = false;
+    let has_stylesheet = false;
+    let has_modulepreload = false;
+    let has_link_other = false;
+    while (tok := it.next()) {
+        if (std.ascii.eqlIgnoreCase(tok, "alternate")) {
+            has_alternate = true;
+        } else if (std.ascii.eqlIgnoreCase(tok, "stylesheet")) {
+            has_stylesheet = true;
+        } else if (std.ascii.eqlIgnoreCase(tok, "modulepreload")) {
+            has_modulepreload = true;
+        } else if (std.ascii.eqlIgnoreCase(tok, "prefetch") ||
+            std.ascii.eqlIgnoreCase(tok, "preload") ||
+            std.ascii.eqlIgnoreCase(tok, "manifest"))
+        {
+            has_link_other = true;
+        }
+    }
+    if (has_alternate && has_stylesheet) return null;
+    if (has_stylesheet) return "link";
+    if (has_modulepreload) return "other";
+    if (has_link_other) return "link";
+    return null;
+}
+
+fn wptIsSupportedImageMime(mime_raw: []const u8): bool {
+    let mime = std.mem.trim(u8, mime_raw, " \t\r\n");
+    if (semi := std.mem.indexOfScalar(u8, mime, ';')) {
+        mime = std.mem.trim(u8, mime[0..semi], " \t\r\n");
+    }
+    if (mime.len == 0) return true;
+    return std.ascii.eqlIgnoreCase(mime, "image/png") ||
+        std.ascii.eqlIgnoreCase(mime, "image/jpeg") ||
+        std.ascii.eqlIgnoreCase(mime, "image/gif") ||
+        std.ascii.eqlIgnoreCase(mime, "image/webp") ||
+        std.ascii.eqlIgnoreCase(mime, "image/svg+xml");
+}
+
+fn wptPickSrcsetCandidate(srcset_raw: []const u8): []const u8 {
+    let it = std.mem.splitScalar(u8, srcset_raw, ',');
+    while (cand_raw := it.next()) {
+        const cand = std.mem.trim(u8, cand_raw, " \t\r\n");
+        if (cand.len == 0) continue;
+        let url_end: usize = 0;
+        while (url_end < cand.len && cand[url_end] != ' ' && cand[url_end] != '\t' && cand[url_end] != '\r' && cand[url_end] != '\n') : (url_end += 1) {}
+        const url_part = cand[0..url_end];
+        if (url_part.len == 0) continue;
+        const desc = std.mem.trim(u8, cand[url_end..], " \t\r\n");
+        if (desc.len == 0) return url_part;
+        const last = desc[desc.len - 1];
+        if (last == 'w' || last == 'W') return url_part;
+        if (last == 'x' || last == 'X') {
+            const num_s = std.mem.trim(u8, desc[0 .. desc.len - 1], " \t\r\n");
+            const density = std.fmt.parseFloat(f64, num_s) catch 0.0;
+            if (density > 0.0 && density <= 1.0) return url_part;
+        }
+    }
+    return "";
+}
+
+fn wptLoadFixtureUrlIntoOwned(target_url: []const u8, out: *OwnedBytes): bool {
+    out.clearRetainingCapacity();
+    if (g_wpt_fixture_root.len == 0 || target_url.len == 0) return false;
+    const path_opt = wptStripWptOriginPrefix(target_url);
+    if (path_opt == null) return false;
+    let rel = wptStripQueryAndHash(path_opt.?);
+    while (rel.len > 0 && rel[0] == '/') rel = rel[1..];
+    if (rel.len == 0) return false;
+    const need_slash = g_wpt_fixture_root[g_wpt_fixture_root.len - 1] != '/';
+    const total_len = g_wpt_fixture_root.len + (if (need_slash) @as(usize, 1) else @as(usize, 0)) + rel.len;
+    if (total_len >= 4095) return false;
+    let path_buf: [4096]u8 = [0; 4096];
+    let pos: usize = 0;
+    std.mem.copyForwards(u8, path_buf[pos .. pos + g_wpt_fixture_root.len], g_wpt_fixture_root);
+    pos += g_wpt_fixture_root.len;
+    if (need_slash) {
+        path_buf[pos] = '/';
+        pos += 1;
+    }
+    std.mem.copyForwards(u8, path_buf[pos .. pos + rel.len], rel);
+    pos += rel.len;
+    path_buf[pos] = 0;
+    const path_ptr = unsafe { @as([*:0]const u8, @ptrCast(&path_buf)) };
+    const fd = std.c.open(path_ptr, .{});
+    if (fd < 0) return false;
+    defer * = std.c.close(fd);
+    let chunk: [8192]u8 = [0; 8192];
+    while (true) {
+        const n = std.c.read(fd, &chunk, chunk.len);
+        if (n <= 0) break;
+        const un: usize = @intCast(n);
+        out.appendSlice(chunk[0..un]) catch return false;
+        if (out.items.len > 2 * 1024 * 1024) break;
+    }
+    return true;
+}
+
+fn wptIsCssIdentByte(b: u8): bool {
+    return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-';
+}
+
+fn wptScanCssSubresources(ctx: *JSContext, css: []const u8, css_base_url: []const u8, depth: u8) {
+    let i: usize = 0;
+    let url_buf: [1024]u8 = undefined;
+    while (i < css.len) {
+        if (i + 1 < css.len && css[i] == '/' && css[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < css.len && !(css[i] == '*' && css[i + 1] == '/')) : (i += 1) {}
+            i = if (i + 1 < css.len) i + 2 else css.len;
+            continue;
+        }
+        if (css[i] == '@' && i + 7 <= css.len && std.ascii.eqlIgnoreCase(css[i .. i + 7], "@import")) {
+            let j: usize = i + 7;
+            if (j < css.len && (css[j] == ' ' || css[j] == '\t' || css[j] == '\r' || css[j] == '\n' || css[j] == '"' || css[j] == '\'')) {
+                while (j < css.len && (css[j] == ' ' || css[j] == '\t' || css[j] == '\r' || css[j] == '\n')) : (j += 1) {}
+                let raw_ref: []const u8 = "";
+                if (j < css.len && (css[j] == '"' || css[j] == '\'')) {
+                    const q = css[j];
+                    j += 1;
+                    const start = j;
+                    while (j < css.len && css[j] != q) : (j += 1) {
+                        if (css[j] == '\\' && j + 1 < css.len) j += 1;
+                    }
+                    raw_ref = css[start..j];
+                    if (j < css.len) j += 1;
+                } else if (j + 4 <= css.len && std.ascii.eqlIgnoreCase(css[j .. j + 4], "url(")) {
+                    j += 4;
+                    while (j < css.len && (css[j] == ' ' || css[j] == '\t' || css[j] == '\r' || css[j] == '\n')) : (j += 1) {}
+                    if (j < css.len && (css[j] == '"' || css[j] == '\'')) {
+                        const q = css[j];
+                        j += 1;
+                        const start = j;
+                        while (j < css.len && css[j] != q) : (j += 1) {
+                            if (css[j] == '\\' && j + 1 < css.len) j += 1;
+                        }
+                        raw_ref = css[start..j];
+                        if (j < css.len) j += 1;
+                        while (j < css.len && css[j] != ')') : (j += 1) {}
+                        if (j < css.len) j += 1;
+                    } else {
+                        const start = j;
+                        while (j < css.len && css[j] != ')') : (j += 1) {}
+                        raw_ref = css[start..j];
+                        if (j < css.len) j += 1;
+                    }
+                }
+                const trimmed = std.mem.trim(u8, raw_ref, " \t\r\n");
+                if (trimmed.len > 0 && trimmed[0] != '#' && !wptIsSlowPyUrl(trimmed)) {
+                    const target_url = wptResolveUrlWithDots(css_base_url, trimmed, &url_buf);
+                    if (!wptIsSkippableRtUrl(target_url)) {
+                        recordResourceTiming(ctx, target_url, "css");
+                        if (depth == 0) {
+                            let nested_buf = OwnedBytes.init(std.heap.c_allocator);
+                            defer nested_buf.deinit();
+                            if (wptLoadFixtureUrlIntoOwned(target_url, &nested_buf)) {
+                                wptScanCssSubresources(ctx, nested_buf.items, target_url, 1);
+                            }
+                        }
+                    }
+                }
+                i = j;
+                continue;
+            }
+        }
+        if (i + 4 <= css.len &&
+            std.ascii.eqlIgnoreCase(css[i .. i + 4], "url(") &&
+            (i == 0 || !wptIsCssIdentByte(css[i - 1])))
+        {
+            let j: usize = i + 4;
+            while (j < css.len && (css[j] == ' ' || css[j] == '\t' || css[j] == '\r' || css[j] == '\n')) : (j += 1) {}
+            let raw_ref: []const u8 = "";
+            if (j < css.len && (css[j] == '"' || css[j] == '\'')) {
+                const q = css[j];
+                j += 1;
+                const start = j;
+                while (j < css.len && css[j] != q) : (j += 1) {
+                    if (css[j] == '\\' && j + 1 < css.len) j += 1;
+                }
+                raw_ref = css[start..j];
+                if (j < css.len) j += 1;
+                while (j < css.len && css[j] != ')') : (j += 1) {}
+                if (j < css.len) j += 1;
+            } else {
+                const start = j;
+                while (j < css.len && css[j] != ')') : (j += 1) {}
+                raw_ref = css[start..j];
+                if (j < css.len) j += 1;
+            }
+            const trimmed = std.mem.trim(u8, raw_ref, " \t\r\n");
+            if (trimmed.len > 0 && trimmed[0] != '#' && !wptIsSlowPyUrl(trimmed)) {
+                const target_url = wptResolveUrlWithDots(css_base_url, trimmed, &url_buf);
+                if (!wptIsSkippableRtUrl(target_url)) {
+                    recordResourceTiming(ctx, target_url, "css");
+                }
+            }
+            i = j;
+            continue;
+        }
+        i += 1;
+    }
+}
+
 fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document) {
     const base_url = wptDocBaseUrl();
     const total = doc.nodeCount();
     let url_buf: [1024]u8 = undefined;
+    let css_buf = OwnedBytes.init(std.heap.c_allocator);
+    defer css_buf.deinit();
     let ni: usize = 1;
     while (ni < total) : (ni += 1) {
         const node = &doc.nodes.items[ni];
@@ -13006,21 +13218,92 @@ fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document) {
         if (std.ascii.eqlIgnoreCase(node.tag_name, "link")) {
             if (doc.getAttribute(nid, "disabled") != null) continue;
             const rel_attr = doc.getAttribute(nid, "rel") ?? "";
-            if (!wptLinkIsStylesheet(rel_attr)) continue;
+            const init_type_opt = wptClassifyLinkRel(rel_attr);
+            if (init_type_opt == null) continue;
             const href_attr = doc.getAttribute(nid, "href") ?? "";
             const href_trimmed = std.mem.trim(u8, href_attr, " \t\r\n");
             if (href_trimmed.len == 0 || wptIsSlowPyUrl(href_trimmed)) continue;
             const target_url = wptResolveUrlWithDots(base_url, href_trimmed, &url_buf);
             if (!wptIsSkippableRtUrl(target_url)) {
-                recordResourceTiming(ctx, target_url, "link");
+                recordResourceTiming(ctx, target_url, init_type_opt.?);
+                if (wptLinkIsStylesheet(rel_attr)) {
+                    if (wptLoadFixtureUrlIntoOwned(target_url, &css_buf)) {
+                        wptScanCssSubresources(ctx, css_buf.items, target_url, 0);
+                    }
+                }
+            }
+        } else if (std.ascii.eqlIgnoreCase(node.tag_name, "style")) {
+            css_buf.clearRetainingCapacity();
+            if (node.text_content.len > 0) {
+                css_buf.appendSlice(node.text_content) catch continue;
+            }
+            let ch = node.first_child;
+            while (ch != NULL_NODE && @as(usize, ch) < total) {
+                const cn = &doc.nodes.items[@as(usize, ch)];
+                if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
+                    css_buf.appendSlice(cn.text_content) catch break;
+                }
+                ch = cn.next_sibling;
+            }
+            if (css_buf.items.len > 0) {
+                wptScanCssSubresources(ctx, css_buf.items, base_url, 0);
             }
         } else if (std.ascii.eqlIgnoreCase(node.tag_name, "img")) {
+            let chosen_url: []const u8 = "";
+            const parent_id = node.parent;
+            if (parent_id != NULL_NODE && @as(usize, parent_id) < total) {
+                const parent_node = &doc.nodes.items[@as(usize, parent_id)];
+                if (parent_node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(parent_node.tag_name, "picture")) {
+                    let ch = parent_node.first_child;
+                    while (ch != NULL_NODE && ch != nid && @as(usize, ch) < total) {
+                        const sn = &doc.nodes.items[@as(usize, ch)];
+                        if (sn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(sn.tag_name, "source")) {
+                            const stype = doc.getAttribute(ch, "type") ?? "";
+                            if (wptIsSupportedImageMime(stype)) {
+                                const ssrcset = doc.getAttribute(ch, "srcset") ?? "";
+                                const picked = wptPickSrcsetCandidate(ssrcset);
+                                if (picked.len > 0) {
+                                    chosen_url = picked;
+                                    break;
+                                }
+                            }
+                        }
+                        ch = sn.next_sibling;
+                    }
+                }
+            }
+            if (chosen_url.len == 0) {
+                if (img_srcset := doc.getAttribute(nid, "srcset")) {
+                    chosen_url = wptPickSrcsetCandidate(img_srcset);
+                }
+            }
+            if (chosen_url.len == 0) {
+                const src_attr = doc.getAttribute(nid, "src") ?? "";
+                chosen_url = std.mem.trim(u8, src_attr, " \t\r\n");
+            }
+            if (chosen_url.len == 0 || wptIsSlowPyUrl(chosen_url)) continue;
+            const target_url = wptResolveUrlWithDots(base_url, chosen_url, &url_buf);
+            if (!wptIsSkippableRtUrl(target_url)) {
+                recordResourceTiming(ctx, target_url, "img");
+            }
+        } else if (std.ascii.eqlIgnoreCase(node.tag_name, "input")) {
+            const type_attr = doc.getAttribute(nid, "type") ?? "";
+            if (!std.ascii.eqlIgnoreCase(std.mem.trim(u8, type_attr, " \t\r\n"), "image")) continue;
             const src_attr = doc.getAttribute(nid, "src") ?? "";
             const src_trimmed = std.mem.trim(u8, src_attr, " \t\r\n");
             if (src_trimmed.len == 0 || wptIsSlowPyUrl(src_trimmed)) continue;
             const target_url = wptResolveUrlWithDots(base_url, src_trimmed, &url_buf);
             if (!wptIsSkippableRtUrl(target_url)) {
-                recordResourceTiming(ctx, target_url, "img");
+                recordResourceTiming(ctx, target_url, "input");
+            }
+        } else if (std.ascii.eqlIgnoreCase(node.tag_name, "image") || std.ascii.eqlIgnoreCase(node.tag_name, "use")) {
+            const href_raw = doc.getAttribute(nid, "href") ?? doc.getAttribute(nid, "xlink:href") ?? "";
+            const href_trimmed = std.mem.trim(u8, href_raw, " \t\r\n");
+            if (href_trimmed.len == 0 || href_trimmed[0] == '#' || wptIsSlowPyUrl(href_trimmed)) continue;
+            const target_url = wptResolveUrlWithDots(base_url, href_trimmed, &url_buf);
+            if (!wptIsSkippableRtUrl(target_url)) {
+                const itype: []const u8 = if (std.ascii.eqlIgnoreCase(node.tag_name, "image")) "image" else "other";
+                recordResourceTiming(ctx, target_url, itype);
             }
         } else if (std.ascii.eqlIgnoreCase(node.tag_name, "embed")) {
             const src_attr = doc.getAttribute(nid, "src") ?? "";
@@ -13042,14 +13325,17 @@ fn wptRecordParserIframeTimings(ctx: *JSContext, doc: *const Document) {
     while (ni < total) : (ni += 1) {
         const node = &doc.nodes.items[ni];
         if (node.node_type != NodeType.Element) continue;
-        if (!std.ascii.eqlIgnoreCase(node.tag_name, "iframe")) continue;
+        const is_iframe = std.ascii.eqlIgnoreCase(node.tag_name, "iframe");
+        const is_frame = std.ascii.eqlIgnoreCase(node.tag_name, "frame");
+        if (!is_iframe && !is_frame) continue;
         const nid = @as(NodeId, @intCast(ni));
         const src_attr = doc.getAttribute(nid, "src") ?? "";
         const src_trimmed = std.mem.trim(u8, src_attr, " \t\r\n");
         if (src_trimmed.len == 0 || wptIsSlowPyUrl(src_trimmed)) continue;
         const target_url = wptResolveUrlWithDots(base_url, src_trimmed, &url_buf);
         if (!wptIsSkippableRtUrl(target_url) && !wptPerfHasResourceEntry(ctx, target_url)) {
-            recordResourceTiming(ctx, target_url, "iframe");
+            const init_type: []const u8 = if (is_frame) "frame" else "iframe";
+            recordResourceTiming(ctx, target_url, init_type);
         }
     }
 }

@@ -3874,8 +3874,27 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\        frameHistoryIdx = nextIdx;
             \\        var entry = frameHistoryEntries[frameHistoryIdx];
             \\        frameHistoryState = entry.state;
+            \\        if (entry.docNav && iframeEl && typeof globalThis.__capsurf_navigate_iframe === "function") {
+            \\          globalThis.__capsurf_navigate_iframe(iframeEl, entry.url, { type: "back_forward" });
+            \\          return;
+            \\        }
             \\        if (entry.url) applyFrameHistoryUrl(entry.url);
             \\        dispatchFramePopState(entry.state);
+            \\      },
+            \\      _capsurf_recordDocNav: function (url) {
+            \\        if (!url) return;
+            \\        var u = String(url);
+            \\        if (frameHistoryEntries.length === 1 && frameHistoryIdx === 0 && !frameHistoryEntries[0].docNav && frameHistoryEntries[0].url === "about:blank") {
+            \\          frameHistoryEntries[0] = { state: null, url: u, docNav: true };
+            \\          return;
+            \\        }
+            \\        if (frameHistoryEntries[frameHistoryIdx] && frameHistoryEntries[frameHistoryIdx].docNav && frameHistoryEntries[frameHistoryIdx].url === u) {
+            \\          return;
+            \\        }
+            \\        frameHistoryEntries.length = frameHistoryIdx + 1;
+            \\        frameHistoryEntries.push({ state: null, url: u, docNav: true });
+            \\        frameHistoryIdx = frameHistoryEntries.length - 1;
+            \\        frameHistoryState = null;
             \\      },
             \\      pushState: function (state, unused, url) {
             \\        applyFrameHistoryUrl(url);
@@ -4276,9 +4295,9 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\  }
             \\  var dbgLog = typeof globalThis.__capsurf_debug_iframe_log === "function" ? globalThis.__capsurf_debug_iframe_log : null;
             \\  if (dbgLog) dbgLog("scripts url=" + String(doc.URL || "about:blank") + " count=" + scripts.length + " sync=" + syncInline);
-            \\  if (scripts.length === 0) return Promise.resolve();
             \\  var policies = [];
             \\  if (opts && opts.cspHeader) policies.push(String(opts.cspHeader));
+            \\  var metaRefresh = null;
             \\  function scanMeta(node) {
             \\    if (!node) return;
             \\    if (node.nodeType === 1) {
@@ -4289,6 +4308,16 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\        if (he === "content-security-policy") {
             \\          var content = node.getAttribute ? String(node.getAttribute("content") || "").trim() : "";
             \\          if (content) policies.push(content);
+            \\        } else if (he === "refresh" && !metaRefresh) {
+            \\          var rc = node.getAttribute ? String(node.getAttribute("content") || "").trim() : "";
+            \\          var rm = rc.match(/^(\d+(?:\.\d+)?)\s*;\s*(?:url\s*=\s*)?['"]?([^'"]+?)['"]?\s*$/i);
+            \\          if (rm) {
+            \\            var rDelay = parseFloat(rm[1]);
+            \\            var rTarget = (rm[2] || "").trim();
+            \\            if (!isNaN(rDelay) && rDelay >= 0 && rTarget) {
+            \\              metaRefresh = { delay: rDelay, target: rTarget };
+            \\            }
+            \\          }
             \\        }
             \\      }
             \\    }
@@ -4296,6 +4325,19 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\    for (var i = 0; i < kids.length; i++) scanMeta(kids[i]);
             \\  }
             \\  scanMeta(doc);
+            \\  if (metaRefresh && win && win.frameElement && typeof globalThis.__capsurf_navigate_iframe === "function" && typeof setTimeout === "function") {
+            \\    var mrFrame = win.frameElement;
+            \\    var mrSeq = mrFrame._navSeq || 0;
+            \\    var mrBase = String(doc.baseURI || doc.URL || "about:blank");
+            \\    var mrResolved = metaRefresh.target;
+            \\    try { mrResolved = new URL(metaRefresh.target, mrBase).href; } catch (_eMr) {}
+            \\    var mrMs = Math.max(0, Math.round(metaRefresh.delay * 1000));
+            \\    setTimeout(function () {
+            \\      if ((mrFrame._navSeq || 0) !== mrSeq) return;
+            \\      try { globalThis.__capsurf_navigate_iframe(mrFrame, mrResolved); } catch (_eMrNav) {}
+            \\    }, mrMs);
+            \\  }
+            \\  if (scripts.length === 0) return Promise.resolve();
             \\  var cspJoined = policies.join("\n");
             \\  var docUrl = String(doc.URL || "about:blank");
             \\  var docBase = String(doc.baseURI || docUrl || "about:blank");
@@ -5138,6 +5180,11 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
         JS_FreeValue(ctx, q);
         return;
     }
+    const cd_load = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_contentDocument") };
+    if (iiIsObjectOrFunction(cd_load)) {
+        unsafe { * = JS_SetPropertyStr(ctx, cd_load, "_readyState", jsNewString(ctx, "complete")); }
+    }
+    JS_FreeValue(ctx, cd_load);
     const ev_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Event") };
     defer JS_FreeValue(ctx, ev_ctor);
     if (!JS_IsFunction(ctx, ev_ctor)) {
@@ -7333,6 +7380,9 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    }
             \\  }
             \\  var isJsUrlEarly = typeof resolvedUrl === "string" && resolvedUrl.trim().toLowerCase().startsWith("javascript:");
+            \\  var __hasUnloadTiming = false;
+            \\  var __unloadStart = 0;
+            \\  var __unloadEnd = 0;
             \\  if (!iframeEl._contentWindow) {
             \\    globalThis.__capsurf_getOrCreateIframeWindow(iframeEl, { skipInitialNavigation: true });
             \\  } else if ((iframeEl._hasLoadedDocument || (iframeEl._isTopLevelPopup && iframeEl._navSeq > 0)) && !isJsUrlEarly && typeof iframeEl._contentWindow.dispatchEvent === "function") {
@@ -7344,19 +7394,39 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      if (!buEv) buEv = new Event("beforeunload", { bubbles: false, cancelable: true });
             \\      iframeEl._contentWindow.dispatchEvent(buEv);
             \\    } catch (e) {}
+            \\    __unloadStart = Date.now();
             \\    try {
             \\      iframeEl._contentWindow.dispatchEvent(new Event("unload", { bubbles: false, cancelable: false }));
             \\    } catch (e) {}
+            \\    __unloadEnd = Date.now();
+            \\    if (__unloadEnd < __unloadStart) __unloadEnd = __unloadStart;
+            \\    __hasUnloadTiming = true;
             \\    if (typeof iframeEl._contentWindow._capsurf_resetForNewDocument === "function") {
             \\      try { iframeEl._contentWindow._capsurf_resetForNewDocument(); } catch (_) {}
             \\    }
             \\  }
             \\  var seq = (iframeEl._navSeq = (iframeEl._navSeq || 0) + 1);
             \\  iframeEl._loadEventFired = false;
-            \\  if (navOpts && (navOpts === "reload" || navOpts.type === "reload")) {
+            \\  var navType = (typeof navOpts === "string") ? navOpts : ((navOpts && navOpts.type) || "");
+            \\  if (navType === "reload") {
             \\    if (iframeEl._contentWindow && iframeEl._contentWindow.performance && typeof globalThis.__capsurf_perf_mark_reload === "function") {
             \\      try { globalThis.__capsurf_perf_mark_reload(iframeEl._contentWindow.performance); } catch (_) {}
             \\    }
+            \\  } else if (navType === "back_forward") {
+            \\    if (iframeEl._contentWindow && iframeEl._contentWindow.performance) {
+            \\      if (typeof globalThis.__capsurf_perf_mark_nav_type === "function") {
+            \\        try { globalThis.__capsurf_perf_mark_nav_type(iframeEl._contentWindow.performance, 2, "back_forward"); } catch (_) {}
+            \\      } else if (typeof globalThis.__capsurf_perf_mark_reload === "function") {
+            \\        try { globalThis.__capsurf_perf_mark_reload(iframeEl._contentWindow.performance, "back_forward"); } catch (_) {}
+            \\      }
+            \\    }
+            \\  } else if (!isJsUrlEarly && navType !== "replace" && typeof resolvedUrl === "string" && resolvedUrl) {
+            \\    if (iframeEl._contentWindow && iframeEl._contentWindow.history && typeof iframeEl._contentWindow.history._capsurf_recordDocNav === "function") {
+            \\      try { iframeEl._contentWindow.history._capsurf_recordDocNav(resolvedUrl); } catch (_) {}
+            \\    }
+            \\  }
+            \\  if (__hasUnloadTiming && iframeEl._contentWindow && iframeEl._contentWindow.performance && typeof globalThis.__capsurf_perf_record_unload === "function") {
+            \\    try { globalThis.__capsurf_perf_record_unload(iframeEl._contentWindow.performance, __unloadStart, __unloadEnd); } catch (_) {}
             \\  }
             \\  function decodeDataUrlInfo(urlStr) {
             \\    var hashIdx = urlStr.indexOf("#");

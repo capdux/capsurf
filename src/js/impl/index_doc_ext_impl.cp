@@ -8,7 +8,7 @@
 import { OwnedBytes } from "cap:col";
 import { replaceChildrenOnParent, parentAppendOnNode, parentPrependOnNode } from "./fragment_shadow_impl.cp";
 import { webidlBindReceiverRealmProto, webidlBindReceiverRealmProtoWithMark } from "./realm_proto_impl.cp";
-import { ttRequireHtml, ttSetBypassInnerHtmlCheck } from "./trusted_types_impl.cp";
+import { ttRequireHtml, ttSetBypassInnerHtmlCheck, ttIsHtml, ttExtractHtmlValue, ttSetBypassDocWriteCheck } from "./trusted_types_impl.cp";
 import {
     JSContext,
     JSValue,
@@ -2763,6 +2763,50 @@ fn deBodyHasElementChild(ctx: *JSContext, body: JSValue): bool {
     return deIsObj(fec);
 }
 
+fn deAppendCheckedWriteArgs(
+    ctx: *JSContext,
+    arena: std.mem.Allocator,
+    argc: i32,
+    argv: [*]const JSValue!,
+    sink_name: []const u8,
+    out_buf: *OwnedBytes,
+): bool {
+    let all_trusted = true;
+    let j: i32 = 0;
+    while (j < argc) : (j += 1) {
+        if (!ttIsHtml(ctx, unsafe { argv[j] })) {
+            all_trusted = false;
+            break;
+        }
+    }
+    let joined_buf = OwnedBytes.init(arena);
+    let i: i32 = 0;
+    while (i < argc) : (i += 1) {
+        const raw_arg = unsafe { argv[i] };
+        const part_val = if (ttIsHtml(ctx, raw_arg)) ttExtractHtmlValue(ctx, raw_arg) else JS_DupValue(ctx, raw_arg);
+        defer JS_FreeValue(ctx, part_val);
+        const part = deToOwnedSlice(ctx, arena, part_val) catch return false;
+        joined_buf.appendSlice(part) catch {
+            unsafe { arena.free(part); }
+            return false;
+        };
+        unsafe { arena.free(part); }
+    }
+    if (all_trusted) {
+        out_buf.appendSlice(joined_buf.items) catch return false;
+        return true;
+    }
+    const joined_js = jsNewString(ctx, joined_buf.items);
+    defer JS_FreeValue(ctx, joined_js);
+    const checked = ttRequireHtml(ctx, joined_js, sink_name);
+    if (jsIsException(checked)) return false;
+    defer JS_FreeValue(ctx, checked);
+    const checked_slice = deToOwnedSlice(ctx, arena, checked) catch return false;
+    defer unsafe { arena.free(checked_slice); }
+    out_buf.appendSlice(checked_slice) catch return false;
+    return true;
+}
+
 @c fn qjs_de_doc_write_impl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -2793,17 +2837,8 @@ fn deBodyHasElementChild(ctx: *JSContext, body: JSValue): bool {
         JS_FreeValue(ctx, pending_val);
     }
 
-    let i: i32 = 0;
-    while (i < argc) : (i += 1) {
-        const checked_arg = ttRequireHtml(ctx, unsafe { argv[i] }, "Document write");
-        if (jsIsException(checked_arg)) return jsException();
-        defer JS_FreeValue(ctx, checked_arg);
-        const part = deToOwnedSlice(ctx, arena, checked_arg) catch return jsException();
-        buf.appendSlice(part) catch {
-            unsafe { arena.free(part); }
-            return jsException();
-        };
-        unsafe { arena.free(part); }
+    if (!deAppendCheckedWriteArgs(ctx, arena, argc, argv, "Document write", &buf)) {
+        return jsException();
     }
     const markup = buf.items;
 
@@ -2903,17 +2938,8 @@ fn deBodyHasElementChild(ctx: *JSContext, body: JSValue): bool {
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const arena = std.heap.c_allocator;
     let buf = OwnedBytes.init(arena);
-    let i: i32 = 0;
-    while (i < argc) : (i += 1) {
-        const checked_arg = ttRequireHtml(ctx, unsafe { argv[i] }, "Document writeln");
-        if (jsIsException(checked_arg)) return jsException();
-        defer JS_FreeValue(ctx, checked_arg);
-        const part = deToOwnedSlice(ctx, arena, checked_arg) catch return jsException();
-        buf.appendSlice(part) catch {
-            unsafe { arena.free(part); }
-            return jsException();
-        };
-        unsafe { arena.free(part); }
+    if (!deAppendCheckedWriteArgs(ctx, arena, argc, argv, "Document writeln", &buf)) {
+        return jsException();
     }
     buf.appendByte('\n') catch return jsException();
     const w_fn = JS_GetPropertyStr(ctx, this_val, "write");
@@ -2922,7 +2948,10 @@ fn deBodyHasElementChild(ctx: *JSContext, body: JSValue): bool {
     const arg = jsNewString(ctx, buf.items);
     defer JS_FreeValue(ctx, arg);
     let args: [1]JSValue = [arg];
-    return JS_Call(ctx, w_fn, this_val, 1, &args);
+    const prev_bypass = ttSetBypassDocWriteCheck(true);
+    const res = JS_Call(ctx, w_fn, this_val, 1, &args);
+    * = ttSetBypassDocWriteCheck(prev_bypass);
+    return res;
 }
 
 @c fn qjs_de_parsed_doc_open(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {

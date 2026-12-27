@@ -84,6 +84,7 @@ let g_trusted_type_policy_factory_class_id: u32 = 0;
 @tls let g_tt_bypass_domparser: bool = false;
 @tls let g_tt_bypass_next_attr_check: bool = false;
 @tls let g_tt_bypass_inner_html_check: bool = false;
+@tls let g_tt_bypass_doc_write_check: bool = false;
 
 pub fn ttSetBypassDomParser(active: bool): bool {
     const prev = g_tt_bypass_domparser;
@@ -98,6 +99,12 @@ pub fn ttSetBypassNextAttrCheck(active: bool) {
 pub fn ttSetBypassInnerHtmlCheck(active: bool): bool {
     const prev = g_tt_bypass_inner_html_check;
     g_tt_bypass_inner_html_check = active;
+    return prev;
+}
+
+pub fn ttSetBypassDocWriteCheck(active: bool): bool {
+    const prev = g_tt_bypass_doc_write_check;
+    g_tt_bypass_doc_write_check = active;
     return prev;
 }
 
@@ -1598,6 +1605,9 @@ pub fn ttRequireHtml(ctx: *JSContext, val: JSValue, sink_name: []const u8): JSVa
     if (g_tt_bypass_inner_html_check && (ttEql(sink_name, "Element innerHTML") || ttEql(sink_name, "ShadowRoot innerHTML"))) {
         return JS_DupValue(ctx, val);
     }
+    if (g_tt_bypass_doc_write_check && (ttEql(sink_name, "Document write") || ttEql(sink_name, "Document writeln"))) {
+        return JS_DupValue(ctx, val);
+    }
     const is_iframe_srcdoc = ttEql(sink_name, "HTMLIFrameElement srcdoc");
     if (ttIsClassInstance(val, g_trusted_html_class_id)) {
         if (g_tt_bypass_mode == 3 && is_iframe_srcdoc) {
@@ -1925,6 +1935,46 @@ pub fn ttRequireScriptForNavigation(ctx: *JSContext, code: []const u8, sink_name
                         return jsNewString(ctx, code);
                     }
                     return jsNull();
+                }
+                let url_buf = OwnedBytes.init(std.heap.c_allocator);
+                let url_ok = true;
+                url_buf.appendSlice("javascript:") catch { url_ok = false; };
+                if (url_ok) {
+                    let olen: usize = 0;
+                    const ocstr = unsafe { JS_ToCStringLen2(ctx, &olen, out_str, 0) };
+                    if (ocstr != null) {
+                        url_buf.appendSlice(unsafe { ocstr.?[0..olen] }) catch { url_ok = false; };
+                        unsafe { JS_FreeCString(ctx, ocstr); }
+                    } else {
+                        url_ok = false;
+                    }
+                }
+                if (url_ok) {
+                    const url_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "URL") };
+                    defer JS_FreeValue(ctx, url_ctor);
+                    if (JS_IsFunction(ctx, url_ctor)) {
+                        const full_url_js = jsNewString(ctx, url_buf.items);
+                        defer JS_FreeValue(ctx, full_url_js);
+                        let url_args: [1]JSValue = [ full_url_js ];
+                        const url_obj = unsafe { JS_CallConstructor(ctx, url_ctor, 1, @ptrCast(&url_args)) };
+                        if (jsIsException(url_obj)) {
+                            const exc = JS_GetException(ctx);
+                            JS_FreeValue(ctx, exc);
+                            JS_FreeValue(ctx, out_str);
+                            let sample_buf: [512]u8 = [0; 512];
+                            const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
+                            ttDispatchViolation(
+                                ctx,
+                                "trusted-types-sink",
+                                "require-trusted-types-for",
+                                factory.csp_state.original_policy.asSlice(),
+                                sample,
+                                factory.csp_state.report_only,
+                            );
+                            return jsNull();
+                        }
+                        JS_FreeValue(ctx, url_obj);
+                    }
                 }
                 return out_str;
             }
