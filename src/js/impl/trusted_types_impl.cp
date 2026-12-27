@@ -119,7 +119,7 @@ struct TrustedTypePolicyData {
     create_script_url: JSValue;
 }
 
-struct TrustedTypesCspState {
+struct TrustedTypesCspPolicy {
     require_tt_for_script: bool;
     has_tt_directive: bool;
     allow_duplicates: bool;
@@ -128,6 +128,10 @@ struct TrustedTypesCspState {
     report_only: bool;
     allowed_policies: ManagedVec<OwnedBytes>;
     original_policy: OwnedBytes;
+}
+
+struct TrustedTypesCspState {
+    policies: ManagedVec<TrustedTypesCspPolicy>;
 }
 
 struct TrustedTypePolicyFactoryData {
@@ -399,15 +403,41 @@ fn ttDispatchViolation(
     }
 }
 
-fn ttPolicyNameAllowedByCsp(csp: *TrustedTypesCspState, name: []const u8): bool {
-    if (!csp.has_tt_directive) return true;
+fn ttPolicyNameAllowedByPolicy(pol: *TrustedTypesCspPolicy, name: []const u8): bool {
+    if (!pol.has_tt_directive) return true;
     if (!ttIsValidPolicyName(name)) return false;
-    if (csp.allow_wildcard) return true;
-    if (csp.allowed_policies.items.len > 0) {
-        return ttVecContainsBytes(&csp.allowed_policies, name);
+    if (pol.allow_wildcard) return true;
+    if (pol.allowed_policies.items.len > 0) {
+        return ttVecContainsBytes(&pol.allowed_policies, name);
     }
-    if (csp.allow_none) return false;
+    if (pol.allow_none) return false;
     return false;
+}
+
+fn ttCspRequiresScript(csp: *TrustedTypesCspState): bool {
+    for (pol of csp.policies.items) {
+        if (pol.require_tt_for_script) return true;
+    }
+    return false;
+}
+
+fn ttDispatchRequireScriptViolations(ctx: *JSContext, csp: *TrustedTypesCspState, sample: []const u8): bool {
+    let blocked = false;
+    for (*pol of csp.policies.items) {
+        if (!pol.require_tt_for_script) continue;
+        ttDispatchViolation(
+            ctx,
+            "trusted-types-sink",
+            "require-trusted-types-for",
+            pol.original_policy.asSlice(),
+            sample,
+            pol.report_only,
+        );
+        if (!pol.report_only) {
+            blocked = true;
+        }
+    }
+    return blocked;
 }
 
 fn ttIsEventHandlerAttr(attr: []const u8): bool {
@@ -711,8 +741,11 @@ fn ttInvokePolicyCallback(
         JS_FreeValueRT(rt, d.empty_script);
         JS_FreeValueRT(rt, d.default_policy);
         ttFreeOwnedBytesVec(&d.created_policy_names);
-        ttFreeOwnedBytesVec(&d.csp_state.allowed_policies);
-        d.csp_state.original_policy.deinit();
+        for (*pol of d.csp_state.policies.items) {
+            ttFreeOwnedBytesVec(&pol.allowed_policies);
+            pol.original_policy.deinit();
+        }
+        d.csp_state.policies.deinit();
         unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
@@ -793,36 +826,45 @@ fn ttReadOptionalCallback(ctx: *JSContext, opts: JSValue, prop_name: [*:0]const 
 
     const is_default = (name_len == 7) && ttEql(name_slice, "default");
 
-    if (factory.csp_state.has_tt_directive) {
-        const sample_len = @min(name_slice.len, 40);
-        const policy_sample = name_slice[0..sample_len];
-        if (!ttPolicyNameAllowedByCsp(&factory.csp_state, name_slice)) {
+    const sample_len = @min(name_slice.len, 40);
+    const policy_sample = name_slice[0..sample_len];
+    let blocked_by_name = false;
+    let blocked_by_dup = false;
+    for (*pol of factory.csp_state.policies.items) {
+        if (!pol.has_tt_directive) continue;
+        if (!ttPolicyNameAllowedByPolicy(pol, name_slice)) {
             ttDispatchViolation(
                 ctx,
                 "trusted-types-policy",
                 "trusted-types",
-                factory.csp_state.original_policy.asSlice(),
+                pol.original_policy.asSlice(),
                 policy_sample,
-                factory.csp_state.report_only,
+                pol.report_only,
             );
-            if (!factory.csp_state.report_only) {
-                JS_FreeValue(ctx, name_val);
-                return webidlThrowTypeError(ctx, "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Content Security Policy disallows creating a policy with the given name.");
+            if (!pol.report_only) {
+                blocked_by_name = true;
             }
-        } else if (!factory.csp_state.allow_duplicates && ttVecContainsBytes(&factory.created_policy_names, name_slice)) {
+        } else if (!pol.allow_duplicates && ttVecContainsBytes(&factory.created_policy_names, name_slice)) {
             ttDispatchViolation(
                 ctx,
                 "trusted-types-policy",
                 "trusted-types",
-                factory.csp_state.original_policy.asSlice(),
+                pol.original_policy.asSlice(),
                 policy_sample,
-                factory.csp_state.report_only,
+                pol.report_only,
             );
-            if (!factory.csp_state.report_only) {
-                JS_FreeValue(ctx, name_val);
-                return webidlThrowTypeError(ctx, "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with the given name already exists.");
+            if (!pol.report_only) {
+                blocked_by_dup = true;
             }
         }
+    }
+    if (blocked_by_name) {
+        JS_FreeValue(ctx, name_val);
+        return webidlThrowTypeError(ctx, "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Content Security Policy disallows creating a policy with the given name.");
+    }
+    if (blocked_by_dup) {
+        JS_FreeValue(ctx, name_val);
+        return webidlThrowTypeError(ctx, "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with the given name already exists.");
     }
 
     if (is_default && !jsIsNull(factory.default_policy)) {
@@ -1269,29 +1311,13 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
         JS_FreeValue(ctx, empty_str);
 
         if (fdata := unsafe { std.heap.c_allocator.create(TrustedTypePolicyFactoryData) } catch null) {
-            const orig_pol = OwnedBytes.fromSlice(std.heap.c_allocator, "") catch {
-                unsafe { std.heap.c_allocator.destroy(fdata); }
-                JS_FreeValue(ctx, empty_html);
-                JS_FreeValue(ctx, empty_script);
-                JS_FreeValue(ctx, factory_inst);
-                JS_FreeValue(ctx, factory_ctor);
-                JS_FreeValue(ctx, factory_proto);
-                return;
-            };
             fdata.* = TrustedTypePolicyFactoryData{
                 empty_html: empty_html,
                 empty_script: empty_script,
                 default_policy: jsNull(),
                 created_policy_names: ManagedVec<OwnedBytes>.init(std.heap.c_allocator),
                 csp_state: TrustedTypesCspState{
-                    require_tt_for_script: false,
-                    has_tt_directive: false,
-                    allow_duplicates: false,
-                    allow_none: false,
-                    allow_wildcard: false,
-                    report_only: false,
-                    allowed_policies: ManagedVec<OwnedBytes>.init(std.heap.c_allocator),
-                    original_policy: move orig_pol,
+                    policies: ManagedVec<TrustedTypesCspPolicy>.init(std.heap.c_allocator),
                 },
             };
             * = JS_SetOpaque(factory_inst, fdata);
@@ -1493,7 +1519,12 @@ pub fn ttIsTrustedScript(ctx: *JSContext, val: JSValue): bool {
 }
 
 fn ttParseCspPolicyIntoState(csp: *TrustedTypesCspState, policy_text: []const u8, report_only: bool) {
-    const had_tt_before = csp.require_tt_for_script || csp.has_tt_directive;
+    let require_tt_for_script = false;
+    let has_tt_directive = false;
+    let allow_duplicates = false;
+    let allow_none = false;
+    let allow_wildcard = false;
+    let allowed_policies = ManagedVec<OwnedBytes>.init(std.heap.c_allocator);
     let seen_tt_directive = false;
     let seen_req_directive = false;
     let dir_start: usize = 0;
@@ -1519,7 +1550,7 @@ fn ttParseCspPolicyIntoState(csp: *TrustedTypesCspState, policy_text: []const u8
                         if (j > tok_start) {
                             const tok = dir_val[tok_start..j];
                             if (ttEqlIgnoreCase(tok, "'script'")) {
-                                csp.require_tt_for_script = true;
+                                require_tt_for_script = true;
                             }
                         }
                         tok_start = j + 1;
@@ -1528,7 +1559,7 @@ fn ttParseCspPolicyIntoState(csp: *TrustedTypesCspState, policy_text: []const u8
             } else if (ttEqlIgnoreCase(dir_name, "trusted-types")) {
                 if (seen_tt_directive) continue;
                 seen_tt_directive = true;
-                csp.has_tt_directive = true;
+                has_tt_directive = true;
                 let tok_start: usize = 0;
                 let j: usize = 0;
                 while (j <= dir_val.len) : (j += 1) {
@@ -1536,15 +1567,15 @@ fn ttParseCspPolicyIntoState(csp: *TrustedTypesCspState, policy_text: []const u8
                         if (j > tok_start) {
                             const tok = dir_val[tok_start..j];
                             if (ttEqlIgnoreCase(tok, "'allow-duplicates'")) {
-                                csp.allow_duplicates = true;
+                                allow_duplicates = true;
                             } else if (ttEqlIgnoreCase(tok, "'none'")) {
-                                csp.allow_none = true;
+                                allow_none = true;
                             } else if (ttEql(tok, "*")) {
-                                csp.allow_wildcard = true;
+                                allow_wildcard = true;
                             } else if (ttIsValidPolicyName(tok)) {
-                                if (!ttVecContainsBytes(&csp.allowed_policies, tok)) {
+                                if (!ttVecContainsBytes(&allowed_policies, tok)) {
                                     let tok_ob = OwnedBytes.fromSlice(std.heap.c_allocator, tok) catch continue;
-                                    csp.allowed_policies.push(move tok_ob) catch {};
+                                    allowed_policies.push(move tok_ob) catch {};
                                 }
                             }
                         }
@@ -1555,20 +1586,26 @@ fn ttParseCspPolicyIntoState(csp: *TrustedTypesCspState, policy_text: []const u8
         }
     }
 
-    if (seen_req_directive || seen_tt_directive) {
-        if (!report_only) {
-            csp.report_only = false;
-        } else if (!had_tt_before) {
-            csp.report_only = true;
-        }
+    if (!seen_req_directive && !seen_tt_directive) {
+        ttFreeOwnedBytesVec(&allowed_policies);
+        return;
     }
 
-    if (seen_req_directive || seen_tt_directive || csp.original_policy.asSlice().len == 0) {
-        if (ob := OwnedBytes.fromSlice(std.heap.c_allocator, policy_text) catch null) {
-            csp.original_policy.deinit();
-            csp.original_policy = move ob;
-        }
-    }
+    let orig_pol = OwnedBytes.fromSlice(std.heap.c_allocator, policy_text) catch {
+        ttFreeOwnedBytesVec(&allowed_policies);
+        return;
+    };
+    let pol = TrustedTypesCspPolicy{
+        require_tt_for_script: require_tt_for_script,
+        has_tt_directive: has_tt_directive,
+        allow_duplicates: allow_duplicates,
+        allow_none: allow_none,
+        allow_wildcard: allow_wildcard,
+        report_only: report_only,
+        allowed_policies: move allowed_policies,
+        original_policy: move orig_pol,
+    };
+    csp.policies.push(move pol) catch {};
 }
 
 pub fn ttConfigureCspFromHeaderWithMode(ctx: *JSContext, header_val: []const u8, report_only: bool) {
@@ -1626,15 +1663,16 @@ pub fn ttRequireHtml(ctx: *JSContext, val: JSValue, sink_name: []const u8): JSVa
         return JS_DupValue(ctx, val);
     }
     const ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id) ?? return JS_DupValue(ctx, val);
+    const is_inner_html = ttEql(sink_name, "Element innerHTML") || ttEql(sink_name, "ShadowRoot innerHTML");
     const factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
-    if (!factory.csp_state.require_tt_for_script) {
+    if (!ttCspRequiresScript(&factory.csp_state)) {
         if (g_tt_bypass_mode == 3 && is_iframe_srcdoc) {
             g_tt_bypass_mode = 2;
         }
         return JS_DupValue(ctx, val);
     }
 
-    const input_str = JS_ToString(ctx, val);
+    const input_str = if (is_inner_html && jsIsNull(val)) jsNewString(ctx, "") else JS_ToString(ctx, val);
     if (jsIsException(input_str)) return jsException();
 
     if (!jsIsNull(factory.default_policy) && !jsIsUndefined(factory.default_policy)) {
@@ -1653,17 +1691,13 @@ pub fn ttRequireHtml(ctx: *JSContext, val: JSValue, sink_name: []const u8): JSVa
                     JS_FreeValue(ctx, res);
                     let sample_buf: [512]u8 = [0; 512];
                     const sample = ttFormatSample(ctx, sink_name, val, &sample_buf);
-                    ttDispatchViolation(
-                        ctx,
-                        "trusted-types-sink",
-                        "require-trusted-types-for",
-                        factory.csp_state.original_policy.asSlice(),
-                        sample,
-                        factory.csp_state.report_only,
-                    );
-                    if (factory.csp_state.report_only) {
+                    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+                    if (!blocked) {
                         if (g_tt_bypass_mode == 3 && is_iframe_srcdoc) {
                             g_tt_bypass_mode = 2;
+                        }
+                        if (is_inner_html && jsIsNull(val)) {
+                            return jsNewString(ctx, "");
                         }
                         return JS_DupValue(ctx, val);
                     }
@@ -1681,18 +1715,14 @@ pub fn ttRequireHtml(ctx: *JSContext, val: JSValue, sink_name: []const u8): JSVa
 
     let sample_buf: [512]u8 = [0; 512];
     const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-    ttDispatchViolation(
-        ctx,
-        "trusted-types-sink",
-        "require-trusted-types-for",
-        factory.csp_state.original_policy.asSlice(),
-        sample,
-        factory.csp_state.report_only,
-    );
+    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
     JS_FreeValue(ctx, input_str);
-    if (factory.csp_state.report_only) {
+    if (!blocked) {
         if (g_tt_bypass_mode == 3 && is_iframe_srcdoc) {
             g_tt_bypass_mode = 2;
+        }
+        if (is_inner_html && jsIsNull(val)) {
+            return jsNewString(ctx, "");
         }
         return JS_DupValue(ctx, val);
     }
@@ -1715,7 +1745,7 @@ pub fn ttRequireScriptUrl(ctx: *JSContext, val: JSValue, sink_name: []const u8):
     }
     const ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id) ?? return JS_DupValue(ctx, val);
     const factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
-    if (!factory.csp_state.require_tt_for_script) {
+    if (!ttCspRequiresScript(&factory.csp_state)) {
         return JS_DupValue(ctx, val);
     }
 
@@ -1738,15 +1768,8 @@ pub fn ttRequireScriptUrl(ctx: *JSContext, val: JSValue, sink_name: []const u8):
                     JS_FreeValue(ctx, res);
                     let sample_buf: [512]u8 = [0; 512];
                     const sample = ttFormatSample(ctx, sink_name, val, &sample_buf);
-                    ttDispatchViolation(
-                        ctx,
-                        "trusted-types-sink",
-                        "require-trusted-types-for",
-                        factory.csp_state.original_policy.asSlice(),
-                        sample,
-                        factory.csp_state.report_only,
-                    );
-                    if (factory.csp_state.report_only) {
+                    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+                    if (!blocked) {
                         return JS_DupValue(ctx, val);
                     }
                     return webidlThrowTypeError(ctx, "Trusted Types default policy did not return a TrustedScriptURL value.");
@@ -1760,16 +1783,9 @@ pub fn ttRequireScriptUrl(ctx: *JSContext, val: JSValue, sink_name: []const u8):
 
     let sample_buf: [512]u8 = [0; 512];
     const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-    ttDispatchViolation(
-        ctx,
-        "trusted-types-sink",
-        "require-trusted-types-for",
-        factory.csp_state.original_policy.asSlice(),
-        sample,
-        factory.csp_state.report_only,
-    );
+    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
     JS_FreeValue(ctx, input_str);
-    if (factory.csp_state.report_only) {
+    if (!blocked) {
         return JS_DupValue(ctx, val);
     }
     return webidlThrowTypeError(ctx, "This document requires 'TrustedScriptURL' assignment.");
@@ -1791,7 +1807,7 @@ pub fn ttRequireScript(ctx: *JSContext, val: JSValue, sink_name: []const u8): JS
     }
     const ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id) ?? return JS_DupValue(ctx, val);
     const factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
-    if (!factory.csp_state.require_tt_for_script) {
+    if (!ttCspRequiresScript(&factory.csp_state)) {
         return JS_DupValue(ctx, val);
     }
 
@@ -1814,15 +1830,8 @@ pub fn ttRequireScript(ctx: *JSContext, val: JSValue, sink_name: []const u8): JS
                     JS_FreeValue(ctx, res);
                     let sample_buf: [512]u8 = [0; 512];
                     const sample = ttFormatSample(ctx, sink_name, val, &sample_buf);
-                    ttDispatchViolation(
-                        ctx,
-                        "trusted-types-sink",
-                        "require-trusted-types-for",
-                        factory.csp_state.original_policy.asSlice(),
-                        sample,
-                        factory.csp_state.report_only,
-                    );
-                    if (factory.csp_state.report_only) {
+                    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+                    if (!blocked) {
                         return JS_DupValue(ctx, val);
                     }
                     return webidlThrowTypeError(ctx, "Trusted Types default policy did not return a TrustedScript value.");
@@ -1836,16 +1845,9 @@ pub fn ttRequireScript(ctx: *JSContext, val: JSValue, sink_name: []const u8): JS
 
     let sample_buf: [512]u8 = [0; 512];
     const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-    ttDispatchViolation(
-        ctx,
-        "trusted-types-sink",
-        "require-trusted-types-for",
-        factory.csp_state.original_policy.asSlice(),
-        sample,
-        factory.csp_state.report_only,
-    );
+    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
     JS_FreeValue(ctx, input_str);
-    if (factory.csp_state.report_only) {
+    if (!blocked) {
         return JS_DupValue(ctx, val);
     }
     return webidlThrowTypeError(ctx, "This document requires 'TrustedScript' assignment.");
@@ -1864,7 +1866,7 @@ pub fn ttRequireScriptForNavigation(ctx: *JSContext, code: []const u8, sink_name
     }
     const ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id) ?? return jsNewString(ctx, code);
     const factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
-    if (!factory.csp_state.require_tt_for_script) {
+    if (!ttCspRequiresScript(&factory.csp_state)) {
         return jsNewString(ctx, code);
     }
 
@@ -1886,15 +1888,8 @@ pub fn ttRequireScriptForNavigation(ctx: *JSContext, code: []const u8, sink_name
                     JS_FreeValue(ctx, exc);
                     let sample_buf: [512]u8 = [0; 512];
                     const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-                    ttDispatchViolation(
-                        ctx,
-                        "trusted-types-sink",
-                        "require-trusted-types-for",
-                        factory.csp_state.original_policy.asSlice(),
-                        sample,
-                        factory.csp_state.report_only,
-                    );
-                    if (factory.csp_state.report_only) {
+                    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+                    if (!blocked) {
                         return jsNewString(ctx, code);
                     }
                     return jsNull();
@@ -1903,15 +1898,8 @@ pub fn ttRequireScriptForNavigation(ctx: *JSContext, code: []const u8, sink_name
                     JS_FreeValue(ctx, res);
                     let sample_buf: [512]u8 = [0; 512];
                     const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-                    ttDispatchViolation(
-                        ctx,
-                        "trusted-types-sink",
-                        "require-trusted-types-for",
-                        factory.csp_state.original_policy.asSlice(),
-                        sample,
-                        factory.csp_state.report_only,
-                    );
-                    if (factory.csp_state.report_only) {
+                    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+                    if (!blocked) {
                         return jsNewString(ctx, code);
                     }
                     return jsNull();
@@ -1923,15 +1911,8 @@ pub fn ttRequireScriptForNavigation(ctx: *JSContext, code: []const u8, sink_name
                     JS_FreeValue(ctx, exc);
                     let sample_buf: [512]u8 = [0; 512];
                     const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-                    ttDispatchViolation(
-                        ctx,
-                        "trusted-types-sink",
-                        "require-trusted-types-for",
-                        factory.csp_state.original_policy.asSlice(),
-                        sample,
-                        factory.csp_state.report_only,
-                    );
-                    if (factory.csp_state.report_only) {
+                    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+                    if (!blocked) {
                         return jsNewString(ctx, code);
                     }
                     return jsNull();
@@ -1963,14 +1944,7 @@ pub fn ttRequireScriptForNavigation(ctx: *JSContext, code: []const u8, sink_name
                             JS_FreeValue(ctx, out_str);
                             let sample_buf: [512]u8 = [0; 512];
                             const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-                            ttDispatchViolation(
-                                ctx,
-                                "trusted-types-sink",
-                                "require-trusted-types-for",
-                                factory.csp_state.original_policy.asSlice(),
-                                sample,
-                                factory.csp_state.report_only,
-                            );
+                            * = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
                             return jsNull();
                         }
                         JS_FreeValue(ctx, url_obj);
@@ -1983,15 +1957,8 @@ pub fn ttRequireScriptForNavigation(ctx: *JSContext, code: []const u8, sink_name
 
     let sample_buf: [512]u8 = [0; 512];
     const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-    ttDispatchViolation(
-        ctx,
-        "trusted-types-sink",
-        "require-trusted-types-for",
-        factory.csp_state.original_policy.asSlice(),
-        sample,
-        factory.csp_state.report_only,
-    );
-    if (factory.csp_state.report_only) {
+    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+    if (!blocked) {
         return jsNewString(ctx, code);
     }
     return jsNull();
@@ -2057,7 +2024,7 @@ pub fn ttRequireAttrValueNS(ctx: *JSContext, elem_tag: []const u8, elem_ns: []co
     }
     const ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id) ?? return JS_DupValue(ctx, val);
     const factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
-    if (!factory.csp_state.require_tt_for_script) {
+    if (!ttCspRequiresScript(&factory.csp_state)) {
         return JS_DupValue(ctx, val);
     }
 
@@ -2106,15 +2073,8 @@ pub fn ttRequireAttrValueNS(ctx: *JSContext, elem_tag: []const u8, elem_ns: []co
                     JS_FreeValue(ctx, res);
                     let sample_buf: [512]u8 = [0; 512];
                     const sample = ttFormatSample(ctx, sink_name, val, &sample_buf);
-                    ttDispatchViolation(
-                        ctx,
-                        "trusted-types-sink",
-                        "require-trusted-types-for",
-                        factory.csp_state.original_policy.asSlice(),
-                        sample,
-                        factory.csp_state.report_only,
-                    );
-                    if (factory.csp_state.report_only) {
+                    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+                    if (!blocked) {
                         return JS_DupValue(ctx, val);
                     }
                     return webidlThrowTypeError(ctx, policy_err_msg);
@@ -2128,16 +2088,9 @@ pub fn ttRequireAttrValueNS(ctx: *JSContext, elem_tag: []const u8, elem_ns: []co
 
     let sample_buf: [512]u8 = [0; 512];
     const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-    ttDispatchViolation(
-        ctx,
-        "trusted-types-sink",
-        "require-trusted-types-for",
-        factory.csp_state.original_policy.asSlice(),
-        sample,
-        factory.csp_state.report_only,
-    );
+    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
     JS_FreeValue(ctx, input_str);
-    if (factory.csp_state.report_only) {
+    if (!blocked) {
         return JS_DupValue(ctx, val);
     }
     return webidlThrowTypeError(ctx, req_err_msg);

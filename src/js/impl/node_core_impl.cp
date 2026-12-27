@@ -2049,10 +2049,6 @@ fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connect
     const nt = getNodeType(ctx, child);
     const alloc = std.heap.c_allocator;
 
-    if (was_connected && (!will_be_connected || doc_changed)) {
-        callGlobal1(ctx, "notifyDisconnectedCustomElements", child);
-    }
-
     bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
     if (ncInvalidateStyleSubtree(ctx, child, 0)) {
         bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
@@ -2675,6 +2671,9 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     const doc_changed = old_doc.tag == JS_TAG_OBJECT && new_doc.tag == JS_TAG_OBJECT && !jsSameObject(old_doc, new_doc);
 
     detachFromExistingParent(ctx, this_val, child);
+    if (was_connected && (!will_be_connected || doc_changed)) {
+        callGlobal1(ctx, "notifyDisconnectedCustomElements", child);
+    }
     if (doc_changed) {
         callGlobal3(ctx, "adoptSubtreeOnInsert", child, old_doc, new_doc);
     }
@@ -2705,9 +2704,6 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
         arrayPush(ctx, append_kids, child);
         if (g_suppress_range_insert_depth == 0) {
             callGlobal3(ctx, "__capsurf_rangeOnNodeInserted", this_val, jsInt(range_ins_idx), jsInt(1));
-        }
-        if (was_connected && (!will_be_connected || doc_changed)) {
-            callGlobal1(ctx, "notifyDisconnectedCustomElements", child);
         }
         if (getGlobalInt(ctx, "__capsurf_deferPostInsertionDepth") <= 0) {
             callGlobal1(ctx, "executeConnectedScripts", child);
@@ -2890,6 +2886,9 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     const doc_changed = old_doc.tag == JS_TAG_OBJECT && new_doc.tag == JS_TAG_OBJECT && !jsSameObject(old_doc, new_doc);
 
     detachFromExistingParent(ctx, this_val, new_child);
+    if (was_connected && (!will_be_connected || doc_changed)) {
+        callGlobal1(ctx, "notifyDisconnectedCustomElements", new_child);
+    }
     if (doc_changed) {
         callGlobal3(ctx, "adoptSubtreeOnInsert", new_child, old_doc, new_doc);
     }
@@ -4439,11 +4438,15 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *OwnedBytes, alloc: s
         for (k of old_kids.items) JS_FreeValue(ctx, k);
         old_kids.deinit();
     }
+    const was_connected = nodeIsConnected(ctx, this_val);
     let removed_style = false;
     let i: i32 = 0;
     while (i < old_len) : (i += 1) {
         const k = JS_GetPropertyUint32(ctx, old_kids_arr, @as(u32, @intCast(i)));
         if (k.tag == JS_TAG_OBJECT) {
+            if (was_connected) {
+                callGlobal1(ctx, "notifyDisconnectedCustomElements", k);
+            }
             if (ncInvalidateStyleSubtree(ctx, k, 0)) removed_style = true;
             * = JS_DefinePropertyValueStr(ctx, k, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
             * = JS_SetPropertyStr(ctx, k, "_ownerFragment", jsNull());

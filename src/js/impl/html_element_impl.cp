@@ -1372,6 +1372,8 @@ fn createCustomElementRegistryInstance(ctx: *JSContext, existing_state_holder: J
         return obj;
     }
     * = unsafe { JS_SetOpaque(obj, @ptrCast(data)) };
+    const is_scoped = !isObjectOrFunction(existing_state_holder);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, obj, "_scoped", jsBool(is_scoped), 0); }
     return obj;
 }
 
@@ -2108,81 +2110,177 @@ fn cerRejectPendingException(ctx: *JSContext): JSValue {
     return promise;
 }
 
-fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, node: JSValue) {
+fn jsSameObj(a: JSValue, b: JSValue): bool {
+    if (a.tag != b.tag) return false;
+    if (a.tag == JS_TAG_OBJECT) {
+        return unsafe { a.u.uint64 == b.u.uint64 };
+    }
+    if (a.tag == JS_TAG_NULL || a.tag == JS_TAG_UNDEFINED) return true;
+    return false;
+}
+
+fn getNodeCustomElementRegistry(ctx: *JSContext, node: JSValue): JSValue {
+    const has_cer = unsafe { JS_GetPropertyStr(ctx, node, "_hasCustomElementRegistry") };
+    let has_explicit = false;
+    if (jsIsException(has_cer)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    } else {
+        has_explicit = JS_ToBool(ctx, has_cer) > 0;
+        JS_FreeValue(ctx, has_cer);
+    }
+    if (has_explicit) {
+        const reg = unsafe { JS_GetPropertyStr(ctx, node, "_customElementRegistry") };
+        if (jsIsException(reg)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+            return jsNull();
+        }
+        return if (jsIsUndefined(reg)) jsNull() else reg;
+    }
+    const reg = unsafe { JS_GetPropertyStr(ctx, node, "customElementRegistry") };
+    if (jsIsException(reg)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return jsNull();
+    }
+    return if (jsIsUndefined(reg)) jsNull() else reg;
+}
+
+fn initRegistryVisitSubtree(ctx: *JSContext, registry_val: JSValue, node: JSValue) {
+    if (!isObjectOrFunction(node)) return;
+    const nt = getPropIntOrNeg1(ctx, node, "nodeType");
+    if (nt == 1 || nt == 9 || nt == 11) {
+        const has_cer = unsafe { JS_GetPropertyStr(ctx, node, "_hasCustomElementRegistry") };
+        let has_explicit = false;
+        if (jsIsException(has_cer)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        } else {
+            has_explicit = JS_ToBool(ctx, has_cer) > 0;
+            JS_FreeValue(ctx, has_cer);
+        }
+        if (!has_explicit) {
+            unsafe {
+                * = JS_SetPropertyStr(ctx, node, "_hasCustomElementRegistry", jsBool(true));
+                * = JS_SetPropertyStr(ctx, node, "_customElementRegistry", JS_DupValue(ctx, registry_val));
+            }
+        }
+    }
+
+    if (nt == 1) {
+        const sr = unsafe { JS_GetPropertyStr(ctx, node, "_shadowRoot") };
+        if (isObjectOrFunction(sr)) {
+            initRegistryVisitSubtree(ctx, registry_val, sr);
+        }
+        JS_FreeValue(ctx, sr);
+    }
+
+    let kids = unsafe { JS_GetPropertyStr(ctx, node, "childNodes") };
+    if (!isObjectOrFunction(kids)) {
+        JS_FreeValue(ctx, kids);
+        kids = unsafe { JS_GetPropertyStr(ctx, node, "_children") };
+    }
+    if (isObjectOrFunction(kids)) {
+        const k_len = getPropIntOrNeg1(ctx, kids, "length");
+        let ki: i32 = 0;
+        while (ki < k_len) : (ki += 1) {
+            const child = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(ki)));
+            initRegistryVisitSubtree(ctx, registry_val, child);
+            JS_FreeValue(ctx, child);
+        }
+    }
+    JS_FreeValue(ctx, kids);
+}
+
+fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, registry_val: JSValue, node: JSValue, include_shadow: bool) {
     if (!isObjectOrFunction(node)) return;
     const alloc = std.heap.c_allocator;
     const nt = getPropIntOrNeg1(ctx, node, "nodeType");
     if (nt == 1) {
-        let ns_val = unsafe { JS_GetPropertyStr(ctx, node, "_namespaceURI") };
-        if (jsIsUndefined(ns_val)) {
+        const node_reg = getNodeCustomElementRegistry(ctx, node);
+        const reg_matches = jsSameObj(node_reg, registry_val);
+        JS_FreeValue(ctx, node_reg);
+        if (reg_matches) {
+            let ns_val = unsafe { JS_GetPropertyStr(ctx, node, "_namespaceURI") };
+            if (jsIsUndefined(ns_val)) {
+                JS_FreeValue(ctx, ns_val);
+                ns_val = unsafe { JS_GetPropertyStr(ctx, node, "namespaceURI") };
+            }
+            let is_xhtml = true;
+            if (!jsIsUndefined(ns_val) && !jsIsNull(ns_val)) {
+                let nlen: usize = 0;
+                const nptr = JS_ToCStringLen2(ctx, &nlen, ns_val, 0);
+                if (nptr != null) {
+                    is_xhtml = std.mem.eql(u8, unsafe { nptr.?[0..nlen] }, "http://www.w3.org/1999/xhtml");
+                    JS_FreeCString(ctx, nptr);
+                }
+            }
             JS_FreeValue(ctx, ns_val);
-            ns_val = unsafe { JS_GetPropertyStr(ctx, node, "namespaceURI") };
-        }
-        let is_xhtml = true;
-        if (!jsIsUndefined(ns_val) && !jsIsNull(ns_val)) {
-            let nlen: usize = 0;
-            const nptr = JS_ToCStringLen2(ctx, &nlen, ns_val, 0);
-            if (nptr != null) {
-                is_xhtml = std.mem.eql(u8, unsafe { nptr.?[0..nlen] }, "http://www.w3.org/1999/xhtml");
-                JS_FreeCString(ctx, nptr);
-            }
-        }
-        JS_FreeValue(ctx, ns_val);
 
-        if (is_xhtml) {
-            if (local_s := getElementLocalLower(ctx, node, alloc)) {
-                defer heFree(alloc, local_s);
-                const local_js = jsNewString(ctx, local_s);
-                defer JS_FreeValue(ctx, local_js);
-                let def = jsCollGet(ctx, state.registry_map, local_js);
-                if (isObjectOrFunction(def)) {
-                    const ext_tag = unsafe { JS_GetPropertyStr(ctx, def, "extendsTag") };
-                    const has_ext = !jsIsNull(ext_tag) && !jsIsUndefined(ext_tag) && JS_ToBool(ctx, ext_tag) > 0;
-                    JS_FreeValue(ctx, ext_tag);
-                    if (has_ext) {
-                        JS_FreeValue(ctx, def);
-                        def = jsNull();
-                    }
-                }
-                if (!isObjectOrFunction(def)) {
-                    const is_attr = getCustomIsValueJs(ctx, node);
-                    if (!jsIsNull(is_attr) && !jsIsUndefined(is_attr) && JS_ToBool(ctx, is_attr) > 0) {
-                        const is_s = jsToStringValue(ctx, is_attr);
-                        const ext_def = jsCollGet(ctx, state.registry_map, is_s);
-                        if (isObjectOrFunction(ext_def)) {
-                            const ext_tag = unsafe { JS_GetPropertyStr(ctx, ext_def, "extendsTag") };
-                            let elen: usize = 0;
-                            const eptr = JS_ToCStringLen2(ctx, &elen, ext_tag, 0);
-                            if (eptr != null) {
-                                if (std.mem.eql(u8, unsafe { eptr.?[0..elen] }, local_s)) {
-                                    JS_FreeValue(ctx, def);
-                                    def = JS_DupValue(ctx, ext_def);
-                                }
-                                JS_FreeCString(ctx, eptr);
-                            }
-                            JS_FreeValue(ctx, ext_tag);
+            if (is_xhtml) {
+                if (local_s := getElementLocalLower(ctx, node, alloc)) {
+                    defer heFree(alloc, local_s);
+                    const local_js = jsNewString(ctx, local_s);
+                    defer JS_FreeValue(ctx, local_js);
+                    let def = jsCollGet(ctx, state.registry_map, local_js);
+                    if (isObjectOrFunction(def)) {
+                        const ext_tag = unsafe { JS_GetPropertyStr(ctx, def, "extendsTag") };
+                        const has_ext = !jsIsNull(ext_tag) && !jsIsUndefined(ext_tag) && JS_ToBool(ctx, ext_tag) > 0;
+                        JS_FreeValue(ctx, ext_tag);
+                        if (has_ext) {
+                            JS_FreeValue(ctx, def);
+                            def = jsNull();
                         }
-                        JS_FreeValue(ctx, ext_def);
-                        JS_FreeValue(ctx, is_s);
                     }
-                    JS_FreeValue(ctx, is_attr);
-                }
-                if (isObjectOrFunction(def)) {
-                    const ctor = unsafe { JS_GetPropertyStr(ctx, def, "constructor") };
-                    const def_name = unsafe { JS_GetPropertyStr(ctx, def, "name") };
-                    const is_conn = unsafe { JS_GetPropertyStr(ctx, node, "isConnected") };
-                    const up_opts = JS_NewObject(ctx);
-                    unsafe {
-                        * = JS_SetPropertyStr(ctx, up_opts, "tagName", def_name);
-                        * = JS_SetPropertyStr(ctx, up_opts, "fireConnectedCallback", jsBool(JS_ToBool(ctx, is_conn) > 0));
+                    if (!isObjectOrFunction(def)) {
+                        const is_attr = getCustomIsValueJs(ctx, node);
+                        if (!jsIsNull(is_attr) && !jsIsUndefined(is_attr) && JS_ToBool(ctx, is_attr) > 0) {
+                            const is_s = jsToStringValue(ctx, is_attr);
+                            const ext_def = jsCollGet(ctx, state.registry_map, is_s);
+                            if (isObjectOrFunction(ext_def)) {
+                                const ext_tag = unsafe { JS_GetPropertyStr(ctx, ext_def, "extendsTag") };
+                                let elen: usize = 0;
+                                const eptr = JS_ToCStringLen2(ctx, &elen, ext_tag, 0);
+                                if (eptr != null) {
+                                    if (std.mem.eql(u8, unsafe { eptr.?[0..elen] }, local_s)) {
+                                        JS_FreeValue(ctx, def);
+                                        def = JS_DupValue(ctx, ext_def);
+                                    }
+                                    JS_FreeCString(ctx, eptr);
+                                }
+                                JS_FreeValue(ctx, ext_tag);
+                            }
+                            JS_FreeValue(ctx, ext_def);
+                            JS_FreeValue(ctx, is_s);
+                        }
+                        JS_FreeValue(ctx, is_attr);
                     }
-                    upgradeCustomElementInternal(ctx, node, ctor, up_opts);
-                    JS_FreeValue(ctx, up_opts);
-                    JS_FreeValue(ctx, is_conn);
-                    JS_FreeValue(ctx, ctor);
+                    if (isObjectOrFunction(def)) {
+                        const ctor = unsafe { JS_GetPropertyStr(ctx, def, "constructor") };
+                        const def_name = unsafe { JS_GetPropertyStr(ctx, def, "name") };
+                        const is_conn = unsafe { JS_GetPropertyStr(ctx, node, "isConnected") };
+                        const up_opts = JS_NewObject(ctx);
+                        unsafe {
+                            * = JS_SetPropertyStr(ctx, up_opts, "tagName", def_name);
+                            * = JS_SetPropertyStr(ctx, up_opts, "fireConnectedCallback", jsBool(JS_ToBool(ctx, is_conn) > 0));
+                        }
+                        upgradeCustomElementInternal(ctx, node, ctor, up_opts);
+                        JS_FreeValue(ctx, up_opts);
+                        JS_FreeValue(ctx, is_conn);
+                        JS_FreeValue(ctx, ctor);
+                    }
+                    JS_FreeValue(ctx, def);
                 }
-                JS_FreeValue(ctx, def);
             }
+        }
+
+        if (include_shadow) {
+            const sr = unsafe { JS_GetPropertyStr(ctx, node, "_shadowRoot") };
+            if (isObjectOrFunction(sr)) {
+                upgradeVisitSubtree(ctx, state, registry_val, sr, true);
+            }
+            JS_FreeValue(ctx, sr);
         }
     }
 
@@ -2196,7 +2294,7 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, node: JSValue) {
         let ki: i32 = 0;
         while (ki < k_len) : (ki += 1) {
             const child = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(ki)));
-            upgradeVisitSubtree(ctx, state, child);
+            upgradeVisitSubtree(ctx, state, registry_val, child, include_shadow);
             JS_FreeValue(ctx, child);
         }
     }
@@ -2214,7 +2312,7 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, node: JSValue) {
         return webidlThrowTypeError(ctx, "Failed to execute 'upgrade' on 'CustomElementRegistry': parameter 1 is not of type 'Node'.");
     }
     const state = getCerState(ctx, this_val) orelse return jsUndefined();
-    upgradeVisitSubtree(ctx, state, root);
+    upgradeVisitSubtree(ctx, state, this_val, root, false);
     return jsUndefined();
 }
 
@@ -2228,6 +2326,26 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, node: JSValue) {
     if (!isObjectOrFunction(root) || getPropIntOrNeg1(ctx, root, "nodeType") < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'initialize' on 'CustomElementRegistry': parameter 1 is not of type 'Node'.");
     }
+    let is_scoped = false;
+    const scoped_val = unsafe { JS_GetPropertyStr(ctx, this_val, "_scoped") };
+    if (jsIsException(scoped_val)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    } else {
+        is_scoped = JS_ToBool(ctx, scoped_val) > 0;
+        JS_FreeValue(ctx, scoped_val);
+    }
+    if (!is_scoped) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'initialize' on 'CustomElementRegistry': Not a scoped CustomElementRegistry.", "NotSupportedError");
+    }
+    if (global_state := getCeRealmState(ctx)) {
+        if (jsSameObj(this_val, global_state.current_custom_elements)) {
+            return webidlThrowDOMException(ctx, "Failed to execute 'initialize' on 'CustomElementRegistry': Global CustomElementRegistry cannot be used with initialize().", "NotSupportedError");
+        }
+    }
+    const state = getCerState(ctx, this_val) orelse return jsUndefined();
+    initRegistryVisitSubtree(ctx, this_val, root);
+    upgradeVisitSubtree(ctx, state, this_val, root, true);
     return jsUndefined();
 }
 
