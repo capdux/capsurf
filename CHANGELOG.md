@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3013 (2026-12-28) — `rrNewHeaders` `_guard` 顺序底座修复（清零 `Headers are immutable`）+ `fetch-request-redirect` `25/29`
+- `src/js/impl/request_response_impl.cp`：将 `rrNewHeaders` 中设置 `hdr_obj._guard` 的逻辑移至复制循环之后，彻底修复 `Response.prototype.clone()` 在 `fetch()` 与 `Response.redirect()` 响应上必抛 `Headers are immutable` 的底座 bug（`cache-put.https.any.html` 中全部 `Headers are immutable` 报错归零！）。
+- `src/cdp/session_hooks.cp`：将 `String.fromCharCode.apply(null, u8.subarray(...))` 替换为逐字节循环消除 QuickJS `RangeError`，并为 `opaque` 响应补齐 `_capsurf_opaque_body_b64`；`fetch-request-redirect.https.html` **`24/29 -> 25/29`**（全部 4/4 核心 SW 回归零回归）。
+- `test/stats.db`：`wpt-tier1` **1,672 / 1,933 (86.50%)** | 子测试 **6,819 / 8,966 (76.05%)** | `service-workers` **101 / 193**（子测试 **406 / 700**）。
+
 ### Phase 3012 (2026-12-28) — 🚀 `CE` `Element-customElementRegistry-exceptions` `3/3 PASS`！`wpt-tier1` **1,672 / 1,933 (86.50%)**
 - `src/js/impl/index_doc_ext_impl.cp`：`qjs_de_doc_write_impl` 在含 `shadowrootmode` 时延迟 `<script>` 至 `deSyncIframeNamedGlobals` 之后并使用 `this_val.defaultView` 执行；`custom-elements/registries/Element-customElementRegistry-exceptions.html` **`2/3 -> 3/3 PASS`**（`constructor-reentry` 4/4、`upgrading-parser-created-element` 6/6 零回归）。
 - `src/js/impl/wtg/wtg_cache_popup.cp`：`wtgCachePutThen` / `wtgCacheBuildResponseValue` 补齐 `redirected`/`type`/`url` 序列化与 `_allowAnyStatus: true` 并修复 `status: 0 -> 200` 误改（3/3 核心 SW 回归全绿）。

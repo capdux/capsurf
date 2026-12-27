@@ -361,10 +361,6 @@ fn rrNewHeaders(ctx: *JSContext, init_arg: JSValue, guard_str: []const u8): JSVa
     let empty_args: [0]JSValue = [];
     const hdr_obj = JS_CallConstructor(ctx, hdr_ctor, 0, unsafe { @ptrCast(&empty_args) });
     if (jsIsException(hdr_obj)) return hdr_obj;
-    if (guard_str.len > 0) {
-        const g_val = jsNewString(ctx, guard_str);
-        unsafe { * = JS_SetPropertyStr(ctx, hdr_obj, "_guard", g_val); }
-    }
     if (!jsIsUndefined(init_arg)) {
         let args: [1]JSValue = [init_arg];
         const tmp_hdr = JS_CallConstructor(ctx, hdr_ctor, 1, unsafe { @ptrCast(&args[0]) });
@@ -417,6 +413,10 @@ fn rrNewHeaders(ctx: *JSContext, init_arg: JSValue, guard_str: []const u8): JSVa
                 }
             }
         }
+    }
+    if (guard_str.len > 0) {
+        const g_val = jsNewString(ctx, guard_str);
+        unsafe { * = JS_SetPropertyStr(ctx, hdr_obj, "_guard", g_val); }
     }
     return hdr_obj;
 }

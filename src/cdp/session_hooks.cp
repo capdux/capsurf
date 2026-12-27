@@ -4055,6 +4055,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "            clone: function() { return _makeOpaque(); }\n" ++
     "          };\n" ++
     "          Object.defineProperty(o, '_capsurf_opaque_body', { value: mtxt, enumerable: false, configurable: false, writable: false });\n" ++
+    "          Object.defineProperty(o, '_capsurf_opaque_body_b64', { value: (meta && typeof meta.bodyBase64 === 'string' ? meta.bodyBase64 : ''), enumerable: false, configurable: false, writable: false });\n" ++
     "          Object.defineProperty(o, '_capsurf_opaque_headers', { value: hdrMap, enumerable: false, configurable: false, writable: false });\n" ++
     "          return o;\n" ++
     "        };\n" ++
@@ -4982,6 +4983,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        return { responded: true, status: 0, statusText: '', url: rurl, type: 'opaqueredirect', redirected: false, headers: {}, body: null };\n" ++
     "      }\n" ++
     "      if (rtype === 'opaque') {\n" ++
+    "        if (typeof resp._capsurf_opaque_body_b64 === 'string' && resp._capsurf_opaque_body_b64.length > 0) {\n" ++
+    "          return { responded: true, status: 0, statusText: '', url: '', type: 'opaque', redirected: false, headers: resp._capsurf_opaque_headers || {}, body: null, bodyBase64: resp._capsurf_opaque_body_b64 };\n" ++
+    "        }\n" ++
     "        return { responded: true, status: 0, statusText: '', url: '', type: 'opaque', redirected: false, headers: resp._capsurf_opaque_headers || {}, body: (typeof resp._capsurf_opaque_body === 'string' ? resp._capsurf_opaque_body : null) };\n" ++
     "      }\n" ++
     "      if (st === 204 || st === 205 || st === 304) {\n" ++
@@ -4993,8 +4997,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        return resp.arrayBuffer().then(function(ab) {\n" ++
     "          var u8 = new Uint8Array(ab || 0);\n" ++
     "          var bin = '';\n" ++
-    "          for (var bi = 0; bi < u8.length; bi += 32768) {\n" ++
-    "            bin += String.fromCharCode.apply(null, u8.subarray(bi, Math.min(bi + 32768, u8.length)));\n" ++
+    "          for (var bi = 0; bi < u8.length; bi++) {\n" ++
+    "            bin += String.fromCharCode(u8[bi]);\n" ++
     "          }\n" ++
     "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null, bodyBase64: btoa(bin) };\n" ++
     "        }, function(err) {\n" ++

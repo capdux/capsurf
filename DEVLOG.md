@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3013 (2026-12-28) — `rrNewHeaders` 守卫顺序 & `opaque` base64 透传
+- **`rrNewHeaders` 先锁后拷缺陷**：`Response.clone()` 拷贝 `immutable` 头时提前锁 `_guard` 导致 `cache-put` 与 SW Cache API 大面积抛 `TypeError: Headers are immutable`；移至复制循环后立即清零该类报错，暴露出下游 `wtgCacheBuildResponseValue` 返回 `undefined`（`P3014` 目标）。
+- **QuickJS 参数栈上限规避**：`String.fromCharCode.apply` 单次传 18KB 数组越界，`opaque` 响应未传 `_capsurf_opaque_body_b64`；修复后 `fetch-request-redirect` 升至 **`25/29`**。
+
 ### Phase 3012 (2026-12-28) — `Element-customElementRegistry-exceptions` `3/3`（`CE` 115/161）
 - **`document.write` + Declarative Shadow DOM 时序**：含 `shadowrootmode` 的片段在 `non_script` 插入建树且 `deSyncIframeNamedGlobals` 之后再以 `this_val.defaultView` 执行脚本，确保 `window.registry` 与 `registry.initialize(host.shadowRoot)` 生效（`Element-customElementRegistry-exceptions` **3/3 PASS**）。
 - **Cache API 线索**：`cache-put.https.any.html` 暴露 `Headers are immutable` 与 `cannot read property 'text' of undefined`（非 `Response` 路径），已列为 `P3013` 集群目标。
