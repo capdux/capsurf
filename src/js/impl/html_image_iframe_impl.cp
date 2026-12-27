@@ -9053,7 +9053,8 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      Promise.resolve().then(function () {
             \\        if (iframeEl._navSeq !== seq) return;
             \\        if (!isSelfNav && typeof globalThis.__capsurf_recordIframeResourceTiming === "function") {
-            \\          var _rtItype = (iframeEl && iframeEl.tagName && String(iframeEl.tagName).toUpperCase() === "OBJECT") ? "object" : "iframe";
+            \\          var _rtTag = (iframeEl && iframeEl.tagName) ? String(iframeEl.tagName).toUpperCase() : "";
+            \\          var _rtItype = (_rtTag === "OBJECT") ? "object" : (_rtTag === "EMBED" ? "embed" : "iframe");
             \\          var _rtTrickleMs = 0;
             \\          var _trM = /pipe=trickle\([^)]*d([0-9.]+)/.exec(String(fixtureHtml || ""));
             \\          if (_trM) {
@@ -9688,12 +9689,49 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
     return jsUndefined();
 }
 
+fn iiIsDocEmbedObjectMime(raw: []const u8): bool {
+    let base = raw;
+    if (semi := std.mem.indexOfScalar(u8, raw, ';')) {
+        base = raw[0..semi];
+    }
+    const trimmed = std.mem.trim(u8, base, " \t\r\n");
+    return std.ascii.eqlIgnoreCase(trimmed, "text/html") ||
+        std.ascii.eqlIgnoreCase(trimmed, "application/xhtml+xml") ||
+        std.ascii.eqlIgnoreCase(trimmed, "application/xml") ||
+        std.ascii.eqlIgnoreCase(trimmed, "text/xml");
+}
+
 @c fn qjs_ii_on_iframe_connected(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsUndefined();
     const iframe_el = unsafe { argv[0] };
     if (!iiIsObjectOrFunction(iframe_el)) return jsUndefined();
     const opts = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+
+    const alloc = std.heap.c_allocator;
+    let is_embed = false;
+    let is_object = false;
+    if (tag_s := iiGetPropStrSlice(ctx, iframe_el, "tagName", alloc)) {
+        defer unsafe { alloc.free(tag_s); }
+        is_embed = std.ascii.eqlIgnoreCase(tag_s, "embed");
+        is_object = std.ascii.eqlIgnoreCase(tag_s, "object");
+    }
+    const is_doc_embed_obj = is_embed || is_object;
+    const url_attr: []const u8 = if (is_object) "data" else "src";
+    if (is_doc_embed_obj) {
+        let valid_doc_mime = false;
+        if (type_s := iiGetAttrSlice(ctx, iframe_el, "type", alloc)) {
+            defer unsafe { alloc.free(type_s); }
+            valid_doc_mime = iiIsDocEmbedObjectMime(type_s);
+        }
+        if (!valid_doc_mime) return jsUndefined();
+        let has_url = false;
+        if (u_s := iiGetAttrSlice(ctx, iframe_el, url_attr, alloc)) {
+            defer unsafe { alloc.free(u_s); }
+            has_url = std.mem.trim(u8, u_s, " \t\r\n").len > 0;
+        }
+        if (!has_url) return jsUndefined();
+    }
 
     // Snapshot initial sandbox attribute at connection time so later dynamic
     // modifications do not bypass sandboxing flags for the initial load.
@@ -9729,7 +9767,6 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
         JS_FreeValue(ctx, g_ord);
     }
 
-    const alloc = std.heap.c_allocator;
     if (std.c.getenv("WPT_DEBUG_IFRAME") != null) {
         const dbg_has_srcdoc = iiHasAttribute(ctx, iframe_el, "srcdoc");
         let dbg_src_slice: []const u8 = "";
@@ -9796,7 +9833,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
     unsafe { * = JS_SetPropertyStr(ctx, skip_opts, "skipInitialNavigation", jsBool(true)); }
     defer JS_FreeValue(ctx, skip_opts);
 
-    if (iiHasAttribute(ctx, iframe_el, "srcdoc")) {
+    if (!is_doc_embed_obj && iiHasAttribute(ctx, iframe_el, "srcdoc")) {
         const cw = iiGetOrCreateIframeWindow(ctx, iframe_el, skip_opts);
         JS_FreeValue(ctx, cw);
         const sd = iiGetAttribute(ctx, iframe_el, "srcdoc");
@@ -9805,7 +9842,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
         return jsUndefined();
     }
 
-    if (raw_src := iiGetAttrSlice(ctx, iframe_el, "src", alloc)) {
+    if (raw_src := iiGetAttrSlice(ctx, iframe_el, url_attr, alloc)) {
         defer unsafe { alloc.free(raw_src); }
         if (raw_src.len > 0 && !std.mem.eql(u8, raw_src, "about:blank")) {
             const cw = iiGetOrCreateIframeWindow(ctx, iframe_el, skip_opts);
@@ -9902,6 +9939,16 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
     const key_s = iiToSliceAlloc(ctx, unsafe { argv[1] }, alloc) orelse return jsUndefined();
     defer unsafe { alloc.free(key_s); }
 
+    let is_embed = false;
+    let is_object = false;
+    if (tag_s := iiGetPropStrSlice(ctx, iframe_el, "tagName", alloc)) {
+        defer unsafe { alloc.free(tag_s); }
+        is_embed = std.ascii.eqlIgnoreCase(tag_s, "embed");
+        is_object = std.ascii.eqlIgnoreCase(tag_s, "object");
+    }
+    const is_doc_embed_obj = is_embed || is_object;
+    const url_attr: []const u8 = if (is_object) "data" else "src";
+
     if (std.ascii.eqlIgnoreCase(key_s, "loading")) {
         const def_v = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_lazyDeferred") };
         const is_def = iiIsTruthy(ctx, def_v);
@@ -9941,7 +9988,17 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
         return jsUndefined();
     }
 
-    if (std.ascii.eqlIgnoreCase(key_s, "srcdoc")) {
+    if (is_doc_embed_obj) {
+        if (!std.ascii.eqlIgnoreCase(key_s, url_attr)) {
+            return jsUndefined();
+        }
+        let valid_doc_mime = false;
+        if (type_s := iiGetAttrSlice(ctx, iframe_el, "type", alloc)) {
+            defer unsafe { alloc.free(type_s); }
+            valid_doc_mime = iiIsDocEmbedObjectMime(type_s);
+        }
+        if (!valid_doc_mime) return jsUndefined();
+    } else if (std.ascii.eqlIgnoreCase(key_s, "srcdoc")) {
         const is_removed = (argc >= 3 && jsIsNull(unsafe { argv[2] }));
         if (!is_removed) {
             const val_v = if (argc >= 3) JS_DupValue(ctx, unsafe { argv[2] }) else iiGetAttribute(ctx, iframe_el, "srcdoc");
@@ -9953,7 +10010,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
     } else if (!std.ascii.eqlIgnoreCase(key_s, "src")) {
         return jsUndefined();
     }
-    if (iiHasAttribute(ctx, iframe_el, "srcdoc")) return jsUndefined();
+    if (!is_doc_embed_obj && iiHasAttribute(ctx, iframe_el, "srcdoc")) return jsUndefined();
 
     if (loading_s := iiGetAttrSlice(ctx, iframe_el, "loading", alloc)) {
         defer unsafe { alloc.free(loading_s); }
@@ -9980,18 +10037,20 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
         }
     }
 
-    const is_src_removed = std.ascii.eqlIgnoreCase(key_s, "src") && (argc >= 3 && jsIsNull(unsafe { argv[2] }));
+    const is_src_removed = std.ascii.eqlIgnoreCase(key_s, url_attr) && (argc >= 3 && jsIsNull(unsafe { argv[2] }));
     if (is_src_removed) {
+        if (is_doc_embed_obj) return jsUndefined();
         const ab = jsNewString(ctx, "about:blank");
         iiHandleIframeNavigation(ctx, iframe_el, ab, jsUndefined());
         JS_FreeValue(ctx, ab);
         return jsUndefined();
     }
 
-    const raw_src = if (std.ascii.eqlIgnoreCase(key_s, "src") && argc >= 3 && !jsIsNull(unsafe { argv[2] }))
+    const raw_src = if (std.ascii.eqlIgnoreCase(key_s, url_attr) && argc >= 3 && !jsIsNull(unsafe { argv[2] }))
         (iiToSliceAlloc(ctx, unsafe { argv[2] }, alloc) orelse return jsUndefined())
     else
-        (iiGetAttrSlice(ctx, iframe_el, "src", alloc) orelse {
+        (iiGetAttrSlice(ctx, iframe_el, url_attr, alloc) orelse {
+            if (is_doc_embed_obj) return jsUndefined();
             const ab = jsNewString(ctx, "about:blank");
             iiHandleIframeNavigation(ctx, iframe_el, ab, jsUndefined());
             JS_FreeValue(ctx, ab);
@@ -10007,6 +10066,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
         return jsUndefined();
     }
     if (trimmed.len == 0 || std.mem.eql(u8, trimmed, "about:blank")) {
+        if (is_doc_embed_obj && trimmed.len == 0) return jsUndefined();
         const ab = jsNewString(ctx, "about:blank");
         iiHandleIframeNavigation(ctx, iframe_el, ab, jsUndefined());
         JS_FreeValue(ctx, ab);

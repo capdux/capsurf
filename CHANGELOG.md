@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3058 (2026-12-28) — 🏆 **三连满贯！`nested-context-navigations-{iframe,embed,object}` 全部 `9/9`（`27/27`）+ `TT createHTMLDocument` `13/13 PASS`！**
+- `src/js/impl/element_core_impl.cp` + `src/js/impl/node_core_impl.cp` + `src/js/impl/html_image_iframe_impl.cp`：新增 `iiIsDocEmbedObjectMime` 并完整打通文档型 `<embed src>` / `<object data>` 嵌套浏览上下文导航与 `_rtItype`；**`nested-context-navigations-embed.html`** **`0/9 -> 9/9 PASS`**、**`nested-context-navigations-object.html`** **`0/9 -> 9/9 PASS`**！
+- `src/js/impl/xhr_sse_impl.cp` + `src/js/dom_binding.cp`：`parseDocumentResponse` 包裹 `ttSetBypassDomParser(true)`，`js_capsurf_parse_html_doc` 补齐最小 `<html>`/`<head>`/`<body>` 骨架；**`trusted-types/trusted-types-createHTMLDocument.html`** **`9/13 -> 13/13 PASS`**！
+- `src/html/tree_builder.cp`：`InBody` 模式下 SVG 上下文内 `<script>` 不再切入 `ScriptData`；**`script-enforcement-003.html`** **`29/33 -> 30/33`**、**`script-enforcement-004.html`** **`28/31 -> 29/31`**（`Element.outerHTML` 双转绿！）。
+- （另记零重编收割：`Window-function-constructor` **`8/12`**、`reporting-clipping-of-sample` **`6/12`**。）
+- `test/stats.db`：`wpt-tier1` **1,719 / 1,935 (88.84%)** | 子测试 **`7,686 / 9,085` (84.60%)** | `trusted-types` **184 / 213 (86.38%, 2,080/2,333)** | `resource-timing` **66 / 77 (85.71%, 155/242)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3057 (2026-12-28) — 🏆 **五连满贯（`5/5 PASS`）！`TT` `264/264` × 2 + `script-enforcement-002` `33/33` + `RT nested-ctx-iframe` `9/9`！**
 - `src/js/impl/attr_map_impl.cp`：
   - `qjs_attr_set_value` 在 `data.namespace_uri` 非空时调用 `setAttributeNS`（不再丢失自定义命名空间）；

@@ -1772,6 +1772,13 @@ pub struct TreeBuilder {
                         _.text_tokenizer_state = NextTokenizerState.RawText;
                         return NextTokenizerState.RawText;
                     } else if (tag == HtmlTag.Script) {
+                        if (_.isInSvgContext()) {
+                            * = _.insertElement(tag_tok);
+                            if (tag_tok.self_closing) {
+                                * = _.popElement();
+                            }
+                            return NextTokenizerState.Data;
+                        }
                         * = _.insertElement(tag_tok);
                         if (tag_tok.self_closing && (_.is_xhtml || !(_.is_fragment && _.context_is_math))) {
                             * = _.popElement();

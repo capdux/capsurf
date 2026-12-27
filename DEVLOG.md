@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3058 (2026-12-28) — **`nested-context-navigations` `27/27` 大满贯 & `TT createHTMLDocument` `13/13 PASS`**
+- `wpt-tier1` 推进至 **`1,719 / 1,935 (88.84%)`** / 子测试 **`7,686 / 9,085 (84.60%)`**（`resource-timing` **`66/77, 85.71%`**、`trusted-types` **`184/213, 86.38%`**）；打通文档型 `<embed src>`/`<object data>` 导航、`XHR` `ttSetBypassDomParser`、`DOMParser` 骨架补齐与 SVG `<script>` foreign content 解析。
+
 ### Phase 3057 (2026-12-28) — **五连满贯：`TT` 双 `264/264` + `script-enf-002` `33/33` + `RT nested-ctx-iframe` `9/9`**
 - `wpt-tier1` 跃升至 **`1,716 / 1,935 (88.68%)`** / 子测试 **`7,648 / 9,085 (84.18%)`**（`trusted-types` **`183/213, 85.92%`**）：
   - `qjs_attr_set_value` 保留 `namespaceURI` 调 `setAttributeNS`、`ttSetBypassNextAttrCheck` 消除 `setNamedItemNS` 二次 default policy、`[[ScriptText]]` 无条件标记、以及 `metaRefresh` 使用 `win._frameElement` 打通跨域/跨站刷新。

@@ -2138,7 +2138,8 @@ fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connect
         }
         if (nt == ELEMENT_NODE && nodeIsConnected(ctx, child)) {
             if (tag := getLowerTagName(ctx, child, alloc)) {
-                if (std.mem.eql(u8, tag, "iframe") || std.mem.eql(u8, tag, "frame")) {
+                if (std.mem.eql(u8, tag, "iframe") || std.mem.eql(u8, tag, "frame") ||
+                    std.mem.eql(u8, tag, "embed") || std.mem.eql(u8, tag, "object")) {
                     callGlobal1(ctx, "__capsurf_on_iframe_connected", child);
                 }
             }
@@ -2718,7 +2719,8 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
                 }
                 if (getNodeType(ctx, k) == ELEMENT_NODE && nodeIsConnected(ctx, k)) {
                     if (tag := getLowerTagName(ctx, k, alloc)) {
-                        if (std.mem.eql(u8, tag, "iframe") || std.mem.eql(u8, tag, "frame")) {
+                        if (std.mem.eql(u8, tag, "iframe") || std.mem.eql(u8, tag, "frame") ||
+                            std.mem.eql(u8, tag, "embed") || std.mem.eql(u8, tag, "object")) {
                             callGlobal1(ctx, "__capsurf_on_iframe_connected", k);
                         }
                     }

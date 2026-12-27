@@ -30,6 +30,7 @@ import {
     encodeBlobToPayloadJS,
 } from "./blob_file_impl.cp";
 import { recordResourceTimingForWindow } from "./performance_impl.cp";
+import { ttSetBypassDomParser } from "./trusted_types_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -1289,7 +1290,9 @@ fn parseDocumentResponse(ctx: *JSContext, d: *XhrData, body_text: []const u8): J
     const text_val = newJsStr(ctx, body_text);
     const mime_val = newJsStr(ctx, parse_mime);
     let args: [2]JSValue = [text_val, mime_val];
+    const prev_bypass_dp = ttSetBypassDomParser(true);
     const doc = unsafe { JS_Call(ctx, parse_fn, dp_inst, 2, @ptrCast(&args)) };
+    * = ttSetBypassDomParser(prev_bypass_dp);
     JS_FreeValue(ctx, text_val);
     JS_FreeValue(ctx, mime_val);
     if (jsIsException(doc)) {

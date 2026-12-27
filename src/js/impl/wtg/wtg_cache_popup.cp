@@ -1979,7 +1979,7 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
         const qsa_if_fn = unsafe { JS_GetPropertyStr(ctx, cur_popup_doc, "querySelectorAll") };
         const conn_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_on_iframe_connected") };
         if (JS_IsFunction(ctx, qsa_if_fn) && JS_IsFunction(ctx, conn_fn)) {
-            const if_sel = jsNewString(ctx, "iframe, frame");
+            const if_sel = jsNewString(ctx, "iframe, frame, embed, object");
             const if_q_args: [1]JSValue = [ if_sel ];
             const iframes = unsafe { JS_Call(ctx, qsa_if_fn, cur_popup_doc, 1, @ptrCast(&if_q_args[0])) };
             JS_FreeValue(ctx, if_sel);
