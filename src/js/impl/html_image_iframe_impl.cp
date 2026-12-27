@@ -5049,8 +5049,8 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\      for (var mi = 0; mi < allMetas.length; mi++) scanMeta(allMetas[mi]);
             \\    } catch (_eMrQsa) {}
             \\  }
-            \\  if (metaRefresh && win && win.frameElement && typeof globalThis.__capsurf_navigate_iframe === "function" && typeof setTimeout === "function") {
-            \\    var mrFrame = win.frameElement;
+            \\  var mrFrame = (win && (win._frameElement || (win.document && win.document._iframeElement) || win.frameElement)) || null;
+            \\  if (metaRefresh && mrFrame && !mrFrame._isTopLevelPopup && typeof globalThis.__capsurf_navigate_iframe === "function" && typeof setTimeout === "function") {
             \\    var mrSeq = mrFrame._navSeq || 0;
             \\    var mrBase = String(doc.baseURI || doc.URL || "about:blank");
             \\    var mrCurUrl = String(doc.URL || "about:blank");

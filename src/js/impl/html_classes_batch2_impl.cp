@@ -90,7 +90,7 @@ import {
     elementNativeRemoveAttr,
     elementNativeHasAttr,
 } from "./element_core_impl.cp";
-import { ttRequireAttrValue, ttRequireScript, ttIsTrustedScript, ttSetBypassNextAttrCheck } from "./trusted_types_impl.cp";
+import { ttRequireAttrValue, ttRequireScript, ttSetBypassNextAttrCheck } from "./trusted_types_impl.cp";
 
 @c {
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
@@ -1578,11 +1578,7 @@ fn b2SetInterestForElement(ctx: *JSContext, this_val: JSValue, argc: i32, argv: 
     const text_js = jsNewString(ctx, s);
     defer JS_FreeValue(ctx, text_js);
     unsafe {
-        if (ttIsTrustedScript(ctx, raw_v)) {
-            * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", JS_DupValue(ctx, text_js));
-        } else {
-            * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", jsNull());
-        }
+        * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", JS_DupValue(ctx, text_js));
     }
     return scriptCallProtoSetter(ctx, this_val, "Node", "textContent", text_js);
 }
@@ -1673,11 +1669,7 @@ fn scriptCallProtoSetter(ctx: *JSContext, this_val: JSValue, ctor_name: [*:0]con
     const text_js = jsNewString(ctx, s);
     defer JS_FreeValue(ctx, text_js);
     unsafe {
-        if (ttIsTrustedScript(ctx, raw_v)) {
-            * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", JS_DupValue(ctx, text_js));
-        } else {
-            * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", jsNull());
-        }
+        * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", JS_DupValue(ctx, text_js));
     }
     return scriptCallProtoSetter(ctx, this_val, "Node", "textContent", text_js);
 }
@@ -1700,11 +1692,7 @@ fn scriptCallProtoSetter(ctx: *JSContext, this_val: JSValue, ctor_name: [*:0]con
     const text_js = jsNewString(ctx, s);
     defer JS_FreeValue(ctx, text_js);
     unsafe {
-        if (ttIsTrustedScript(ctx, raw_v)) {
-            * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", JS_DupValue(ctx, text_js));
-        } else {
-            * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", jsNull());
-        }
+        * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", JS_DupValue(ctx, text_js));
     }
     return scriptCallProtoSetter(ctx, this_val, "HTMLElement", "innerText", text_js);
 }

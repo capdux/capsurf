@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3057 (2026-12-28) — **五连满贯：`TT` 双 `264/264` + `script-enf-002` `33/33` + `RT nested-ctx-iframe` `9/9`**
+- `wpt-tier1` 跃升至 **`1,716 / 1,935 (88.68%)`** / 子测试 **`7,648 / 9,085 (84.18%)`**（`trusted-types` **`183/213, 85.92%`**）：
+  - `qjs_attr_set_value` 保留 `namespaceURI` 调 `setAttributeNS`、`ttSetBypassNextAttrCheck` 消除 `setNamedItemNS` 二次 default policy、`[[ScriptText]]` 无条件标记、以及 `metaRefresh` 使用 `win._frameElement` 打通跨域/跨站刷新。
+
 ### Phase 3056 (2026-12-28) — **`TT error-cases` `8/8 PASS` & `RT nested-ctx-iframe` `7/9`（`wpt-tier1` 1,712/1,935, 83.86% 子测试）**
 - `P3055` 零重编收割 `trusted-types` +4 满分文件 / +331 子测试；`P3056` 补齐 `__capsurf_open_popup` 独立 `history` 栈跨文档 `go()`（`nested-context-navigations-iframe` `0/9 -> 7/9`）并前置 `setNamedItemNS` TT 校验（`error-cases` `0/8 -> 8/8 PASS`）。
 

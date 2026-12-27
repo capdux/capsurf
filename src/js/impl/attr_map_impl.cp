@@ -3,7 +3,7 @@
 
 import { OwnedBytes, ManagedVec } from "cap:col";
 import { webidlBindReceiverRealmProto } from "./realm_proto_impl.cp";
-import { ttRequireAttrValueNS } from "./trusted_types_impl.cp";
+import { ttRequireAttrValueNS, ttSetBypassNextAttrCheck } from "./trusted_types_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -421,15 +421,31 @@ fn createAttrObject(
     data.value = next;
 
     if (!jsIsNull(data.owner_element) && !jsIsUndefined(data.owner_element)) {
-        const set_fn = unsafe { JS_GetPropertyStr(ctx, data.owner_element, "setAttribute") };
-        defer JS_FreeValue(ctx, set_fn);
-        if (JS_IsFunction(ctx, set_fn)) {
-            let args: [2]JSValue = [jsNewString(ctx, data.name), jsNewString(ctx, data.value)];
-            const res = JS_Call(ctx, set_fn, data.owner_element, 2, unsafe { @ptrCast(&args[0]) });
-            JS_FreeValue(ctx, args[0]);
-            JS_FreeValue(ctx, args[1]);
-            if (jsIsException(res)) return res;
-            JS_FreeValue(ctx, res);
+        const has_ns = if (ns := data.namespace_uri) ns.len > 0 else false;
+        if (has_ns) {
+            const set_ns_fn = unsafe { JS_GetPropertyStr(ctx, data.owner_element, "setAttributeNS") };
+            defer JS_FreeValue(ctx, set_ns_fn);
+            if (JS_IsFunction(ctx, set_ns_fn)) {
+                const ns_s = data.namespace_uri orelse "";
+                let args: [3]JSValue = [jsNewString(ctx, ns_s), jsNewString(ctx, data.name), jsNewString(ctx, data.value)];
+                const res = JS_Call(ctx, set_ns_fn, data.owner_element, 3, unsafe { @ptrCast(&args[0]) });
+                JS_FreeValue(ctx, args[0]);
+                JS_FreeValue(ctx, args[1]);
+                JS_FreeValue(ctx, args[2]);
+                if (jsIsException(res)) return res;
+                JS_FreeValue(ctx, res);
+            }
+        } else {
+            const set_fn = unsafe { JS_GetPropertyStr(ctx, data.owner_element, "setAttribute") };
+            defer JS_FreeValue(ctx, set_fn);
+            if (JS_IsFunction(ctx, set_fn)) {
+                let args: [2]JSValue = [jsNewString(ctx, data.name), jsNewString(ctx, data.value)];
+                const res = JS_Call(ctx, set_fn, data.owner_element, 2, unsafe { @ptrCast(&args[0]) });
+                JS_FreeValue(ctx, args[0]);
+                JS_FreeValue(ctx, args[1]);
+                if (jsIsException(res)) return res;
+                JS_FreeValue(ctx, res);
+            }
         }
     }
     return jsUndefined();
@@ -1283,8 +1299,8 @@ fn nnmUnwrapData(ctx: *JSContext, this_val: JSValue): (*NamedNodeMapData)? {
     return jsNull();
 }
 
-fn ttCheckAttrForOwner(ctx: *JSContext, owner: JSValue, attr_local: []const u8, attr_ns: []const u8, attr_val_s: []const u8): bool {
-    if (jsIsNull(owner) || jsIsUndefined(owner)) return true;
+fn ttCheckAttrForOwner(ctx: *JSContext, owner: JSValue, attr_local: []const u8, attr_ns: []const u8, attr_val_s: []const u8): JSValue? {
+    if (jsIsNull(owner) || jsIsUndefined(owner)) return jsUndefined();
     const elem_tag_v = unsafe { JS_GetPropertyStr(ctx, owner, "tagName") };
     defer JS_FreeValue(ctx, elem_tag_v);
     let tag_ob = OwnedBytes.init(std.heap.c_allocator);
@@ -1312,9 +1328,8 @@ fn ttCheckAttrForOwner(ctx: *JSContext, owner: JSValue, attr_local: []const u8, 
     const check_val = jsNewString(ctx, attr_val_s);
     defer JS_FreeValue(ctx, check_val);
     const checked_val = ttRequireAttrValueNS(ctx, tag_ob.asSlice(), ns_ob.asSlice(), attr_local, attr_ns, check_val);
-    if (jsIsException(checked_val)) return false;
-    JS_FreeValue(ctx, checked_val);
-    return true;
+    if (jsIsException(checked_val)) return null;
+    return checked_val;
 }
 
 @c fn qjs_nnm_set_named_item_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1334,9 +1349,14 @@ fn ttCheckAttrForOwner(ctx: *JSContext, owner: JSValue, attr_local: []const u8, 
     if (n := adata.namespace_uri) {
         attr_ns_s = n;
     }
-    if (!ttCheckAttrForOwner(ctx, data.owner, loc_src, attr_ns_s, adata.value)) {
-        return jsException();
+    const checked_val = ttCheckAttrForOwner(ctx, data.owner, loc_src, attr_ns_s, adata.value) orelse return jsException();
+    if (checked_val.tag == JS_TAG_STRING) {
+        if (checked_s := jsValToSliceAlloc(ctx, checked_val)) {
+            freeSliceAlloc(adata.value);
+            adata.value = checked_s;
+        }
     }
+    JS_FreeValue(ctx, checked_val);
 
     if (!jsIsNull(adata.owner_element) && !jsIsUndefined(adata.owner_element) && !jsValSame(adata.owner_element, data.owner)) {
         return webidlThrowDOMException(ctx, "InUseAttributeError: Attr is already in use by another element", "InUseAttributeError");
@@ -1451,7 +1471,9 @@ fn ttCheckAttrForOwner(ctx: *JSContext, owner: JSValue, attr_local: []const u8, 
             if (JS_IsFunction(ctx, set_fn)) {
                 const arg_ns = if (n := adata.namespace_uri) jsNewString(ctx, n) else jsNull();
                 let args: [3]JSValue = [arg_ns, jsNewString(ctx, adata.name), jsNewString(ctx, adata.value)];
+                ttSetBypassNextAttrCheck(true);
                 const res = JS_Call(ctx, set_fn, data.owner, 3, unsafe { @ptrCast(&args[0]) });
+                ttSetBypassNextAttrCheck(false);
                 JS_FreeValue(ctx, args[0]);
                 JS_FreeValue(ctx, args[1]);
                 JS_FreeValue(ctx, args[2]);

@@ -2,6 +2,20 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3057 (2026-12-28) — 🏆 **五连满贯（`5/5 PASS`）！`TT` `264/264` × 2 + `script-enforcement-002` `33/33` + `RT nested-ctx-iframe` `9/9`！**
+- `src/js/impl/attr_map_impl.cp`：
+  - `qjs_attr_set_value` 在 `data.namespace_uri` 非空时调用 `setAttributeNS`（不再丢失自定义命名空间）；
+  - `qjs_nnm_set_named_item_ns` 缓存 `ttCheckAttrForOwner` 返回值并使用 `ttSetBypassNextAttrCheck` 消除二次触发 default policy。
+- `src/js/impl/html_classes_batch2_impl.cp`：`HTMLScriptElement.{text,textContent,innerText}` setter 无条件写入 `_capsurf_tt_script_trusted_text`（对齐 `[[ScriptText]]` 语义，避免 `APPEND` 阶段二次触发 `CREATE_SCRIPT`）。
+- `src/js/impl/html_image_iframe_impl.cp`：`metaRefresh` 改用 `win._frameElement` 支持跨域/跨站 iframe 自动刷新。
+- **5/5 全满分**：
+  - **`trusted-types/set-attributes-require-trusted-types-no-default-policy.html`**：`252/264 -> 264/264 PASS`！
+  - **`trusted-types/set-attributes-require-trusted-types-default-policy.html`**：`252/264 -> 264/264 PASS`！
+  - **`trusted-types/set-attributes-require-trusted-types-no-default-policy-error-cases.html`**：`8/8 PASS`！
+  - **`trusted-types/script-enforcement-002.html`**：`30/33 -> 33/33 PASS`！
+  - **`resource-timing/nested-context-navigations-iframe.html`**：`7/9 -> 9/9 PASS`！
+- `test/stats.db`：`wpt-tier1` **1,716 / 1,935 (88.68%)** | 子测试 **`7,648 / 9,085` (84.18%)** | `trusted-types` **183 / 213 (85.92%, 2,060/2,333)** | `resource-timing` **64 / 77 (83.12%, 137/242)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3056 (2026-12-28) — 🏆 **双线大捷（+15 子测试）！`TT error-cases` `8/8 PASS` + `RT nested-ctx-iframe` `0/9 -> 7/9`！**
 - `src/eval/wpt_native_runner.cp`：为 iframe-backed `__capsurf_open_popup` 安装独立 `history` 栈并修复 `pushState` 后 `history.back()` 的跨文档导航判断（`curBase !== entBase`）；**`resource-timing/nested-context-navigations-iframe.html`** **`0/9 -> 7/9`**！
 - `src/js/impl/attr_map_impl.cp`：新增 `ttCheckAttrForOwner`，在 `qjs_nnm_set_named_item_ns`（覆盖 `setAttributeNode`/`setAttributeNodeNS`/`setNamedItem`/`setNamedItemNS`）将 TT 校验提前至 `InUseAttributeError` 与 same-attribute 早退之前；**`trusted-types/set-attributes-require-trusted-types-no-default-policy-error-cases.html`** **`0/8 -> 8/8 PASS`**！
