@@ -89,6 +89,8 @@ let g_trusted_type_policy_factory_class_id: u32 = 0;
 @tls let g_tt_bypass_next_attr_check: bool = false;
 @tls let g_tt_bypass_inner_html_check: bool = false;
 @tls let g_tt_bypass_doc_write_check: bool = false;
+@tls let g_tt_eval_source_url_buf: [2048]u8 = [0; 2048];
+@tls let g_tt_eval_source_url_len: usize = 0;
 
 pub fn ttSetBypassDomParser(active: bool): bool {
     const prev = g_tt_bypass_domparser;
@@ -414,6 +416,125 @@ struct TtStackLoc {
     found: bool;
 }
 
+fn ttToLowerAscii(b: u8): u8 {
+    if (b >= 'A' && b <= 'Z') return b + 32;
+    return b;
+}
+
+fn ttIsSchemeStart(b: u8): bool {
+    return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z');
+}
+
+fn ttIsSchemeChar(b: u8): bool {
+    return (b >= 'a' && b <= 'z') ||
+        (b >= 'A' && b <= 'Z') ||
+        (b >= '0' && b <= '9') ||
+        b == '+' || b == '-' || b == '.';
+}
+
+fn ttEqlAsciiIgnoreCase(a: []const u8, b: []const u8): bool {
+    if (a.len != b.len) return false;
+    let i: usize = 0;
+    while (i < a.len) : (i += 1) {
+        if (ttToLowerAscii(a[i]) != ttToLowerAscii(b[i])) return false;
+    }
+    return true;
+}
+
+fn ttExtractSourceUrl(src: []const u8): []const u8 {
+    let last: []const u8 = "";
+    let it = std.mem.splitScalar(u8, src, '\n');
+    while (line_raw := it.next()) {
+        const line = ttTrimAsciiWhitespace(line_raw);
+        if (line.len < 14) continue;
+        if (line[0] != '/' || line[1] != '/') continue;
+        if (line[2] != '#' && line[2] != '@') continue;
+        let idx: usize = 3;
+        if (idx >= line.len || (line[idx] != ' ' && line[idx] != '\t')) continue;
+        while (idx < line.len && (line[idx] == ' ' || line[idx] == '\t')) : (idx += 1) {}
+        const directive = "sourceURL=";
+        if (line.len - idx < directive.len) continue;
+        if (!ttEql(line[idx .. idx + directive.len], directive)) continue;
+        const val = ttTrimAsciiWhitespace(line[idx + directive.len ..]);
+        if (val.len > 0) {
+            last = val;
+        }
+    }
+    return last;
+}
+
+fn ttNormalizeSourceFile(raw_in: []const u8, out: *[2048]u8): []const u8 {
+    const raw = ttTrimAsciiWhitespace(raw_in);
+    if (raw.len == 0) return "";
+    const colon = std.mem.indexOfScalar(u8, raw, ':') ?? return "";
+    if (colon == 0) return "";
+    const scheme = raw[0..colon];
+    if (!ttIsSchemeStart(scheme[0])) return "";
+    let si: usize = 1;
+    while (si < scheme.len) : (si += 1) {
+        if (!ttIsSchemeChar(scheme[si])) return "";
+    }
+
+    const is_network =
+        ttEqlAsciiIgnoreCase(scheme, "http") ||
+        ttEqlAsciiIgnoreCase(scheme, "https") ||
+        ttEqlAsciiIgnoreCase(scheme, "ws") ||
+        ttEqlAsciiIgnoreCase(scheme, "wss");
+
+    let pos: usize = 0;
+    const scheme_copy = @min(scheme.len, out.len);
+    let i: usize = 0;
+    while (i < scheme_copy) : (i += 1) {
+        out[pos] = ttToLowerAscii(scheme[i]);
+        pos += 1;
+    }
+    if (!is_network) {
+        return out[0..pos];
+    }
+
+    if (raw.len < colon + 3 || raw[colon + 1] != '/' || raw[colon + 2] != '/') {
+        return "";
+    }
+    if (pos + 3 > out.len) return "";
+    out[pos] = ':';
+    out[pos + 1] = '/';
+    out[pos + 2] = '/';
+    pos += 3;
+
+    const after_slashes = raw[colon + 3 ..];
+    let end_idx: usize = after_slashes.len;
+    if (qpos := std.mem.indexOfScalar(u8, after_slashes, '?')) {
+        if (qpos < end_idx) end_idx = qpos;
+    }
+    if (hpos := std.mem.indexOfScalar(u8, after_slashes, '#')) {
+        if (hpos < end_idx) end_idx = hpos;
+    }
+    const no_qf = after_slashes[0..end_idx];
+
+    let authority = no_qf;
+    let path: []const u8 = "";
+    if (spos := std.mem.indexOfScalar(u8, no_qf, '/')) {
+        authority = no_qf[0..spos];
+        path = no_qf[spos..];
+    }
+    if (at_pos := std.mem.lastIndexOfScalar(u8, authority, '@')) {
+        authority = authority[at_pos + 1 ..];
+    }
+    if (authority.len == 0) return "";
+
+    let ai: usize = 0;
+    while (ai < authority.len && pos < out.len) : (ai += 1) {
+        out[pos] = authority[ai];
+        pos += 1;
+    }
+    let pi: usize = 0;
+    while (pi < path.len && pos < out.len) : (pi += 1) {
+        out[pos] = path[pi];
+        pos += 1;
+    }
+    return out[0..pos];
+}
+
 fn ttParseStackLoc(stack_s: []const u8): TtStackLoc {
     let it = std.mem.splitScalar(u8, stack_s, '\n');
     while (line_raw := it.next()) {
@@ -532,6 +653,11 @@ fn ttDispatchViolation(
     * = unsafe { JS_SetPropertyStr(ctx, init_obj, "statusCode", jsInt(200)) };
 
     let loc_set = false;
+    let eval_source_url: []const u8 = "";
+    if (g_tt_eval_source_url_len > 0) {
+        eval_source_url = g_tt_eval_source_url_buf[0..g_tt_eval_source_url_len];
+    }
+    let norm_buf: [2048]u8 = [0; 2048];
     const err_obj = JS_NewError(ctx);
     if (!jsIsException(err_obj)) {
         const st_v = unsafe { JS_GetPropertyStr(ctx, err_obj, "stack") };
@@ -545,7 +671,9 @@ fn ttDispatchViolation(
                     const st_slice = unsafe { st_cstr.?[0..st_len] };
                     const loc = ttParseStackLoc(st_slice);
                     if (loc.found) {
-                        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "sourceFile", jsNewString(ctx, loc.file)) };
+                        const raw_src = if (eval_source_url.len > 0) eval_source_url else loc.file;
+                        const norm_src = ttNormalizeSourceFile(raw_src, &norm_buf);
+                        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "sourceFile", jsNewString(ctx, norm_src)) };
                         * = unsafe { JS_SetPropertyStr(ctx, init_obj, "lineNumber", jsInt(loc.line)) };
                         * = unsafe { JS_SetPropertyStr(ctx, init_obj, "columnNumber", jsInt(loc.col)) };
                         loc_set = true;
@@ -560,7 +688,8 @@ fn ttDispatchViolation(
         JS_FreeValue(ctx, JS_GetException(ctx));
     }
     if (!loc_set) {
-        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "sourceFile", jsNewString(ctx, "")) };
+        const norm_src = if (eval_source_url.len > 0) ttNormalizeSourceFile(eval_source_url, &norm_buf) else "";
+        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "sourceFile", jsNewString(ctx, norm_src)) };
         * = unsafe { JS_SetPropertyStr(ctx, init_obj, "lineNumber", jsInt(0)) };
         * = unsafe { JS_SetPropertyStr(ctx, init_obj, "columnNumber", jsInt(0)) };
     }
@@ -1647,6 +1776,8 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
     * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_tt_require_script_eval", req_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
     const bypass_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_set_bypass, "__capsurf_tt_set_bypass", 1, JS_CFUNC_generic, 0) };
     * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_tt_set_bypass", bypass_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
+    const set_src_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_set_eval_source_url, "__capsurf_tt_set_eval_source_url", 2, JS_CFUNC_generic, 0) };
+    * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_tt_set_eval_source_url", set_src_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
 
     // Wrap global eval(), Function, AsyncFunction, GeneratorFunction, AsyncGeneratorFunction,
     // Element.prototype.toggleAttribute, and HTMLIFrameElement.prototype.srcdoc setter
@@ -1655,8 +1786,10 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
         "(function(g){" ++
         "var req=g.__capsurf_tt_require_script_eval;" ++
         "var bypass=g.__capsurf_tt_set_bypass;" ++
+        "var setSrcUrl=g.__capsurf_tt_set_eval_source_url;" ++
         "try{delete g.__capsurf_tt_require_script_eval;}catch(_){}" ++
         "try{delete g.__capsurf_tt_set_bypass;}catch(_){}" ++
+        "try{delete g.__capsurf_tt_set_eval_source_url;}catch(_){}" ++
         "if(typeof req!=='function')return;" ++
         "var tt=g.trustedTypes;" ++
         "if(!tt)return;" ++
@@ -1665,8 +1798,8 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
         "var origEval=g.__capsurf_orig_eval||g.eval;" ++
         "if(typeof origEval==='function'&&!g.eval.__capsurf_tt_wrapped){" ++
         "var wEval=function eval(x){" ++
-        "if(tt.isScript(x))return origEval.call(this,x.toString());" ++
-        "if(typeof x==='string'){var checked=req(x,'eval');if(checked!==x)throw new g.EvalError('Refused to evaluate a string as JavaScript because a Trusted Types default policy modified it.');return origEval.call(this,checked);}" ++
+        "if(tt.isScript(x)){var s=x.toString();if(typeof setSrcUrl==='function'&&s.indexOf('sourceURL=')!==-1){var prev=setSrcUrl(s,1);try{return origEval.call(this,s);}finally{setSrcUrl(prev,0);}}return origEval.call(this,s);}" ++
+        "if(typeof x==='string'){var checked=req(x,'eval');if(checked!==x)throw new g.EvalError('Refused to evaluate a string as JavaScript because a Trusted Types default policy modified it.');if(typeof setSrcUrl==='function'&&checked.indexOf('sourceURL=')!==-1){var prev2=setSrcUrl(checked,1);try{return origEval.call(this,checked);}finally{setSrcUrl(prev2,0);}}return origEval.call(this,checked);}" ++
         "return origEval.apply(this,arguments);" ++
         "};" ++
         "wEval.__capsurf_tt_wrapped=true;" ++
@@ -1748,6 +1881,48 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
     }
     g_tt_bypass_mode = mode;
     return jsInt(prev);
+}
+
+@c fn qjs_tt_set_eval_source_url(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const prev_val = if (g_tt_eval_source_url_len > 0)
+        jsNewString(ctx, g_tt_eval_source_url_buf[0..g_tt_eval_source_url_len])
+    else
+        jsNewString(ctx, "");
+
+    if (argc < 1) {
+        g_tt_eval_source_url_len = 0;
+        return prev_val;
+    }
+
+    let parse_mode: i32 = 0;
+    if (argc >= 2) {
+        if (unsafe { JS_ToInt32(ctx, &parse_mode, argv[1]) } < 0) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            parse_mode = 0;
+        }
+    }
+
+    let src_len: usize = 0;
+    const src_cstr = unsafe { JS_ToCStringLen2(ctx, &src_len, argv[0], 0) };
+    if (src_cstr == null) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return prev_val;
+    }
+    defer unsafe { JS_FreeCString(ctx, src_cstr); }
+    const src_slice = unsafe { src_cstr.?[0..src_len] };
+
+    const target = if (parse_mode != 0) ttExtractSourceUrl(src_slice) else ttTrimAsciiWhitespace(src_slice);
+    if (parse_mode != 0 && target.len == 0) {
+        return prev_val;
+    }
+    const copy_len = @min(target.len, g_tt_eval_source_url_buf.len);
+    let i: usize = 0;
+    while (i < copy_len) : (i += 1) {
+        g_tt_eval_source_url_buf[i] = target[i];
+    }
+    g_tt_eval_source_url_len = copy_len;
+    return prev_val;
 }
 
 @c fn qjs_tt_require_script_eval(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
