@@ -1145,37 +1145,53 @@ fn ibUpgradeCustomTree(ctx: *JSContext, node: JSValue, deep: bool, get_def: JSVa
 
     const owner_doc = JS_GetPropertyStr(ctx, node, "ownerDocument");
     defer JS_FreeValue(ctx, owner_doc);
-    const ce_reg = ibResolveDocCeRegistry(ctx, owner_doc);
+    const has_cer_v = JS_GetPropertyStr(ctx, node, "_hasCustomElementRegistry");
+    let skip_upgrade = false;
+    let ce_reg = jsUndefined();
+    if (jsToBool(ctx, has_cer_v)) {
+        const node_cer = JS_GetPropertyStr(ctx, node, "_customElementRegistry");
+        if (ibIsObj(node_cer)) {
+            ce_reg = node_cer;
+        } else {
+            JS_FreeValue(ctx, node_cer);
+            skip_upgrade = true;
+        }
+    } else {
+        ce_reg = ibResolveDocCeRegistry(ctx, owner_doc);
+    }
+    JS_FreeValue(ctx, has_cer_v);
     defer JS_FreeValue(ctx, ce_reg);
 
-    let def = jsNull();
-    if (ibIsObj(ce_reg)) {
-        let gd_args: [2]JSValue = [ln_val, ce_reg];
-        def = JS_Call(ctx, get_def, jsUndefined(), 2, &gd_args);
-    } else {
-        let gd_args: [1]JSValue = [ln_val];
-        def = JS_Call(ctx, get_def, jsUndefined(), 1, &gd_args);
-    }
-    if (!jsIsException(def) && ibIsObj(def)) {
-        const ce_ctor = JS_GetPropertyStr(ctx, def, "constructor");
-        if (JS_IsFunction(ctx, ce_ctor)) {
-            const ce_proto = JS_GetPropertyStr(ctx, ce_ctor, "prototype");
-            if (!ibIsInstanceOf(ctx, ce_proto, node)) {
-                const opts = JS_NewObject(ctx);
-                unsafe {
-                    * = JS_SetPropertyStr(ctx, opts, "tagName", JS_GetPropertyStr(ctx, def, "name"));
-                    * = JS_SetPropertyStr(ctx, opts, "fireConnectedCallback", jsBool(false));
-                }
-                let uc_args: [3]JSValue = [node, ce_ctor, opts];
-                const ur = JS_Call(ctx, up_ce, jsUndefined(), 3, &uc_args);
-                JS_FreeValue(ctx, ur);
-                JS_FreeValue(ctx, opts);
-            }
-            JS_FreeValue(ctx, ce_proto);
+    if (!skip_upgrade) {
+        let def = jsNull();
+        if (ibIsObj(ce_reg)) {
+            let gd_args: [2]JSValue = [ln_val, ce_reg];
+            def = JS_Call(ctx, get_def, jsUndefined(), 2, &gd_args);
+        } else {
+            let gd_args: [1]JSValue = [ln_val];
+            def = JS_Call(ctx, get_def, jsUndefined(), 1, &gd_args);
         }
-        JS_FreeValue(ctx, ce_ctor);
+        if (!jsIsException(def) && ibIsObj(def)) {
+            const ce_ctor = JS_GetPropertyStr(ctx, def, "constructor");
+            if (JS_IsFunction(ctx, ce_ctor)) {
+                const ce_proto = JS_GetPropertyStr(ctx, ce_ctor, "prototype");
+                if (!ibIsInstanceOf(ctx, ce_proto, node)) {
+                    const opts = JS_NewObject(ctx);
+                    unsafe {
+                        * = JS_SetPropertyStr(ctx, opts, "tagName", JS_GetPropertyStr(ctx, def, "name"));
+                        * = JS_SetPropertyStr(ctx, opts, "fireConnectedCallback", jsBool(false));
+                    }
+                    let uc_args: [3]JSValue = [node, ce_ctor, opts];
+                    const ur = JS_Call(ctx, up_ce, jsUndefined(), 3, &uc_args);
+                    JS_FreeValue(ctx, ur);
+                    JS_FreeValue(ctx, opts);
+                }
+                JS_FreeValue(ctx, ce_proto);
+            }
+            JS_FreeValue(ctx, ce_ctor);
+        }
+        JS_FreeValue(ctx, def);
     }
-    JS_FreeValue(ctx, def);
 
     if (deep) {
         let kid = JS_GetPropertyStr(ctx, node, "firstElementChild");
@@ -4035,6 +4051,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
         let is_opt = jsNull();
         let has_opt_cer = false;
         let opt_cer = jsNull();
+        defer JS_FreeValue(ctx, opt_cer);
         if (ibIsObj(options)) {
             const ov = JS_GetPropertyStr(ctx, options, "is");
             if (!jsIsUndefined(ov) && !jsIsNull(ov)) {
@@ -4099,7 +4116,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
         }
 
         const get_def = JS_GetPropertyStr(ctx, gt, "__capsurf_getCustomElementDefinition");
-        const ce_reg = if (has_opt_cer) opt_cer else ibResolveDocCeRegistry(ctx, this_val);
+        const ce_reg = if (has_opt_cer) JS_DupValue(ctx, opt_cer) else ibResolveDocCeRegistry(ctx, this_val);
         const skip_ce_lookup = has_opt_cer && jsIsNull(ce_reg);
         let def = jsNull();
         if (is_html_doc && !is_inert_tpl && !skip_ce_lookup && JS_IsFunction(ctx, get_def)) {

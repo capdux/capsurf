@@ -3114,6 +3114,29 @@ fn navEnsureEntries(ctx: *JSContext, nav_obj: JSValue): JSValue {
         * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_entries", JS_DupValue(ctx, arr), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_index", jsInt(0), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     }
+    const realm_g = navGetRealmGlobal(ctx, nav_obj);
+    if (!jsIsException(realm_g) && realm_g.tag == JS_TAG_OBJECT) {
+        const cur_doc = unsafe { JS_GetPropertyStr(ctx, realm_g, "document") };
+        if (!jsIsException(cur_doc) && cur_doc.tag == JS_TAG_OBJECT) {
+            const existing_doc = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_act_doc") };
+            const has_existing = !jsIsException(existing_doc) && existing_doc.tag == JS_TAG_OBJECT;
+            if (jsIsException(existing_doc)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, existing_doc);
+            if (!has_existing) {
+                unsafe {
+                    * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_act_doc", cur_doc, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                }
+            } else {
+                JS_FreeValue(ctx, cur_doc);
+            }
+        } else {
+            if (jsIsException(cur_doc)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, cur_doc);
+        }
+    } else if (jsIsException(realm_g)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    JS_FreeValue(ctx, realm_g);
     return arr;
 }
 
@@ -6968,12 +6991,27 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
 
     let committed_entry = JS_DupValue(ctx, prev_entry);
     defer JS_FreeValue(ctx, committed_entry);
+    const disposed_intr = JS_NewArray(ctx);
+    defer JS_FreeValue(ctx, disposed_intr);
+    let disposed_intr_count: u32 = 0;
     if (std.mem.eql(u8, nt_slice, "push")) {
+        const entries_len = navGetArrayLen(ctx, entries);
         const new_arr = JS_NewArray(ctx);
         let i: i32 = 0;
         while (i <= cur_idx) : (i += 1) {
             const existing_e = unsafe { JS_GetPropertyUint32(ctx, entries, @intCast(i)) };
             * = unsafe { JS_SetPropertyUint32(ctx, new_arr, @intCast(i), existing_e) };
+        }
+        let di: u32 = @intCast(cur_idx + 1);
+        while (di < entries_len) : (di += 1) {
+            const old_e = unsafe { JS_GetPropertyUint32(ctx, entries, di) };
+            if (old_e.tag == JS_TAG_OBJECT) {
+                unsafe { * = JS_DefinePropertyValueStr(ctx, old_e, "__nhe_index", jsInt(-1), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+                * = unsafe { JS_SetPropertyUint32(ctx, disposed_intr, disposed_intr_count, old_e) };
+                disposed_intr_count += 1;
+            } else {
+                JS_FreeValue(ctx, old_e);
+            }
         }
         const new_idx = cur_idx + 1;
         const new_entry = navCreateEntry(ctx, nav_obj, url_val, dest_key, dest_id, new_idx, true, state_val);
@@ -6991,6 +7029,10 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
         }
     } else {
         unsafe { * = JS_DefinePropertyValueStr(ctx, prev_entry, "__nhe_index", jsInt(-1), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+        if (prev_entry.tag == JS_TAG_OBJECT) {
+            * = unsafe { JS_SetPropertyUint32(ctx, disposed_intr, disposed_intr_count, JS_DupValue(ctx, prev_entry)) };
+            disposed_intr_count += 1;
+        }
         const new_entry = navCreateEntry(ctx, nav_obj, url_val, dest_key, dest_id, cur_idx, true, state_val);
         if (!jsIsException(new_entry)) {
             JS_FreeValue(ctx, committed_entry);
@@ -7022,6 +7064,9 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
 
     navSaveEntryScroll(ctx, realm_g, prev_entry);
     navUpdateLocationHash(ctx, realm_g, url_val);
+    if (disposed_intr_count > 0) {
+        navDispatchDisposeList(ctx, disposed_intr);
+    }
     navDispatchCurrentEntryChange(ctx, nav_obj, nt_val, prev_entry);
 
     const state_obj = JS_NewObject(ctx);

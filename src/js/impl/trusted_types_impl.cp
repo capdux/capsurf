@@ -24,6 +24,7 @@ import {
     JS_SetConstructor,
     JS_GetGlobalObject,
     JS_GetPropertyStr,
+    JS_GetPropertyUint32,
     JS_DefinePropertyValueStr,
     JS_NewCFunction2,
     JS_CFUNC_generic,
@@ -43,6 +44,7 @@ import {
     JS_DupValue,
     JS_GetOpaque,
     JS_SetOpaque,
+    JS_IsArray,
     JS_IsFunction,
     JS_PROP_CONFIGURABLE,
     JS_PROP_WRITABLE,
@@ -136,12 +138,19 @@ struct TrustedTypesCspState {
     policies: ManagedVec<TrustedTypesCspPolicy>;
 }
 
+struct IframeCspEntry {
+    win_key: u64;
+    csp_state: TrustedTypesCspState;
+    created_policy_names: ManagedVec<OwnedBytes>;
+}
+
 struct TrustedTypePolicyFactoryData {
     empty_html: JSValue;
     empty_script: JSValue;
     default_policy: JSValue;
     created_policy_names: ManagedVec<OwnedBytes>;
     csp_state: TrustedTypesCspState;
+    iframe_csp_states: ManagedVec<IframeCspEntry>;
 }
 
 // ============================================================================
@@ -288,6 +297,83 @@ fn ttFreeOwnedBytesVec(vec: *ManagedVec<OwnedBytes>) {
     vec.deinit();
 }
 
+fn ttFreeCspStatePolicies(csp: *TrustedTypesCspState) {
+    for (*pol of csp.policies.items) {
+        ttFreeOwnedBytesVec(&pol.allowed_policies);
+        pol.original_policy.deinit();
+    }
+    csp.policies.items.len = 0;
+}
+
+fn ttFreeCspState(csp: *TrustedTypesCspState) {
+    ttFreeCspStatePolicies(csp);
+    csp.policies.deinit();
+}
+
+fn ttGetActiveIframeWin(ctx: *JSContext, global_obj: JSValue): JSValue {
+    const win_stk = unsafe { JS_GetPropertyStr(ctx, global_obj, "__capsurf_active_window_stack") };
+    if (!jsIsException(win_stk) && JS_IsArray(win_stk)) {
+        const len_v = unsafe { JS_GetPropertyStr(ctx, win_stk, "length") };
+        let stk_len: i32 = 0;
+        if (!jsIsException(len_v)) {
+            * = unsafe { JS_ToInt32(ctx, &stk_len, len_v) };
+            JS_FreeValue(ctx, len_v);
+        } else {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+        if (stk_len > 0) {
+            const top_win = unsafe { JS_GetPropertyUint32(ctx, win_stk, @as(u32, @intCast(stk_len - 1))) };
+            if (!jsIsException(top_win) && top_win.tag == JS_TAG_OBJECT && top_win.u.uint64 != global_obj.u.uint64) {
+                JS_FreeValue(ctx, win_stk);
+                return top_win;
+            }
+            if (jsIsException(top_win)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else {
+                JS_FreeValue(ctx, top_win);
+            }
+        }
+    } else if (jsIsException(win_stk)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    JS_FreeValue(ctx, win_stk);
+
+    const self_v = unsafe { JS_GetPropertyStr(ctx, global_obj, "self") };
+    if (!jsIsException(self_v) && self_v.tag == JS_TAG_OBJECT && self_v.u.uint64 != global_obj.u.uint64) {
+        return self_v;
+    }
+    if (jsIsException(self_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else {
+        JS_FreeValue(ctx, self_v);
+    }
+    return jsUndefined();
+}
+
+fn ttFindIframeCspIndex(factory: *TrustedTypePolicyFactoryData, win_key: u64): usize? {
+    let i: usize = 0;
+    while (i < factory.iframe_csp_states.items.len) : (i += 1) {
+        if (factory.iframe_csp_states.items[i].win_key == win_key) {
+            return i;
+        }
+    }
+    return null;
+}
+
+fn ttGetActiveCspState(ctx: *JSContext, global_obj: JSValue, factory: *TrustedTypePolicyFactoryData): *TrustedTypesCspState {
+    const iframe_win = ttGetActiveIframeWin(ctx, global_obj);
+    if (iframe_win.tag == JS_TAG_OBJECT) {
+        const win_key = iframe_win.u.uint64;
+        JS_FreeValue(ctx, iframe_win);
+        if (idx := ttFindIframeCspIndex(factory, win_key)) {
+            return &factory.iframe_csp_states.items[idx].csp_state;
+        }
+    } else {
+        JS_FreeValue(ctx, iframe_win);
+    }
+    return &factory.csp_state;
+}
+
 fn ttVecContainsBytes(vec: *ManagedVec<OwnedBytes>, needle: []const u8): bool {
     for (ob of vec.items) {
         if (ttEql(ob.asSlice(), needle)) return true;
@@ -380,7 +466,22 @@ fn ttDispatchViolation(
     defer JS_FreeValue(ctx, spv_ctor);
     if (!JS_IsFunction(ctx, spv_ctor)) return;
 
-    const doc_obj = unsafe { JS_GetPropertyStr(ctx, global_obj, "document") };
+    const active_iframe_win = ttGetActiveIframeWin(ctx, global_obj);
+    defer JS_FreeValue(ctx, active_iframe_win);
+
+    let doc_obj = jsUndefined();
+    if (active_iframe_win.tag == JS_TAG_OBJECT) {
+        doc_obj = unsafe { JS_GetPropertyStr(ctx, active_iframe_win, "document") };
+        if (jsIsException(doc_obj)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            doc_obj = unsafe { JS_GetPropertyStr(ctx, global_obj, "document") };
+        } else if (doc_obj.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, doc_obj);
+            doc_obj = unsafe { JS_GetPropertyStr(ctx, global_obj, "document") };
+        }
+    } else {
+        doc_obj = unsafe { JS_GetPropertyStr(ctx, global_obj, "document") };
+    }
     defer JS_FreeValue(ctx, doc_obj);
     if (doc_obj.tag != JS_TAG_OBJECT) return;
 
@@ -492,7 +593,7 @@ fn ttDispatchViolation(
     } else {
         JS_FreeValue(ctx, iframe_el);
     }
-    if (is_iframe_doc) {
+    if (is_iframe_doc || active_iframe_win.tag == JS_TAG_OBJECT) {
         let stopped = false;
         const cb_v = unsafe { JS_GetPropertyStr(ctx, ev, "cancelBubble") };
         if (!jsIsException(cb_v)) {
@@ -502,7 +603,10 @@ fn ttDispatchViolation(
             JS_FreeValue(ctx, JS_GetException(ctx));
         }
         if (!stopped) {
-            const dv = unsafe { JS_GetPropertyStr(ctx, doc_obj, "defaultView") };
+            const dv = if (active_iframe_win.tag == JS_TAG_OBJECT)
+                JS_DupValue(ctx, active_iframe_win)
+            else
+                unsafe { JS_GetPropertyStr(ctx, doc_obj, "defaultView") };
             if (!jsIsException(dv) && dv.tag == JS_TAG_OBJECT && dv.u.uint64 != global_obj.u.uint64) {
                 const wdisp = unsafe { JS_GetPropertyStr(ctx, dv, "dispatchEvent") };
                 if (JS_IsFunction(ctx, wdisp)) {
@@ -863,11 +967,12 @@ fn ttInvokePolicyCallback(
         JS_FreeValueRT(rt, d.empty_script);
         JS_FreeValueRT(rt, d.default_policy);
         ttFreeOwnedBytesVec(&d.created_policy_names);
-        for (*pol of d.csp_state.policies.items) {
-            ttFreeOwnedBytesVec(&pol.allowed_policies);
-            pol.original_policy.deinit();
+        ttFreeCspState(&d.csp_state);
+        for (*entry of d.iframe_csp_states.items) {
+            ttFreeCspState(&entry.csp_state);
+            ttFreeOwnedBytesVec(&entry.created_policy_names);
         }
-        d.csp_state.policies.deinit();
+        d.iframe_csp_states.deinit();
         unsafe { std.heap.c_allocator.destroy(d); }
     }
 }
@@ -947,36 +1052,81 @@ fn ttReadOptionalCallback(ctx: *JSContext, opts: JSValue, prop_name: [*:0]const 
     defer unsafe { JS_FreeCString(ctx, name_cstr); }
 
     const is_default = (name_len == 7) && ttEql(name_slice, "default");
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    let active_iframe_idx: usize? = null;
+    {
+        const iframe_win = ttGetActiveIframeWin(ctx, global_obj);
+        if (iframe_win.tag == JS_TAG_OBJECT) {
+            const win_key = iframe_win.u.uint64;
+            JS_FreeValue(ctx, iframe_win);
+            active_iframe_idx = ttFindIframeCspIndex(factory, win_key);
+        } else {
+            JS_FreeValue(ctx, iframe_win);
+        }
+    }
 
     const sample_len = @min(name_slice.len, 40);
     const policy_sample = name_slice[0..sample_len];
     let blocked_by_name = false;
     let blocked_by_dup = false;
-    for (*pol of factory.csp_state.policies.items) {
-        if (!pol.has_tt_directive) continue;
-        if (!ttPolicyNameAllowedByPolicy(pol, name_slice)) {
-            ttDispatchViolation(
-                ctx,
-                "trusted-types-policy",
-                "trusted-types",
-                pol.original_policy.asSlice(),
-                policy_sample,
-                pol.report_only,
-            );
-            if (!pol.report_only) {
-                blocked_by_name = true;
+    if (idx := active_iframe_idx) {
+        let entry = &factory.iframe_csp_states.items[idx];
+        for (*pol of entry.csp_state.policies.items) {
+            if (!pol.has_tt_directive) continue;
+            if (!ttPolicyNameAllowedByPolicy(pol, name_slice)) {
+                ttDispatchViolation(
+                    ctx,
+                    "trusted-types-policy",
+                    "trusted-types",
+                    pol.original_policy.asSlice(),
+                    policy_sample,
+                    pol.report_only,
+                );
+                if (!pol.report_only) {
+                    blocked_by_name = true;
+                }
+            } else if (!pol.allow_duplicates && ttVecContainsBytes(&entry.created_policy_names, name_slice)) {
+                ttDispatchViolation(
+                    ctx,
+                    "trusted-types-policy",
+                    "trusted-types",
+                    pol.original_policy.asSlice(),
+                    policy_sample,
+                    pol.report_only,
+                );
+                if (!pol.report_only) {
+                    blocked_by_dup = true;
+                }
             }
-        } else if (!pol.allow_duplicates && ttVecContainsBytes(&factory.created_policy_names, name_slice)) {
-            ttDispatchViolation(
-                ctx,
-                "trusted-types-policy",
-                "trusted-types",
-                pol.original_policy.asSlice(),
-                policy_sample,
-                pol.report_only,
-            );
-            if (!pol.report_only) {
-                blocked_by_dup = true;
+        }
+    } else {
+        for (*pol of factory.csp_state.policies.items) {
+            if (!pol.has_tt_directive) continue;
+            if (!ttPolicyNameAllowedByPolicy(pol, name_slice)) {
+                ttDispatchViolation(
+                    ctx,
+                    "trusted-types-policy",
+                    "trusted-types",
+                    pol.original_policy.asSlice(),
+                    policy_sample,
+                    pol.report_only,
+                );
+                if (!pol.report_only) {
+                    blocked_by_name = true;
+                }
+            } else if (!pol.allow_duplicates && ttVecContainsBytes(&factory.created_policy_names, name_slice)) {
+                ttDispatchViolation(
+                    ctx,
+                    "trusted-types-policy",
+                    "trusted-types",
+                    pol.original_policy.asSlice(),
+                    policy_sample,
+                    pol.report_only,
+                );
+                if (!pol.report_only) {
+                    blocked_by_dup = true;
+                }
             }
         }
     }
@@ -1059,10 +1209,19 @@ fn ttReadOptionalCallback(ctx: *JSContext, opts: JSValue, prop_name: [*:0]const 
     };
     * = JS_SetOpaque(policy_obj, pdata);
 
-    if (!ttVecContainsBytes(&factory.created_policy_names, name_owned.asSlice())) {
-        factory.created_policy_names.push(move name_owned) catch {};
+    if (idx := active_iframe_idx) {
+        let entry = &factory.iframe_csp_states.items[idx];
+        if (!ttVecContainsBytes(&entry.created_policy_names, name_owned.asSlice())) {
+            entry.created_policy_names.push(move name_owned) catch {};
+        } else {
+            name_owned.deinit();
+        }
     } else {
-        name_owned.deinit();
+        if (!ttVecContainsBytes(&factory.created_policy_names, name_owned.asSlice())) {
+            factory.created_policy_names.push(move name_owned) catch {};
+        } else {
+            name_owned.deinit();
+        }
     }
 
     if (is_default) {
@@ -1441,6 +1600,7 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
                 csp_state: TrustedTypesCspState{
                     policies: ManagedVec<TrustedTypesCspPolicy>.init(std.heap.c_allocator),
                 },
+                iframe_csp_states: ManagedVec<IframeCspEntry>.init(std.heap.c_allocator),
             };
             * = JS_SetOpaque(factory_inst, fdata);
             * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "trustedTypes", JS_DupValue(ctx, factory_inst), JS_PROP_CONFIGURABLE) };
@@ -1453,6 +1613,10 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
 
     JS_FreeValue(ctx, factory_ctor);
     JS_FreeValue(ctx, factory_proto);
+
+    // Expose per-iframe Trusted Types CSP configuration hook used by html_image_iframe_impl.cp.
+    const iframe_csp_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_configure_iframe_csp, "__capsurf_configure_iframe_tt_csp", 2, JS_CFUNC_generic, 0) };
+    * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_configure_iframe_tt_csp", iframe_csp_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
 
     // Expose temporary native helpers for eval/Function/toggleAttribute/srcdoc enforcement wrappers.
     const req_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_require_script_eval, "__capsurf_tt_require_script_eval", 2, JS_CFUNC_generic, 0) };
@@ -1730,6 +1894,86 @@ fn ttParseCspPolicyIntoState(csp: *TrustedTypesCspState, policy_text: []const u8
     csp.policies.push(move pol) catch {};
 }
 
+fn ttParseCspHeaderIntoState(csp: *TrustedTypesCspState, header_val: []const u8, report_only: bool) {
+    let pol_start: usize = 0;
+    let i: usize = 0;
+    while (i <= header_val.len) : (i += 1) {
+        if (i == header_val.len || header_val[i] == ',') {
+            const pol_raw = ttTrimAsciiWhitespace(header_val[pol_start..i]);
+            pol_start = i + 1;
+            if (pol_raw.len > 0) {
+                ttParseCspPolicyIntoState(csp, pol_raw, report_only);
+            }
+        }
+    }
+}
+
+@c fn qjs_tt_configure_iframe_csp(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (g_trusted_type_policy_factory_class_id == 0) return jsUndefined();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const iframe_win = ttGetActiveIframeWin(ctx, global_obj);
+    if (iframe_win.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, iframe_win);
+        return jsUndefined();
+    }
+    const win_key = iframe_win.u.uint64;
+    JS_FreeValue(ctx, iframe_win);
+
+    const tt_obj = unsafe { JS_GetPropertyStr(ctx, global_obj, "trustedTypes") };
+    defer JS_FreeValue(ctx, tt_obj);
+    if (tt_obj.tag != JS_TAG_OBJECT) return jsUndefined();
+    const ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id) ?? return jsUndefined();
+    let factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
+
+    let idx: usize = 0;
+    if (existing_idx := ttFindIframeCspIndex(factory, win_key)) {
+        idx = existing_idx;
+        ttFreeCspStatePolicies(&factory.iframe_csp_states.items[idx].csp_state);
+    } else {
+        let entry = IframeCspEntry{
+            win_key: win_key,
+            csp_state: TrustedTypesCspState{
+                policies: ManagedVec<TrustedTypesCspPolicy>.init(std.heap.c_allocator),
+            },
+            created_policy_names: ManagedVec<OwnedBytes>.init(std.heap.c_allocator),
+        };
+        factory.iframe_csp_states.push(move entry) catch return jsUndefined();
+        idx = factory.iframe_csp_states.items.len - 1;
+    }
+
+    if (argc >= 1) {
+        const csp_arg = unsafe { argv[0] };
+        if (!jsIsUndefined(csp_arg) && !jsIsNull(csp_arg)) {
+            let slen: usize = 0;
+            const cstr = unsafe { JS_ToCStringLen2(ctx, &slen, csp_arg, 0) };
+            if (cstr != null) {
+                const hdr_slice = unsafe { cstr.?[0..slen] };
+                if (hdr_slice.len > 0) {
+                    ttParseCspHeaderIntoState(&factory.iframe_csp_states.items[idx].csp_state, hdr_slice, false);
+                }
+                unsafe { JS_FreeCString(ctx, cstr); }
+            }
+        }
+    }
+    if (argc >= 2) {
+        const ro_arg = unsafe { argv[1] };
+        if (!jsIsUndefined(ro_arg) && !jsIsNull(ro_arg)) {
+            let rlen: usize = 0;
+            const rcstr = unsafe { JS_ToCStringLen2(ctx, &rlen, ro_arg, 0) };
+            if (rcstr != null) {
+                const ro_slice = unsafe { rcstr.?[0..rlen] };
+                if (ro_slice.len > 0) {
+                    ttParseCspHeaderIntoState(&factory.iframe_csp_states.items[idx].csp_state, ro_slice, true);
+                }
+                unsafe { JS_FreeCString(ctx, rcstr); }
+            }
+        }
+    }
+    return jsUndefined();
+}
+
 pub fn ttConfigureCspFromHeaderWithMode(ctx: *JSContext, header_val: []const u8, report_only: bool) {
     if (g_trusted_type_policy_factory_class_id == 0) return;
     const global_obj = JS_GetGlobalObject(ctx);
@@ -1739,18 +1983,7 @@ pub fn ttConfigureCspFromHeaderWithMode(ctx: *JSContext, header_val: []const u8,
     if (tt_obj.tag != JS_TAG_OBJECT) return;
     const ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id) ?? return;
     let factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
-
-    let pol_start: usize = 0;
-    let i: usize = 0;
-    while (i <= header_val.len) : (i += 1) {
-        if (i == header_val.len || header_val[i] == ',') {
-            const pol_raw = ttTrimAsciiWhitespace(header_val[pol_start..i]);
-            pol_start = i + 1;
-            if (pol_raw.len > 0) {
-                ttParseCspPolicyIntoState(&factory.csp_state, pol_raw, report_only);
-            }
-        }
-    }
+    ttParseCspHeaderIntoState(&factory.csp_state, header_val, report_only);
 }
 
 pub fn ttConfigureCspFromHeader(ctx: *JSContext, header_val: []const u8) {
@@ -1786,8 +2019,9 @@ pub fn ttRequireHtml(ctx: *JSContext, val: JSValue, sink_name: []const u8): JSVa
     }
     const ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id) ?? return JS_DupValue(ctx, val);
     const is_inner_html = ttEql(sink_name, "Element innerHTML") || ttEql(sink_name, "ShadowRoot innerHTML");
-    const factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
-    if (!ttCspRequiresScript(&factory.csp_state)) {
+    let factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
+    let active_csp = ttGetActiveCspState(ctx, global_obj, factory);
+    if (!ttCspRequiresScript(active_csp)) {
         if (g_tt_bypass_mode == 3 && is_iframe_srcdoc) {
             g_tt_bypass_mode = 2;
         }
@@ -1813,7 +2047,7 @@ pub fn ttRequireHtml(ctx: *JSContext, val: JSValue, sink_name: []const u8): JSVa
                     JS_FreeValue(ctx, res);
                     let sample_buf: [512]u8 = [0; 512];
                     const sample = ttFormatSample(ctx, sink_name, val, &sample_buf);
-                    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+                    const blocked = ttDispatchRequireScriptViolations(ctx, active_csp, sample);
                     if (!blocked) {
                         if (g_tt_bypass_mode == 3 && is_iframe_srcdoc) {
                             g_tt_bypass_mode = 2;
@@ -1837,7 +2071,7 @@ pub fn ttRequireHtml(ctx: *JSContext, val: JSValue, sink_name: []const u8): JSVa
 
     let sample_buf: [512]u8 = [0; 512];
     const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+    const blocked = ttDispatchRequireScriptViolations(ctx, active_csp, sample);
     JS_FreeValue(ctx, input_str);
     if (!blocked) {
         if (g_tt_bypass_mode == 3 && is_iframe_srcdoc) {
@@ -1866,8 +2100,9 @@ pub fn ttRequireScriptUrl(ctx: *JSContext, val: JSValue, sink_name: []const u8):
         return JS_DupValue(ctx, val);
     }
     const ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id) ?? return JS_DupValue(ctx, val);
-    const factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
-    if (!ttCspRequiresScript(&factory.csp_state)) {
+    let factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
+    let active_csp = ttGetActiveCspState(ctx, global_obj, factory);
+    if (!ttCspRequiresScript(active_csp)) {
         return JS_DupValue(ctx, val);
     }
 
@@ -1890,7 +2125,7 @@ pub fn ttRequireScriptUrl(ctx: *JSContext, val: JSValue, sink_name: []const u8):
                     JS_FreeValue(ctx, res);
                     let sample_buf: [512]u8 = [0; 512];
                     const sample = ttFormatSample(ctx, sink_name, val, &sample_buf);
-                    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+                    const blocked = ttDispatchRequireScriptViolations(ctx, active_csp, sample);
                     if (!blocked) {
                         return JS_DupValue(ctx, val);
                     }
@@ -1905,7 +2140,7 @@ pub fn ttRequireScriptUrl(ctx: *JSContext, val: JSValue, sink_name: []const u8):
 
     let sample_buf: [512]u8 = [0; 512];
     const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+    const blocked = ttDispatchRequireScriptViolations(ctx, active_csp, sample);
     JS_FreeValue(ctx, input_str);
     if (!blocked) {
         return JS_DupValue(ctx, val);
@@ -1928,8 +2163,9 @@ pub fn ttRequireScript(ctx: *JSContext, val: JSValue, sink_name: []const u8): JS
         return JS_DupValue(ctx, val);
     }
     const ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id) ?? return JS_DupValue(ctx, val);
-    const factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
-    if (!ttCspRequiresScript(&factory.csp_state)) {
+    let factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
+    let active_csp = ttGetActiveCspState(ctx, global_obj, factory);
+    if (!ttCspRequiresScript(active_csp)) {
         return JS_DupValue(ctx, val);
     }
 
@@ -1952,7 +2188,7 @@ pub fn ttRequireScript(ctx: *JSContext, val: JSValue, sink_name: []const u8): JS
                     JS_FreeValue(ctx, res);
                     let sample_buf: [512]u8 = [0; 512];
                     const sample = ttFormatSample(ctx, sink_name, val, &sample_buf);
-                    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+                    const blocked = ttDispatchRequireScriptViolations(ctx, active_csp, sample);
                     if (!blocked) {
                         return JS_DupValue(ctx, val);
                     }
@@ -1967,7 +2203,7 @@ pub fn ttRequireScript(ctx: *JSContext, val: JSValue, sink_name: []const u8): JS
 
     let sample_buf: [512]u8 = [0; 512];
     const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+    const blocked = ttDispatchRequireScriptViolations(ctx, active_csp, sample);
     JS_FreeValue(ctx, input_str);
     if (!blocked) {
         return JS_DupValue(ctx, val);
@@ -1987,8 +2223,9 @@ pub fn ttRequireScriptForNavigation(ctx: *JSContext, code: []const u8, sink_name
         return jsNewString(ctx, code);
     }
     const ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id) ?? return jsNewString(ctx, code);
-    const factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
-    if (!ttCspRequiresScript(&factory.csp_state)) {
+    let factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
+    let active_csp = ttGetActiveCspState(ctx, global_obj, factory);
+    if (!ttCspRequiresScript(active_csp)) {
         return jsNewString(ctx, code);
     }
 
@@ -2010,7 +2247,7 @@ pub fn ttRequireScriptForNavigation(ctx: *JSContext, code: []const u8, sink_name
                     JS_FreeValue(ctx, exc);
                     let sample_buf: [512]u8 = [0; 512];
                     const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-                    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+                    const blocked = ttDispatchRequireScriptViolations(ctx, active_csp, sample);
                     if (!blocked) {
                         return jsNewString(ctx, code);
                     }
@@ -2020,7 +2257,7 @@ pub fn ttRequireScriptForNavigation(ctx: *JSContext, code: []const u8, sink_name
                     JS_FreeValue(ctx, res);
                     let sample_buf: [512]u8 = [0; 512];
                     const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-                    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+                    const blocked = ttDispatchRequireScriptViolations(ctx, active_csp, sample);
                     if (!blocked) {
                         return jsNewString(ctx, code);
                     }
@@ -2033,7 +2270,7 @@ pub fn ttRequireScriptForNavigation(ctx: *JSContext, code: []const u8, sink_name
                     JS_FreeValue(ctx, exc);
                     let sample_buf: [512]u8 = [0; 512];
                     const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-                    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+                    const blocked = ttDispatchRequireScriptViolations(ctx, active_csp, sample);
                     if (!blocked) {
                         return jsNewString(ctx, code);
                     }
@@ -2066,7 +2303,7 @@ pub fn ttRequireScriptForNavigation(ctx: *JSContext, code: []const u8, sink_name
                             JS_FreeValue(ctx, out_str);
                             let sample_buf: [512]u8 = [0; 512];
                             const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-                            * = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+                            * = ttDispatchRequireScriptViolations(ctx, active_csp, sample);
                             return jsNull();
                         }
                         JS_FreeValue(ctx, url_obj);
@@ -2079,7 +2316,7 @@ pub fn ttRequireScriptForNavigation(ctx: *JSContext, code: []const u8, sink_name
 
     let sample_buf: [512]u8 = [0; 512];
     const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+    const blocked = ttDispatchRequireScriptViolations(ctx, active_csp, sample);
     if (!blocked) {
         return jsNewString(ctx, code);
     }
@@ -2145,8 +2382,9 @@ pub fn ttRequireAttrValueNS(ctx: *JSContext, elem_tag: []const u8, elem_ns: []co
         return JS_DupValue(ctx, val);
     }
     const ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id) ?? return JS_DupValue(ctx, val);
-    const factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
-    if (!ttCspRequiresScript(&factory.csp_state)) {
+    let factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
+    let active_csp = ttGetActiveCspState(ctx, global_obj, factory);
+    if (!ttCspRequiresScript(active_csp)) {
         return JS_DupValue(ctx, val);
     }
 
@@ -2195,7 +2433,7 @@ pub fn ttRequireAttrValueNS(ctx: *JSContext, elem_tag: []const u8, elem_ns: []co
                     JS_FreeValue(ctx, res);
                     let sample_buf: [512]u8 = [0; 512];
                     const sample = ttFormatSample(ctx, sink_name, val, &sample_buf);
-                    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+                    const blocked = ttDispatchRequireScriptViolations(ctx, active_csp, sample);
                     if (!blocked) {
                         return JS_DupValue(ctx, val);
                     }
@@ -2210,7 +2448,7 @@ pub fn ttRequireAttrValueNS(ctx: *JSContext, elem_tag: []const u8, elem_ns: []co
 
     let sample_buf: [512]u8 = [0; 512];
     const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-    const blocked = ttDispatchRequireScriptViolations(ctx, &factory.csp_state, sample);
+    const blocked = ttDispatchRequireScriptViolations(ctx, active_csp, sample);
     JS_FreeValue(ctx, input_str);
     if (!blocked) {
         return JS_DupValue(ctx, val);
