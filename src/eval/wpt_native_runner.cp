@@ -13526,6 +13526,33 @@ fn wptDispatchRawHttpRequest(
     const path_after = path_opt.?;
     let rel = path_after;
     while (rel.len > 0 && rel[0] == '/') rel = rel[1..];
+    // /eventsource/resources/message.py
+    if (std.mem.eql(u8, rel, "eventsource/resources/message.py")) {
+        const mime_opt = wptQueryParamAlloc(alloc, query, "mime");
+        defer if (mv := mime_opt) unsafe { alloc.free(mv); }
+        const msg_opt = wptQueryParamAlloc(alloc, query, "message");
+        defer if (sv := msg_opt) unsafe { alloc.free(sv); }
+        const newline_opt = wptQueryParamAlloc(alloc, query, "newline");
+        defer if (nv := newline_opt) unsafe { alloc.free(nv); }
+
+        let mime_val: []const u8 = "text/event-stream";
+        if (mv := mime_opt) mime_val = mv;
+        let msg_val: []const u8 = "data: data";
+        if (sv := msg_opt) msg_val = sv;
+        let nl_val: []const u8 = "\n\n\n";
+        if (nv := newline_opt) {
+            if (std.mem.eql(u8, nv, "none")) nl_val = "\n";
+        }
+
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", mime_val);
+        let body_buf = OwnedBytes.init(alloc);
+        defer body_buf.deinit();
+        body_buf.appendSlice(msg_val) catch {};
+        body_buf.appendSlice(nl_val) catch {};
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, body_buf.items);
+    }
     if (rel.len == 0 || wptEndsWithIgnoreCase(rel, ".py")) return jsNull();
     if (wptIsTestDriverVendorPath(rel)) {
         let vendor_hdr = OwnedBytes.init(alloc);

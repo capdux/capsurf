@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3027 (2026-12-28) — `event-source-timing` `1/1 PASS`（`RT` **63/77, 81.8%**）
+- **`/eventsource/resources/message.py` 路由补齐**：打通 EventSource 首次 fetch 与重连闭环，`event-source-timing.html` 立即 **1/1 PASS**（`P3016-P3027` 累计 **`RT +9 PASS / +40 subtests`**，`54/77 -> 63/77`！）。
+
 ### Phase 3025-3026 (2026-12-28) — **`wpt-tier1` `1,680 / 1,933` & `RT` `62 / 77 (80.5%)`**
 - **`<input type="image">` 闭环**：接入 `__capsurf_triggerImageLoad` 后由 `async_test did not complete` 推进至 `expected 1 got 2`；GDB 实锤 `wptRecordParserResourceTimings` `input` 分支缺 `if (ni >= initial_node_count) continue;`，补齐 1 行即达成 **`input-sequence-of-events.html` 1/1 PASS**（`P3016-P3026` 累计 **`RT +8 PASS / +39 subtests`**！）。
 - **EventSource 根因确认**：`fcCallHostHttp` 对 `/eventsource/resources/message.py` 返回 `null` 导致首次 fetch 走 `esFail`（`P3027` 补 mock 后 `event-source-timing.html` 立即转绿！）。

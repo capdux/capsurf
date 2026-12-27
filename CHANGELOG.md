@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3027 (2026-12-28) — 🏆 **`RT` 破 `81.8%`（`63 / 77`）！`event-source-timing.html` `1/1 PASS`！`wpt-tier1` `1,681 / 1,933 (86.96%)`！**
+- `src/eval/wpt_native_runner.cp`：新增 `/eventsource/resources/message.py` 动态路由（支持 `mime`、`message`、`newline` 参数）；**`resource-timing/event-source-timing.html`** **`0/1 -> 1/1 PASS`**（全部 5/5 核心回归零回归）！
+- `src/js/impl/index_boot_impl.cp`：新增 `qjs_ib_text_has_instance` 为 `Text` 定义 `Symbol.hasInstance`（零回归，待确认 `customElement.firstChild` 的 `nodeType` 分支）。
+- `test/stats.db`：`wpt-tier1` **1,681 / 1,933 (86.96%)** | 子测试 **6,868 / 8,973 (76.54%)** | `resource-timing` **63 / 77 (81.8%)**（子测试 **128 / 242**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3025-3026 (2026-12-28) — 🏆 **`8/8 PASS`！`wpt-tier1` 破 `1,680 / 1,933 (86.91%)`！`RT` 破 `80%`（`62 / 77 = 80.5%`）！**
 - `src/js/impl/node_dom_core_impl.cp`, `src/js/impl/html_input_impl.cp`：`<input type="image">` 接入 `__capsurf_triggerImageLoad` 异步图片加载流程。
 - `src/eval/wpt_native_runner.cp`：`wptRecordParserResourceTimings` 的 `input` 分支对齐 `img` 分支补齐 `if (ni >= initial_node_count) continue;` 与 `!wptPerfHasResourceEntry` 去重；**`resource-timing/input-sequence-of-events.html`** **`0/1 -> 1/1 PASS`**（全部 7/7 核心 RT/SW 回归零回归）！

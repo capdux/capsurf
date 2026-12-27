@@ -4639,6 +4639,32 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
     return jsUndefined();
 }
 
+@c fn qjs_ib_text_has_instance(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsBool(false);
+    const inst = unsafe { argv[0] };
+    if (!ibIsObj(inst)) return jsBool(false);
+
+    const proto = JS_GetPropertyStr(ctx, this_val, "prototype");
+    if (ibIsObj(proto)) {
+        let cur = JS_GetPrototype(ctx, inst);
+        while (ibIsObj(cur)) {
+            if (cur.tag == proto.tag && cur.u.uint64 == proto.u.uint64) {
+                JS_FreeValue(ctx, cur);
+                JS_FreeValue(ctx, proto);
+                return jsBool(true);
+            }
+            const next = JS_GetPrototype(ctx, cur);
+            JS_FreeValue(ctx, cur);
+            cur = next;
+        }
+        JS_FreeValue(ctx, cur);
+    }
+    JS_FreeValue(ctx, proto);
+
+    if (ibGetNodeType(ctx, inst) == 3) return jsBool(true);
+    return jsBool(false);
+}
+
 fn ibPatchNativeTextProto(ctx: *JSContext, global: JSValue, doc_proto: JSValue) {
     const gdoc = JS_GetPropertyStr(ctx, global, "document");
     const text_ctor = JS_GetPropertyStr(ctx, global, "Text");
@@ -4763,6 +4789,25 @@ fn ibPatchNativeTextProto(ctx: *JSContext, global: JSValue, doc_proto: JSValue) 
             }
             JS_FreeValue(ctx, nes);
         }
+    }
+
+    const patched_hi = JS_GetPropertyStr(ctx, text_ctor, "__capsurfHasInstance");
+    const is_patched_hi = jsToBool(ctx, patched_hi);
+    JS_FreeValue(ctx, patched_hi);
+    if (!is_patched_hi) {
+        const sym_ctor = JS_GetPropertyStr(ctx, global, "Symbol");
+        const hi_sym = if (ibIsObj(sym_ctor) || JS_IsFunction(ctx, sym_ctor)) JS_GetPropertyStr(ctx, sym_ctor, "hasInstance") else jsUndefined();
+        JS_FreeValue(ctx, sym_ctor);
+        if (!jsIsUndefined(hi_sym)) {
+            const hi_fn = JS_NewCFunction2(ctx, qjs_ib_text_has_instance, "Symbol.hasInstance", 1, JS_CFUNC_generic, 0);
+            const hi_atom = JS_ValueToAtom(ctx, hi_sym);
+            unsafe {
+                * = JS_DefinePropertyValue(ctx, text_ctor, hi_atom, hi_fn, JS_PROP_CONFIGURABLE);
+                * = JS_DefinePropertyValueStr(ctx, text_ctor, "__capsurfHasInstance", jsBool(true), JS_PROP_CONFIGURABLE);
+            }
+            JS_FreeAtom(ctx, hi_atom);
+        }
+        JS_FreeValue(ctx, hi_sym);
     }
 }
 
