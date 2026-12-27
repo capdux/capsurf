@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3030-3031 (2026-12-28) — **`CE` 三连满分 (`120 / 161`) & `9/9 PASS`**
+- **单轮连收 3 份 `CE` 满分（0 回归）**：`disconnected-callbacks.html` **40/40**（XHR `ParsedElement.removeChild` 派发断开回调）、`reactions/HTMLOptionsCollection.html` **6/6**（`selectedIndex` 同步 `<selectedcontent>`）、`registries/Element-customElementRegistry.html` **11/11**（跨文档领养重置 null-registry）。
+- **子测试逼近 `80%`**：`wpt-tier1` 达 **`1,686 / 1,933 (87.22%)`** | 子测试 **`7,121 / 9,000 (79.12%)`**！
+
 ### Phase 3029 (2026-12-28) — **`parser-sets-attributes-and-children` `5/5 PASS` & 子测试突破 `7,000` (`7,046 / 8,981 = 78.45%`)**
 - **`Text[Symbol.hasInstance]` 上移至 early return 之前**：408ms 增量编译后一次拿下 **`parser-sets-attributes-and-children` 5/5 PASS**（`9/9` 核心回归零回归）。
 - **`custom-elements` 零重编大丰收**：`builtin-coverage` 暴涨 `+143`、`adopted-callback` `+17`、`disconnected-callbacks` `+9`，单轮推动 `wpt-tier1` 子测试跨过 **`7,000`** 大关！

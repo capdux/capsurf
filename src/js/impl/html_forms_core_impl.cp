@@ -4485,6 +4485,7 @@ fn selRequireSelectBrand(ctx: *JSContext, this_val: JSValue): bool {
         JS_FreeValue(ctx, ost);
         JS_FreeValue(ctx, o);
     }
+    fcSyncSelectedContent(ctx, this_val);
     return jsUndefined();
 }
 

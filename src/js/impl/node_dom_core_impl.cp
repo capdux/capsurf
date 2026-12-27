@@ -2867,6 +2867,23 @@ fn adoptSubtreeOnInsertHelper(ctx: *JSContext, node: JSValue, old_doc: JSValue, 
     }
 
     if (nt == ELEMENT_NODE && old_doc.tag == JS_TAG_OBJECT && new_doc.tag == JS_TAG_OBJECT && !jsSameObj(old_doc, new_doc)) {
+        const has_cer_v = JS_GetPropertyStr(ctx, node, "_hasCustomElementRegistry");
+        const has_cer = !jsIsException(has_cer_v) && jsToBool(ctx, has_cer_v);
+        if (jsIsException(has_cer_v)) clearExc(ctx) else JS_FreeValue(ctx, has_cer_v);
+        if (has_cer) {
+            const cer_v = JS_GetPropertyStr(ctx, node, "_customElementRegistry");
+            const is_null_cer = !jsIsException(cer_v) && (cer_v.tag == JS_TAG_NULL || cer_v.tag == JS_TAG_UNDEFINED);
+            if (jsIsException(cer_v)) clearExc(ctx) else JS_FreeValue(ctx, cer_v);
+            if (is_null_cer) {
+                const new_reg = getCeRegistryForDoc(ctx, new_doc);
+                const has_new_reg = new_reg.tag == JS_TAG_OBJECT;
+                JS_FreeValue(ctx, new_reg);
+                if (has_new_reg) {
+                    if (JS_DefinePropertyValueStr(ctx, node, "_hasCustomElementRegistry", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) < 0) clearExc(ctx);
+                    deletePropStr(ctx, node, "_customElementRegistry");
+                }
+            }
+        }
         const ac = getCeLifecycleCallback(ctx, node, "adoptedCallback", "adoptedCallback");
         if (JS_IsFunction(ctx, ac)) {
             let args: [2]JSValue = [old_doc, new_doc];

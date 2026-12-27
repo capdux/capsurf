@@ -1468,6 +1468,52 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     return JS_DupValue(ctx, child);
 }
 
+fn parsedIsNodeConnected(ctx: *JSContext, node: JSValue): bool {
+    let curr = JS_DupValue(ctx, node);
+    let depth: i32 = 0;
+    while (jsIsObject(curr) && depth < 1024) : (depth += 1) {
+        const nt = getNodeTypeInt(ctx, curr);
+        if (nt == NODE_DOCUMENT) {
+            JS_FreeValue(ctx, curr);
+            return true;
+        }
+        if (nt == NODE_DOCUMENT_FRAGMENT) {
+            const host = JS_GetPropertyStr(ctx, curr, "host");
+            if (jsToBool(ctx, host)) {
+                JS_FreeValue(ctx, curr);
+                curr = host;
+                continue;
+            }
+            JS_FreeValue(ctx, host);
+        }
+        let next_c = JS_GetPropertyStr(ctx, curr, "parentNode");
+        if (!jsToBool(ctx, next_c)) {
+            JS_FreeValue(ctx, next_c);
+            next_c = JS_GetPropertyStr(ctx, curr, "parentElement");
+        }
+        JS_FreeValue(ctx, curr);
+        curr = next_c;
+    }
+    JS_FreeValue(ctx, curr);
+    return false;
+}
+
+fn parsedCallNotifyDisconnectedCE(ctx: *JSContext, node: JSValue) {
+    const fn_v = getGlobalProp(ctx, "notifyDisconnectedCustomElements");
+    defer JS_FreeValue(ctx, fn_v);
+    if (!JS_IsFunction(ctx, fn_v)) return;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let args: [1]JSValue = [node];
+    const res = JS_Call(ctx, fn_v, g, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    } else {
+        JS_FreeValue(ctx, res);
+    }
+}
+
 @c fn qjs_parsed_element_remove_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1 || !jsIsObject(unsafe { argv[0] })) {
         return webidlThrowTypeError(ctx, "Failed to execute 'removeChild' on 'Node': parameter 1 is not of type 'Node'.");
@@ -1495,8 +1541,12 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     if (!found) {
         return webidlThrowDOMException(ctx, "NotFoundError: Node was not found", "NotFoundError");
     }
+    const was_connected = parsedIsNodeConnected(ctx, child);
     jsArraySpliceRemove(ctx, kids, @intCast(idx));
     * = JS_DefinePropertyValueStr(ctx, child, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    if (was_connected) {
+        parsedCallNotifyDisconnectedCE(ctx, child);
+    }
     return JS_DupValue(ctx, child);
 }
 

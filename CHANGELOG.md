@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3030-3031 (2026-12-28) — 🏆 **`9/9 PASS`！`CE` 三连满分突破 `120 / 161 (74.5%)`！`wpt-tier1` `1,686 / 1,933 (87.22%)`！**
+- `src/js/impl/html_shim_parser_impl.cp`：`qjs_parsed_element_remove_child` 新增 `parsedIsNodeConnected` + `parsedCallNotifyDisconnectedCE`，修复 XMLHttpRequest `text/xml` 文档 `removeChild` 派发 `disconnectedCallback`；**`custom-elements/disconnected-callbacks.html`** **`37/40 -> 40/40 PASS`**！
+- `src/js/impl/html_forms_core_impl.cp`：`qjs_select_set_selected_index` 末尾补调 `fcSyncSelectedContent`；**`custom-elements/reactions/HTMLOptionsCollection.html`** **`5/6 -> 6/6 PASS`**！
+- `src/js/impl/node_dom_core_impl.cp`：`adoptSubtreeOnInsertHelper` 跨文档领养 null-registry 节点时重置 `_hasCustomElementRegistry` 回落到 `new_doc.defaultView.customElements`；**`custom-elements/registries/Element-customElementRegistry.html`** **`10/11 -> 11/11 PASS`**！
+- 另在 `P3030` 零重编收割剩余 24 条 `CE` 失败 **`+70` 子测试**（两批合计 **`+245` 子测试**），全部 6/6 核心 CE/SW 回归零回归。
+- `test/stats.db`：`wpt-tier1` **1,686 / 1,933 (87.22%)** | 子测试 **`7,121 / 9,000` (79.12%)** | `custom-elements` **120 / 161 (74.5%)**（子测试 **`3,608 / 4,307`**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3029 (2026-12-28) — 🏆 **`9/9 PASS`！`parser-sets-attributes-and-children` `5/5 PASS` + 零重编收割 `CE +175` 子测试（子测试破 `7,000`！）**
 - `src/js/impl/index_boot_impl.cp`：将 `ibPatchNativeTextProto` 中 `Text[Symbol.hasInstance]` 安装块移至所有 early return 之前；**`custom-elements/parser/parser-sets-attributes-and-children.html`** **`4/5 -> 5/5 PASS`**（全部 8/8 核心 CE/RT/SW 回归零回归）！
 - 零重编复测前 20 条 `custom-elements` 失败用例，大收割 **`+175` 子测试**：`builtin-coverage` **`111->254/444` (+143)**、`adopted-callback` **`31->48/71` (+17)**、`disconnected-callbacks` **`28->37/40` (+9)**、`newtarget-customized-builtins` `0->2/10`、`pseudo-class-defined-customized-builtins` `2/8->4/16`、`customized-built-in-constructor-exceptions` `1->2/5`、`form-disabled-callback` `1->2/10`。
