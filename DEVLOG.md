@@ -2252,3 +2252,7 @@
 - `service-workers/` 全量复测实锤 **31 例** 统一撞上 `whpEncodeForWorker` 的 `"CapSurf can only transfer ArrayBuffers to a worker"`（待接入 `MessagePort` transfer 桥接）。
 - `preload/` 打通解析期 `modulepreload`/`preload`、`as`/`integrity` 校验、`recordResourceTiming` 去重与 `srcdoc` `<link>` `load` 派发，跃升至 `25/27 (92.6%)`（仅余 2 个 SRI + module1.js 用例）；`node_dom_core_impl.cp` 补齐 `!jsIsNull` 守卫防 `jsValToAllocSlice(jsNull())` 返回 `"null"` 误触发 SRI 失败。
 - `script-enforcement-001.html` 推至 `34/35`（仅余 `setHTMLUnsafe` 二次 `ttRequireHtml` 改为 `__capsurf_raw_setInnerHTML` 即可 `35/35`）。
+
+### Phase 2864 (2026-12-27) — 🎉 **`preload/` `27/27 (100.0%)` + `script-enforcement-001` `35/35 (100.0%)`**
+- `node_dom_core_impl.cp` 放行带 `src` 的动态 `<script type="module" src="...">` 并用 `JS_EVAL_TYPE_MODULE = 1` + `src_val` 文件名求值，让 `preload/` 成为继 `accessibility/` (`57/57`) 与 `customized-builtins/` (`28/28`) 之后又一个 **100.0%** 达标目录。
+- `element_ext_impl.cp` 的 `qjs_element_set_html_unsafe` 改调 `__capsurf_raw_setInnerHTML` 消除二次 TT 校验，`script-enforcement-001.html` 全绿（`35/35`），`trusted-types/` 达 `104/213 (48.8%)`。

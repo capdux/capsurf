@@ -8307,7 +8307,19 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
     if (jsIsException(checked_v)) return jsException();
     defer JS_FreeValue(ctx, checked_v);
     const s = extToStringVal(ctx, checked_v);
-    if (JS_SetPropertyStr(ctx, this_val, "innerHTML", s) < 0) return jsException();
+    defer JS_FreeValue(ctx, s);
+    const g_sh = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g_sh);
+    const raw_set = unsafe { JS_GetPropertyStr(ctx, g_sh, "__capsurf_raw_setInnerHTML") };
+    defer JS_FreeValue(ctx, raw_set);
+    if (JS_IsFunction(ctx, raw_set)) {
+        let rargs: [1]JSValue = [s];
+        const rr = unsafe { JS_Call(ctx, raw_set, this_val, 1, @ptrCast(&rargs[0])) };
+        if (jsIsException(rr)) return rr;
+        JS_FreeValue(ctx, rr);
+    } else {
+        if (JS_SetPropertyStr(ctx, this_val, "innerHTML", JS_DupValue(ctx, s)) < 0) return jsException();
+    }
     const r = extCallGlobal1(ctx, "__capsurf_processSubtreeTemplates", this_val);
     if (jsIsException(r)) return r;
     JS_FreeValue(ctx, r);

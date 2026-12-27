@@ -1322,7 +1322,26 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
             const cstr = ndcDupeZ(alloc, code_str);
             if (cs := cstr) {
                 defer unsafe { alloc.free(cs); }
-                const ev_r = JS_Eval(ctx, cs.ptr, code_str.len, "<script>", 0);
+                let is_mod_eval = false;
+                const mt_v = nodeGetAttr(ctx, node, "type");
+                if (!jsIsNull(mt_v) && !jsIsUndefined(mt_v)) {
+                    if (mt_s := jsValToAllocSlice(ctx, mt_v, alloc)) {
+                        is_mod_eval = std.ascii.eqlIgnoreCase(trimAscii(mt_s), "module");
+                        unsafe { alloc.free(mt_s); }
+                    }
+                }
+                JS_FreeValue(ctx, mt_v);
+                let ev_r = jsUndefined();
+                if (is_mod_eval) {
+                    const msrc_s = jsValToAllocSlice(ctx, src_val, alloc);
+                    defer if (ms := msrc_s) unsafe { alloc.free(ms); }
+                    const mfn_z = if (ms := msrc_s) ndcDupeZ(alloc, ms) else null;
+                    defer if (mz := mfn_z) unsafe { alloc.free(mz); }
+                    const mfn_ptr: [*:0]const u8 = if (mz := mfn_z) mz.ptr else "<module>";
+                    ev_r = JS_Eval(ctx, cs.ptr, code_str.len, mfn_ptr, 1);
+                } else {
+                    ev_r = JS_Eval(ctx, cs.ptr, code_str.len, "<script>", 0);
+                }
                 if (jsIsException(ev_r)) {
                     const exc = JS_GetException(ctx);
                     const cons = JS_GetPropertyStr(ctx, g, "console");
@@ -1698,8 +1717,8 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                 if (is_js) {
                     const has_nomodule = nodeHasAttr(ctx, node, "nomodule") || getPropBool(ctx, node, "noModule");
                     if (!is_module && has_nomodule) return;
-                    if (is_module) return;
                     const has_src_attr = nodeHasAttr(ctx, node, "src");
+                    if (is_module && !has_src_attr) return;
                     const raw_src_attr = nodeGetAttr(ctx, node, "src");
                     defer JS_FreeValue(ctx, raw_src_attr);
 
