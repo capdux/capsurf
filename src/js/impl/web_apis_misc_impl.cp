@@ -3109,7 +3109,9 @@ fn navDispatchErrorEvent(ctx: *JSContext, nav_obj: JSValue, err_val: JSValue) {
                         if (fname.len == 0 || fname[0] == '<') continue;
                         const ln = std.fmt.parseInt(i32, line_s, 10) catch continue;
                         const cn = std.fmt.parseInt(i32, col_s, 10) catch continue;
-                        filename_val = jsNewString(ctx, fname);
+                        if (std.mem.indexOf(u8, fname, "://") != null) {
+                            filename_val = jsNewString(ctx, fname);
+                        }
                         if (ln > 0) lineno_val = ln;
                         if (cn > 0) colno_val = cn;
                         break;
@@ -3349,11 +3351,9 @@ fn navCommitDeferredSwap(
     let nt_len: usize = 0;
     const nt_ptr = wmToStringSlice(ctx, nt_val, &nt_len);
     const nt_slice = if (nt_ptr != null) unsafe { nt_ptr.?[0..nt_len] } else "";
+    navDispatchSimpleEvent(ctx, realm_g, "pagehide");
     navMaybeNavigateIframe(ctx, top_g, realm_g, target_url_val, nt_slice);
     if (nt_ptr != null) JS_FreeCString(ctx, nt_ptr);
-    if (!navIsIframeRealm(ctx, realm_g)) {
-        navDispatchSimpleEvent(ctx, realm_g, "pagehide");
-    }
 }
 
 @c fn qjs_nav_defer_on_ok(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {

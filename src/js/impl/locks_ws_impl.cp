@@ -22,6 +22,7 @@ import {
     JS_GetGlobalObject,
     JS_GetRuntime,
     JS_GetPropertyStr,
+    JS_GetPropertyUint32,
     JS_SetPropertyStr,
     JS_SetPropertyUint32,
     JS_DefinePropertyValueStr,
@@ -42,6 +43,7 @@ import {
     JS_DupValue,
     JS_GetOpaque,
     JS_SetOpaque,
+    JS_IsArray,
     JS_IsFunction,
     JS_PROP_C_W_E,
     JS_PROP_CONFIGURABLE,
@@ -1062,6 +1064,83 @@ fn lwIsWhitespace(c: u8): bool {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0B || c == 0x0C;
 }
 
+fn lwAsciiLower(c: u8): u8 {
+    if (c >= 'A' && c <= 'Z') return c + 32;
+    return c;
+}
+
+fn lwIsAsciiWs(c: u8): bool {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0c;
+}
+
+fn lwTrimAscii(s: []const u8): []const u8 {
+    let start: usize = 0;
+    let end: usize = s.len;
+    while (start < end && lwIsAsciiWs(s[start])) : (start += 1) {}
+    while (end > start && lwIsAsciiWs(s[end - 1])) : (end -= 1) {}
+    return s[start..end];
+}
+
+fn lwEqlAsciiIgnoreCase(a: []const u8, b: []const u8): bool {
+    if (a.len != b.len) return false;
+    let i: usize = 0;
+    while (i < a.len) : (i += 1) {
+        if (lwAsciiLower(a[i]) != lwAsciiLower(b[i])) return false;
+    }
+    return true;
+}
+
+fn lwDirectiveValueHasNone(val: []const u8): bool {
+    let i: usize = 0;
+    while (i < val.len) {
+        while (i < val.len && lwIsAsciiWs(val[i])) : (i += 1) {}
+        const tok_start = i;
+        while (i < val.len && !lwIsAsciiWs(val[i])) : (i += 1) {}
+        if (i > tok_start && lwEqlAsciiIgnoreCase(val[tok_start..i], "'none'")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn lwHeaderHasConnectSrcNone(hdr: []const u8): bool {
+    let pol_start: usize = 0;
+    let pi: usize = 0;
+    while (pi <= hdr.len) : (pi += 1) {
+        if (pi == hdr.len || hdr[pi] == ',') {
+            const pol = lwTrimAscii(hdr[pol_start..pi]);
+            pol_start = pi + 1;
+            if (pol.len == 0) continue;
+            let has_connect_src = false;
+            let connect_blocks = false;
+            let default_blocks = false;
+            let dir_start: usize = 0;
+            let di: usize = 0;
+            while (di <= pol.len) : (di += 1) {
+                if (di == pol.len || pol[di] == ';') {
+                    const dir = lwTrimAscii(pol[dir_start..di]);
+                    dir_start = di + 1;
+                    if (dir.len == 0) continue;
+                    let name_end: usize = 0;
+                    while (name_end < dir.len && !lwIsAsciiWs(dir[name_end])) : (name_end += 1) {}
+                    const name = dir[0..name_end];
+                    const rest = if (name_end < dir.len) lwTrimAscii(dir[name_end..]) else "";
+                    if (lwEqlAsciiIgnoreCase(name, "connect-src")) {
+                        has_connect_src = true;
+                        if (lwDirectiveValueHasNone(rest)) connect_blocks = true;
+                    } else if (lwEqlAsciiIgnoreCase(name, "default-src")) {
+                        if (lwDirectiveValueHasNone(rest)) default_blocks = true;
+                    }
+                }
+            }
+            if ((has_connect_src && connect_blocks) || (!has_connect_src && default_blocks)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 fn lwHasWhitespace(s: []const u8): bool {
     for (c of s) {
         if (lwIsWhitespace(c)) return true;
@@ -1381,29 +1460,113 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
     * = unsafe { JS_SetPropertyStr(ctx, obj, "onclose", jsNull()) };
     * = unsafe { JS_SetPropertyStr(ctx, obj, "onmessage", jsNull()) };
 
-    // CSP connect-src / default-src check (registered by wpt_native_runner.cp).
+    // CSP connect-src / default-src check.
+    // Prefer active iframe window's _cspHdr / _cspRoHdr over top-level policy.
     // When blocked, dispatch a SecurityPolicyViolationEvent on document (bubbles to window/self)
     // and throw SecurityError (ignored by trusted-types/support/csp-violations.js sentinel).
-    const check_connect_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_check_connect_src") };
-    if (JS_IsFunction(ctx, check_connect_fn)) {
-        let cargs: [1]JSValue = [ws_url_check];
-        const allowed_res = unsafe { JS_Call(ctx, check_connect_fn, g, 1, @ptrCast(&cargs[0])) };
-        JS_FreeValue(ctx, check_connect_fn);
-        let connect_blocked = false;
-        if (!jsIsException(allowed_res)) {
-            connect_blocked = !jsToBool(ctx, allowed_res);
-            JS_FreeValue(ctx, allowed_res);
+    let connect_blocked = false;
+    let connect_report_only = false;
+    let use_iframe_policy = false;
+    let iframe_doc_obj = jsUndefined();
+    let iframe_orig_pol = jsUndefined();
+    let iframe_doc_uri = jsUndefined();
+
+    const win_stk = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_active_window_stack") };
+    if (!jsIsException(win_stk) && JS_IsArray(win_stk)) {
+        const len_v = unsafe { JS_GetPropertyStr(ctx, win_stk, "length") };
+        let stk_len: i32 = 0;
+        if (!jsIsException(len_v)) {
+            * = unsafe { JS_ToInt32(ctx, &stk_len, len_v) };
+            JS_FreeValue(ctx, len_v);
         } else {
             JS_FreeValue(ctx, JS_GetException(ctx));
         }
-        if (connect_blocked) {
-            const spv_ctor = unsafe { JS_GetPropertyStr(ctx, g, "SecurityPolicyViolationEvent") };
-            const doc_obj = unsafe { JS_GetPropertyStr(ctx, g, "document") };
-            const init_obj = JS_NewObject(ctx);
-            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true)) };
-            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(false)) };
-            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "composed", jsBool(true)) };
+        if (stk_len > 0) {
+            const top_win = unsafe { JS_GetPropertyUint32(ctx, win_stk, @as(u32, @intCast(stk_len - 1))) };
+            if (!jsIsException(top_win) && top_win.tag == JS_TAG_OBJECT) {
+                const hdr_v = unsafe { JS_GetPropertyStr(ctx, top_win, "_cspHdr") };
+                if (!jsIsException(hdr_v) && hdr_v.tag == JS_TAG_STRING) {
+                    let hlen: usize = 0;
+                    const hptr = unsafe { JS_ToCStringLen2(ctx, &hlen, hdr_v, 0) };
+                    if (hptr != null) {
+                        const hslice = unsafe { hptr.?[0..hlen] };
+                        if (lwHeaderHasConnectSrcNone(hslice)) {
+                            connect_blocked = true;
+                            use_iframe_policy = true;
+                            iframe_orig_pol = JS_DupValue(ctx, hdr_v);
+                        }
+                        unsafe { JS_FreeCString(ctx, hptr); }
+                    }
+                    JS_FreeValue(ctx, hdr_v);
+                } else {
+                    if (jsIsException(hdr_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, hdr_v);
+                }
+                if (!connect_blocked) {
+                    const ro_v = unsafe { JS_GetPropertyStr(ctx, top_win, "_cspRoHdr") };
+                    if (!jsIsException(ro_v) && ro_v.tag == JS_TAG_STRING) {
+                        let rlen: usize = 0;
+                        const rptr = unsafe { JS_ToCStringLen2(ctx, &rlen, ro_v, 0) };
+                        if (rptr != null) {
+                            const rslice = unsafe { rptr.?[0..rlen] };
+                            if (lwHeaderHasConnectSrcNone(rslice)) {
+                                connect_report_only = true;
+                                use_iframe_policy = true;
+                                iframe_orig_pol = JS_DupValue(ctx, ro_v);
+                            }
+                            unsafe { JS_FreeCString(ctx, rptr); }
+                        }
+                        JS_FreeValue(ctx, ro_v);
+                    } else {
+                        if (jsIsException(ro_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, ro_v);
+                    }
+                }
+                if (use_iframe_policy) {
+                    iframe_doc_obj = unsafe { JS_GetPropertyStr(ctx, top_win, "document") };
+                    if (!jsIsException(iframe_doc_obj) && iframe_doc_obj.tag == JS_TAG_OBJECT) {
+                        iframe_doc_uri = unsafe { JS_GetPropertyStr(ctx, iframe_doc_obj, "URL") };
+                    } else if (jsIsException(iframe_doc_obj)) {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                        iframe_doc_obj = jsUndefined();
+                    }
+                }
+            } else if (jsIsException(top_win)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+            JS_FreeValue(ctx, top_win);
+        }
+    } else if (jsIsException(win_stk)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    JS_FreeValue(ctx, win_stk);
 
+    if (!use_iframe_policy) {
+        const check_connect_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_check_connect_src") };
+        if (JS_IsFunction(ctx, check_connect_fn)) {
+            let cargs: [1]JSValue = [ws_url_check];
+            const allowed_res = unsafe { JS_Call(ctx, check_connect_fn, g, 1, @ptrCast(&cargs[0])) };
+            JS_FreeValue(ctx, check_connect_fn);
+            if (!jsIsException(allowed_res)) {
+                connect_blocked = !jsToBool(ctx, allowed_res);
+                JS_FreeValue(ctx, allowed_res);
+            } else {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+        } else {
+            JS_FreeValue(ctx, check_connect_fn);
+        }
+    }
+
+    if (connect_blocked || connect_report_only) {
+        const spv_ctor = unsafe { JS_GetPropertyStr(ctx, g, "SecurityPolicyViolationEvent") };
+        const doc_obj = if (use_iframe_policy && iframe_doc_obj.tag == JS_TAG_OBJECT) JS_DupValue(ctx, iframe_doc_obj) else unsafe { JS_GetPropertyStr(ctx, g, "document") };
+        const init_obj = JS_NewObject(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true)) };
+        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(false)) };
+        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "composed", jsBool(true)) };
+
+        if (use_iframe_policy && !jsIsException(iframe_doc_uri) && iframe_doc_uri.tag == JS_TAG_STRING) {
+            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "documentURI", JS_DupValue(ctx, iframe_doc_uri)) };
+        } else {
             const doc_uri_prop = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_csp_doc_uri") };
             if (!jsIsException(doc_uri_prop) && doc_uri_prop.tag == JS_TAG_STRING) {
                 * = unsafe { JS_SetPropertyStr(ctx, init_obj, "documentURI", doc_uri_prop) };
@@ -1411,11 +1574,15 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
                 if (jsIsException(doc_uri_prop)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, doc_uri_prop);
                 * = unsafe { JS_SetPropertyStr(ctx, init_obj, "documentURI", jsNewString(ctx, base_href)) };
             }
+        }
 
-            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "blockedURI", JS_DupValue(ctx, ws_url_check)) };
-            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "effectiveDirective", jsNewString(ctx, "connect-src")) };
-            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "violatedDirective", jsNewString(ctx, "connect-src")) };
+        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "blockedURI", JS_DupValue(ctx, ws_url_check)) };
+        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "effectiveDirective", jsNewString(ctx, "connect-src")) };
+        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "violatedDirective", jsNewString(ctx, "connect-src")) };
 
+        if (use_iframe_policy && iframe_orig_pol.tag == JS_TAG_STRING) {
+            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "originalPolicy", JS_DupValue(ctx, iframe_orig_pol)) };
+        } else {
             const orig_pol_prop = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_csp_orig_policy") };
             if (!jsIsException(orig_pol_prop) && orig_pol_prop.tag == JS_TAG_STRING) {
                 * = unsafe { JS_SetPropertyStr(ctx, init_obj, "originalPolicy", orig_pol_prop) };
@@ -1423,38 +1590,47 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
                 if (jsIsException(orig_pol_prop)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, orig_pol_prop);
                 * = unsafe { JS_SetPropertyStr(ctx, init_obj, "originalPolicy", jsNewString(ctx, "connect-src 'none'")) };
             }
+        }
 
-            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "disposition", jsNewString(ctx, "enforce")) };
-            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "sample", jsNewString(ctx, "")) };
-            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "statusCode", jsInt(200)) };
+        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "disposition", jsNewString(ctx, if (connect_report_only && !connect_blocked) "report" else "enforce")) };
+        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "sample", jsNewString(ctx, "")) };
+        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "statusCode", jsInt(200)) };
 
-            if (JS_IsFunction(ctx, spv_ctor)) {
-                let ev_args: [2]JSValue = [jsNewString(ctx, "securitypolicyviolation"), init_obj];
-                const ev = unsafe { JS_CallConstructor(ctx, spv_ctor, 2, @ptrCast(&ev_args[0])) };
-                JS_FreeValue(ctx, ev_args[0]);
-                if (!jsIsException(ev)) {
-                    const target = if (!jsIsUndefined(doc_obj) && !jsIsNull(doc_obj) && doc_obj.tag == JS_TAG_OBJECT) doc_obj else g;
-                    const disp_fn = unsafe { JS_GetPropertyStr(ctx, target, "dispatchEvent") };
-                    if (JS_IsFunction(ctx, disp_fn)) {
-                        let dargs: [1]JSValue = [ev];
-                        const dres = unsafe { JS_Call(ctx, disp_fn, target, 1, @ptrCast(&dargs[0])) };
-                        if (jsIsException(dres)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, dres);
-                    }
-                    JS_FreeValue(ctx, disp_fn);
-                    JS_FreeValue(ctx, ev);
-                } else {
-                    JS_FreeValue(ctx, JS_GetException(ctx));
+        if (JS_IsFunction(ctx, spv_ctor)) {
+            let ev_args: [2]JSValue = [jsNewString(ctx, "securitypolicyviolation"), init_obj];
+            const ev = unsafe { JS_CallConstructor(ctx, spv_ctor, 2, @ptrCast(&ev_args[0])) };
+            JS_FreeValue(ctx, ev_args[0]);
+            if (!jsIsException(ev)) {
+                const target = if (!jsIsUndefined(doc_obj) && !jsIsNull(doc_obj) && doc_obj.tag == JS_TAG_OBJECT) doc_obj else g;
+                const disp_fn = unsafe { JS_GetPropertyStr(ctx, target, "dispatchEvent") };
+                if (JS_IsFunction(ctx, disp_fn)) {
+                    let dargs: [1]JSValue = [ev];
+                    const dres = unsafe { JS_Call(ctx, disp_fn, target, 1, @ptrCast(&dargs[0])) };
+                    if (jsIsException(dres)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, dres);
                 }
+                JS_FreeValue(ctx, disp_fn);
+                JS_FreeValue(ctx, ev);
+            } else {
+                JS_FreeValue(ctx, JS_GetException(ctx));
             }
-            JS_FreeValue(ctx, init_obj);
-            JS_FreeValue(ctx, doc_obj);
-            JS_FreeValue(ctx, spv_ctor);
+        }
+        JS_FreeValue(ctx, init_obj);
+        JS_FreeValue(ctx, doc_obj);
+        JS_FreeValue(ctx, spv_ctor);
+        if (use_iframe_policy) {
+            JS_FreeValue(ctx, iframe_doc_obj);
+            JS_FreeValue(ctx, iframe_orig_pol);
+            JS_FreeValue(ctx, iframe_doc_uri);
+        }
+        if (connect_blocked) {
             JS_FreeValue(ctx, ws_url_check);
             JS_FreeValue(ctx, obj);
             return webidlThrowDOMException(ctx, "Refused to connect to WebSocket because it violates the Content Security Policy.", "SecurityError");
         }
-    } else {
-        JS_FreeValue(ctx, check_connect_fn);
+    } else if (use_iframe_policy) {
+        JS_FreeValue(ctx, iframe_doc_obj);
+        JS_FreeValue(ctx, iframe_orig_pol);
+        JS_FreeValue(ctx, iframe_doc_uri);
     }
     JS_FreeValue(ctx, ws_url_check);
 

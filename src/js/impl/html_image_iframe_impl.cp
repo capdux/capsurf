@@ -4021,12 +4021,18 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\        frameHistoryEntries.push({ state: state, url: curUrl });
             \\        frameHistoryIdx = frameHistoryEntries.length - 1;
             \\        frameHistoryState = state;
+            \\        if (win.navigation && typeof pageGlobal.__capsurf_nav_sync_history === "function") {
+            \\          pageGlobal.__capsurf_nav_sync_history(win.navigation, "push", curUrl, frameHistoryIdx, state, false);
+            \\        }
             \\      },
             \\      replaceState: function (state, unused, url) {
             \\        applyFrameHistoryUrl(url);
             \\        var curUrl = (win.location && win.location.href) || frameHistoryEntries[frameHistoryIdx].url;
             \\        frameHistoryEntries[frameHistoryIdx] = { state: state, url: curUrl };
             \\        frameHistoryState = state;
+            \\        if (win.navigation && typeof pageGlobal.__capsurf_nav_sync_history === "function") {
+            \\          pageGlobal.__capsurf_nav_sync_history(win.navigation, "replace", curUrl, frameHistoryIdx, state, false);
+            \\        }
             \\      }
             \\    };
             \\  }
@@ -4417,6 +4423,12 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\  if (dbgLog) dbgLog("scripts url=" + String(doc.URL || "about:blank") + " count=" + scripts.length + " sync=" + syncInline);
             \\  var policies = [];
             \\  if (opts && opts.cspHeader) policies.push(String(opts.cspHeader));
+            \\  var roPolicies = [];
+            \\  if (opts && opts.cspRoHeader) roPolicies.push(String(opts.cspRoHeader));
+            \\  if (win) {
+            \\    if (opts && opts.cspHeader) win._cspHdr = String(opts.cspHeader);
+            \\    if (opts && opts.cspRoHeader) win._cspRoHdr = String(opts.cspRoHeader);
+            \\  }
             \\  var metaRefresh = null;
             \\  function scanMeta(node) {
             \\    if (!node) return;
@@ -4471,7 +4483,10 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\    var saved = {
             \\      document: gg.document, location: gg.location, self: gg.self, parent: gg.parent,
             \\      top: gg.top, frames: gg.frames, frameElement: gg.frameElement,
-            \\      addEventListener: gg.addEventListener, removeEventListener: gg.removeEventListener
+            \\      addEventListener: gg.addEventListener, removeEventListener: gg.removeEventListener,
+            \\      _cspHdr: gg._cspHdr, _cspRoHdr: gg._cspRoHdr,
+            \\      __capsurf_csp_orig_policy: gg.__capsurf_csp_orig_policy,
+            \\      __capsurf_csp_doc_uri: gg.__capsurf_csp_doc_uri
             \\    };
             \\    try { Object.defineProperty(gg, "document", { value: doc, writable: false, configurable: true, enumerable: true }); } catch (e) {}
             \\    try { gg.self = win; } catch (e) {}
@@ -4481,6 +4496,18 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\    try { gg.frameElement = win.frameElement; } catch (e) {}
             \\    try { gg.addEventListener = win.addEventListener.bind(win); } catch (e) {}
             \\    try { gg.removeEventListener = win.removeEventListener.bind(win); } catch (e) {}
+            \\    if (win) {
+            \\      try { gg._cspHdr = win._cspHdr || ""; } catch (e) {}
+            \\      try { gg._cspRoHdr = win._cspRoHdr || ""; } catch (e) {}
+            \\      if (win._cspHdr) {
+            \\        try { gg.__capsurf_csp_orig_policy = win._cspHdr; } catch (e) {}
+            \\      }
+            \\      try { gg.__capsurf_csp_doc_uri = String(doc.URL || "about:blank"); } catch (e) {}
+            \\      if (!win._ttCspConfigured && (win._cspHdr || win._cspRoHdr) && typeof gg.__capsurf_configure_iframe_tt_csp === "function") {
+            \\        win._ttCspConfigured = true;
+            \\        try { gg.__capsurf_configure_iframe_tt_csp(win._cspHdr || "", win._cspRoHdr || ""); } catch (e) {}
+            \\      }
+            \\    }
             \\    try { return fn(); } finally {
             \\      try { Object.defineProperty(gg, "document", { value: saved.document, writable: false, configurable: true, enumerable: true }); } catch (e) {}
             \\      try { gg.self = saved.self; } catch (e) {}
@@ -4490,6 +4517,10 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\      try { gg.frameElement = saved.frameElement; } catch (e) {}
             \\      try { gg.addEventListener = saved.addEventListener; } catch (e) {}
             \\      try { gg.removeEventListener = saved.removeEventListener; } catch (e) {}
+            \\      try { gg._cspHdr = saved._cspHdr; } catch (e) {}
+            \\      try { gg._cspRoHdr = saved._cspRoHdr; } catch (e) {}
+            \\      try { gg.__capsurf_csp_orig_policy = saved.__capsurf_csp_orig_policy; } catch (e) {}
+            \\      try { gg.__capsurf_csp_doc_uri = saved.__capsurf_csp_doc_uri; } catch (e) {}
             \\    }
             \\  }
             \\  function runCode(code, isModule, scriptUrl) {
@@ -7951,6 +7982,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\        var ct = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-type") : null;
             \\        var rp = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("referrer-policy") : null;
             \\        var cspHdr = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-security-policy") : null;
+            \\        var cspRoHdr = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-security-policy-report-only") : null;
             \\        var mimeInfo = (ct && typeof globalThis.__capsurf_extractMimeInfo === "function") ? globalThis.__capsurf_extractMimeInfo(ct) : null;
             \\        var headerMime = mimeInfo ? (mimeInfo.essence || null) : (ct ? String(ct).split(";")[0].trim().toLowerCase() : null);
             \\        var rawCs = mimeInfo ? mimeInfo.charset : ((ct && typeof globalThis.__capsurf_extractCharsetFromContentType === "function") ? globalThis.__capsurf_extractCharsetFromContentType(ct) : null);
@@ -7990,11 +8022,11 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\            } else {
             \\              for (var bi3 = 0; bi3 < bytes.length; bi3++) txt += String.fromCharCode(bytes[bi3]);
             \\            }
-            \\            return { html: txt, charset: charset || null, mimeType: headerMime, referrerPolicy: rp, cspHeader: cspHdr, finalUrl: finalResUrl };
+            \\            return { html: txt, charset: charset || null, mimeType: headerMime, referrerPolicy: rp, cspHeader: cspHdr, cspRoHeader: cspRoHdr, finalUrl: finalResUrl };
             \\          });
             \\        }
             \\        return res.text().then(function (txt) {
-            \\          return { html: txt, charset: headerCharset, mimeType: headerMime, referrerPolicy: rp, cspHeader: cspHdr, finalUrl: finalResUrl };
+            \\          return { html: txt, charset: headerCharset, mimeType: headerMime, referrerPolicy: rp, cspHeader: cspHdr, cspRoHeader: cspRoHdr, finalUrl: finalResUrl };
             \\        });
             \\      }).catch(function (err) {
             \\        var fallbackMethod = (navOpts && navOpts.method) ? String(navOpts.method) : "GET";
@@ -8235,11 +8267,15 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      return;
             \\    }
             \\    iframeEl._cspFrameAncestorsBlocked = false;
-            \\    return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, finalNavUrl, result.html, { charset: result.charset, mimeType: result.mimeType })).then(function () {
+            \\    return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, finalNavUrl, result.html, { charset: result.charset, mimeType: result.mimeType, cspHeader: result.cspHeader || null, cspRoHeader: result.cspRoHeader || null })).then(function () {
             \\      if (iframeEl._navSeq !== seq) return;
             \\      if (result && result.referrerPolicy) {
             \\        if (iframeEl._contentWindow) iframeEl._contentWindow.__capsurf_referrer_policy = result.referrerPolicy;
             \\        if (iframeEl._contentDocument) iframeEl._contentDocument._referrerPolicy = result.referrerPolicy;
+            \\      }
+            \\      if (iframeEl._contentWindow) {
+            \\        if (result && result.cspHeader) iframeEl._contentWindow._cspHdr = String(result.cspHeader);
+            \\        if (result && result.cspRoHeader) iframeEl._contentWindow._cspRoHdr = String(result.cspRoHeader);
             \\      }
             \\      if (result && result.cspHeader) {
             \\        var cspMatch = String(result.cspHeader).match(/(?:^|;)\s*sandbox(?:\s+([^;]*))?(?:;|$)/i);

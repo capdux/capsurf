@@ -9948,6 +9948,31 @@ fn wptMakeHttpMetaJson(
     return jsBool(true);
 }
 
+@c fn wptNativeConfigureIframeTtCsp(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc >= 1 && unsafe { argv[0] }.tag == JS_TAG_STRING) {
+        let len0: usize = 0;
+        const p0 = JS_ToCStringLen2(raw_ctx, &len0, unsafe { argv[0] }, 0);
+        if (p0 != null) {
+            if (len0 > 0) {
+                ttConfigureCspFromHeaderWithMode(raw_ctx, unsafe { p0.?[0..len0] }, false);
+            }
+            unsafe { JS_FreeCString(raw_ctx, p0); }
+        }
+    }
+    if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_STRING) {
+        let len1: usize = 0;
+        const p1 = JS_ToCStringLen2(raw_ctx, &len1, unsafe { argv[1] }, 0);
+        if (p1 != null) {
+            if (len1 > 0) {
+                ttConfigureCspFromHeaderWithMode(raw_ctx, unsafe { p1.?[0..len1] }, true);
+            }
+            unsafe { JS_FreeCString(raw_ctx, p1); }
+        }
+    }
+    return jsUndefined();
+}
+
 fn wptAppendJsonEscaped(alloc: std.mem.Allocator, out: *OwnedBytes, s: []const u8) {
     const hex = "0123456789abcdef";
     for (c of s) {
@@ -10908,6 +10933,76 @@ fn wptDispatchRawHttpRequest(
             return wptMakeHttpMetaJson(raw_ctx, alloc, status_code, status_text, raw_url, hdr_json, "");
         }
         return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "\"content-type\":\"text/plain\"", "Missing location");
+    }
+
+    if (std.mem.endsWith(u8, path_no_q, "/service-workers/service-worker/resources/redirect.py")) {
+        const loc_opt = wptQueryParamAlloc(alloc, query, "Redirect");
+        if (loc := loc_opt) {
+            defer unsafe { alloc.free(loc); }
+            let status_code: u16 = 302;
+            let status_text: []const u8 = "Found";
+            const st_opt = wptQueryParamAlloc(alloc, query, "Status");
+            if (st_str := st_opt) {
+                defer unsafe { alloc.free(st_str); }
+                const parsed = std.fmt.parseInt(u16, st_str, 10) catch 302;
+                if (parsed == 301) {
+                    status_code = 301;
+                    status_text = "Moved Permanently";
+                } else if (parsed == 302) {
+                    status_code = 302;
+                    status_text = "Found";
+                } else if (parsed == 303) {
+                    status_code = 303;
+                    status_text = "See Other";
+                } else if (parsed == 307) {
+                    status_code = 307;
+                    status_text = "Temporary Redirect";
+                } else if (parsed == 308) {
+                    status_code = 308;
+                    status_text = "Permanent Redirect";
+                }
+            }
+            let loc_esc_buf: [2048]u8 = undefined;
+            const esc_loc = wptEscapeJsonString(loc, &loc_esc_buf);
+            let hdr_buf: [3072]u8 = undefined;
+            let hdr_len: usize = 0;
+            const p0 = std.fmt.bufPrint(hdr_buf[hdr_len..], "\"location\":\"{s}\"", .{esc_loc}) catch "";
+            hdr_len += p0.len;
+            const ao_opt = wptQueryParamAlloc(alloc, query, "ACAOrigin");
+            if (ao := ao_opt) {
+                defer unsafe { alloc.free(ao); }
+                let ao_esc_buf: [512]u8 = undefined;
+                const esc_ao = wptEscapeJsonString(ao, &ao_esc_buf);
+                const p = std.fmt.bufPrint(hdr_buf[hdr_len..], ",\"access-control-allow-origin\":\"{s}\"", .{esc_ao}) catch "";
+                hdr_len += p.len;
+            }
+            const ac_opt = wptQueryParamAlloc(alloc, query, "ACACredentials");
+            if (ac := ac_opt) {
+                defer unsafe { alloc.free(ac); }
+                let ac_esc_buf: [128]u8 = undefined;
+                const esc_ac = wptEscapeJsonString(ac, &ac_esc_buf);
+                const p = std.fmt.bufPrint(hdr_buf[hdr_len..], ",\"access-control-allow-credentials\":\"{s}\"", .{esc_ac}) catch "";
+                hdr_len += p.len;
+            }
+            const ah_opt = wptQueryParamAlloc(alloc, query, "ACAHeaders");
+            if (ah := ah_opt) {
+                defer unsafe { alloc.free(ah); }
+                let ah_esc_buf: [512]u8 = undefined;
+                const esc_ah = wptEscapeJsonString(ah, &ah_esc_buf);
+                const p = std.fmt.bufPrint(hdr_buf[hdr_len..], ",\"access-control-allow-headers\":\"{s}\"", .{esc_ah}) catch "";
+                hdr_len += p.len;
+            }
+            const ae_opt = wptQueryParamAlloc(alloc, query, "ACEHeaders");
+            if (ae := ae_opt) {
+                defer unsafe { alloc.free(ae); }
+                let ae_esc_buf: [512]u8 = undefined;
+                const esc_ae = wptEscapeJsonString(ae, &ae_esc_buf);
+                const p = std.fmt.bufPrint(hdr_buf[hdr_len..], ",\"access-control-expose-headers\":\"{s}\"", .{esc_ae}) catch "";
+                hdr_len += p.len;
+            }
+            return wptMakeHttpMetaJson(raw_ctx, alloc, status_code, status_text, raw_url, hdr_buf[0..hdr_len], "");
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "\"content-type\":\"text/plain\"", "Missing Redirect");
     }
 
     if (std.mem.endsWith(u8, path_no_q, "/common/slow.py")) {
@@ -15203,6 +15298,10 @@ pub struct WptNativeRunner {
             defer ctx.freeValue(g_tt_nav);
             const js_url_tt_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckJsUrlTt, "__capsurf_native_check_js_url_tt", 1, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_native_check_js_url_tt", js_url_tt_fn);
+            const connect_src_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckConnectSrc, "__capsurf_native_check_connect_src", 1, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_native_check_connect_src", connect_src_csp_fn);
+            const cfg_iframe_tt_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeConfigureIframeTtCsp, "__capsurf_configure_iframe_tt_csp", 2, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_configure_iframe_tt_csp", cfg_iframe_tt_csp_fn);
         }
         if (g_wpt_csp_count > 0) {
             const allow_eval_all = wptAreAllPoliciesAllowEval(g_wpt_csp_policies[0..g_wpt_csp_count]);
@@ -15217,8 +15316,6 @@ pub struct WptNativeRunner {
                 * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_csp_allow_js_url", jsBool(allow_js_url_all));
                 const js_url_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckJsUrlCsp, "__capsurf_native_check_js_url_csp", 1, JS_CFUNC_generic, 0);
                 * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_native_check_js_url_csp", js_url_csp_fn);
-                const connect_src_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckConnectSrc, "__capsurf_native_check_connect_src", 1, JS_CFUNC_generic, 0);
-                * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_native_check_connect_src", connect_src_csp_fn);
                 const tt_eval_check_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeTtCheckScriptEval, "__capsurf_native_tt_check_eval", 2, JS_CFUNC_generic, 0);
                 * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_native_tt_check_eval", tt_eval_check_fn);
             }
