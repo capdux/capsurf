@@ -80,6 +80,7 @@ import {
 } from "../webidl_runtime.cp";
 import { ttRequireHtml, ttRequireScript } from "./trusted_types_impl.cp";
 import { recordResourceTimingForWindow, recordResourceTimingWithBlocking, recordResourceTimingWithSizes } from "./performance_impl.cp";
+import { registerScopedRegistryDoc } from "./html_element_impl.cp";
 
 @c {
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
@@ -2922,16 +2923,56 @@ fn adoptSubtreeOnInsertHelper(ctx: *JSContext, node: JSValue, old_doc: JSValue, 
         if (jsIsException(has_cer_v)) clearExc(ctx) else JS_FreeValue(ctx, has_cer_v);
         if (has_cer) {
             const cer_v = JS_GetPropertyStr(ctx, node, "_customElementRegistry");
-            const is_null_cer = !jsIsException(cer_v) && (cer_v.tag == JS_TAG_NULL || cer_v.tag == JS_TAG_UNDEFINED);
-            if (jsIsException(cer_v)) clearExc(ctx) else JS_FreeValue(ctx, cer_v);
-            if (is_null_cer) {
-                const new_reg = getCeRegistryForDoc(ctx, new_doc);
-                const has_new_reg = new_reg.tag == JS_TAG_OBJECT;
-                JS_FreeValue(ctx, new_reg);
-                if (has_new_reg) {
-                    if (JS_DefinePropertyValueStr(ctx, node, "_hasCustomElementRegistry", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) < 0) clearExc(ctx);
-                    deletePropStr(ctx, node, "_customElementRegistry");
+            if (jsIsException(cer_v)) {
+                clearExc(ctx);
+            } else {
+                const is_null_cer = cer_v.tag == JS_TAG_NULL || cer_v.tag == JS_TAG_UNDEFINED;
+                if (is_null_cer) {
+                    const new_reg = getCeRegistryForDoc(ctx, new_doc);
+                    const has_new_reg = new_reg.tag == JS_TAG_OBJECT;
+                    JS_FreeValue(ctx, new_reg);
+                    if (has_new_reg) {
+                        if (JS_DefinePropertyValueStr(ctx, node, "_hasCustomElementRegistry", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) < 0) clearExc(ctx);
+                        deletePropStr(ctx, node, "_customElementRegistry");
+                    }
+                } else if (cer_v.tag == JS_TAG_OBJECT) {
+                    registerScopedRegistryDoc(ctx, cer_v, new_doc);
+                    let is_scoped_cer = false;
+                    const sc_v = JS_GetPropertyStr(ctx, cer_v, "_scoped");
+                    if (jsIsException(sc_v)) {
+                        clearExc(ctx);
+                    } else {
+                        is_scoped_cer = jsToBool(ctx, sc_v);
+                        JS_FreeValue(ctx, sc_v);
+                    }
+                    if (!is_scoped_cer) {
+                        let is_custom_state = false;
+                        const st_v = JS_GetPropertyStr(ctx, node, "_customElementState");
+                        if (jsIsException(st_v)) {
+                            clearExc(ctx);
+                        } else {
+                            if (st_v.tag == JS_TAG_STRING) {
+                                let slen: usize = 0;
+                                const scs = JS_ToCStringLen2(ctx, &slen, st_v, 0);
+                                if (scs != null) {
+                                    is_custom_state = std.mem.eql(u8, unsafe { scs.?[0..slen] }, "custom");
+                                    JS_FreeCString(ctx, scs);
+                                }
+                            }
+                            JS_FreeValue(ctx, st_v);
+                        }
+                        if (!is_custom_state) {
+                            const new_reg = getCeRegistryForDoc(ctx, new_doc);
+                            const diff_new_reg = new_reg.tag == JS_TAG_OBJECT && !jsSameObj(cer_v, new_reg);
+                            JS_FreeValue(ctx, new_reg);
+                            if (diff_new_reg) {
+                                if (JS_DefinePropertyValueStr(ctx, node, "_hasCustomElementRegistry", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) < 0) clearExc(ctx);
+                                deletePropStr(ctx, node, "_customElementRegistry");
+                            }
+                        }
+                    }
                 }
+                JS_FreeValue(ctx, cer_v);
             }
         }
         const ac = getCeLifecycleCallback(ctx, node, "adoptedCallback", "adoptedCallback");

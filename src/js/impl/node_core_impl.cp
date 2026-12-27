@@ -5,6 +5,7 @@
 import { OwnedBytes, ManagedVec } from "cap:col";
 import { webidlBindReceiverRealmProto } from "./realm_proto_impl.cp";
 import { ecSetRawAttrNoNonce } from "./element_core_impl.cp";
+import { registerScopedRegistryDoc } from "./html_element_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -4083,6 +4084,15 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
                         if (has_cer) {
                             * = JS_DefinePropertyValueStr(ctx, cloned_sr, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                             * = JS_DefinePropertyValueStr(ctx, cloned_sr, "_customElementRegistry", JS_DupValue(ctx, sr_cer_copy), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                            if (sr_cer_copy.tag == JS_TAG_OBJECT && !jsIsNull(sr_cer_copy)) {
+                                const clone_od = JS_GetPropertyStr(ctx, clone, "ownerDocument");
+                                if (jsIsException(clone_od)) {
+                                    clearPendingException(ctx);
+                                } else {
+                                    registerScopedRegistryDoc(ctx, sr_cer_copy, clone_od);
+                                    JS_FreeValue(ctx, clone_od);
+                                }
+                            }
                         }
                         const sr_kids = ensureChildren(ctx, src_sr);
                         const sr_klen = getArrayLength(ctx, sr_kids);
@@ -6107,7 +6117,9 @@ fn ncImportElementWithTargetDoc(ctx: *JSContext, g: JSValue, target_doc: JSValue
         JS_FreeValue(ctx, src_cer);
         * = JS_DefinePropertyValueStr(ctx, cloned, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, cloned, "_customElementRegistry", JS_DupValue(ctx, target_ce), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        registerScopedRegistryDoc(ctx, target_ce, target_doc);
     } else if (src_cer.tag == JS_TAG_OBJECT && !jsIsNull(src_cer)) {
+        registerScopedRegistryDoc(ctx, src_cer, target_doc);
         * = JS_DefinePropertyValueStr(ctx, cloned, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, cloned, "_customElementRegistry", src_cer, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     } else {
@@ -6115,6 +6127,7 @@ fn ncImportElementWithTargetDoc(ctx: *JSContext, g: JSValue, target_doc: JSValue
         if (has_target_ce) {
             * = JS_DefinePropertyValueStr(ctx, cloned, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
             * = JS_DefinePropertyValueStr(ctx, cloned, "_customElementRegistry", JS_DupValue(ctx, target_ce), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            registerScopedRegistryDoc(ctx, target_ce, target_doc);
         }
     }
     return cloned;
@@ -6243,6 +6256,7 @@ fn ncImportElementWithTargetDoc(ctx: *JSContext, g: JSValue, target_doc: JSValue
     }
 
     if (!is_inert && target_ce.tag == JS_TAG_OBJECT && !jsIsNull(target_ce)) {
+        registerScopedRegistryDoc(ctx, target_ce, this_val);
         ncApplyFallbackRegistryRec(ctx, cloned, target_ce, 0);
         const up = JS_GetPropertyStr(ctx, target_ce, "upgrade");
         if (JS_IsFunction(ctx, up)) {

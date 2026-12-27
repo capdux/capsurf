@@ -154,6 +154,7 @@ struct CeRealmState {
     current_custom_elements: JSValue;
     dialog_return_values: JSValue;
     dialog_modal_map: JSValue;
+    scoped_documents: JSValue;
     element_definition_is_running: bool;
 }
 
@@ -470,6 +471,7 @@ fn isValidCustomElementNameSlice(name: []const u8): bool {
         JS_MarkValue(rt, s.current_custom_elements, mark_func);
         JS_MarkValue(rt, s.dialog_return_values, mark_func);
         JS_MarkValue(rt, s.dialog_modal_map, mark_func);
+        JS_MarkValue(rt, s.scoped_documents, mark_func);
     }
 }
 
@@ -489,6 +491,7 @@ fn isValidCustomElementNameSlice(name: []const u8): bool {
         JS_FreeValueRT(rt, s.current_custom_elements);
         JS_FreeValueRT(rt, s.dialog_return_values);
         JS_FreeValueRT(rt, s.dialog_modal_map);
+        JS_FreeValueRT(rt, s.scoped_documents);
         unsafe { std.heap.c_allocator.destroy(s); }
     }
 }
@@ -523,6 +526,7 @@ fn createCeRealmStateHolder(ctx: *JSContext, current_cer: JSValue): JSValue {
         current_custom_elements: current_cer,
         dialog_return_values: jsNewGlobalInstance(ctx, "WeakMap"),
         dialog_modal_map: jsNewGlobalInstance(ctx, "WeakMap"),
+        scoped_documents: jsNewGlobalInstance(ctx, "Set"),
         element_definition_is_running: false,
     };
     const state_holder = JS_NewObjectClass(ctx, g_ce_realm_state_class_id);
@@ -544,6 +548,24 @@ fn getCerState(ctx: *JSContext, this_val: JSValue): (*CeRealmState)? {
         }
     }
     return getCeRealmState(ctx);
+}
+
+// Records a document associated with a scoped CustomElementRegistry in first-association order.
+pub fn registerScopedRegistryDoc(ctx: *JSContext, registry_val: JSValue, doc: JSValue) {
+    if (!isObjectOrFunction(registry_val) || !isObjectOrFunction(doc)) return;
+    let is_scoped = false;
+    const sc_flag = unsafe { JS_GetPropertyStr(ctx, registry_val, "_scoped") };
+    if (jsIsException(sc_flag)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    } else {
+        is_scoped = JS_ToBool(ctx, sc_flag) > 0;
+        JS_FreeValue(ctx, sc_flag);
+    }
+    if (!is_scoped) return;
+    const state = getCerState(ctx, registry_val) orelse return;
+    if (!isObjectOrFunction(state.scoped_documents)) return;
+    jsSetAdd(ctx, state.scoped_documents, doc);
 }
 
 // ============================================================================
@@ -2043,6 +2065,7 @@ fn upgradeMatchingInShadowTreeDepth(
     ctor: JSValue,
     up_opts: JSValue,
     depth: i32,
+    recurse_iframes: bool,
 ) {
     if (!isObjectOrFunction(node) || depth > 16) return;
     const alloc = std.heap.c_allocator;
@@ -2095,47 +2118,49 @@ fn upgradeMatchingInShadowTreeDepth(
             }
         }
 
-        if (iframe_local := getElementLocalLower(ctx, node, alloc)) {
-            defer heFree(alloc, iframe_local);
-            if (std.mem.eql(u8, iframe_local, "iframe")) {
-                let is_closed = false;
-                const cw = unsafe { JS_GetPropertyStr(ctx, node, "contentWindow") };
-                if (jsIsException(cw)) {
-                    const exc = JS_GetException(ctx);
-                    JS_FreeValue(ctx, exc);
-                } else {
-                    if (isObjectOrFunction(cw)) {
-                        const cl = unsafe { JS_GetPropertyStr(ctx, cw, "closed") };
-                        if (jsIsException(cl)) {
-                            const exc = JS_GetException(ctx);
-                            JS_FreeValue(ctx, exc);
-                        } else {
-                            is_closed = JS_ToBool(ctx, cl) > 0;
-                            JS_FreeValue(ctx, cl);
-                        }
-                    }
-                    JS_FreeValue(ctx, cw);
-                }
-                if (!is_closed) {
-                    let cdoc = unsafe { JS_GetPropertyStr(ctx, node, "contentDocument") };
-                    if (jsIsException(cdoc)) {
+        if (recurse_iframes) {
+            if (iframe_local := getElementLocalLower(ctx, node, alloc)) {
+                defer heFree(alloc, iframe_local);
+                if (std.mem.eql(u8, iframe_local, "iframe")) {
+                    let is_closed = false;
+                    const cw = unsafe { JS_GetPropertyStr(ctx, node, "contentWindow") };
+                    if (jsIsException(cw)) {
                         const exc = JS_GetException(ctx);
                         JS_FreeValue(ctx, exc);
-                        cdoc = jsNull();
+                    } else {
+                        if (isObjectOrFunction(cw)) {
+                            const cl = unsafe { JS_GetPropertyStr(ctx, cw, "closed") };
+                            if (jsIsException(cl)) {
+                                const exc = JS_GetException(ctx);
+                                JS_FreeValue(ctx, exc);
+                            } else {
+                                is_closed = JS_ToBool(ctx, cl) > 0;
+                                JS_FreeValue(ctx, cl);
+                            }
+                        }
+                        JS_FreeValue(ctx, cw);
                     }
-                    if (!isObjectOrFunction(cdoc)) {
-                        JS_FreeValue(ctx, cdoc);
-                        cdoc = unsafe { JS_GetPropertyStr(ctx, node, "_contentDocument") };
+                    if (!is_closed) {
+                        let cdoc = unsafe { JS_GetPropertyStr(ctx, node, "contentDocument") };
                         if (jsIsException(cdoc)) {
                             const exc = JS_GetException(ctx);
                             JS_FreeValue(ctx, exc);
                             cdoc = jsNull();
                         }
+                        if (!isObjectOrFunction(cdoc)) {
+                            JS_FreeValue(ctx, cdoc);
+                            cdoc = unsafe { JS_GetPropertyStr(ctx, node, "_contentDocument") };
+                            if (jsIsException(cdoc)) {
+                                const exc = JS_GetException(ctx);
+                                JS_FreeValue(ctx, exc);
+                                cdoc = jsNull();
+                            }
+                        }
+                        if (isObjectOrFunction(cdoc) && !jsSameObj(cdoc, node)) {
+                            upgradeMatchingInShadowTreeDepth(ctx, registry_val, cdoc, tag_name, has_extends, extends_tag, ctor, up_opts, depth + 1, recurse_iframes);
+                        }
+                        JS_FreeValue(ctx, cdoc);
                     }
-                    if (isObjectOrFunction(cdoc) && !jsSameObj(cdoc, node)) {
-                        upgradeMatchingInShadowTreeDepth(ctx, registry_val, cdoc, tag_name, has_extends, extends_tag, ctor, up_opts, depth + 1);
-                    }
-                    JS_FreeValue(ctx, cdoc);
                 }
             }
         }
@@ -2143,7 +2168,7 @@ fn upgradeMatchingInShadowTreeDepth(
 
     const sr = unsafe { JS_GetPropertyStr(ctx, node, "_shadowRoot") };
     if (isObjectOrFunction(sr)) {
-        upgradeMatchingInShadowTreeDepth(ctx, registry_val, sr, tag_name, has_extends, extends_tag, ctor, up_opts, depth);
+        upgradeMatchingInShadowTreeDepth(ctx, registry_val, sr, tag_name, has_extends, extends_tag, ctor, up_opts, depth, recurse_iframes);
     }
     JS_FreeValue(ctx, sr);
 
@@ -2162,7 +2187,7 @@ fn upgradeMatchingInShadowTreeDepth(
         let ki: i32 = 0;
         while (ki < k_len) : (ki += 1) {
             const child = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(ki)));
-            upgradeMatchingInShadowTreeDepth(ctx, registry_val, child, tag_name, has_extends, extends_tag, ctor, up_opts, depth);
+            upgradeMatchingInShadowTreeDepth(ctx, registry_val, child, tag_name, has_extends, extends_tag, ctor, up_opts, depth, recurse_iframes);
             JS_FreeValue(ctx, child);
         }
     }
@@ -2179,7 +2204,7 @@ fn upgradeMatchingInShadowTree(
     ctor: JSValue,
     up_opts: JSValue,
 ) {
-    upgradeMatchingInShadowTreeDepth(ctx, registry_val, node, tag_name, has_extends, extends_tag, ctor, up_opts, 0);
+    upgradeMatchingInShadowTreeDepth(ctx, registry_val, node, tag_name, has_extends, extends_tag, ctor, up_opts, 0, true);
 }
 
 @c fn qjs_cer_define(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2456,7 +2481,53 @@ fn upgradeMatchingInShadowTree(
                 * = JS_SetPropertyStr(ctx, up_opts, "isScoped", jsBool(true));
             }
         }
-        upgradeMatchingInShadowTree(ctx, this_val, doc, tag_name, has_extends, extends_tag_buf, ctor, up_opts);
+        let upgraded_scoped = false;
+        if (is_scoped_reg && isObjectOrFunction(state.scoped_documents)) {
+            const set_size = getPropIntOrNeg1(ctx, state.scoped_documents, "size");
+            if (set_size > 0) {
+                const values_fn = unsafe { JS_GetPropertyStr(ctx, state.scoped_documents, "values") };
+                if (JS_IsFunction(ctx, values_fn)) {
+                    const iter = jsCall0(ctx, values_fn, state.scoped_documents);
+                    if (isObjectOrFunction(iter)) {
+                        const next_fn = unsafe { JS_GetPropertyStr(ctx, iter, "next") };
+                        if (JS_IsFunction(ctx, next_fn)) {
+                            while (true) {
+                                const step = jsCall0(ctx, next_fn, iter);
+                                if (!isObjectOrFunction(step)) {
+                                    JS_FreeValue(ctx, step);
+                                    break;
+                                }
+                                const done_v = unsafe { JS_GetPropertyStr(ctx, step, "done") };
+                                const is_done = !jsIsException(done_v) && JS_ToBool(ctx, done_v) > 0;
+                                if (jsIsException(done_v)) {
+                                    const exc = JS_GetException(ctx);
+                                    JS_FreeValue(ctx, exc);
+                                } else {
+                                    JS_FreeValue(ctx, done_v);
+                                }
+                                if (is_done) {
+                                    JS_FreeValue(ctx, step);
+                                    break;
+                                }
+                                const sdoc = unsafe { JS_GetPropertyStr(ctx, step, "value") };
+                                JS_FreeValue(ctx, step);
+                                if (isObjectOrFunction(sdoc)) {
+                                    upgradeMatchingInShadowTreeDepth(ctx, this_val, sdoc, tag_name, has_extends, extends_tag_buf, ctor, up_opts, 0, false);
+                                }
+                                JS_FreeValue(ctx, sdoc);
+                            }
+                            upgraded_scoped = true;
+                        }
+                        JS_FreeValue(ctx, next_fn);
+                    }
+                    JS_FreeValue(ctx, iter);
+                }
+                JS_FreeValue(ctx, values_fn);
+            }
+        }
+        if (!upgraded_scoped) {
+            upgradeMatchingInShadowTree(ctx, this_val, doc, tag_name, has_extends, extends_tag_buf, ctor, up_opts);
+        }
         JS_FreeValue(ctx, up_opts);
     }
     JS_FreeValue(ctx, doc);

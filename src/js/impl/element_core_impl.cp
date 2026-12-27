@@ -70,6 +70,7 @@ import {
     webidlDefineMethod,
 } from "../webidl_runtime.cp";
 import { ttRequireHtml, ttRequireAttrValue, ttRequireAttrValueNS, ttConfigureCspFromHeader } from "./trusted_types_impl.cp";
+import { registerScopedRegistryDoc } from "./html_element_impl.cp";
 
 @c {
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
@@ -3488,6 +3489,11 @@ fn isValidShadowHostName(local_name: []const u8): bool {
     * = JS_SetPropertyStr(ctx, shadow, "_hasCustomElementRegistry", jsBool(has_custom_cer));
     if (has_custom_cer) {
         * = JS_SetPropertyStr(ctx, shadow, "_customElementRegistry", if (jsIsNull(cer_v)) jsNull() else JS_DupValue(ctx, cer_v));
+        if (!jsIsNull(cer_v)) {
+            const owner_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+            registerScopedRegistryDoc(ctx, cer_v, owner_doc);
+            JS_FreeValue(ctx, owner_doc);
+        }
     }
 
     // Per HTML spec: ShadowRoot's "available to element internals" is false when attached

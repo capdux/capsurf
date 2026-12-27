@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3071 (2026-12-28) — 🏆 **2/2 满贯！`custom-elements` 跃升 `140 / 161 (86.96%)`！`wpt-tier1` `1,739 / 1,935 (89.87%)`（距 `90%` 仅差 3 文件）！**
+- `src/js/impl/html_element_impl.cp`：`CeRealmState` 新增 `scoped_documents: JSValue`（`Set`，GC mark/finalizer 同步），导出 `registerScopedRegistryDoc`；`upgradeMatchingInShadowTreeDepth` 新增 `recurse_iframes: bool` 参数；`qjs_cer_define` 对 scoped registry 按文档首次关联顺序升级且不跨进 iframe。
+- `src/js/impl/element_core_impl.cp` / `src/js/impl/node_core_impl.cp`：在 `attachShadow`、`cloneNodeImpl` shadowRoot、`ncImportElementWithTargetDoc` 与 `qjs_nc_doc_import_node` 接入 `registerScopedRegistryDoc`。
+- `src/js/impl/node_dom_core_impl.cp`：`adoptSubtreeOnInsertHelper` 登记 scoped registry；当跨文档插入未升级（`_customElementState !== "custom"`）且持有非 scoped 默认 registry 的元素时，清除 `_hasCustomElementRegistry` / `_customElementRegistry` 以便使用目标文档 registry 升级。
+- **`custom-elements/registries/scoped-registry-define-upgrade-order.html`**：`3/7 -> 7/7 PASS`！
+- **`custom-elements/reactions/HTMLOptionElement.html`**：`1/2 -> 2/2 PASS`！
+- 4/4 核心 CE 回归全绿（`connected-callbacks` **40/40**、`adopted-callback` **71/71**、`disconnected-callbacks` **40/40**、`Document-importNode-customized-builtins` **2/2**）。
+- `test/stats.db`：`wpt-tier1` **1,739 / 1,935 (89.87%)** | 子测试 **`7,842 / 9,085` (86.32%)** | `custom-elements` **140 / 161 (86.96%, 3,727/4,307)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3072 (2026-12-28) — 🏆 **2/2 满贯！`content-security-policy` 破 `90.0%` (`221/245`)！`wpt-tier1` `1,737 / 1,935 (89.77%)`（距 `90%` 仅差 5 文件）！**
 - `src/js/impl/index_doc_ext_impl.cp`：`deIndirectEval` 优先使用未包装的 `__capsurf_orig_eval` 执行已通过 `deCheckScriptCsp` 校验的 `document.write`/`writeln` 异步外链脚本（避免微任务阶段 `docWriteDepth === 0` 被 CSP `g.eval` 包装误拦截）。
 - `src/eval/wpt_native_runner.cp`：`wptNativeCheckImgCsp` 接收可选第 3 参数 `target_el` 并经 `wptDispatchCspViolationWithTarget` 派发，`img.src` setter `fireErr` 传入 `(self && self.ownerDocument) || g.document`，修复弹窗 `securitypolicyviolation` 事件 `target` 误落 opener 的问题。

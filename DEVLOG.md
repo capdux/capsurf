@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3071 (2026-12-28) — **`custom-elements` `140 / 161 (86.96%)`，`wpt-tier1` `1,739 / 1,935 (89.87%)`**
+- `CeRealmState.scoped_documents` 按文档关联顺序升级收官 `scoped-registry-define-upgrade-order.html` **`7/7 PASS`**，`adoptSubtreeOnInsertHelper` 清理跨文档默认 registry 拿下 `HTMLOptionElement.html` **`2/2 PASS`**，距 `wpt-tier1` **90.0%** 仅差 **3 个文件**！
+
 ### Phase 3072 (2026-12-28) — **`content-security-policy` 突破 `90.0%`（`221/245`），`wpt-tier1` `1,737 / 1,935 (89.77%)`**
 - `deIndirectEval` 改走 `__capsurf_orig_eval` 一次翻盘 `script-src-strict_dynamic_parser_inserted_correct_nonce.html` **`8/8 PASS`**；`wptNativeCheckImgCsp` 透传 `ownerDocument` 拿下 `auxiliary-blank-document.html` **`3/3 PASS`**，距 `wpt-tier1` **90.0%** 仅差 **5 个文件**！
 
