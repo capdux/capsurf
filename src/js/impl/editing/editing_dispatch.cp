@@ -5,8 +5,8 @@ import {
     JSContext, JSPropertyDescriptor, JSValue, JS_Call, JS_CallConstructor, JS_DupValue,
     JS_FreeAtom, JS_FreeCString, JS_FreeValue, JS_GetException, JS_GetGlobalObject,
     JS_GetPropertyStr, JS_GetPropertyUint32, JS_IsFunction, JS_NewArray, JS_NewAtom, JS_NewObject,
-    JS_SetPropertyStr, JS_TAG_STRING, JS_ToCStringLen2, JS_ToInt32, jsBool, jsInt, jsIsException,
-    jsIsNull, jsIsUndefined, jsNewString, jsNull, jsToBool, jsUndefined,
+    JS_SetPropertyStr, JS_TAG_STRING, JS_ToCStringLen2, JS_ToInt32, jsBool, jsException, jsInt,
+    jsIsException, jsIsNull, jsIsUndefined, jsNewString, jsNull, jsToBool, jsUndefined,
 } from "../../qjs_engine.cp";
 import { webidlDefineMethod, webidlThrowTypeError } from "../../webidl_runtime.cp";
 import { ManagedVec, OwnedBytes } from "cap:col";
@@ -55,6 +55,7 @@ import { isNodeInListTag, isToggleListCommand, listCmdTargetTag, performToggleLi
 import {
     getPropCStr, getPropInt, jsIsObj, jsStrictEq, valueToLowerSlice, valueToSlice,
 } from "../model_context_impl.cp";
+import { ttRequireHtml } from "../trusted_types_impl.cp";
 
 @c {
     fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
@@ -876,6 +877,14 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
     const st = getEditingStateObj(ctx, this_val);
     defer JS_FreeValue(ctx, st);
     const value = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
+    let checked_insert_html = jsUndefined();
+    let has_checked_insert_html = false;
+    defer if (has_checked_insert_html) JS_FreeValue(ctx, checked_insert_html);
+    if (std.mem.eql(u8, cmd, "inserthtml")) {
+        checked_insert_html = ttRequireHtml(ctx, value, "Document execCommand");
+        if (jsIsException(checked_insert_html)) return jsException();
+        has_checked_insert_html = true;
+    }
 
     if (std.mem.eql(u8, cmd, "stylewithcss")) {
         let is_false = false;
@@ -2721,9 +2730,10 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
     if (std.mem.eql(u8, cmd, "inserthtml")) {
         const doc = getDocForEditing(ctx, this_val);
         defer JS_FreeValue(ctx, doc);
+        const ih_val = if (has_checked_insert_html) checked_insert_html else value;
         let html_s: []u8 = [];
-        if (!jsIsUndefined(value) && !jsIsNull(value)) {
-            if (vs := valueToSlice(ctx, value, alloc)) html_s = vs;
+        if (!jsIsUndefined(ih_val) && !jsIsNull(ih_val)) {
+            if (vs := valueToSlice(ctx, ih_val, alloc)) html_s = vs;
         }
         defer if (html_s.len > 0) unsafe { alloc.free(html_s); }
         const swc_ih_v = getPropCStr(ctx, st, "styleWithCSS");

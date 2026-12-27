@@ -2,9 +2,9 @@
 // W3C Editing insertion commands: insertImage, insertNode, insertHorizontalRule, insertLineBreak, insertHTML
 
 import {
-    JSContext, JSValue, JS_Call, JS_DupValue, JS_FreeValue, JS_GetException, JS_GetPropertyUint32,
-    JS_IsFunction, JS_SetPropertyStr, jsBool, jsIsException, jsIsNull, jsIsUndefined, jsNewString,
-    jsNull, jsToBool, jsUndefined,
+    JSContext, JSValue, JS_Call, JS_DupValue, JS_FreeValue, JS_GetException, JS_GetGlobalObject,
+    JS_GetPropertyStr, JS_GetPropertyUint32, JS_IsFunction, JS_SetPropertyStr, jsBool,
+    jsIsException, jsIsNull, jsIsUndefined, jsNewString, jsNull, jsToBool, jsUndefined,
 } from "../../qjs_engine.cp";
 import { ManagedVec, OwnedBytes } from "cap:col";
 import {
@@ -1577,7 +1577,25 @@ pub fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val
         return false;
     }
     defer JS_FreeValue(ctx, tmp);
-    unsafe { * = JS_SetPropertyStr(ctx, tmp, "innerHTML", jsNewString(ctx, eff_html)); }
+    const ih_html_val = jsNewString(ctx, eff_html);
+    defer JS_FreeValue(ctx, ih_html_val);
+    const g_ih = JS_GetGlobalObject(ctx);
+    const raw_set_ih = unsafe { JS_GetPropertyStr(ctx, g_ih, "__capsurf_raw_setInnerHTML") };
+    JS_FreeValue(ctx, g_ih);
+    if (JS_IsFunction(ctx, raw_set_ih)) {
+        let sargs: [1]JSValue = [ih_html_val];
+        const sr = unsafe { JS_Call(ctx, raw_set_ih, tmp, 1, @ptrCast(&sargs[0])) };
+        if (jsIsException(sr)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            JS_FreeValue(ctx, sr);
+        }
+    } else {
+        if (unsafe { JS_SetPropertyStr(ctx, tmp, "innerHTML", JS_DupValue(ctx, ih_html_val)) } < 0) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+    }
+    JS_FreeValue(ctx, raw_set_ih);
 
     let kids = ManagedVec<JSValue>.init(alloc);
     defer freeJSValueList(ctx, &kids);

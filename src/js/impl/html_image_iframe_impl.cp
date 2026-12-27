@@ -2893,7 +2893,13 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\    } catch (e) {}
             \\  }
             \\  var loc = {
-            \\    get href() { return current; },
+            \\    get href() {
+            \\      if (iframeEl && iframeEl._cspFrameAncestorsBlocked) {
+            \\        var SecErrFa = (contentWindow && contentWindow.DOMException) || globalThis.DOMException || Error;
+            \\        throw new SecErrFa("Blocked a frame with origin from accessing a cross-origin frame.", "SecurityError");
+            \\      }
+            \\      return current;
+            \\    },
             \\    set href(v) { resolveAndNavigate(v); },
             \\    get origin() {
             \\      if (iframeEl) {
@@ -7796,6 +7802,178 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    if (navHashIdx !== -1 && finalNavUrl && finalNavUrl.indexOf("#") === -1) {
             \\      finalNavUrl += resolvedUrl.slice(navHashIdx);
             \\    }
+            \\    var faBlocked = false;
+            \\    if (result && result.cspHeader) {
+            \\      var _faDefaultPort = function (sch) {
+            \\        if (sch === "http" || sch === "ws") return "80";
+            \\        if (sch === "https" || sch === "wss") return "443";
+            \\        if (sch === "ftp") return "21";
+            \\        return "";
+            \\      };
+            \\      var _faParseOrigin = function (u) {
+            \\        try {
+            \\          var p = new URL(String(u));
+            \\          if (!p.origin || p.origin === "null") return null;
+            \\          var sch = String(p.protocol || "").replace(/:$/, "").toLowerCase();
+            \\          var h = String(p.hostname || "").toLowerCase();
+            \\          var pt = p.port ? String(p.port) : _faDefaultPort(sch);
+            \\          if (!sch || !h) return null;
+            \\          return { opaque: false, scheme: sch, host: h, port: pt };
+            \\        } catch (_eFaU) { return null; }
+            \\      };
+            \\      var _faIsOpaqueSb = function (toksVal) {
+            \\        var s = String(toksVal || "").trim().toLowerCase();
+            \\        if (!s) return true;
+            \\        return s.split(/\s+/).indexOf("allow-same-origin") === -1;
+            \\      };
+            \\      var _faDirectives = [];
+            \\      var _faPolicies = String(result.cspHeader).split(",");
+            \\      for (var _fpi = 0; _fpi < _faPolicies.length; _fpi++) {
+            \\        var _fDirs = _faPolicies[_fpi].split(";");
+            \\        for (var _fdi = 0; _fdi < _fDirs.length; _fdi++) {
+            \\          var _fTrim = _fDirs[_fdi].trim();
+            \\          if (!_fTrim) continue;
+            \\          var _fToks = _fTrim.split(/\s+/);
+            \\          if (_fToks[0].toLowerCase() === "frame-ancestors") {
+            \\            _faDirectives.push(_fToks.slice(1));
+            \\            break;
+            \\          }
+            \\        }
+            \\      }
+            \\      if (_faDirectives.length > 0) {
+            \\        var _faSelf = _faParseOrigin(finalNavUrl);
+            \\        var _faAncestors = [];
+            \\        var _faCurDoc = iframeEl.ownerDocument || iframeEl._ownerDocument || iframeEl._parentDoc || null;
+            \\        var _faCurWin = (_faCurDoc && _faCurDoc.defaultView) || (iframeEl._contentWindow && (iframeEl._contentWindow._capsurf_parentWin || iframeEl._contentWindow.parent)) || null;
+            \\        if (!_faCurWin && typeof globalThis !== "undefined") _faCurWin = globalThis.window || globalThis;
+            \\        var _faVisited = [];
+            \\        for (var _fai = 0; _faCurWin && _fai < 32; _fai++) {
+            \\          var _faRaw = (_faCurWin && _faCurWin.__capsurf_raw_win) || _faCurWin;
+            \\          if (_faVisited.indexOf(_faRaw) !== -1) break;
+            \\          _faVisited.push(_faRaw);
+            \\          if (!_faCurDoc) {
+            \\            try { _faCurDoc = _faRaw.document || null; } catch (_eFaD) { _faCurDoc = null; }
+            \\          }
+            \\          var _faOpq = false;
+            \\          try {
+            \\            if (_faRaw._opaqueSandbox || (_faCurDoc && _faCurDoc._opaqueSandbox)) _faOpq = true;
+            \\            var _faFe = _faRaw._frameElement || (_faCurDoc && _faCurDoc._iframeElement) || null;
+            \\            if (!_faOpq && _faFe) {
+            \\              if (_faFe._opaqueSandbox) _faOpq = true;
+            \\              else if (_faFe.hasAttribute && _faFe.hasAttribute("sandbox") && _faIsOpaqueSb(_faFe.getAttribute("sandbox"))) _faOpq = true;
+            \\              else if (_faFe._cspSandbox !== undefined && _faFe._cspSandbox !== null && _faIsOpaqueSb(_faFe._cspSandbox)) _faOpq = true;
+            \\            }
+            \\            if (!_faOpq && _faCurDoc && _faCurDoc._cspSandbox !== undefined && _faCurDoc._cspSandbox !== null && _faIsOpaqueSb(_faCurDoc._cspSandbox)) {
+            \\              _faOpq = true;
+            \\            }
+            \\          } catch (_eFaSb) {}
+            \\          if (_faOpq) {
+            \\            _faAncestors.push({ opaque: true });
+            \\          } else {
+            \\            var _faUrl = "";
+            \\            try {
+            \\              var _faLH = (_faRaw.location && _faRaw.location.href) ? String(_faRaw.location.href) : "";
+            \\              if (_faLH && _faLH !== "about:blank" && _faLH !== "about:srcdoc") _faUrl = _faLH;
+            \\            } catch (_eFaL) {}
+            \\            if (!_faUrl && _faCurDoc) {
+            \\              try {
+            \\                var _faDU = String(_faCurDoc.URL || _faCurDoc._url || _faCurDoc.baseURI || "");
+            \\                if (_faDU && _faDU !== "about:blank" && _faDU !== "about:srcdoc") _faUrl = _faDU;
+            \\              } catch (_eFaDU) {}
+            \\            }
+            \\            var _faParsedAnc = _faUrl ? _faParseOrigin(_faUrl) : null;
+            \\            if (!_faParsedAnc) {
+            \\              try {
+            \\                var _faWO = String(_faRaw.origin || "");
+            \\                if (_faWO && _faWO !== "null") _faParsedAnc = _faParseOrigin(_faWO);
+            \\              } catch (_eFaWO) {}
+            \\            }
+            \\            if (_faParsedAnc) _faAncestors.push(_faParsedAnc);
+            \\            else _faAncestors.push({ opaque: true });
+            \\          }
+            \\          var _faNext = null;
+            \\          try { _faNext = _faRaw._capsurf_parentWin || _faRaw.parent || null; } catch (_eFaN) { _faNext = null; }
+            \\          var _faNextRaw = (_faNext && _faNext.__capsurf_raw_win) || _faNext;
+            \\          if (!_faNext || _faNext === _faCurWin || _faNextRaw === _faRaw) break;
+            \\          _faCurWin = _faNext;
+            \\          _faCurDoc = null;
+            \\        }
+            \\        var _faMatchExpr = function (exprRaw, anc) {
+            \\          var expr = String(exprRaw || "").trim();
+            \\          if (!expr) return false;
+            \\          var lower = expr.toLowerCase();
+            \\          if (lower === "'none'") return false;
+            \\          if (lower === "*") return true;
+            \\          if (lower === "'self'") {
+            \\            if (anc.opaque || !_faSelf) return false;
+            \\            return anc.scheme === _faSelf.scheme && anc.host === _faSelf.host && anc.port === _faSelf.port;
+            \\          }
+            \\          if (anc.opaque) return false;
+            \\          if (/^[a-z][a-z0-9+.-]*:$/i.test(expr)) {
+            \\            return anc.scheme === lower.slice(0, -1);
+            \\          }
+            \\          var m = /^(?:([a-z][a-z0-9+.-]*):\/\/)?(\[[0-9a-f:.]+\]|[a-z0-9*.-]+)(?::(\d+|\*))?(\/.*)?$/i.exec(expr);
+            \\          if (!m) return false;
+            \\          var sPath = m[4] || "";
+            \\          if (sPath && sPath !== "/") return false;
+            \\          var sScheme = m[1] ? m[1].toLowerCase() : "";
+            \\          var sHost = m[2].toLowerCase();
+            \\          var sPort = m[3] || "";
+            \\          if (sScheme) {
+            \\            if (anc.scheme !== sScheme) return false;
+            \\          } else if (_faSelf && anc.scheme !== _faSelf.scheme) {
+            \\            return false;
+            \\          }
+            \\          if (sHost === "*") {
+            \\            // wildcard host matches
+            \\          } else if (sHost.indexOf("*.") === 0) {
+            \\            var suf = sHost.slice(1);
+            \\            if (!anc.host.endsWith(suf) || anc.host.length <= suf.length) return false;
+            \\          } else if (anc.host !== sHost) {
+            \\            return false;
+            \\          }
+            \\          if (sPort === "*") {
+            \\            // wildcard port matches
+            \\          } else if (sPort) {
+            \\            if (anc.port !== sPort) return false;
+            \\          } else {
+            \\            var expPort = _faDefaultPort(sScheme || anc.scheme);
+            \\            if (expPort && anc.port !== expPort) return false;
+            \\          }
+            \\          return true;
+            \\        };
+            \\        for (var _fdi2 = 0; _fdi2 < _faDirectives.length && !faBlocked; _fdi2++) {
+            \\          var _fList = _faDirectives[_fdi2];
+            \\          for (var _fai2 = 0; _fai2 < _faAncestors.length; _fai2++) {
+            \\            var _fAnc = _faAncestors[_fai2];
+            \\            var _fMatched = false;
+            \\            for (var _fli = 0; _fli < _fList.length; _fli++) {
+            \\              if (_faMatchExpr(_fList[_fli], _fAnc)) { _fMatched = true; break; }
+            \\            }
+            \\            if (!_fMatched) { faBlocked = true; break; }
+            \\          }
+            \\        }
+            \\      }
+            \\    }
+            \\    if (faBlocked) {
+            \\      iframeEl._cspFrameAncestorsBlocked = true;
+            \\      iframeEl._opaqueSandbox = true;
+            \\      iframeEl._contentDocument = null;
+            \\      if (iframeEl._contentWindow) {
+            \\        iframeEl._contentWindow._opaqueSandbox = true;
+            \\        iframeEl._contentWindow.document = null;
+            \\      }
+            \\      if (typeof setTimeout === "function") {
+            \\        setTimeout(function () {
+            \\          if (iframeEl._navSeq !== seq || !iframeEl.isConnected) return;
+            \\          globalThis.__capsurf_fire_iframe_load(iframeEl);
+            \\        }, 0);
+            \\      } else if (iframeEl.isConnected) {
+            \\        globalThis.__capsurf_fire_iframe_load(iframeEl);
+            \\      }
+            \\      return;
+            \\    }
+            \\    iframeEl._cspFrameAncestorsBlocked = false;
             \\    return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, finalNavUrl, result.html, { charset: result.charset, mimeType: result.mimeType })).then(function () {
             \\      if (iframeEl._navSeq !== seq) return;
             \\      if (result && result.referrerPolicy) {
@@ -8832,6 +9010,10 @@ fn iiFrameContentDocCommon(ctx: *JSContext, this_val: JSValue, check_disc: bool)
         JS_FreeValue(ctx, disc);
         if (is_disc || iiIsOwnerWindowDetached(ctx, this_val)) return jsNull();
     }
+    const cfa = unsafe { JS_GetPropertyStr(ctx, this_val, "_cspFrameAncestorsBlocked") };
+    const is_cfa = iiIsTruthy(ctx, cfa);
+    JS_FreeValue(ctx, cfa);
+    if (is_cfa) return jsNull();
     const osb = unsafe { JS_GetPropertyStr(ctx, this_val, "_opaqueSandbox") };
     const is_osb = iiIsTruthy(ctx, osb);
     JS_FreeValue(ctx, osb);

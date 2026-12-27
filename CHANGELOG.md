@@ -3645,3 +3645,10 @@
 - **`trusted-types/` `96 -> 97/213`（`45.5%`, `+1`）**：[window_lifecycle_doc_impl.cp](file:///data/dev/capsurf/src/js/impl/window_lifecycle_doc_impl.cp)、[fragment_shadow_impl.cp](file:///data/dev/capsurf/src/js/impl/fragment_shadow_impl.cp)、[index_boot_impl.cp](file:///data/dev/capsurf/src/js/impl/index_boot_impl.cp) 修复 `parseHTMLUnsafe`、`ShadowRoot.innerHTML`、`outerHTML` 的 Trusted Types 二次校验陷阱（改走 `__capsurf_raw_setInnerHTML`）；`element_core_impl.cp` 触发 `domparsing/insert_adjacent_html*` 2 例回归，当轮单文件回滚后恢复 **`33/33 (468/468)`**。
 - **`focus/` `6 -> 7/36`（`19.4%`, `+1`）**：[html_element_impl.cp](file:///data/dev/capsurf/src/js/impl/html_element_impl.cp) 在 `qjs_he_focus`/`qjs_he_blur` 新增 `heScheduleIframeBodyFocusEvent` 异步向同源 `contentDocument.body` 派发 `focus`/`blur` 事件（`activeelement-after-focusing-same-site-iframe.html` 转绿）。
 - **回归门禁（`WPT_THREADS=4`, `2.03s`）**：`domparsing/` (`33/33 = 468/468`)、`custom-elements/` (`17/17 = 148/148`)、`html/dom/idlharness.any.html` (`1/1 = 808/808`)，合计 **`51/51 = 1,424/1,424` 零回归**。
+
+## Phase 2855 (2026-12-27) — **`trusted-types/` `98/213 (46.0%)`，`wpt-tier1` 达 `872 / 1,933 = 45.11%`（较首扫 `+98 PASS`）**
+- [editing_dispatch.cp](file:///data/dev/capsurf/src/js/impl/editing/editing_dispatch.cp)：`inserthtml` 分支将 `ttRequireHtml(ctx, value, "Document execCommand")` 前移至 selection/range 提前返回前，`trusted-types/block-Document-execCommand.html` 转绿。
+- [editing_insert_html_hr_lb.cp](file:///data/dev/capsurf/src/js/impl/editing/editing_insert_html_hr_lb.cp)：detach `tmp` 容器改走 `__capsurf_raw_setInnerHTML`，消除 Trusted Types 二次校验。
+- [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)：`iiHandleIframeNavigation` 新增 CSP `frame-ancestors` 祖先链校验与阻断逻辑（置 `_cspFrameAncestorsBlocked` / `_opaqueSandbox`、`contentDocument = null`、仍派发 `load`）。
+- [wpt_native_runner.cp](file:///data/dev/capsurf/src/eval/wpt_native_runner.cp)：新增 `.sub.headers` sidecar 回退读取与 `{{GET[key]}}` 查询参数模板插值。
+- **回归门禁（`temp/wpt_dbg_p2855`, `2.56s`）**：`domparsing/` (`33/33`)、`custom-elements/` (`17/17`)、`html/dom/idlharness.any.html` (`1/1`)，合计 **`51/51 = 1,424/1,424` 零回归**。

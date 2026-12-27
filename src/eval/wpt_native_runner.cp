@@ -11692,12 +11692,19 @@ fn wptDispatchRawHttpRequest(
     if (content_opt == null) {
         pipe_status = 404;
     }
-    // Apply WPT `<file>.headers` sidecar file if present
+    // Apply WPT `<file>.headers` or `<file>.sub.headers` sidecar file if present
     let hdr_path_buf = OwnedBytes.init(alloc);
     defer hdr_path_buf.deinit();
     hdr_path_buf.appendSlice(full_path) catch {};
     hdr_path_buf.appendSlice(".headers") catch {};
-    if (hdr_raw := wptReadFileAlloc(alloc, hdr_path_buf.items) catch null) {
+    let hdr_raw_opt = wptReadFileAlloc(alloc, hdr_path_buf.items) catch null;
+    if (hdr_raw_opt == null) {
+        hdr_path_buf.clearRetainingCapacity();
+        hdr_path_buf.appendSlice(full_path) catch {};
+        hdr_path_buf.appendSlice(".sub.headers") catch {};
+        hdr_raw_opt = wptReadFileAlloc(alloc, hdr_path_buf.items) catch null;
+    }
+    if (hdr_raw := hdr_raw_opt) {
         defer unsafe { alloc.free(hdr_raw); }
         let hit = std.mem.splitScalar(u8, hdr_raw, '\n');
         while (line_raw := hit.next()) {
@@ -11705,8 +11712,27 @@ fn wptDispatchRawHttpRequest(
             if (line.len == 0) continue;
             if (colon := std.mem.indexOfScalar(u8, line, ':')) {
                 const hk = std.mem.trim(u8, line[0..colon], " \t");
-                const hv = std.mem.trim(u8, line[colon + 1 ..], " \t");
+                const hv_raw = std.mem.trim(u8, line[colon + 1 ..], " \t");
                 if (hk.len > 0) {
+                    let hv_sub = OwnedBytes.init(alloc);
+                    defer hv_sub.deinit();
+                    let pos: usize = 0;
+                    while (pos < hv_raw.len) {
+                        if (std.mem.startsWith(u8, hv_raw[pos..], "{{GET[")) {
+                            if (end_off := std.mem.indexOf(u8, hv_raw[pos + 6 ..], "]}}")) {
+                                const qk = hv_raw[pos + 6 .. pos + 6 + end_off];
+                                if (qv := wptQueryParamAlloc(alloc, query, qk)) {
+                                    hv_sub.appendSlice(qv) catch {};
+                                    unsafe { alloc.free(qv); }
+                                }
+                                pos += 6 + end_off + 3;
+                                continue;
+                            }
+                        }
+                        hv_sub.appendSlice(hv_raw[pos .. pos + 1]) catch {};
+                        pos += 1;
+                    }
+                    const hv = hv_sub.items;
                     if (std.ascii.eqlIgnoreCase(hk, "content-type")) has_pipe_ct = true;
                     if (std.ascii.eqlIgnoreCase(hk, "access-control-allow-origin")) has_pipe_acao = true;
                     wptAppendJsonHdr(alloc, &static_hdr_buf, hk, hv);

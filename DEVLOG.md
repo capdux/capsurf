@@ -2234,3 +2234,7 @@
 
 ### Phase 2851–2852 (2026-12-27) — **`trusted-types/` `97/213`、`focus/` `7/36`（`wpt-tier1` `871 / 1,933 = 45.06%`）**
 - 消除 `parseHTMLUnsafe`/`ShadowRoot.innerHTML`/`outerHTML` 的 TT 二次校验陷阱（`element_core_impl.cp` 单文件回滚保 `domparsing/ 33/33`），并实现 `iframe.focus()`/`blur()` 异步派发同源 `contentDocument.body` 事件。
+
+### Phase 2855 (2026-12-27) — **`execCommand` TT Sink + `frame-ancestors` 底座（`wpt-tier1` `872 / 1,933 = 45.11%`）**
+- `editing_dispatch.cp` 前移 `ttRequireHtml` + `editing_insert_html_hr_lb.cp` 去二次校验，`block-Document-execCommand.html` 转绿（`trusted-types/` `97 -> 98/213`）。
+- 同步落地 `html_image_iframe_impl.cp` 的 `frame-ancestors` 阻断与 `wpt_native_runner.cp` 的 `.sub.headers` + `{{GET[key]}}` 插值；下一步定位 `frame-ancestors-none-block.html` 的响应头透传细节，并排查 `custom-elements/reactions/customized-builtins/` 12/14 失败簇。
