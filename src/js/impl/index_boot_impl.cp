@@ -10,6 +10,7 @@
 //   firstChild/lastChild/childNodes, compatMode, createElement, createDocumentFragment, createTextNode + nativeTextProto)
 
 import { OwnedBytes } from "cap:col";
+import { ttRequireHtml } from "./trusted_types_impl.cp";
 import {
     JSContext,
     JSValue,
@@ -1553,7 +1554,10 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *OwnedBytes, val: []const 
     * = JS_ToInt32(ctx, &nt, nt_v);
     JS_FreeValue(ctx, nt_v);
     if (nt != 1) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const val = ibGetArg(argc, argv, 0);
+    const raw_val = ibGetArg(argc, argv, 0);
+    const val = ttRequireHtml(ctx, raw_val, "Element outerHTML");
+    if (jsIsException(val)) return jsException();
+    defer JS_FreeValue(ctx, val);
     const parent = JS_GetPropertyStr(ctx, this_val, "parentNode");
     defer JS_FreeValue(ctx, parent);
     if (!jsToBool(ctx, parent)) return jsUndefined();

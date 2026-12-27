@@ -2228,3 +2228,6 @@
 
 ### Phase 2849 (2026-12-27) — **`trusted-types/` `91/213 (42.7%)`（单批 `+134` subtests，`51/51 = 1,424/1,424` 零回归）**
 - `setAttribute`/`setAttributeNS` 改用 `ttRequireAttrValueNS` 传入真实元素/属性命名空间并补齐 `fullscreenchange`/`fullscreenerror`，叠加 `srcdoc`/`script.src`/`createContextualFragment` 三大 sink，一举将 `trusted-types/` subtests 拉升至 **`825/1,650 (50.0%)`**。
+
+### Phase 2850 (2026-12-27) — **`trusted-types/` `96/213 (45.1%)`（`+5` 全绿，`52/52 = 1,425/1,425` 零回归）**
+- 导出 `ttRequireScriptUrl` 接入 `ServiceWorkerContainer.register`，包装 `globalThis.eval` 执行 `TrustedScript`，`outerHTML` 接入 `ttRequireHtml`；同时确认 `ShadowRoot.innerHTML` / `parseHTMLUnsafe` 存在二次校验陷阱（已由 `P2851` 修复）。

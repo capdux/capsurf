@@ -27,6 +27,8 @@ import {
     JS_NewCFunction2,
     JS_CFUNC_generic,
     JS_CFUNC_constructor,
+    JS_Eval,
+    JS_GetException,
     JS_Call,
     JS_ToCStringLen2,
     JS_FreeCString,
@@ -1075,6 +1077,28 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
 
     JS_FreeValue(ctx, factory_ctor);
     JS_FreeValue(ctx, factory_proto);
+
+    // Wrap global eval() so TrustedScript values are evaluated as code per W3C Trusted Types spec.
+    const eval_wrap_js: []const u8 =
+        "(function(g){" ++
+        "var orig=g.eval;" ++
+        "if(typeof orig!=='function'||orig.__capsurf_tt_wrapped)return;" ++
+        "var tt=g.trustedTypes;" ++
+        "if(!tt)return;" ++
+        "var w=function eval(x){" ++
+        "if(tt.isScript(x))return orig.call(this,x.toString());" ++
+        "return orig.apply(this,arguments);" ++
+        "};" ++
+        "w.__capsurf_tt_wrapped=true;" ++
+        "try{Object.defineProperty(g,'eval',{value:w,writable:true,configurable:true,enumerable:false});}catch(_){g.eval=w;}" ++
+        "})(globalThis);";
+    const ew_res = unsafe { JS_Eval(ctx, eval_wrap_js.ptr, eval_wrap_js.len, "<tt-eval-wrap>", 0) };
+    if (jsIsException(ew_res)) {
+        const ew_exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, ew_exc);
+    } else {
+        JS_FreeValue(ctx, ew_res);
+    }
 }
 
 pub fn ttIsHtml(ctx: *JSContext, val: JSValue): bool {
@@ -1236,6 +1260,62 @@ pub fn ttRequireHtml(ctx: *JSContext, val: JSValue, sink_name: []const u8): JSVa
         return JS_DupValue(ctx, val);
     }
     return webidlThrowTypeError(ctx, "This document requires 'TrustedHTML' assignment.");
+}
+
+pub fn ttRequireScriptUrl(ctx: *JSContext, val: JSValue, sink_name: []const u8): JSValue {
+    if (ttIsClassInstance(val, g_trusted_script_url_class_id)) {
+        return ttExtractValue(ctx, val, g_trusted_script_url_class_id);
+    }
+    if (g_trusted_type_policy_factory_class_id == 0) {
+        return JS_DupValue(ctx, val);
+    }
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const tt_obj = unsafe { JS_GetPropertyStr(ctx, global_obj, "trustedTypes") };
+    defer JS_FreeValue(ctx, tt_obj);
+    if (tt_obj.tag != JS_TAG_OBJECT) {
+        return JS_DupValue(ctx, val);
+    }
+    const ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id) ?? return JS_DupValue(ctx, val);
+    const factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
+    if (!factory.csp_state.require_tt_for_script) {
+        return JS_DupValue(ctx, val);
+    }
+
+    const input_str = JS_ToString(ctx, val);
+    if (jsIsException(input_str)) return jsException();
+
+    if (!jsIsNull(factory.default_policy) && !jsIsUndefined(factory.default_policy)) {
+        if (pptr := JS_GetOpaque(factory.default_policy, g_trusted_type_policy_class_id)) {
+            const pdata = unsafe { @as(*TrustedTypePolicyData, @ptrCast(pptr)) };
+            if (!jsIsUndefined(pdata.create_script_url) && !jsIsNull(pdata.create_script_url) && JS_IsFunction(ctx, pdata.create_script_url)) {
+                const type_name_val = jsNewString(ctx, "TrustedScriptURL");
+                const sink_name_val = jsNewString(ctx, sink_name);
+                let call_args: [3]JSValue = [ input_str, type_name_val, sink_name_val ];
+                const res = JS_Call(ctx, pdata.create_script_url, jsUndefined(), 3, unsafe { @ptrCast(&call_args) });
+                JS_FreeValue(ctx, input_str);
+                JS_FreeValue(ctx, type_name_val);
+                JS_FreeValue(ctx, sink_name_val);
+                if (jsIsException(res)) return jsException();
+                if (jsIsNull(res) || jsIsUndefined(res)) {
+                    JS_FreeValue(ctx, res);
+                    if (factory.csp_state.report_only) {
+                        return JS_DupValue(ctx, val);
+                    }
+                    return webidlThrowTypeError(ctx, "Trusted Types default policy did not return a TrustedScriptURL value.");
+                }
+                const out_str = JS_ToString(ctx, res);
+                JS_FreeValue(ctx, res);
+                return out_str;
+            }
+        }
+    }
+
+    JS_FreeValue(ctx, input_str);
+    if (factory.csp_state.report_only) {
+        return JS_DupValue(ctx, val);
+    }
+    return webidlThrowTypeError(ctx, "This document requires 'TrustedScriptURL' assignment.");
 }
 
 pub fn ttRequireAttrValue(ctx: *JSContext, elem_tag: []const u8, attr_name: []const u8, val: JSValue): JSValue {

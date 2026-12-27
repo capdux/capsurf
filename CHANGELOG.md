@@ -3634,3 +3634,9 @@
 - [trusted_types_impl.cp](file:///data/dev/capsurf/src/js/impl/trusted_types_impl.cp) + [element_core_impl.cp](file:///data/dev/capsurf/src/js/impl/element_core_impl.cp)：新增 `ttRequireAttrValueNS` 并在 `setAttribute`/`setAttributeNS` 传入真实 `elem_ns`/`attr_ns`，补齐 `fullscreenchange`/`fullscreenerror` 事件处理器。
 - [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)、[html_classes_batch2_impl.cp](file:///data/dev/capsurf/src/js/impl/html_classes_batch2_impl.cp)、[range_impl.cp](file:///data/dev/capsurf/src/js/impl/range_impl.cp)：接入 `HTMLIFrameElement.srcdoc`、`HTMLScriptElement.src`、`Range.createContextualFragment`。
 - 实测验收：`trusted-types/` **`89 -> 91/213`（`42.7%`）**，subtests **`691 -> 825 / 1,650`（`+134`）**，**`wpt-tier1` 达 `864 / 1,933`（`44.70%`，较首扫 `+90 PASS`）**；回归门禁 **`51/51 = 1,424/1,424`（`2.05s`）零回归**。
+
+## Phase 2850 (2026-12-27) — 🚀 **`trusted-types/` 再涨 `+5` 全绿（`96/213 = 45.1%`，`wpt-tier1` 达 `869 / 1,933 = 44.96%`）**
+- [trusted_types_impl.cp](file:///data/dev/capsurf/src/js/impl/trusted_types_impl.cp)：新增并导出 `ttRequireScriptUrl` + 包装 `globalThis.eval` 正确执行 `TrustedScript` 字符串。
+- [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp)：`ServiceWorkerContainer.register` 接入 `ttRequireScriptUrl`（按 WebIDL Promise 语义返回 rejected Promise）。
+- [index_boot_impl.cp](file:///data/dev/capsurf/src/js/impl/index_boot_impl.cp)：`Element.prototype.outerHTML` setter 接入 `ttRequireHtml`。
+- 实测验收：`trusted-types/` **`91 -> 96/213`（`45.1%`）**，**`wpt-tier1` 达 `869 / 1,933`（`44.96%`，较首扫 `+95 PASS`）**；回归门禁 **`52/52 = 1,425/1,425`（`2.1s`）零回归**。

@@ -82,6 +82,7 @@ import {
 } from "../webidl_runtime.cp";
 import { getHostMilliTimestamp } from "../../eval/host_clock.cp";
 import { computeActiveWindowStorageKey, computeWindowStorageKey } from "./messaging_impl.cp";
+import { ttRequireScriptUrl } from "./trusted_types_impl.cp";
 
 @c {
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
@@ -995,6 +996,23 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
     return jsNull();
 }
 
+fn swRejectCurrentException(ctx: *JSContext): JSValue {
+    const exc = JS_GetException(ctx);
+    let rf: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf[0])) };
+    if (jsIsException(p)) {
+        JS_FreeValue(ctx, exc);
+        return p;
+    }
+    let rargs: [1]JSValue = [exc];
+    const rr = unsafe { JS_Call(ctx, rf[1], jsUndefined(), 1, @ptrCast(&rargs[0])) };
+    JS_FreeValue(ctx, rr);
+    JS_FreeValue(ctx, exc);
+    JS_FreeValue(ctx, rf[0]);
+    JS_FreeValue(ctx, rf[1]);
+    return p;
+}
+
 @c fn qjs_sw_container_register(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) {
         return csRejectTypeError(ctx, "Failed to execute 'register' on 'ServiceWorkerContainer': 1 argument required, but only 0 present.");
@@ -1007,13 +1025,19 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
     const store = swGetBackingContainer(ctx, this_val);
     defer JS_FreeValue(ctx, store);
 
+    const checked_url_v = ttRequireScriptUrl(ctx, unsafe { argv[0] }, "ServiceWorkerContainer register");
+    if (jsIsException(checked_url_v)) {
+        return swRejectCurrentException(ctx);
+    }
+    defer JS_FreeValue(ctx, checked_url_v);
+
     const base_href = swGetActiveBaseHref(ctx, this_val, g);
     defer JS_FreeValue(ctx, base_href);
 
-    let abs_url_v = swResolveUrlAbs(ctx, g, unsafe { argv[0] }, base_href);
+    let abs_url_v = swResolveUrlAbs(ctx, g, checked_url_v, base_href);
     if (jsIsUndefined(abs_url_v) || jsIsNull(abs_url_v)) {
         JS_FreeValue(ctx, abs_url_v);
-        abs_url_v = JS_DupValue(ctx, unsafe { argv[0] });
+        abs_url_v = JS_DupValue(ctx, checked_url_v);
     }
     defer JS_FreeValue(ctx, abs_url_v);
 
