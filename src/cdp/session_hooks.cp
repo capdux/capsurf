@@ -1802,6 +1802,7 @@ pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_post", js_capsurf_bc_post, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_close", js_capsurf_bc_close, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_fetch", js_capsurf_sw_host_fetch, 6);
+    defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_dispatch_updatefound", js_capsurf_sw_host_dispatch_updatefound, 1);
 }
 
 const MAX_WORKER_SLOTS: usize = 16;

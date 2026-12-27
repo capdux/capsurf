@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3005-3006 (2026-12-28) — 🏆 `focus/` **36/36 (100.0%)** 全绿里程碑！`wpt-tier1` **1,662 / 1,933 (85.98%)**
+- `src/js/impl/html_element_impl.cp`：抽取 `heIsOwnerDocLoading` 并在 `qjs_he_focus` 切换 iframe `_contentWindow` 前守卫 `!heIsOwnerDocLoading(ctx, this_val)`，消除 `outer.html` loading 期多余的 `innerbodyfocus,`；**`focus/activeelement-after-immediately-focusing-{same,different}-site-iframe.html`** 双双 `1/1 PASS`（6/6 `focus/` 兄弟回归全绿），**`focus/` 正式达成 `36/36 (100.0%)`**（第 5 个满分 `wpt-tier1` 目录）！
+- `src/cdp/session_hooks.cp`：在 `wpt_native_cli` 实际调用的 `registerWorkerHooksOnly` 中补齐 `__capsurf_sw_host_dispatch_updatefound` 注册（修正被 DCE 剪枝的符号）；`ServiceWorkerGlobalScope/update.https.html` 现已正确触发全部 2 次 `updatefound`（仅剩首次 `updatefound` 与 `activate` 顺序）。
+- `src/js/impl/cssom_rules_impl.cp`：`sheetTryLoadViaServiceWorker` 优先读取窗口 controller (`__capsurf_sw_controller_wid` / `navigator.serviceWorker.controller._sw_worker_id`) 后再回退 `__capsurf_sw_find_controller_for_url`，并移除 `qjs_css_style_sheet_load_link_sheet` 外层 `origin_clean` 门禁；`fetch-request-css-base-url.https.html` **`1/5 -> 2/5`**（0 回归）。
+- `test/stats.db` / `test/stats.md`：`wpt` **11,697 / 11,801 (99.12%, FAIL=0)**，`wpt-tier1` **1,662 / 1,933 (85.98%)**，子测试 **6,736 / 8,950 (75.26%)**。
+
 ### Phase 1696 (2026-12-16) — 🚀 单轮 +44 PASS / 0 回归！WPT 10,076 / 11,795 (85.4% / 86.0% runnable, 1,630,197 subtest PASS)
 - `src/css/cascade.cp`, `src/layout/taffy_driver.cp`, `src/render/painter.cp`：扩展替换元素（`img`/`iframe`/`object`/`embed`/`video`）HTML `width`/`height` 像素展示提示（Weight 0）、修复空 `table-cell` 显式高度基线反馈环、实现垂直书写模式（`vertical-lr`/`vertical-rl`）布局与 abspos static position 及垂直 Ahem 绘制（`css/CSS2/backgrounds/` **202→229/231 = 99.1%, +27, 0 reg**；`css/css-position/static-position/` **18→22/26, +4, 0 reg**）。
 - `src/js/impl/cssom_rules_impl.cp`, `src/js/impl/cssom_computed_impl.cp`, `src/js/impl/window_css_rules_impl.cp`, `src/js/impl/window_css_gcs_impl.cp`：修复构造样式表 `@import` `SyntaxError`、`CSSFontFeatureValuesRule` 序列化与 setter、`@namespace` 前缀传递、`adoptedStyleSheets` 失效与跨文档校验、动态 `<link>` `background` 简写展开、WHATWG `<quirky-color>` 严格校验、`@supports` 怪异模式与 SVG `<paint>` 校验（`css/cssom/` **102→111/122 = 91.0%, +9, 0 reg**；`quirks/` **+2, 0 reg**）。

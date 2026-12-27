@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3005-3006 (2026-12-28) — `focus/` **36/36 (100.0%)** & `_ref/moli` vs `_ref/obscura` 对标定策
+- **Focus 满分闭环**：加 `WPT_FULL_MSG=1` 发现此前 `"willfocusiframe"` 截断系 `wpt_native_cli.cp:287` 的 240B 截断假象，实际仅末尾多出 `innerbodyfocus,`。抽取 `heIsOwnerDocLoading` 拦截 loading 期 `__capsurf_switchFocusedWindow`，同时收复 `same-site`/`different-site` 两条用例（`focus/` **36/36 = 100.0%**，6/6 兄弟零回归）。
+- **DCE 符号缺失根因**：`registerWorkerHooksOnly`（`session_hooks.cp:1788`）漏注册 `__capsurf_sw_host_dispatch_updatefound`，导致冷编后仍被 Zig 裁剪。补 1 行后 `nm` 确认链接且 `ServiceWorkerGlobalScope/update.https.html` 从 `"activate,fetch,message,fetch"` 进至 `"activate,updatefound,fetch,message,updatefound,fetch"`。
+- **Obscura vs Moli 对标结论**：`_ref/obscura-benchmark`（`2026-09-11-wpt-no-render`）中 Obscura 在 `service-workers`(0/331)、`custom-elements`(10/193)、`csp`(126/899)、`trusted-types`(12/235)、`navigation-api`(9/479)、`resource-timing`(6/169) 均大幅落后于 CapSurf；后续批量修复统一以 **`_ref/moli/`** 为权威源头参考。
+
 ### Phase 1696 (2026-12-16) — 🚀 单轮 +44 PASS / 0 回归 (`10,076 / 11,795 = 85.4%`)
 - **CSS2 Backgrounds 99.1% (`229/231`, +27, 0 reg)**：在 `cascade.cp` step `0c` 补齐替换元素非负像素 `width`/`height` HTML 属性 Weight-0 展示提示（一次清空 17 个 `388864`/`6912` diff_pixels 用例），并在 `td_applyTableCellBaselineAlignment` 中对显式 `.Length` 高度空单元格使用声明内容高而非行拉伸高（一次清空 6 个 `7200` diff_pixels 用例）。
 - **Vertical Writing Mode & Static Position (`22/26`, +4, 0 reg)**：`taffy_driver.cp` 垂直文本测量宽高互换与垂直 Flex IFC/BFC 转换 + `painter.cp` `drawAhemTextVerticalClipped`。

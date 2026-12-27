@@ -6187,20 +6187,78 @@ fn sheetTriggerCssSubresourceFetches(ctx: *JSContext, g: JSValue, css_text: []co
 fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetData, href_s: []const u8): bool {
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
-    const find_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_find_controller_for_url") };
-    defer JS_FreeValue(ctx, find_fn);
-    if (!JS_IsFunction(ctx, find_fn)) return false;
-
-    let fargs: [1]JSValue = [jsNewString(ctx, href_s)];
-    const wid_v = unsafe { JS_Call(ctx, find_fn, g, 1, @ptrCast(&fargs[0])) };
-    JS_FreeValue(ctx, fargs[0]);
-    if (jsIsException(wid_v)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-        return false;
-    }
     let sw_wid: i32 = 0;
-    * = JS_ToInt32(ctx, &sw_wid, wid_v);
-    JS_FreeValue(ctx, wid_v);
+
+    // 1. Check current document/window controller first:
+    //    __capsurf_sw_controller_wid -> navigator.serviceWorker.controller._sw_worker_id
+    const cwid_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_controller_wid") };
+    if (!jsIsException(cwid_v) && !jsIsUndefined(cwid_v) && !jsIsNull(cwid_v)) {
+        let cwid_f: f64 = 0.0;
+        if (JS_ToFloat64(ctx, &cwid_f, cwid_v) == 0 && cwid_f > 0.0) {
+            sw_wid = @as(i32, @intFromFloat(cwid_f));
+        }
+    }
+    if (jsIsException(cwid_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else {
+        JS_FreeValue(ctx, cwid_v);
+    }
+
+    if (sw_wid <= 0) {
+        const nav_v = unsafe { JS_GetPropertyStr(ctx, g, "navigator") };
+        if (!jsIsException(nav_v) && nav_v.tag == JS_TAG_OBJECT && !jsIsNull(nav_v)) {
+            const swc_v = unsafe { JS_GetPropertyStr(ctx, nav_v, "serviceWorker") };
+            if (!jsIsException(swc_v) && swc_v.tag == JS_TAG_OBJECT && !jsIsNull(swc_v)) {
+                const ctrl_v = unsafe { JS_GetPropertyStr(ctx, swc_v, "controller") };
+                if (!jsIsException(ctrl_v) && ctrl_v.tag == JS_TAG_OBJECT && !jsIsNull(ctrl_v)) {
+                    const wid_v = unsafe { JS_GetPropertyStr(ctx, ctrl_v, "_sw_worker_id") };
+                    if (!jsIsException(wid_v) && !jsIsUndefined(wid_v) && !jsIsNull(wid_v)) {
+                        let wid_f: f64 = 0.0;
+                        if (JS_ToFloat64(ctx, &wid_f, wid_v) == 0 && wid_f > 0.0) {
+                            sw_wid = @as(i32, @intFromFloat(wid_f));
+                        }
+                    }
+                    if (jsIsException(wid_v)) {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    } else {
+                        JS_FreeValue(ctx, wid_v);
+                    }
+                }
+                if (jsIsException(ctrl_v)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else {
+                    JS_FreeValue(ctx, ctrl_v);
+                }
+            }
+            if (jsIsException(swc_v)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else {
+                JS_FreeValue(ctx, swc_v);
+            }
+        }
+        if (jsIsException(nav_v)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            JS_FreeValue(ctx, nav_v);
+        }
+    }
+
+    // 2. Fallback to URL-scope controller lookup if no active document controller was found.
+    if (sw_wid <= 0) {
+        const find_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_find_controller_for_url") };
+        defer JS_FreeValue(ctx, find_fn);
+        if (JS_IsFunction(ctx, find_fn)) {
+            let fargs: [1]JSValue = [jsNewString(ctx, href_s)];
+            const wid_v = unsafe { JS_Call(ctx, find_fn, g, 1, @ptrCast(&fargs[0])) };
+            JS_FreeValue(ctx, fargs[0]);
+            if (jsIsException(wid_v)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else {
+                * = JS_ToInt32(ctx, &sw_wid, wid_v);
+                JS_FreeValue(ctx, wid_v);
+            }
+        }
+    }
     if (sw_wid <= 0) return false;
 
     const sw_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_host_fetch") };
@@ -6574,9 +6632,7 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
     const ptr = JS_GetOpaque(this_val, g_css_style_sheet_class_id) orelse return jsUndefined();
     let data = unsafe { @as(*CSSStyleSheetData, @ptrCast(ptr)) };
     sheetRefreshOriginClean(ctx, this_val, data);
-    if (data.origin_clean) {
-        sheetLoadLinkIfNeeded(ctx, this_val, data);
-    }
+    sheetLoadLinkIfNeeded(ctx, this_val, data);
     return jsUndefined();
 }
 

@@ -1429,30 +1429,14 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
         constructed = false;
         const exc = JS_GetException(ctx);
         unsafe { * = JS_SetPropertyStr(ctx, element, "_customElementState", jsNewString(ctx, "failed")); }
-        const unk_ctor = unsafe { JS_GetPropertyStr(ctx, g, "HTMLUnknownElement") };
-        if (isObjectOrFunction(unk_ctor)) {
-            const unk_proto = unsafe { JS_GetPropertyStr(ctx, unk_ctor, "prototype") };
-            if (isObjectOrFunction(unk_proto)) {
-                * = JS_SetPrototype(ctx, element, unk_proto);
-            }
-            JS_FreeValue(ctx, unk_proto);
-        }
-        JS_FreeValue(ctx, unk_ctor);
+        // Upgrading an existing element preserves its current prototype on failure
+        // (matching HTML spec / moli FailedExistingConstructionPrototype::PreserveCurrent).
         reportUpgradeError(ctx, exc, tag_name_buf);
         JS_FreeValue(ctx, exc);
     } else if (!jsIsUndefined(ctor_res) && !jsSameObj(ctor_res, element)) {
         JS_FreeValue(ctx, ctor_res);
         constructed = false;
         unsafe { * = JS_SetPropertyStr(ctx, element, "_customElementState", jsNewString(ctx, "failed")); }
-        const unk_ctor = unsafe { JS_GetPropertyStr(ctx, g, "HTMLUnknownElement") };
-        if (isObjectOrFunction(unk_ctor)) {
-            const unk_proto = unsafe { JS_GetPropertyStr(ctx, unk_ctor, "prototype") };
-            if (isObjectOrFunction(unk_proto)) {
-                * = JS_SetPrototype(ctx, element, unk_proto);
-            }
-            JS_FreeValue(ctx, unk_proto);
-        }
-        JS_FreeValue(ctx, unk_ctor);
         * = webidlThrowTypeError(ctx, "Custom element constructor returned a different object");
         const type_err = JS_GetException(ctx);
         reportUpgradeError(ctx, type_err, tag_name_buf);
@@ -5503,6 +5487,44 @@ fn heIsFocusableElement(ctx: *JSContext, el: JSValue): bool {
     return jsUndefined();
 }
 
+fn heIsOwnerDocLoading(ctx: *JSContext, target: JSValue): bool {
+    const owner_doc = unsafe { JS_GetPropertyStr(ctx, target, "ownerDocument") };
+    if (jsIsException(owner_doc)) {
+        heClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, owner_doc);
+    if (isObjectOrFunction(owner_doc)) {
+        let rs = unsafe { JS_GetPropertyStr(ctx, owner_doc, "_readyState") };
+        if (jsIsException(rs)) {
+            heClearExc(ctx);
+            rs = jsUndefined();
+        }
+        if (rs.tag != JS_TAG_STRING) {
+            JS_FreeValue(ctx, rs);
+            rs = unsafe { JS_GetPropertyStr(ctx, owner_doc, "readyState") };
+            if (jsIsException(rs)) {
+                heClearExc(ctx);
+                rs = jsUndefined();
+            }
+        }
+        if (rs.tag == JS_TAG_STRING) {
+            let rs_len: usize = 0;
+            const rs_ptr = JS_ToCStringLen2(ctx, &rs_len, rs, 0);
+            if (rs_ptr != null) {
+                const is_loading = std.mem.eql(u8, unsafe { rs_ptr.?[0..rs_len] }, "loading");
+                JS_FreeCString(ctx, rs_ptr);
+                if (is_loading) {
+                    JS_FreeValue(ctx, rs);
+                    return true;
+                }
+            }
+        }
+        JS_FreeValue(ctx, rs);
+    }
+    return false;
+}
+
 fn heScheduleIframeBodyFocusEvent(ctx: *JSContext, global: JSValue, target: JSValue, ev_name: string) {
     const tag_val = unsafe { JS_GetPropertyStr(ctx, target, "tagName") };
     if (jsIsException(tag_val)) {
@@ -5521,40 +5543,7 @@ fn heScheduleIframeBodyFocusEvent(ctx: *JSContext, global: JSValue, target: JSVa
 
     // Do not schedule a synthetic focus/blur task onto an inner iframe body
     // while the outer document is still loading.
-    const owner_doc = unsafe { JS_GetPropertyStr(ctx, target, "ownerDocument") };
-    if (jsIsException(owner_doc)) {
-        heClearExc(ctx);
-    } else {
-        defer JS_FreeValue(ctx, owner_doc);
-        if (isObjectOrFunction(owner_doc)) {
-            let rs = unsafe { JS_GetPropertyStr(ctx, owner_doc, "_readyState") };
-            if (jsIsException(rs)) {
-                heClearExc(ctx);
-                rs = jsUndefined();
-            }
-            if (rs.tag != JS_TAG_STRING) {
-                JS_FreeValue(ctx, rs);
-                rs = unsafe { JS_GetPropertyStr(ctx, owner_doc, "readyState") };
-                if (jsIsException(rs)) {
-                    heClearExc(ctx);
-                    rs = jsUndefined();
-                }
-            }
-            if (rs.tag == JS_TAG_STRING) {
-                let rs_len: usize = 0;
-                const rs_ptr = JS_ToCStringLen2(ctx, &rs_len, rs, 0);
-                if (rs_ptr != null) {
-                    const is_loading = std.mem.eql(u8, unsafe { rs_ptr.?[0..rs_len] }, "loading");
-                    JS_FreeCString(ctx, rs_ptr);
-                    if (is_loading) {
-                        JS_FreeValue(ctx, rs);
-                        return;
-                    }
-                }
-            }
-            JS_FreeValue(ctx, rs);
-        }
-    }
+    if (heIsOwnerDocLoading(ctx, target)) return;
 
     let cdoc = unsafe { JS_GetPropertyStr(ctx, target, "contentDocument") };
     if (jsIsException(cdoc)) {
@@ -6583,18 +6572,22 @@ fn heFindFirstFocusableInShadowTree(ctx: *JSContext, root: JSValue, depth: usize
     heMaybeOpenInputDatalistPopover(ctx, global, this_val);
     if (is_iframe_focus) {
         let switched_iframe_win = false;
-        const cw = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentWindow") };
-        if (cw.tag == JS_TAG_OBJECT && !jsIsNull(cw)) {
-            const sw_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_switchFocusedWindow") };
-            if (JS_IsFunction(ctx, sw_fn)) {
-                let sargs: [1]JSValue = [cw];
-                const sr = unsafe { JS_Call(ctx, sw_fn, global, 1, @ptrCast(&sargs[0])) };
-                if (jsIsException(sr)) heClearExc(ctx) else JS_FreeValue(ctx, sr);
-                switched_iframe_win = true;
+        if (heIsOwnerDocLoading(ctx, this_val)) {
+            switched_iframe_win = true;
+        } else {
+            const cw = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentWindow") };
+            if (cw.tag == JS_TAG_OBJECT && !jsIsNull(cw)) {
+                const sw_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_switchFocusedWindow") };
+                if (JS_IsFunction(ctx, sw_fn)) {
+                    let sargs: [1]JSValue = [cw];
+                    const sr = unsafe { JS_Call(ctx, sw_fn, global, 1, @ptrCast(&sargs[0])) };
+                    if (jsIsException(sr)) heClearExc(ctx) else JS_FreeValue(ctx, sr);
+                    switched_iframe_win = true;
+                }
+                JS_FreeValue(ctx, sw_fn);
             }
-            JS_FreeValue(ctx, sw_fn);
+            JS_FreeValue(ctx, cw);
         }
-        JS_FreeValue(ctx, cw);
         if (!switched_iframe_win) {
             heScheduleIframeBodyFocusEvent(ctx, global, this_val, "focus");
         }
