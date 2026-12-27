@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3021 (2026-12-28) — `initiator-url` 双 `4/4 PASS`（`RT` 59/77, 76.6%）
+- **异步 `<img>` `initiatorUrl` 闭环**：`qjs_ii_trigger_image_load` 通过 `setTimeout` 异步派发导致 `_currentScript` 已清；在 `cb_data[3]` 快照并在 `__capsurf_fetchImageLoad` 全路径透传后，`external-script.html` 与 `external-script-in-posted-task.html` 双双达成 **4/4 PASS**（`P3016-P3021` 六轮累计 `RT` **`+5 PASS / +34 subtests`**！）。
+
 ### Phase 3020 (2026-12-28) — `<object data>` 导航打通 (`4/4`) & `initiatorUrl` 双 `3/4`
 - **`iiGetOrCreateIframeWindow` 回退读 `<object data>`**：直接拿下 `resource_subframe_self_navigation.html` **4/4 PASS**，并同步惠及全仓动态 `<object data>` 场景。
 - **`<link>` & `fetch` 发起点 `initiatorUrl` 快照**：两份 `initiator-url/external-script*.html` 的 `empty_style.css` 均已转绿（双 `3/4`），仅剩 `blue.png`（可能在 `node_dom_core_impl` / `html_image_iframe_impl` 的 `__capsurf_ensureImgResourceTiming` 兜底处先记入了默认 `location.href`）。

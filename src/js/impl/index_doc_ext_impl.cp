@@ -3137,7 +3137,25 @@ fn deSubtreeHasCustomElement(ctx: *JSContext, node: JSValue): bool {
     return false;
 }
 
-fn deMarkParserInsertedLinks(ctx: *JSContext, node: JSValue, depth: u32) {
+fn deSetParserBlockingLinkEntry(ctx: *JSContext, doc: JSValue, href_raw: []const u8) {
+    const href_trim = std.mem.trim(u8, href_raw, " \t\r\n");
+    if (href_trim.len == 0 || href_trim.len >= 2048 || !deIsObj(doc)) return;
+    let pb_map = JS_GetPropertyStr(ctx, doc, "_capsurf_parser_blocking_links");
+    if (!deIsObj(pb_map)) {
+        JS_FreeValue(ctx, pb_map);
+        pb_map = JS_NewObject(ctx);
+        * = JS_SetPropertyStr(ctx, doc, "_capsurf_parser_blocking_links", JS_DupValue(ctx, pb_map));
+    }
+    defer JS_FreeValue(ctx, pb_map);
+    if (deIsObj(pb_map)) {
+        let key_buf: [2049]u8 = undefined;
+        @memcpy(key_buf[0..href_trim.len], href_trim);
+        key_buf[href_trim.len] = 0;
+        * = JS_SetPropertyStr(ctx, pb_map, key_buf[0..href_trim.len :0].ptr, jsBool(true));
+    }
+}
+
+fn deMarkParserInsertedLinks(ctx: *JSContext, doc: JSValue, in_head: bool, node: JSValue, depth: u32) {
     if (depth > 64 || !deIsObj(node)) return;
     if (deGetNodeType(ctx, node) != 1) return;
     const tn = JS_GetPropertyStr(ctx, node, "tagName");
@@ -3149,6 +3167,87 @@ fn deMarkParserInsertedLinks(ctx: *JSContext, node: JSValue, depth: u32) {
             const ts = unsafe { tptr.?[0..tlen] };
             if (std.ascii.eqlIgnoreCase(ts, "link")) {
                 * = JS_SetPropertyStr(ctx, node, "_isParserInserted", jsBool(true));
+                if (in_head && deIsObj(doc)) {
+                    const ga = JS_GetPropertyStr(ctx, node, "getAttribute");
+                    defer JS_FreeValue(ctx, ga);
+                    let is_disabled = false;
+                    let is_stylesheet = false;
+                    let has_alternate = false;
+                    let is_media_print = false;
+                    if (JS_IsFunction(ctx, ga)) {
+                        const dis_k = jsNewString(ctx, "disabled");
+                        let dis_args: [1]JSValue = [dis_k];
+                        const dis_v = deClearException(ctx, JS_Call(ctx, ga, node, 1, &dis_args));
+                        JS_FreeValue(ctx, dis_k);
+                        if (!jsIsNull(dis_v) && !jsIsUndefined(dis_v)) is_disabled = true;
+                        JS_FreeValue(ctx, dis_v);
+
+                        if (!is_disabled) {
+                            const rel_k = jsNewString(ctx, "rel");
+                            let rel_args: [1]JSValue = [rel_k];
+                            const rel_v = deClearException(ctx, JS_Call(ctx, ga, node, 1, &rel_args));
+                            JS_FreeValue(ctx, rel_k);
+                            if (!jsIsNull(rel_v) && !jsIsUndefined(rel_v)) {
+                                let rlen: usize = 0;
+                                const rptr = JS_ToCStringLen2(ctx, &rlen, rel_v, 0);
+                                if (rptr != null) {
+                                    const rs = unsafe { rptr.?[0..rlen] };
+                                    let rit = std.mem.tokenizeAny(u8, rs, " \t\r\n");
+                                    while (rt := rit.next()) {
+                                        if (std.ascii.eqlIgnoreCase(rt, "alternate")) {
+                                            has_alternate = true;
+                                        } else if (std.ascii.eqlIgnoreCase(rt, "stylesheet")) {
+                                            is_stylesheet = true;
+                                        }
+                                    }
+                                    JS_FreeCString(ctx, rptr);
+                                }
+                            }
+                            JS_FreeValue(ctx, rel_v);
+                        }
+                        if (!is_disabled && is_stylesheet && !has_alternate) {
+                            const med_k = jsNewString(ctx, "media");
+                            let med_args: [1]JSValue = [med_k];
+                            const med_v = deClearException(ctx, JS_Call(ctx, ga, node, 1, &med_args));
+                            JS_FreeValue(ctx, med_k);
+                            if (!jsIsNull(med_v) && !jsIsUndefined(med_v)) {
+                                let mlen: usize = 0;
+                                const mptr = JS_ToCStringLen2(ctx, &mlen, med_v, 0);
+                                if (mptr != null) {
+                                    const ms = std.mem.trim(u8, unsafe { mptr.?[0..mlen] }, " \t\r\n");
+                                    if (std.ascii.eqlIgnoreCase(ms, "print")) is_media_print = true;
+                                    JS_FreeCString(ctx, mptr);
+                                }
+                            }
+                            JS_FreeValue(ctx, med_v);
+                        }
+                        if (!is_disabled && is_stylesheet && !has_alternate && !is_media_print) {
+                            const href_k = jsNewString(ctx, "href");
+                            let href_args: [1]JSValue = [href_k];
+                            const href_v = deClearException(ctx, JS_Call(ctx, ga, node, 1, &href_args));
+                            JS_FreeValue(ctx, href_k);
+                            if (!jsIsNull(href_v) && !jsIsUndefined(href_v)) {
+                                let hlen: usize = 0;
+                                const hptr = JS_ToCStringLen2(ctx, &hlen, href_v, 0);
+                                if (hptr != null) {
+                                    deSetParserBlockingLinkEntry(ctx, doc, unsafe { hptr.?[0..hlen] });
+                                    JS_FreeCString(ctx, hptr);
+                                }
+                            }
+                            JS_FreeValue(ctx, href_v);
+                            const abs_v = JS_GetPropertyStr(ctx, node, "href");
+                            if (!jsIsNull(abs_v) && !jsIsUndefined(abs_v)) {
+                                let alen: usize = 0;
+                                const aptr = JS_ToCStringLen2(ctx, &alen, abs_v, 0);
+                                if (aptr != null) {
+                                    deSetParserBlockingLinkEntry(ctx, doc, unsafe { aptr.?[0..alen] });
+                                    JS_FreeCString(ctx, aptr);
+                                }
+                            }
+                            JS_FreeValue(ctx, abs_v);
+                        }
+                    }
+                }
             }
             JS_FreeCString(ctx, tptr);
         }
@@ -3156,7 +3255,7 @@ fn deMarkParserInsertedLinks(ctx: *JSContext, node: JSValue, depth: u32) {
     let child = JS_GetPropertyStr(ctx, node, "firstChild");
     let guard: u32 = 0;
     while (deIsObj(child) && guard < 4096) : (guard += 1) {
-        deMarkParserInsertedLinks(ctx, child, depth + 1);
+        deMarkParserInsertedLinks(ctx, doc, in_head, child, depth + 1);
         const next = JS_GetPropertyStr(ctx, child, "nextSibling");
         JS_FreeValue(ctx, child);
         child = next;
@@ -3335,6 +3434,7 @@ fn deInsertParsedNode(ctx: *JSContext, parent: JSValue, before: JSValue, node: J
                         jsIsNull(before) && !deBodyHasElementChild(ctx, body);
                     const head_ac = if (in_reopen_head) JS_GetPropertyStr(ctx, head, "appendChild") else jsUndefined();
                     defer JS_FreeValue(ctx, head_ac);
+                    const host_is_head = deIsObj(head) && deSameObj(host, head);
                     let inserted_into_head = false;
                     const ib = JS_GetPropertyStr(ctx, host, "insertBefore");
                     const ac = JS_GetPropertyStr(ctx, host, "appendChild");
@@ -3350,7 +3450,8 @@ fn deInsertParsedNode(ctx: *JSContext, parent: JSValue, before: JSValue, node: J
                             let rargs: [1]JSValue = [fc];
                             JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, rm, temp, 1, &rargs)));
                         }
-                        deMarkParserInsertedLinks(ctx, fc, 0);
+                        const link_in_head = host_is_head || (in_reopen_head && JS_IsFunction(ctx, head_ac) && deIsHeadMetadataNode(ctx, arena, fc));
+                        deMarkParserInsertedLinks(ctx, this_val, link_in_head, fc, 0);
                         if (in_reopen_head && JS_IsFunction(ctx, head_ac) && deIsHeadMetadataNode(ctx, arena, fc)) {
                             let hargs: [1]JSValue = [fc];
                             JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, head_ac, head, 1, &hargs)));

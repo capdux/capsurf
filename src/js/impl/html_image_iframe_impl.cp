@@ -1888,6 +1888,37 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
     return 0;
 }
 
+fn iiSnapshotInitiatorUrlVal(ctx: *JSContext): JSValue {
+    const alloc = std.heap.c_allocator;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const override = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_current_initiator_url") };
+    if (override.tag == JS_TAG_STRING) {
+        const s = iiToSliceAlloc(ctx, override, alloc) orelse "";
+        const non_empty = s.len > 0;
+        if (non_empty) unsafe { alloc.free(s); }
+        if (non_empty) return override;
+    }
+    JS_FreeValue(ctx, override);
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    defer JS_FreeValue(ctx, doc);
+    if (iiIsObjectOrFunction(doc)) {
+        const cur = unsafe { JS_GetPropertyStr(ctx, doc, "_currentScript") };
+        defer JS_FreeValue(ctx, cur);
+        if (iiIsObjectOrFunction(cur)) {
+            const src = unsafe { JS_GetPropertyStr(ctx, cur, "src") };
+            if (src.tag == JS_TAG_STRING) {
+                const s = iiToSliceAlloc(ctx, src, alloc) orelse "";
+                const non_empty = s.len > 0;
+                if (non_empty) unsafe { alloc.free(s); }
+                if (non_empty) return src;
+            }
+            JS_FreeValue(ctx, src);
+        }
+    }
+    return jsUndefined();
+}
+
 @c fn qjs_ii_trigger_image_load_cb(
     ctx: *JSContext,
     this_val: JSValue,
@@ -1910,6 +1941,20 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
     * = JS_ToInt32(ctx, &cur_seq, cur_seq_v);
     JS_FreeValue(ctx, cur_seq_v);
     if (cur_seq != expected_seq) return jsUndefined();
+
+    const g_init = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g_init);
+    const init_url_val = unsafe { func_data[3] };
+    const has_init_url = init_url_val.tag == JS_TAG_STRING;
+    const prev_init_url = if (has_init_url) unsafe { JS_GetPropertyStr(ctx, g_init, "__capsurf_current_initiator_url") } else jsUndefined();
+    if (has_init_url) {
+        unsafe { * = JS_SetPropertyStr(ctx, g_init, "__capsurf_current_initiator_url", JS_DupValue(ctx, init_url_val)); }
+    }
+    defer {
+        if (has_init_url) {
+            unsafe { * = JS_SetPropertyStr(ctx, g_init, "__capsurf_current_initiator_url", prev_init_url); }
+        }
+    }
 
     const alloc = std.heap.c_allocator;
     const src = iiToSliceAlloc(ctx, src_val, alloc) orelse return jsUndefined();
@@ -2090,6 +2135,18 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
             }
         }
     }
+    if (argc >= 2 && (unsafe { argv[1] }).tag == JS_TAG_STRING) {
+        const init_s = iiToSliceAlloc(ctx, unsafe { argv[1] }, alloc) orelse "";
+        const has_non_empty = init_s.len > 0;
+        if (has_non_empty) unsafe { alloc.free(init_s); }
+        if (has_non_empty) {
+            const prev_init = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_current_initiator_url") };
+            unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_current_initiator_url", JS_DupValue(ctx, unsafe { argv[1] })); }
+            recordResourceTiming(ctx, url, "img");
+            unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_current_initiator_url", prev_init); }
+            return jsUndefined();
+        }
+    }
     recordResourceTiming(ctx, url, "img");
     return jsUndefined();
 }
@@ -2216,8 +2273,10 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
     }
 
     const is_async = if (argc >= 3) iiIsTruthy(ctx, unsafe { argv[2] }) else true;
-    let cb_data: [3]JSValue = [img, src_val, jsInt(seq)];
-    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_ii_trigger_image_load_cb, "onImgLoad", 0, 0, 3, @ptrCast(&cb_data[0])) };
+    const init_url_val = iiSnapshotInitiatorUrlVal(ctx);
+    defer JS_FreeValue(ctx, init_url_val);
+    let cb_data: [4]JSValue = [img, src_val, jsInt(seq), init_url_val];
+    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_ii_trigger_image_load_cb, "onImgLoad", 0, 0, 4, @ptrCast(&cb_data[0])) };
     defer JS_FreeValue(ctx, cb);
 
     if (is_async) {
@@ -11142,7 +11201,7 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_getSvgAspectRatioOnly", qjs_ii_get_svg_aspect_ratio_only, 1);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_isImgDisplayNone", qjs_ii_is_img_display_none, 1);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_triggerImageLoad", qjs_ii_trigger_image_load, 3);
-    iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_ensureImgResourceTiming", qjs_ii_ensure_img_resource_timing, 1);
+    iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_ensureImgResourceTiming", qjs_ii_ensure_img_resource_timing, 2);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_recordIframeResourceTiming", qjs_ii_record_iframe_resource_timing, 1);
 
     const img_fetch_js =
@@ -11158,8 +11217,28 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\      img.dispatchEvent(new Event("error"));
         \\      return;
         \\    }
+        \\    var _imgInitUrl = (typeof globalThis.__capsurf_current_initiator_url === "string" && globalThis.__capsurf_current_initiator_url) ||
+        \\      (typeof document !== "undefined" && document && document._currentScript && typeof document._currentScript.src === "string" && document._currentScript.src) || "";
         \\    var fetchOwnerWin = (img && img.ownerDocument && img.ownerDocument.defaultView) ? img.ownerDocument.defaultView : globalThis;
-        \\    nativeFetch.call(fetchOwnerWin, resolvedSrc, { _resourceType: "img" }).then(function(resp) {
+        \\    var _prevInitUrl = globalThis.__capsurf_current_initiator_url;
+        \\    var _didSetInitUrl = false;
+        \\    if (_imgInitUrl) {
+        \\      globalThis.__capsurf_current_initiator_url = _imgInitUrl;
+        \\      _didSetInitUrl = true;
+        \\    }
+        \\    var _fetchPromise;
+        \\    try {
+        \\      _fetchPromise = nativeFetch.call(fetchOwnerWin, resolvedSrc, { _resourceType: "img" });
+        \\    } finally {
+        \\      if (_didSetInitUrl) {
+        \\        if (_prevInitUrl === undefined) {
+        \\          delete globalThis.__capsurf_current_initiator_url;
+        \\        } else {
+        \\          globalThis.__capsurf_current_initiator_url = _prevInitUrl;
+        \\        }
+        \\      }
+        \\    }
+        \\    _fetchPromise.then(function(resp) {
         \\      if (img._imgLoadSeq !== seq) return null;
         \\      if (!resp || (!resp.ok && resp.type !== "opaque")) throw new Error("http");
         \\      if (resp.type === "opaque") {
@@ -11182,7 +11261,7 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\        img._lastCandidate = rawSrc;
         \\        img._lastDims = { width: 0, height: 0 };
         \\        if (typeof globalThis.__capsurf_ensureImgResourceTiming === "function") {
-        \\          globalThis.__capsurf_ensureImgResourceTiming(resolvedSrc);
+        \\          globalThis.__capsurf_ensureImgResourceTiming(resolvedSrc, _imgInitUrl);
         \\        }
         \\        img.dispatchEvent(new Event("load"));
         \\        return;
@@ -11284,14 +11363,14 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\        if (isSvgNoNatH) cacheEntry.noDensityH = true;
         \\        globalThis.__capsurf_loadedImages[resolvedSrc] = cacheEntry;
         \\        if (typeof globalThis.__capsurf_ensureImgResourceTiming === "function") {
-        \\          globalThis.__capsurf_ensureImgResourceTiming(resolvedSrc);
+        \\          globalThis.__capsurf_ensureImgResourceTiming(resolvedSrc, _imgInitUrl);
         \\        }
         \\        img.dispatchEvent(new Event("load"));
         \\      } else {
         \\        img._imgError = true;
         \\        img._lastDims = { width: 0, height: 0 };
         \\        if (typeof globalThis.__capsurf_ensureImgResourceTiming === "function") {
-        \\          globalThis.__capsurf_ensureImgResourceTiming(resolvedSrc);
+        \\          globalThis.__capsurf_ensureImgResourceTiming(resolvedSrc, _imgInitUrl);
         \\        }
         \\        img.dispatchEvent(new Event("error"));
         \\      }
@@ -11302,7 +11381,7 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\      img._lastCandidate = rawSrc;
         \\      img._lastDims = { width: 0, height: 0 };
         \\      if (typeof globalThis.__capsurf_ensureImgResourceTiming === "function") {
-        \\        globalThis.__capsurf_ensureImgResourceTiming(resolvedSrc);
+        \\        globalThis.__capsurf_ensureImgResourceTiming(resolvedSrc, _imgInitUrl);
         \\      }
         \\      img.dispatchEvent(new Event("error"));
         \\    });

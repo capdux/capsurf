@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3021 (2026-12-28) — 🏆 **`RT` `initiator-url` 双 `4/4 PASS` 全满贯！`wpt-tier1` `1,677 / 1,933 (86.76%)` | `RT` `59 / 77 (76.6%)`！**
+- `src/js/impl/html_image_iframe_impl.cp`：新增 `iiSnapshotInitiatorUrlVal`，将发起点 `initiatorUrl` 传入 `qjs_ii_trigger_image_load_cb` 第 4 槽位并在 `__capsurf_fetchImageLoad` 与 `qjs_ii_ensure_img_resource_timing` 全路径临时设置/恢复 `globalThis.__capsurf_current_initiator_url`；**`resource-timing/tentative/initiator-url/external-script.html`** 与 **`external-script-in-posted-task.html`** 双双 **`3/4 -> 4/4 PASS`**！
+- `src/js/impl/index_doc_ext_impl.cp`：`deMarkParserInsertedLinks` 同步写入 `doc._capsurf_parser_blocking_links`（全部 6/6 核心回归零回归）。
+- `test/stats.db`：`wpt-tier1` **1,677 / 1,933 (86.76%)** | 子测试 **6,862 / 8,973 (76.47%)** | `resource-timing` **59 / 77 (76.6%)**（子测试 **122 / 242**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3020 (2026-12-28) — 🏆 **`resource_subframe_self_navigation` `4/4 PASS` + `initiator-url` 双 `3/4`！`wpt-tier1` `1,675 / 1,933 (86.65%)` | `RT` `57 / 77`！**
 - `src/js/impl/html_image_iframe_impl.cp`：`iiGetOrCreateIframeWindow` 为 `<object>` 回退读取 `data` 属性；`resource-timing/resource_subframe_self_navigation.html` **`3/4 -> 4/4 PASS`**！
 - `src/js/impl/node_dom_core_impl.cp`, `src/js/impl/fetch_core_impl.cp`：在 `<link>` 异步回调与 `FetchAsyncState` 发起点快照并恢复 `globalThis.__capsurf_current_initiator_url`；`external-script.html` 与 `external-script-in-posted-task.html` 双双 **`2/4 -> 3/4`**（`empty_style.css` 全绿，仅剩 `blue.png`！全部 5/5 核心回归零回归）。
