@@ -3994,7 +3994,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      var reqCreds = (init && init.credentials) ? String(init.credentials) : ((resource && typeof resource === 'object' && resource.credentials) ? String(resource.credentials) : 'same-origin');\n" ++
     "      if (reqMode === 'cors' && !finalSameOrig) {\n" ++
     "        var acao = hdrMap['access-control-allow-origin'];\n" ++
-    "        if (!acao || (acao !== _creatorOrigin && !(acao === '*' && reqCreds !== 'include'))) {\n" ++
+    "        var acac = hdrMap['access-control-allow-credentials'];\n" ++
+    "        if (!acao || (reqCreds === 'include' ? (acao !== _creatorOrigin || acac !== 'true') : (acao !== _creatorOrigin && acao !== '*'))) {\n" ++
     "          return Promise.reject(new TypeError('Failed to fetch: CORS header missing'));\n" ++
     "        }\n" ++
     "      }\n" ++

@@ -12141,6 +12141,8 @@ fn wptDispatchRawHttpRequest(
         defer dec_k.deinit();
         let dec_v = OwnedBytes.init(alloc);
         defer dec_v.deinit();
+        let has_auth_param = false;
+        let has_auth_fail_param = false;
 
         let q_it = std.mem.splitScalar(u8, query, '&');
         while (part := q_it.next()) {
@@ -12151,8 +12153,8 @@ fn wptDispatchRawHttpRequest(
                 raw_k = part[0..eq];
                 raw_v = part[eq + 1 ..];
             }
-            dec_k.items.len = 0;
-            dec_v.items.len = 0;
+            dec_k.clear();
+            dec_v.clear();
             let ki: usize = 0;
             while (ki < raw_k.len) {
                 if (raw_k[ki] == '%' && ki + 2 < raw_k.len) {
@@ -12201,6 +12203,10 @@ fn wptDispatchRawHttpRequest(
                 wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", dv);
             } else if (std.mem.eql(u8, dk, "ACEHeaders")) {
                 wptAppendJsonHdr(alloc, &hdr_buf, "access-control-expose-headers", dv);
+            } else if (std.mem.eql(u8, dk, "Auth")) {
+                has_auth_param = true;
+            } else if (std.mem.eql(u8, dk, "AuthFail")) {
+                has_auth_fail_param = true;
             }
             if (!get_first) get_buf.appendByte(',') catch return jsNull();
             get_first = false;
@@ -12213,6 +12219,17 @@ fn wptDispatchRawHttpRequest(
 
         const method_s: []const u8 = if (req_method_s.len > 0) req_method_s else "GET";
         const hdrs_obj: []const u8 = if (headers_json.len >= 2 && headers_json[0] == '{') headers_json else "{}";
+
+        let authed = false;
+        if (wptExtractJsonHeaderField(headers_json, "authorization") != null) {
+            authed = true;
+        } else if (cv := wptExtractJsonHeaderField(headers_json, "__capsurf_credentials")) {
+            if (std.mem.eql(u8, cv, "1")) authed = true;
+        }
+        if (has_auth_fail_param || (has_auth_param && !authed)) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "www-authenticate", "Basic realm=\"Restricted\"");
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 401, "Unauthorized", raw_url, hdr_buf.items, "Authentication canceled");
+        }
 
         let body_buf = OwnedBytes.init(alloc);
         defer body_buf.deinit();

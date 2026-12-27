@@ -2496,6 +2496,147 @@ fn cfMaybeDemandFontOutlines(ctx: *JSContext, global: JSValue, ctx_tag: []const 
     }
 }
 
+fn cfGetCeRegistryForDoc(ctx: *JSContext, doc: JSValue): JSValue {
+    if (!jsIsObj(doc)) return jsUndefined();
+    const dv = jsGetProp(ctx, doc, "defaultView");
+    defer JS_FreeValue(ctx, dv);
+    if (!jsIsObj(dv)) return jsUndefined();
+    const ce = jsGetProp(ctx, dv, "customElements");
+    if (!jsIsObj(ce)) {
+        JS_FreeValue(ctx, ce);
+        return jsUndefined();
+    }
+    return ce;
+}
+
+fn cfUpgradeCustomElementsInSubtree(
+    ctx: *JSContext,
+    node: JSValue,
+    get_def: JSValue,
+    upgrade_fn: JSValue,
+    global: JSValue,
+    reg: JSValue,
+) {
+    if (!jsIsObj(node)) return;
+    const nt = getNodeType(ctx, node);
+    if (nt == 1) {
+        let ns_v = jsGetProp(ctx, node, "_namespaceURI");
+        if (jsIsUndefined(ns_v)) {
+            JS_FreeValue(ctx, ns_v);
+            ns_v = jsGetProp(ctx, node, "namespaceURI");
+        }
+        let is_html_ns = true;
+        if (!jsIsUndefined(ns_v) && !jsIsNull(ns_v)) {
+            let nlen: usize = 0;
+            const nptr = JS_ToCStringLen2(ctx, &nlen, ns_v, 0);
+            if (nptr != null) {
+                const ns = unsafe { nptr.?[0..nlen] };
+                is_html_ns = ns.len == 0 || std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml");
+                JS_FreeCString(ctx, nptr);
+            } else {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+        }
+        JS_FreeValue(ctx, ns_v);
+
+        if (is_html_ns) {
+            let tag_buf: [64]u8 = [0; 64];
+            const tag_len = getLowerTagNameLen(ctx, node, &tag_buf);
+            const tag_str = tag_buf[0..tag_len];
+
+            let is_attr = jsNull();
+            const ga_fn = jsGetProp(ctx, node, "getAttribute");
+            if (JS_IsFunction(ctx, ga_fn)) {
+                const is_key = jsNewString(ctx, "is");
+                let gargs: [1]JSValue = [is_key];
+                is_attr = jsClearException(ctx, JS_Call(ctx, ga_fn, node, 1, unsafe { @ptrCast(&gargs[0]) }));
+                JS_FreeValue(ctx, is_key);
+            }
+            JS_FreeValue(ctx, ga_fn);
+            defer JS_FreeValue(ctx, is_attr);
+
+            let def_val = jsNull();
+            if (!jsIsNull(is_attr) && !jsIsUndefined(is_attr)) {
+                let args: [2]JSValue = [is_attr, reg];
+                const ext_def = jsClearException(ctx, JS_Call(ctx, get_def, global, 2, unsafe { @ptrCast(&args[0]) }));
+                if (jsIsObj(ext_def)) {
+                    const et = jsGetProp(ctx, ext_def, "extendsTag");
+                    let elen: usize = 0;
+                    const eptr = JS_ToCStringLen2(ctx, &elen, et, 0);
+                    if (eptr != null) {
+                        if (std.mem.eql(u8, unsafe { eptr.?[0..elen] }, tag_str)) {
+                            def_val = JS_DupValue(ctx, ext_def);
+                        }
+                        JS_FreeCString(ctx, eptr);
+                    } else {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    }
+                    JS_FreeValue(ctx, et);
+                }
+                JS_FreeValue(ctx, ext_def);
+            } else {
+                const tv = jsNewString(ctx, tag_str);
+                let args: [2]JSValue = [tv, reg];
+                const auto_def = jsClearException(ctx, JS_Call(ctx, get_def, global, 2, unsafe { @ptrCast(&args[0]) }));
+                JS_FreeValue(ctx, tv);
+                if (jsIsObj(auto_def)) {
+                    const et = jsGetProp(ctx, auto_def, "extendsTag");
+                    if (!jsToBool(ctx, et)) {
+                        def_val = JS_DupValue(ctx, auto_def);
+                    }
+                    JS_FreeValue(ctx, et);
+                }
+                JS_FreeValue(ctx, auto_def);
+            }
+
+            if (jsIsObj(def_val)) {
+                const ctor = jsGetProp(ctx, def_val, "constructor");
+                const dname = jsGetProp(ctx, def_val, "name");
+                if (JS_IsFunction(ctx, ctor)) {
+                    const cproto = jsGetProp(ctx, ctor, "prototype");
+                    let already = false;
+                    if (jsIsObj(cproto)) {
+                        const ip_fn = jsGetProp(ctx, cproto, "isPrototypeOf");
+                        if (JS_IsFunction(ctx, ip_fn)) {
+                            let iargs: [1]JSValue = [node];
+                            const ip = jsClearException(ctx, JS_Call(ctx, ip_fn, cproto, 1, unsafe { @ptrCast(&iargs[0]) }));
+                            already = jsToBool(ctx, ip);
+                            JS_FreeValue(ctx, ip);
+                        }
+                        JS_FreeValue(ctx, ip_fn);
+                    }
+                    JS_FreeValue(ctx, cproto);
+                    if (!already) {
+                        const opts = JS_NewObject(ctx);
+                        const tn_val = if (jsToBool(ctx, dname)) JS_DupValue(ctx, dname) else jsNewString(ctx, tag_str);
+                        unsafe {
+                            * = JS_SetPropertyStr(ctx, opts, "tagName", tn_val);
+                            * = JS_SetPropertyStr(ctx, opts, "fireConnectedCallback", jsBool(false));
+                        }
+                        let uargs: [3]JSValue = [node, ctor, opts];
+                        const ur = jsClearException(ctx, JS_Call(ctx, upgrade_fn, global, 3, unsafe { @ptrCast(&uargs[0]) }));
+                        JS_FreeValue(ctx, ur);
+                        JS_FreeValue(ctx, opts);
+                    }
+                }
+                JS_FreeValue(ctx, dname);
+                JS_FreeValue(ctx, ctor);
+            }
+            JS_FreeValue(ctx, def_val);
+        }
+    }
+
+    let child = getFirstChild(ctx, node);
+    let guard: usize = 0;
+    while (jsIsObj(child) && guard < 100000) : (guard += 1) {
+        const next = getNextSibling(ctx, child);
+        cfUpgradeCustomElementsInSubtree(ctx, child, get_def, upgrade_fn, global, reg);
+        JS_FreeValue(ctx, child);
+        child = next;
+    }
+    JS_FreeValue(ctx, child);
+}
+
 @c fn qjs_range_create_contextual_fragment(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_range_class_id);
     if (ptr == null) return jsException();
@@ -2731,6 +2872,16 @@ fn cfMaybeDemandFontOutlines(ctx: *JSContext, global: JSValue, ctx_tag: []const 
         JS_FreeValue(ctx, to_add);
         JS_FreeValue(ctx, ch);
     }
+
+    const upgrade_ce_fn = jsGetProp(ctx, global, "upgradeCustomElement");
+    const get_def_fn = jsGetProp(ctx, global, "__capsurf_getCustomElementDefinition");
+    if (JS_IsFunction(ctx, upgrade_ce_fn) && JS_IsFunction(ctx, get_def_fn)) {
+        const reg = cfGetCeRegistryForDoc(ctx, doc);
+        cfUpgradeCustomElementsInSubtree(ctx, frag, get_def_fn, upgrade_ce_fn, global, reg);
+        JS_FreeValue(ctx, reg);
+    }
+    JS_FreeValue(ctx, get_def_fn);
+    JS_FreeValue(ctx, upgrade_ce_fn);
 
     markScriptsExecutable(ctx, frag);
     cfMaybeDemandFontOutlines(ctx, global, tag, markup);

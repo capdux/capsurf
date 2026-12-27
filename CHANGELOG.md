@@ -4037,3 +4037,12 @@
   - `qjs_sw_container_get_registration` 补齐 `swUrlHasMatchingOrigin` 同源校验（`getregistration.https.html` `3/6 -> 4/6`）。
 - [wtg_cache_popup.cp](file:///data/dev/capsurf/src/js/impl/wtg/wtg_cache_popup.cp) + [wpt_native_runner.cp](file:///data/dev/capsurf/src/eval/wpt_native_runner.cp)：fallback `popup_doc` 补齐 `documentURI`；`__capsurf_open_popup` 保留 transient `about:blank` 初始文档并支持 `win.stop()` 取消挂起导航。
 - **兄弟回归（6/6 全绿）**：`fetch-event` **43/43**、`postmessage` **5/5**、`unregister-controller` **3/3**、`rejections` **1/1**、`immutable-prototype-serviceworker` **1/1**、`form-action-self-allowed-target-blank` **1/1**。
+
+## Phase 2993-2994 (2026-12-28) — **🎉🎉 史诗级四连满绿（`+4 PASS / 0 回归`）！`wpt-tier1` 破 `1,652 / 1,933 (85.46%)`、总计 `13,349 / 13,734 (97.20%)`！**
+- [xhr_sse_impl.cp](file:///data/dev/capsurf/src/js/impl/xhr_sse_impl.cp) + [session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp) + [wpt_native_runner.cp](file:///data/dev/capsurf/src/eval/wpt_native_runner.cp)：
+  - `qjs_xhr_on_fetch_resp` 拦截 `opaque`/`opaqueredirect`/`error` 响应走错误分支；
+  - SW 内 `fetch()` CORS 校验补充 `Access-Control-Allow-Credentials: true`；
+  - `fetch-access-control.py` mock 将 `dec_k.items.len = 0` 改为 `dec_k.clear()`（修复第 2 个起所有 query 参数拼接！）并补齐 `Auth`/`AuthFail` 401 分支（**`service-workers/service-worker/fetch-cors-xhr.https.html` 32/41 -> 41/41 满绿**！`service-workers/` 跃至 **`90/193 = 46.6%`**！）。
+- [range_impl.cp](file:///data/dev/capsurf/src/js/impl/range_impl.cp)：`qjs_range_create_contextual_fragment` 补齐 `cfUpgradeCustomElementsInSubtree`（**`custom-elements/reactions/Range.html` 9/10 -> 10/10 满绿**！`custom-elements/` 达 **`111/161 = 68.9%`**！）。
+- [element_ext_impl.cp](file:///data/dev/capsurf/src/js/impl/element_ext_impl.cp)：`qjs_element_remove` Scroll Anchoring 同步写回 `scrollY`（**`navigation-api/scroll-behavior/manual-scroll-reload.html` 1/1 满绿**、**`after-transition-reload.html` 1/1 满绿**！`navigation-api/` 达 **`406/443 = 91.6%`**！）。
+- **兄弟回归（6/6 全绿）**：`fetch-event` **43/43**、`postmessage` **5/5**、`extendable-event-waituntil` **6/6**、`reactions/Node` **14/14**、`reactions/HTMLOptionElement` **2/2**、`activation-replace-cross-origin` **1/1**。

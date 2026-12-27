@@ -1687,6 +1687,21 @@ fn xhrDecodeResponseBytes(ctx: *JSContext, d: *const XhrData, bytes: []const u8)
     if (argc < 1) return jsUndefined();
     const resp = unsafe { argv[0] };
 
+    const type_val = unsafe { JS_GetPropertyStr(ctx, resp, "type") };
+    let is_err_resp = false;
+    if (!jsIsUndefined(type_val) && !jsIsNull(type_val) && !jsIsException(type_val)) {
+        if (t := jsValToOwnedSlice(ctx, type_val)) {
+            if (std.mem.eql(u8, t, "opaque") || std.mem.eql(u8, t, "opaqueredirect") || std.mem.eql(u8, t, "error")) {
+                is_err_resp = true;
+            }
+            freeSlice(t);
+        }
+    }
+    if (jsIsException(type_val)) clearPendingException(ctx) else JS_FreeValue(ctx, type_val);
+    if (is_err_resp) {
+        return qjs_xhr_on_fetch_err(ctx, this_val, 0, argv, magic, func_data);
+    }
+
     const st_val = unsafe { JS_GetPropertyStr(ctx, resp, "status") };
     let st_i32: i32 = 200;
     if (!jsIsUndefined(st_val) && !jsIsException(st_val)) {

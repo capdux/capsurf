@@ -1702,16 +1702,19 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
         const new_sy = @max(0.0, prev_scroll_y - anchor_delta);
         * = JS_SetPropertyStr(ctx, global, "_scrollY", jsFloat(new_sy));
         * = JS_SetPropertyStr(ctx, global, "pageYOffset", jsFloat(new_sy));
+        * = JS_SetPropertyStr(ctx, global, "scrollY", jsFloat(new_sy));
         const gt = JS_GetPropertyStr(ctx, global, "globalThis");
         if (gt.tag == JS_TAG_OBJECT && !extIsSameObj(gt, global)) {
             * = JS_SetPropertyStr(ctx, gt, "_scrollY", jsFloat(new_sy));
             * = JS_SetPropertyStr(ctx, gt, "pageYOffset", jsFloat(new_sy));
+            * = JS_SetPropertyStr(ctx, gt, "scrollY", jsFloat(new_sy));
         }
         JS_FreeValue(ctx, gt);
         const win = JS_GetPropertyStr(ctx, global, "window");
         if (win.tag == JS_TAG_OBJECT && !extIsSameObj(win, global)) {
             * = JS_SetPropertyStr(ctx, win, "_scrollY", jsFloat(new_sy));
             * = JS_SetPropertyStr(ctx, win, "pageYOffset", jsFloat(new_sy));
+            * = JS_SetPropertyStr(ctx, win, "scrollY", jsFloat(new_sy));
         }
         JS_FreeValue(ctx, win);
         const doc = JS_GetPropertyStr(ctx, global, "document");

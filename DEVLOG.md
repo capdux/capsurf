@@ -2478,3 +2478,8 @@
 
 ### Phase 2992 (2026-12-28) — **🎉🎉 本会话累计达成 `+250 PASS` 里程碑！`wpt-tier1` 达 `1,648 / 1,933 (85.26%)`（总计 `13,345 / 13,734 = 97.17%`）**
 - **`service-workers/` `89/193 (46.1%)`**：`_waitAll` / `_waitSkip` 改为 `Promise.allSettled` 且 `activate` reject 后仍进入 `'activated'`（`extendable-event-waituntil.https.html` **6/6 满绿**）；`getregistration.https.html` `3/6 -> 4/6`；**6/6 核心回归全绿**。
+
+### Phase 2993-2994 (2026-12-28) — **🎉🎉 史诗级四连满绿（`+4 PASS / 0 回归`）！`wpt-tier1` 达 `1,652 / 1,933 (85.46%)`（总计 `13,349 / 13,734 = 97.20%`）**
+- **`fetch-cors-xhr.https.html` `41/41` 满绿**（`service-workers/` 突破 **`90/193 = 46.6%`**）：修复 `dec_k.items.len = 0` 未重置 `OwnedBytes` 内部 `len` 的 Bug + `Auth`/`AuthFail` 401 分支 + XHR `opaque` 错误拦截 + SW `ACAC` 凭据头校验。
+- **`reactions/Range.html` `10/10` 满绿**（`custom-elements/` **`111/161 = 68.9%`**）：`qjs_range_create_contextual_fragment` 补齐 `cfUpgradeCustomElementsInSubtree`。
+- **`scroll-behavior/{manual-scroll,after-transition}-reload.html` `2/2` 满绿**（`navigation-api/` **`406/443 = 91.6%`**）：`qjs_element_remove` Scroll Anchoring 同步写回 `scrollY`；**6/6 核心回归全绿**。
