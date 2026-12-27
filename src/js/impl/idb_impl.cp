@@ -52,6 +52,7 @@ import {
     JS_SetPropertyUint32,
     JS_DefinePropertyValueStr,
     JS_NewCFunction2,
+    JS_NewCFunctionData2,
     JS_CFUNC_constructor,
     JS_Call,
     JS_CallConstructor,
@@ -138,6 +139,7 @@ struct DbEntry {
     name: []u8,
     db: IDBDatabase,
     closed: bool,
+    active_upgrade_tx_count: i32 = 0,
 }
 
 struct DbListNode {
@@ -1311,10 +1313,17 @@ fn scheduleRequestError(ctx: *JSContext, req_obj: JSValue, tx_data: (*Transactio
 // IDBTransaction
 // ---------------------------------------------------------------------------
 
+fn decUpgradeTxCount(data: *TransactionData) {
+    if (data.tx.mode == IDBTransactionMode.VersionChange && data.db_entry.active_upgrade_tx_count > 0) {
+        data.db_entry.active_upgrade_tx_count -= 1;
+    }
+}
+
 @c fn qjs_idb_tx_finalizer(rt: *JSRuntime, val: JSValue) {
     if (ptr := JS_GetOpaque(val, g_idb_transaction_class_id)) {
         const data = unsafe { @as(*TransactionData, @ptrCast(ptr)) };
         if (!data.finished && !data.aborted) {
+            decUpgradeTxCount(data);
             * = data.tx.commit() catch {};
         }
         const alloc = std.heap.c_allocator;
@@ -1349,6 +1358,7 @@ fn scheduleRequestError(ctx: *JSContext, req_obj: JSValue, tx_data: (*Transactio
     if (data.finished || data.aborted || data.pending_count > 0) return jsUndefined();
 
     data.finished = true;
+    decUpgradeTxCount(data);
     data.tx.commit() catch |e| {
         JS_FreeValue(ctx, data.error_val);
         data.error_val = createDomExceptionVal(ctx, "Transaction commit failed", idbErrorToName(e));
@@ -1405,6 +1415,7 @@ fn txHasStoreScope(data: *const TransactionData, store_name: []const u8): bool {
     }
     tx_data.aborted = true;
     tx_data.finished = true;
+    decUpgradeTxCount(tx_data);
     * = tx_data.tx.abort() catch {};
     const ev = createIdbEvent(ctx, "abort", this_val);
     dispatchEventOnObj(ctx, this_val, tx_data.listeners, ev);
@@ -1419,6 +1430,7 @@ fn txHasStoreScope(data: *const TransactionData, store_name: []const u8): bool {
     const tx_data = unsafe { @as(*TransactionData, @ptrCast(ptr.?)) };
     if (tx_data.finished || tx_data.aborted) return jsUndefined();
     tx_data.finished = true;
+    decUpgradeTxCount(tx_data);
     tx_data.tx.commit() catch |e| {
         return throwIdbError(ctx, e, "Failed to commit transaction.");
     };
@@ -2753,6 +2765,7 @@ fn wrapDatabase(ctx: *JSContext, entry: *DbEntry): JSValue {
     const tx_obj = JS_NewObjectClass(ctx, g_idb_transaction_class_id);
     if (jsIsException(tx_obj)) return jsException();
     unsafe { * = JS_SetOpaque(tx_obj, @ptrCast(tx_data)); }
+    ddata.entry.active_upgrade_tx_count += 1;
 
     let job_args: [1]JSValue = [tx_obj];
     * = unsafe { JS_EnqueueJob(ctx, qjs_idb_tx_autocommit_job, 1, @ptrCast(&job_args)) };
@@ -3055,6 +3068,7 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
             name: name_copy,
             db: move db,
             closed: false,
+            active_upgrade_tx_count: 0,
         };
         * = registerDbEntry(alloc, new_entry);
         entry_opt = new_entry;
@@ -3111,6 +3125,20 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
     if (argc < 1) return jsUndefined();
     const req_obj = unsafe { argv[0] };
     const req_data = getRequestData(ctx, req_obj) ?? return jsUndefined();
+    let retry_count: i32 = 0;
+    if (argc >= 2) {
+        * = JS_ToInt32(ctx, &retry_count, unsafe { argv[1] });
+    }
+    if (retry_count < 1024) {
+        if (db_ptr := JS_GetOpaque(req_data.result, g_idb_database_class_id)) {
+            const ddata = unsafe { @as(*DatabaseData, @ptrCast(db_ptr)) };
+            if (ddata.entry.active_upgrade_tx_count > 0) {
+                let sargs: [2]JSValue = [req_obj, jsInt(retry_count + 1)];
+                * = unsafe { JS_EnqueueJob(ctx, qjs_idb_open_success_job, 2, @ptrCast(&sargs[0])) };
+                return jsUndefined();
+            }
+        }
+    }
     const sev = createIdbEvent(ctx, "success", req_obj);
     dispatchEventOnObj(ctx, req_obj, req_data.listeners, sev);
     JS_FreeValue(ctx, sev);
@@ -3260,6 +3288,45 @@ fn idbIsOpaqueOrigin(ctx: *JSContext): bool {
     return req;
 }
 
+@c fn qjs_idb_databases_settle_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    const settle_fn = unsafe { func_data[0] };
+    const settle_val = unsafe { func_data[1] };
+    let call_args: [1]JSValue = [settle_val];
+    const r = unsafe { JS_Call(ctx, settle_fn, jsUndefined(), 1, @ptrCast(&call_args[0])) };
+    JS_FreeValue(ctx, r);
+    return jsUndefined();
+}
+
+fn settlePromiseAsyncOrSync(ctx: *JSContext, settle_fn: JSValue, settle_val: JSValue) {
+    const global = JS_GetGlobalObject(ctx);
+    const st_fn = unsafe { JS_GetPropertyStr(ctx, global, "setTimeout") };
+    if (JS_IsFunction(ctx, st_fn)) {
+        let fdata: [2]JSValue = [settle_fn, settle_val];
+        const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_idb_databases_settle_cb, "idbDatabasesSettle", 0, 0, 2, @ptrCast(&fdata[0])) };
+        let st_args: [2]JSValue = [cb, jsInt(0)];
+        const tid = unsafe { JS_Call(ctx, st_fn, global, 2, @ptrCast(&st_args[0])) };
+        JS_FreeValue(ctx, cb);
+        JS_FreeValue(ctx, st_fn);
+        JS_FreeValue(ctx, global);
+        if (!jsIsException(tid)) {
+            JS_FreeValue(ctx, tid);
+            return;
+        }
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else {
+        if (jsIsException(st_fn)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            JS_FreeValue(ctx, st_fn);
+        }
+        JS_FreeValue(ctx, global);
+    }
+    let call_args: [1]JSValue = [settle_val];
+    const res = unsafe { JS_Call(ctx, settle_fn, jsUndefined(), 1, @ptrCast(&call_args[0])) };
+    JS_FreeValue(ctx, res);
+}
+
 @c fn qjs_idb_factory_databases(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val; * = argc; * = argv;
     let resolving: [2]JSValue = [jsUndefined(), jsUndefined()];
@@ -3268,9 +3335,7 @@ fn idbIsOpaqueOrigin(ctx: *JSContext): bool {
 
     if (idbIsOpaqueOrigin(ctx)) {
         const sec_err = createDomExceptionVal(ctx, "The user denied permission to access the database.", "SecurityError");
-        let rej_args: [1]JSValue = [sec_err];
-        const rres = unsafe { JS_Call(ctx, resolving[1], jsUndefined(), 1, @ptrCast(&rej_args)) };
-        JS_FreeValue(ctx, rres);
+        settlePromiseAsyncOrSync(ctx, resolving[1], sec_err);
         JS_FreeValue(ctx, sec_err);
         JS_FreeValue(ctx, resolving[0]);
         JS_FreeValue(ctx, resolving[1]);
@@ -3290,9 +3355,7 @@ fn idbIsOpaqueOrigin(ctx: *JSContext): bool {
         it_node = node.next;
     }
 
-    let call_args: [1]JSValue = [arr];
-    const res = unsafe { JS_Call(ctx, resolving[0], jsUndefined(), 1, @ptrCast(&call_args)) };
-    JS_FreeValue(ctx, res);
+    settlePromiseAsyncOrSync(ctx, resolving[0], arr);
     JS_FreeValue(ctx, arr);
     JS_FreeValue(ctx, resolving[0]);
     JS_FreeValue(ctx, resolving[1]);

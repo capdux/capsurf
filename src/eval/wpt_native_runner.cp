@@ -1232,7 +1232,14 @@ const WPT_SHIM_P1: []const u8 =
     "        var ctxObj = arguments.length > 1 ? this_obj : t;\n" ++
     "        return function() {\n" ++
     "          var a = arguments;\n" ++
-    "          if (f) return f.apply(ctxObj, a);\n" ++
+    "          if (f) {\n" ++
+    "            try {\n" ++
+    "              return f.apply(ctxObj, a);\n" ++
+    "            } catch (e) {\n" ++
+    "              _settleFail(e);\n" ++
+    "              throw e;\n" ++
+    "            }\n" ++
+    "          }\n" ++
     "        };\n" ++
     "      },\n" ++
     "      unreached_func: function(msg) {\n" ++

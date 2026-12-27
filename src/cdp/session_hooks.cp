@@ -2971,6 +2971,17 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    if (typeof pr.then === 'function') pr.then(function() {}, function() {});\n" ++
     "  };\n" ++
     "  g.ExtendableEvent = ExtendableEvent;\n" ++
+    "  function ExtendableMessageEvent(type, init) {\n" ++
+    "    ExtendableEvent.call(this, type, init);\n" ++
+    "    this.data = (init && init.data !== undefined) ? init.data : null;\n" ++
+    "    this.origin = init && init.origin !== undefined ? String(init.origin) : '';\n" ++
+    "    this.lastEventId = init && init.lastEventId !== undefined ? String(init.lastEventId) : '';\n" ++
+    "    this.source = (init && init.source !== undefined) ? init.source : null;\n" ++
+    "    this.ports = Object.freeze((init && Array.isArray(init.ports)) ? init.ports.slice() : []);\n" ++
+    "  }\n" ++
+    "  ExtendableMessageEvent.prototype = Object.create(ExtendableEvent.prototype);\n" ++
+    "  ExtendableMessageEvent.prototype.constructor = ExtendableMessageEvent;\n" ++
+    "  g.ExtendableMessageEvent = ExtendableMessageEvent;\n" ++
     "  function InstallEvent(type, init) {\n" ++
     "    ExtendableEvent.call(this, type, init);\n" ++
     "  }\n" ++
@@ -3786,6 +3797,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    g.location = Object.freeze({ href: loc.href, origin: loc.origin !== 'null' ? loc.origin : _creatorOrigin, protocol: loc.protocol, host: loc.host, hostname: loc.hostname, port: loc.port, pathname: loc.pathname, search: loc.search, hash: loc.hash, toString: function(){ return loc.href; } });\n" ++
     "    g.navigator = Object.freeze({ userAgent: ua || '', language: 'en-US', languages: Object.freeze(['en-US']), platform: 'Linux x86_64', onLine: true, hardwareConcurrency: 1 });\n" ++
     "    if (_isServiceWorker) {\n" ++
+    "      g._swClose = g.close;\n" ++
+    "      delete g.close;\n" ++
     "      g.skipWaiting = function() { return Promise.resolve(); };\n" ++
     "      g.clients = {\n" ++
     "        claim: function() { return Promise.resolve(); },\n" ++
@@ -3797,8 +3810,27 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        scope: _swScope || loc.href,\n" ++
     "        installing: null,\n" ++
     "        waiting: null,\n" ++
-    "        active: { scriptURL: loc.href, state: 'activated' },\n" ++
-    "        unregister: function() { g.close(); return Promise.resolve(true); },\n" ++
+    "        active: {\n" ++
+    "          scriptURL: loc.href,\n" ++
+    "          state: 'activated',\n" ++
+    "          postMessage: function(msg, transferOrOpts) {\n" ++
+    "            if (arguments.length === 0) throw new TypeError(\"Failed to execute 'postMessage' on 'ServiceWorker': 1 argument required, but only 0 present.\");\n" ++
+    "            var enc = _encodePayload(msg, transferOrOpts);\n" ++
+    "            g.setTimeout(function() {\n" ++
+    "              if (_closing) return;\n" ++
+    "              var data = _decodePayload(enc);\n" ++
+    "              var ev = new ExtendableMessageEvent('message', {\n" ++
+    "                data: data,\n" ++
+    "                origin: (g.location && g.location.origin) ? g.location.origin : _creatorOrigin,\n" ++
+    "                source: null,\n" ++
+    "                ports: [],\n" ++
+    "                _trusted: true\n" ++
+    "              });\n" ++
+    "              dispatchOnScope('message', ev);\n" ++
+    "            }, 0);\n" ++
+    "          }\n" ++
+    "        },\n" ++
+    "        unregister: function() { if (typeof g._swClose === 'function') g._swClose(); return Promise.resolve(true); },\n" ++
     "        update: function() { return Promise.resolve(regObj); },\n" ++
     "        addEventListener: function() {},\n" ++
     "        removeEventListener: function() {},\n" ++

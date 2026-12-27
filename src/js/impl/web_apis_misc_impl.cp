@@ -673,6 +673,28 @@ fn swResolveReady(ctx: *JSContext, store: JSValue, storage_key_v: JSValue, reg: 
     JS_FreeAtom(ctx, atom);
 }
 
+fn swBuildRegKey(ctx: *JSContext, storage_key: []const u8, scope_v: JSValue): JSValue {
+    let sc_len: usize = 0;
+    const sc_ptr = wmToStringSlice(ctx, scope_v, &sc_len);
+    if (sc_ptr == null) {
+        return jsNewString(ctx, storage_key);
+    }
+    const sc_s = unsafe { sc_ptr.?[0..sc_len] };
+    defer JS_FreeCString(ctx, sc_ptr);
+    if (sc_s.len == 0) {
+        return jsNewString(ctx, storage_key);
+    }
+    let buf: [2048]u8 = [0; 2048];
+    const total = storage_key.len + 1 + sc_s.len;
+    if (total <= buf.len) {
+        std.mem.copyForwards(u8, buf[0..storage_key.len], storage_key);
+        buf[storage_key.len] = '|';
+        std.mem.copyForwards(u8, buf[storage_key.len + 1 .. total], sc_s);
+        return jsNewString(ctx, buf[0..total]);
+    }
+    return jsNewString(ctx, storage_key);
+}
+
 @c fn qjs_sw_state_advance_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = argc;
@@ -693,7 +715,10 @@ fn swResolveReady(ctx: *JSContext, store: JSValue, storage_key_v: JSValue, reg: 
         if (is_unreg) return jsUndefined();
     }
 
-    if (magic == 1) {
+    if (magic == 0) {
+        * = cwDispatchEvent(ctx, reg, "updatefound", false);
+        swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 1);
+    } else if (magic == 1) {
         if (!swStrPropEquals(ctx, sw, "state", "installing")) return jsUndefined();
         unsafe {
             * = JS_SetPropertyStr(ctx, sw, "state", jsNewString(ctx, "installed"));
@@ -884,21 +909,34 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
         }
         const cont = unsafe { JS_GetPropertyStr(ctx, this_val, "_sw_container") };
         const sk = unsafe { JS_GetPropertyStr(ctx, this_val, "_sw_storage_key") };
-        if (!jsIsException(cont) && cont.tag == JS_TAG_OBJECT && !jsIsNull(cont) && !jsIsException(sk) && sk.tag == JS_TAG_STRING) {
+        const rk = unsafe { JS_GetPropertyStr(ctx, this_val, "_sw_reg_key") };
+        if (!jsIsException(cont) && cont.tag == JS_TAG_OBJECT && !jsIsNull(cont)) {
             const regs = unsafe { JS_GetPropertyStr(ctx, cont, "_sw_regs") };
             if (!jsIsException(regs) && regs.tag == JS_TAG_OBJECT && !jsIsNull(regs)) {
-                const atom = JS_ValueToAtom(ctx, sk);
-                const cur = JS_GetProperty(ctx, regs, atom);
-                if (!jsIsException(cur) && cur.tag == JS_TAG_OBJECT && cur.u.uint64 == this_val.u.uint64) {
-                    * = JS_DeleteProperty(ctx, regs, atom, 0);
+                if (!jsIsException(rk) && rk.tag == JS_TAG_STRING) {
+                    const rk_atom = JS_ValueToAtom(ctx, rk);
+                    const cur_rk = JS_GetProperty(ctx, regs, rk_atom);
+                    if (!jsIsException(cur_rk) && cur_rk.tag == JS_TAG_OBJECT && cur_rk.u.uint64 == this_val.u.uint64) {
+                        * = JS_DeleteProperty(ctx, regs, rk_atom, 0);
+                    }
+                    if (jsIsException(cur_rk)) swClearExc(ctx) else JS_FreeValue(ctx, cur_rk);
+                    JS_FreeAtom(ctx, rk_atom);
                 }
-                if (jsIsException(cur)) swClearExc(ctx) else JS_FreeValue(ctx, cur);
-                JS_FreeAtom(ctx, atom);
+                if (!jsIsException(sk) && sk.tag == JS_TAG_STRING) {
+                    const atom = JS_ValueToAtom(ctx, sk);
+                    const cur = JS_GetProperty(ctx, regs, atom);
+                    if (!jsIsException(cur) && cur.tag == JS_TAG_OBJECT && cur.u.uint64 == this_val.u.uint64) {
+                        * = JS_DeleteProperty(ctx, regs, atom, 0);
+                    }
+                    if (jsIsException(cur)) swClearExc(ctx) else JS_FreeValue(ctx, cur);
+                    JS_FreeAtom(ctx, atom);
+                }
             }
             if (jsIsException(regs)) swClearExc(ctx) else JS_FreeValue(ctx, regs);
         }
         if (jsIsException(cont)) swClearExc(ctx) else JS_FreeValue(ctx, cont);
         if (jsIsException(sk)) swClearExc(ctx) else JS_FreeValue(ctx, sk);
+        if (jsIsException(rk)) swClearExc(ctx) else JS_FreeValue(ctx, rk);
     }
     return csResolveValue(ctx, jsBool(true));
 }
@@ -932,7 +970,6 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
 }
 
 @c fn qjs_sw_container_get_registration(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = argc; * = argv;
     if (this_val.tag == JS_TAG_OBJECT && !jsIsNull(this_val)) {
         const g = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, g);
@@ -944,18 +981,117 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
         const storage_key = computeWindowStorageKey(ctx, owner_win, key_buf[0..]);
         const regs = unsafe { JS_GetPropertyStr(ctx, store, "_sw_regs") };
         if (!jsIsException(regs) && regs.tag == JS_TAG_OBJECT && !jsIsNull(regs)) {
-            const key_v = jsNewString(ctx, storage_key);
-            const atom = JS_ValueToAtom(ctx, key_v);
-            const reg = JS_GetProperty(ctx, regs, atom);
-            JS_FreeAtom(ctx, atom);
-            JS_FreeValue(ctx, key_v);
-            JS_FreeValue(ctx, regs);
-            if (!jsIsException(reg) && reg.tag == JS_TAG_OBJECT && !jsIsNull(reg)) {
-                const p = csResolveValue(ctx, reg);
-                JS_FreeValue(ctx, reg);
+            defer JS_FreeValue(ctx, regs);
+            const base_href = swGetActiveBaseHref(ctx, this_val, g);
+            defer JS_FreeValue(ctx, base_href);
+            let match_url_v = jsUndefined();
+            if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] }) && !jsIsNull(unsafe { argv[0] })) {
+                match_url_v = swResolveUrlAbs(ctx, g, unsafe { argv[0] }, base_href);
+                if (jsIsUndefined(match_url_v) || jsIsNull(match_url_v)) {
+                    JS_FreeValue(ctx, match_url_v);
+                    match_url_v = JS_DupValue(ctx, unsafe { argv[0] });
+                }
+            } else {
+                match_url_v = JS_DupValue(ctx, base_href);
+            }
+            defer JS_FreeValue(ctx, match_url_v);
+
+            // 1. Exact scope-keyed lookup
+            const exact_key_v = swBuildRegKey(ctx, storage_key, match_url_v);
+            const exact_atom = JS_ValueToAtom(ctx, exact_key_v);
+            const exact_reg = JS_GetProperty(ctx, regs, exact_atom);
+            JS_FreeAtom(ctx, exact_atom);
+            JS_FreeValue(ctx, exact_key_v);
+            if (!jsIsException(exact_reg) && exact_reg.tag == JS_TAG_OBJECT && !jsIsNull(exact_reg)) {
+                const p = csResolveValue(ctx, exact_reg);
+                JS_FreeValue(ctx, exact_reg);
                 return p;
             }
-            if (jsIsException(reg)) swClearExc(ctx) else JS_FreeValue(ctx, reg);
+            if (jsIsException(exact_reg)) swClearExc(ctx) else JS_FreeValue(ctx, exact_reg);
+
+            // 2. Longest scope prefix match among entries for this storage_key
+            let m_len: usize = 0;
+            const m_ptr = wmToStringSlice(ctx, match_url_v, &m_len);
+            if (m_ptr != null) {
+                const m_s = unsafe { m_ptr.?[0..m_len] };
+                defer JS_FreeCString(ctx, m_ptr);
+                const obj_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Object") };
+                defer JS_FreeValue(ctx, obj_ctor);
+                if (!jsIsException(obj_ctor) && obj_ctor.tag == JS_TAG_OBJECT && !jsIsNull(obj_ctor)) {
+                    const keys_fn = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "keys") };
+                    defer JS_FreeValue(ctx, keys_fn);
+                    if (!jsIsException(keys_fn) && JS_IsFunction(ctx, keys_fn)) {
+                        let kargs: [1]JSValue = [regs];
+                        const keys_arr = unsafe { JS_Call(ctx, keys_fn, obj_ctor, 1, @ptrCast(&kargs[0])) };
+                        if (!jsIsException(keys_arr) && keys_arr.tag == JS_TAG_OBJECT && !jsIsNull(keys_arr)) {
+                            defer JS_FreeValue(ctx, keys_arr);
+                            const len_v = unsafe { JS_GetPropertyStr(ctx, keys_arr, "length") };
+                            let arr_len: i32 = 0;
+                            if (!jsIsException(len_v)) {
+                                * = JS_ToInt32(ctx, &arr_len, len_v);
+                                JS_FreeValue(ctx, len_v);
+                            } else {
+                                swClearExc(ctx);
+                            }
+                            let best_reg = jsUndefined();
+                            let best_len: usize = 0;
+                            let idx: u32 = 0;
+                            while (@as(i32, @intCast(idx)) < arr_len) : (idx += 1) {
+                                const k_v = JS_GetPropertyUint32(ctx, keys_arr, idx);
+                                if (jsIsException(k_v)) {
+                                    swClearExc(ctx);
+                                    continue;
+                                }
+                                let k_len: usize = 0;
+                                const k_ptr = wmToStringSlice(ctx, k_v, &k_len);
+                                if (k_ptr != null) {
+                                    const k_s = unsafe { k_ptr.?[0..k_len] };
+                                    const matches_sk = std.mem.eql(u8, k_s, storage_key) ||
+                                        (k_s.len > storage_key.len && std.mem.startsWith(u8, k_s, storage_key) && k_s[storage_key.len] == '|');
+                                    JS_FreeCString(ctx, k_ptr);
+                                    if (matches_sk) {
+                                        const atom = JS_ValueToAtom(ctx, k_v);
+                                        const cand = JS_GetProperty(ctx, regs, atom);
+                                        JS_FreeAtom(ctx, atom);
+                                        if (!jsIsException(cand) && cand.tag == JS_TAG_OBJECT && !jsIsNull(cand)) {
+                                            const sc_v = unsafe { JS_GetPropertyStr(ctx, cand, "scope") };
+                                            if (!jsIsException(sc_v) && sc_v.tag == JS_TAG_STRING) {
+                                                let sc_len: usize = 0;
+                                                const sc_ptr = wmToStringSlice(ctx, sc_v, &sc_len);
+                                                if (sc_ptr != null) {
+                                                    const sc_s = unsafe { sc_ptr.?[0..sc_len] };
+                                                    if ((m_s.len == 0 || std.mem.startsWith(u8, m_s, sc_s)) && sc_s.len >= best_len) {
+                                                        JS_FreeValue(ctx, best_reg);
+                                                        best_reg = JS_DupValue(ctx, cand);
+                                                        best_len = sc_s.len;
+                                                    }
+                                                    JS_FreeCString(ctx, sc_ptr);
+                                                }
+                                            }
+                                            if (jsIsException(sc_v)) swClearExc(ctx) else JS_FreeValue(ctx, sc_v);
+                                        }
+                                        if (jsIsException(cand)) swClearExc(ctx) else JS_FreeValue(ctx, cand);
+                                    }
+                                }
+                                JS_FreeValue(ctx, k_v);
+                            }
+                            if (!jsIsUndefined(best_reg)) {
+                                const p = csResolveValue(ctx, best_reg);
+                                JS_FreeValue(ctx, best_reg);
+                                return p;
+                            }
+                        } else if (jsIsException(keys_arr)) {
+                            swClearExc(ctx);
+                        } else {
+                            JS_FreeValue(ctx, keys_arr);
+                        }
+                    } else if (jsIsException(keys_fn)) {
+                        swClearExc(ctx);
+                    }
+                } else if (jsIsException(obj_ctor)) {
+                    swClearExc(ctx);
+                }
+            }
         } else {
             if (jsIsException(regs)) swClearExc(ctx) else JS_FreeValue(ctx, regs);
         }
@@ -1144,20 +1280,28 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
     }
     const storage_key_v = jsNewString(ctx, storage_key);
     defer JS_FreeValue(ctx, storage_key_v);
+    const reg_key_v = swBuildRegKey(ctx, storage_key, scope_v);
+    defer JS_FreeValue(ctx, reg_key_v);
     const creator_orig_v = jsNewString(ctx, creator_origin_s);
     defer JS_FreeValue(ctx, creator_orig_v);
 
-    // If same storage_key already has an activated registration with same scriptURL, return it
+    // If same storage_key|scope already has an activated registration with same scriptURL, return it
     if (store.tag == JS_TAG_OBJECT && !jsIsNull(store)) {
         const regs_existing = unsafe { JS_GetPropertyStr(ctx, store, "_sw_regs") };
         if (!jsIsException(regs_existing) && regs_existing.tag == JS_TAG_OBJECT && !jsIsNull(regs_existing)) {
-            const ex_atom = JS_ValueToAtom(ctx, storage_key_v);
+            const ex_atom = JS_ValueToAtom(ctx, reg_key_v);
             const ex_reg = JS_GetProperty(ctx, regs_existing, ex_atom);
             JS_FreeAtom(ctx, ex_atom);
             if (!jsIsException(ex_reg) && ex_reg.tag == JS_TAG_OBJECT && !jsIsNull(ex_reg)) {
+                const ex_scope = unsafe { JS_GetPropertyStr(ctx, ex_reg, "scope") };
+                let scope_match = true;
+                if (!jsIsException(ex_scope) && ex_scope.tag == JS_TAG_STRING) {
+                    scope_match = swSameStringVal(ctx, ex_scope, scope_v);
+                }
+                if (jsIsException(ex_scope)) swClearExc(ctx) else JS_FreeValue(ctx, ex_scope);
                 const ex_act = unsafe { JS_GetPropertyStr(ctx, ex_reg, "active") };
                 let same_active = false;
-                if (!jsIsException(ex_act) && ex_act.tag == JS_TAG_OBJECT && !jsIsNull(ex_act)) {
+                if (scope_match && !jsIsException(ex_act) && ex_act.tag == JS_TAG_OBJECT && !jsIsNull(ex_act)) {
                     const ex_url = unsafe { JS_GetPropertyStr(ctx, ex_act, "scriptURL") };
                     if (!jsIsException(ex_url)) {
                         same_active = swStrPropEquals(ctx, ex_act, "state", "activated") && swSameStringVal(ctx, ex_url, abs_url_v);
@@ -1267,22 +1411,27 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
         * = JS_SetPropertyStr(ctx, reg, "_sw_worker_id", jsInt(spawned_wid));
         * = JS_SetPropertyStr(ctx, reg, "_sw_unregistered", jsBool(false));
         * = JS_SetPropertyStr(ctx, reg, "_sw_storage_key", JS_DupValue(ctx, storage_key_v));
+        * = JS_SetPropertyStr(ctx, reg, "_sw_reg_key", JS_DupValue(ctx, reg_key_v));
         if (store.tag == JS_TAG_OBJECT && !jsIsNull(store)) {
             * = JS_SetPropertyStr(ctx, reg, "_sw_container", JS_DupValue(ctx, store));
         }
     }
 
-    // Store registration per StorageKey; advance lifecycle asynchronously via setTimeout(..., 0)
+    // Store registration per StorageKey|scope; advance lifecycle asynchronously via setTimeout(..., 0)
     if (store.tag == JS_TAG_OBJECT && !jsIsNull(store)) {
-        const atom = JS_ValueToAtom(ctx, storage_key_v);
         const regs = swEnsureSubMap(ctx, store, "_sw_regs");
-        * = JS_SetProperty(ctx, regs, atom, JS_DupValue(ctx, reg));
+        const reg_atom = JS_ValueToAtom(ctx, reg_key_v);
+        * = JS_SetProperty(ctx, regs, reg_atom, JS_DupValue(ctx, reg));
+        JS_FreeAtom(ctx, reg_atom);
+        if (!swSameStringVal(ctx, reg_key_v, storage_key_v)) {
+            const sk_atom = JS_ValueToAtom(ctx, storage_key_v);
+            * = JS_SetProperty(ctx, regs, sk_atom, JS_DupValue(ctx, reg));
+            JS_FreeAtom(ctx, sk_atom);
+        }
         JS_FreeValue(ctx, regs);
-        JS_FreeAtom(ctx, atom);
     }
 
-    * = cwDispatchEvent(ctx, reg, "updatefound", false);
-    swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 1);
+    swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 0);
     JS_FreeValue(ctx, sw);
 
     const prom = csResolveValue(ctx, reg);
@@ -2648,7 +2797,15 @@ fn navPerformNavigation(
     defer JS_FreeValue(ctx, cur_url);
 
     const hash_change = same_doc && navCheckHashChange(ctx, cur_url, target_url_val);
-    const dest = navCreateDest(ctx, target_url_val, dest_key, dest_id, target_idx, same_doc, state_val);
+    const is_traverse = std.mem.eql(u8, std.mem.span(nav_type_str), "traverse");
+    const ev_dest_key = if (is_traverse) dest_key else jsNewString(ctx, "");
+    const ev_dest_id = if (is_traverse) dest_id else jsNewString(ctx, "");
+    const ev_dest_idx: i32 = if (is_traverse) target_idx else -1;
+    const dest = navCreateDest(ctx, target_url_val, ev_dest_key, ev_dest_id, ev_dest_idx, same_doc, state_val);
+    if (!is_traverse) {
+        JS_FreeValue(ctx, ev_dest_key);
+        JS_FreeValue(ctx, ev_dest_id);
+    }
     if (jsIsException(dest)) return dest;
 
     const g = JS_GetGlobalObject(ctx);

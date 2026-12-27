@@ -896,8 +896,7 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
             * = JS_SetPropertyStr(ctx, dest, "url", jsNewString(ctx, target_url));
             * = JS_SetPropertyStr(ctx, dest, "key", jsNewString(ctx, ""));
             * = JS_SetPropertyStr(ctx, dest, "id", jsNewString(ctx, ""));
-            const dest_idx: i32 = if (is_replace) @as(i32, @intCast(nav.history_idx)) else @as(i32, @intCast(nav.history_idx + 1));
-            * = JS_SetPropertyStr(ctx, dest, "index", jsInt(dest_idx));
+            * = JS_SetPropertyStr(ctx, dest, "index", jsInt(-1));
             * = JS_SetPropertyStr(ctx, dest, "sameDocument", jsBool(same_doc));
 
             const init_obj = JS_NewObject(ctx);
