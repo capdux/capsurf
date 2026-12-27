@@ -2574,17 +2574,50 @@ fn wtgDispatchPopupNavigateEvent(ctx: *JSContext, global: JSValue, caller_win: J
         * = JS_SetPropertyStr(ctx, init_obj, "userInitiated", jsBool(false));
         * = JS_SetPropertyStr(ctx, init_obj, "destination", dest);
     }
+    let nav_ac = jsUndefined();
+    let ac_ctor = unsafe { JS_GetPropertyStr(ctx, target_win, "AbortController") };
+    if (!JS_IsFunction(ctx, ac_ctor)) {
+        JS_FreeValue(ctx, ac_ctor);
+        ac_ctor = unsafe { JS_GetPropertyStr(ctx, global, "AbortController") };
+    }
+    if (JS_IsFunction(ctx, ac_ctor)) {
+        let ac_args: [1]JSValue = [jsUndefined()];
+        const ac = unsafe { JS_CallConstructor(ctx, ac_ctor, 0, @ptrCast(&ac_args[0])) };
+        if (!jsIsException(ac) && ac.tag == JS_TAG_OBJECT) {
+            const sig = unsafe { JS_GetPropertyStr(ctx, ac, "signal") };
+            unsafe { * = JS_SetPropertyStr(ctx, init_obj, "signal", sig); }
+            nav_ac = ac;
+        } else {
+            if (jsIsException(ac)) wtgClearExc(ctx);
+            JS_FreeValue(ctx, ac);
+        }
+    }
+    JS_FreeValue(ctx, ac_ctor);
+    if (nav_ac.tag != JS_TAG_OBJECT) {
+        const sig = JS_NewObject(ctx);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, sig, "aborted", jsBool(false));
+            * = JS_SetPropertyStr(ctx, sig, "reason", jsUndefined());
+            * = JS_SetPropertyStr(ctx, init_obj, "signal", sig);
+        }
+    }
     const nav_type_s = jsNewString(ctx, "navigate");
     const ctor_args: [2]JSValue = [ nav_type_s, init_obj ];
     const nev = unsafe { JS_CallConstructor(ctx, nav_ev_ctor, 2, @ptrCast(&ctor_args[0])) };
     JS_FreeValue(ctx, nav_type_s);
     JS_FreeValue(ctx, init_obj);
     if (jsIsException(nev) || !wtgIsObj(nev)) {
+        JS_FreeValue(ctx, nav_ac);
         if (jsIsException(nev)) wtgClearExc(ctx);
         JS_FreeValue(ctx, nev);
         return true;
     }
     defer JS_FreeValue(ctx, nev);
+    if (nav_ac.tag == JS_TAG_OBJECT) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, nev, "__ne_abort_controller", nav_ac, JS_PROP_CONFIGURABLE); }
+    } else {
+        JS_FreeValue(ctx, nav_ac);
+    }
     unsafe {
         * = JS_DefinePropertyValueStr(ctx, nev, "__nav_trusted", jsBool(true), JS_PROP_CONFIGURABLE);
         * = JS_DefinePropertyValueStr(ctx, nev, "__nav_owner", JS_DupValue(ctx, nav_inst), JS_PROP_CONFIGURABLE);

@@ -2631,17 +2631,35 @@ fn vttSetPct(ctx: *JSContext, this_val: JSValue, val: JSValue, slot: i32): JSVal
     const type_val = wmGetArg(argc, argv, 0);
     const init_val = wmGetArg(argc, argv, 1);
 
+    if (argc < 2 || init_val.tag != JS_TAG_OBJECT) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'NavigateEvent': 2 arguments required, and the second argument must be an object.");
+    }
+    const dest = unsafe { JS_GetPropertyStr(ctx, init_val, "destination") };
+    if (jsIsException(dest)) return dest;
+    if (dest.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, dest);
+        return webidlThrowTypeError(ctx, "Failed to construct 'NavigateEvent': Failed to read the 'destination' property from 'NavigateEventInit': Required member is undefined or not an object.");
+    }
+    const sig = unsafe { JS_GetPropertyStr(ctx, init_val, "signal") };
+    if (jsIsException(sig)) {
+        JS_FreeValue(ctx, dest);
+        return sig;
+    }
+    if (sig.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, dest);
+        JS_FreeValue(ctx, sig);
+        return webidlThrowTypeError(ctx, "Failed to construct 'NavigateEvent': Failed to read the 'signal' property from 'NavigateEventInit': Required member is undefined or not an object.");
+    }
+
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const ev_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Event") };
     defer JS_FreeValue(ctx, ev_ctor);
 
-    let cancelable = false;
-    if (init_val.tag == JS_TAG_OBJECT) {
-        const cv = unsafe { JS_GetPropertyStr(ctx, init_val, "cancelable") };
-        cancelable = jsToBool(ctx, cv);
-        JS_FreeValue(ctx, cv);
-    }
+    const cv = unsafe { JS_GetPropertyStr(ctx, init_val, "cancelable") };
+    const cancelable = jsToBool(ctx, cv);
+    JS_FreeValue(ctx, cv);
+
     const ev_init = JS_NewObject(ctx);
     unsafe {
         * = JS_SetPropertyStr(ctx, ev_init, "bubbles", jsBool(false));
@@ -2651,7 +2669,11 @@ fn vttSetPct(ctx: *JSContext, this_val: JSValue, val: JSValue, slot: i32): JSVal
     defer JS_FreeValue(ctx, ev_init);
 
     let obj = JS_NewObjectClass(ctx, g_navigate_event_class_id);
-    if (jsIsException(obj)) return obj;
+    if (jsIsException(obj)) {
+        JS_FreeValue(ctx, dest);
+        JS_FreeValue(ctx, sig);
+        return obj;
+    }
     if (JS_IsFunction(ctx, ev_ctor)) {
         let ev_args: [2]JSValue = [type_val, ev_init];
         const r = JS_Call(ctx, ev_ctor, obj, 2, unsafe { @ptrCast(&ev_args[0]) });
@@ -2659,108 +2681,56 @@ fn vttSetPct(ctx: *JSContext, this_val: JSValue, val: JSValue, slot: i32): JSVal
     }
 
     let nav_type = jsNewString(ctx, "push");
-    let dest = jsUndefined();
     let can_intercept = false;
     let user_initiated = false;
     let hash_change = false;
-    let sig = jsUndefined();
     let form_data = jsNull();
     let dl_req = jsNull();
     let info = jsUndefined();
     let has_ua_vt = false;
     let source_el = jsNull();
 
-    if (init_val.tag == JS_TAG_OBJECT) {
-        const nt = unsafe { JS_GetPropertyStr(ctx, init_val, "navigationType") };
-        if (jsToBool(ctx, nt)) {
-            JS_FreeValue(ctx, nav_type);
-            nav_type = nt;
-        } else JS_FreeValue(ctx, nt);
-        dest = unsafe { JS_GetPropertyStr(ctx, init_val, "destination") };
-        const ci = unsafe { JS_GetPropertyStr(ctx, init_val, "canIntercept") };
-        can_intercept = jsToBool(ctx, ci);
-        JS_FreeValue(ctx, ci);
-        const ui = unsafe { JS_GetPropertyStr(ctx, init_val, "userInitiated") };
-        user_initiated = jsToBool(ctx, ui);
-        JS_FreeValue(ctx, ui);
-        const hc = unsafe { JS_GetPropertyStr(ctx, init_val, "hashChange") };
-        hash_change = jsToBool(ctx, hc);
-        JS_FreeValue(ctx, hc);
-        sig = unsafe { JS_GetPropertyStr(ctx, init_val, "signal") };
-        const fd = unsafe { JS_GetPropertyStr(ctx, init_val, "formData") };
-        if (!jsIsUndefined(fd)) { JS_FreeValue(ctx, form_data); form_data = fd; } else JS_FreeValue(ctx, fd);
-        const dr = unsafe { JS_GetPropertyStr(ctx, init_val, "downloadRequest") };
-        if (!jsIsUndefined(dr)) { JS_FreeValue(ctx, dl_req); dl_req = dr; } else JS_FreeValue(ctx, dr);
-        info = unsafe { JS_GetPropertyStr(ctx, init_val, "info") };
-        const hvt = unsafe { JS_GetPropertyStr(ctx, init_val, "hasUAVisualTransition") };
-        has_ua_vt = jsToBool(ctx, hvt);
-        JS_FreeValue(ctx, hvt);
-        const se = unsafe { JS_GetPropertyStr(ctx, init_val, "sourceElement") };
-        if (!jsIsUndefined(se)) {
+    const nt = unsafe { JS_GetPropertyStr(ctx, init_val, "navigationType") };
+    if (jsToBool(ctx, nt)) {
+        JS_FreeValue(ctx, nav_type);
+        nav_type = nt;
+    } else JS_FreeValue(ctx, nt);
+    const ci = unsafe { JS_GetPropertyStr(ctx, init_val, "canIntercept") };
+    can_intercept = jsToBool(ctx, ci);
+    JS_FreeValue(ctx, ci);
+    const ui = unsafe { JS_GetPropertyStr(ctx, init_val, "userInitiated") };
+    user_initiated = jsToBool(ctx, ui);
+    JS_FreeValue(ctx, ui);
+    const hc = unsafe { JS_GetPropertyStr(ctx, init_val, "hashChange") };
+    hash_change = jsToBool(ctx, hc);
+    JS_FreeValue(ctx, hc);
+    const fd = unsafe { JS_GetPropertyStr(ctx, init_val, "formData") };
+    if (!jsIsUndefined(fd)) { JS_FreeValue(ctx, form_data); form_data = fd; } else JS_FreeValue(ctx, fd);
+    const dr = unsafe { JS_GetPropertyStr(ctx, init_val, "downloadRequest") };
+    if (!jsIsUndefined(dr)) { JS_FreeValue(ctx, dl_req); dl_req = dr; } else JS_FreeValue(ctx, dr);
+    info = unsafe { JS_GetPropertyStr(ctx, init_val, "info") };
+    const hvt = unsafe { JS_GetPropertyStr(ctx, init_val, "hasUAVisualTransition") };
+    has_ua_vt = jsToBool(ctx, hvt);
+    JS_FreeValue(ctx, hvt);
+    const se = unsafe { JS_GetPropertyStr(ctx, init_val, "sourceElement") };
+    if (!jsIsUndefined(se)) {
+        JS_FreeValue(ctx, source_el);
+        source_el = se;
+    } else {
+        JS_FreeValue(ctx, se);
+        const g_se = JS_GetGlobalObject(ctx);
+        const pending_se = unsafe { JS_GetPropertyStr(ctx, g_se, "__capsurf_nav_source_element") };
+        if (!jsIsException(pending_se) && pending_se.tag == JS_TAG_OBJECT) {
             JS_FreeValue(ctx, source_el);
-            source_el = se;
-        } else {
-            JS_FreeValue(ctx, se);
-            const g_se = JS_GetGlobalObject(ctx);
-            const pending_se = unsafe { JS_GetPropertyStr(ctx, g_se, "__capsurf_nav_source_element") };
-            if (!jsIsException(pending_se) && pending_se.tag == JS_TAG_OBJECT) {
-                JS_FreeValue(ctx, source_el);
-                source_el = pending_se;
-                unsafe {
-                    * = JS_DefinePropertyValueStr(ctx, g_se, "__capsurf_nav_source_element", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
-                }
-            } else {
-                if (jsIsException(pending_se)) JS_FreeValue(ctx, JS_GetException(ctx));
-                JS_FreeValue(ctx, pending_se);
-            }
-            JS_FreeValue(ctx, g_se);
-        }
-    }
-
-    if (!jsToBool(ctx, dest)) {
-        JS_FreeValue(ctx, dest);
-        dest = JS_NewObject(ctx);
-        unsafe {
-            * = JS_SetPropertyStr(ctx, dest, "url", jsNewString(ctx, ""));
-            * = JS_SetPropertyStr(ctx, dest, "key", jsNewString(ctx, ""));
-            * = JS_SetPropertyStr(ctx, dest, "id", jsNewString(ctx, ""));
-            * = JS_SetPropertyStr(ctx, dest, "index", jsInt(-1));
-            * = JS_SetPropertyStr(ctx, dest, "sameDocument", jsBool(false));
-        }
-        webidlDefineMethod(ctx, dest, "getState", qjs_nav_dest_get_state, 0);
-    }
-    if (!jsToBool(ctx, sig)) {
-        JS_FreeValue(ctx, sig);
-        const ac_global = JS_GetGlobalObject(ctx);
-        const ac_ctor = unsafe { JS_GetPropertyStr(ctx, ac_global, "AbortController") };
-        JS_FreeValue(ctx, ac_global);
-        if (JS_IsFunction(ctx, ac_ctor)) {
-            let ac_args: [1]JSValue = [jsUndefined()];
-            const ac = unsafe { JS_CallConstructor(ctx, ac_ctor, 0, @ptrCast(&ac_args[0])) };
-            if (!jsIsException(ac) && ac.tag == JS_TAG_OBJECT) {
-                sig = unsafe { JS_GetPropertyStr(ctx, ac, "signal") };
-                unsafe { * = JS_DefinePropertyValueStr(ctx, obj, "__ne_abort_controller", ac, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
-            } else {
-                if (jsIsException(ac)) JS_FreeValue(ctx, JS_GetException(ctx));
-                JS_FreeValue(ctx, ac);
-                sig = JS_NewObject(ctx);
-                unsafe {
-                    * = JS_SetPropertyStr(ctx, sig, "aborted", jsBool(false));
-                    * = JS_SetPropertyStr(ctx, sig, "reason", jsUndefined());
-                }
-                webidlDefineMethod(ctx, sig, "addEventListener", qjs_nav_noop, 2);
-                webidlDefineMethod(ctx, sig, "removeEventListener", qjs_nav_noop, 2);
-            }
-        } else {
-            sig = JS_NewObject(ctx);
+            source_el = pending_se;
             unsafe {
-                * = JS_SetPropertyStr(ctx, sig, "aborted", jsBool(false));
-                * = JS_SetPropertyStr(ctx, sig, "reason", jsUndefined());
+                * = JS_DefinePropertyValueStr(ctx, g_se, "__capsurf_nav_source_element", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
             }
-            webidlDefineMethod(ctx, sig, "addEventListener", qjs_nav_noop, 2);
-            webidlDefineMethod(ctx, sig, "removeEventListener", qjs_nav_noop, 2);
+        } else {
+            if (jsIsException(pending_se)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, pending_se);
         }
-        JS_FreeValue(ctx, ac_ctor);
+        JS_FreeValue(ctx, g_se);
     }
 
     unsafe {
@@ -3828,6 +3798,31 @@ fn navBumpJointHistoryExtra(ctx: *JSContext, top_g: JSValue, realm_g: JSValue) {
     unsafe {
         * = JS_DefinePropertyValueStr(ctx, top_g, "__capsurf_joint_history_extra", jsInt(extra + 1), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     }
+}
+
+fn navAttachNewAbortSignal(ctx: *JSContext, g: JSValue, init_obj: JSValue): JSValue {
+    const ac_ctor = unsafe { JS_GetPropertyStr(ctx, g, "AbortController") };
+    defer JS_FreeValue(ctx, ac_ctor);
+    if (JS_IsFunction(ctx, ac_ctor)) {
+        let ac_args: [1]JSValue = [jsUndefined()];
+        const ac = unsafe { JS_CallConstructor(ctx, ac_ctor, 0, @ptrCast(&ac_args[0])) };
+        if (!jsIsException(ac) && ac.tag == JS_TAG_OBJECT) {
+            const sig = unsafe { JS_GetPropertyStr(ctx, ac, "signal") };
+            unsafe { * = JS_SetPropertyStr(ctx, init_obj, "signal", sig); }
+            return ac;
+        }
+        if (jsIsException(ac)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, ac);
+    }
+    const sig = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, sig, "aborted", jsBool(false));
+        * = JS_SetPropertyStr(ctx, sig, "reason", jsUndefined());
+    }
+    webidlDefineMethod(ctx, sig, "addEventListener", qjs_nav_noop, 2);
+    webidlDefineMethod(ctx, sig, "removeEventListener", qjs_nav_noop, 2);
+    unsafe { * = JS_SetPropertyStr(ctx, init_obj, "signal", sig); }
+    return jsUndefined();
 }
 
 fn navAbortEventSignal(ctx: *JSContext, ev: JSValue, reason: JSValue) {
@@ -6222,16 +6217,23 @@ fn navPerformNavigationWithCaps(
         * = JS_SetPropertyStr(ctx, init_obj, "hashChange", jsBool(hash_change));
         * = JS_SetPropertyStr(ctx, init_obj, "info", JS_DupValue(ctx, info_val));
     }
+    const nav_ac = navAttachNewAbortSignal(ctx, g, init_obj);
 
     let cargs: [2]JSValue = [jsNewString(ctx, "navigate"), init_obj];
     const ev = unsafe { JS_CallConstructor(ctx, ne_ctor, 2, @ptrCast(&cargs[0])) };
     JS_FreeValue(ctx, cargs[0]);
     JS_FreeValue(ctx, cargs[1]);
     if (jsIsException(ev)) {
+        JS_FreeValue(ctx, nav_ac);
         JS_FreeValue(ctx, nt_val);
         return ev;
     }
     defer JS_FreeValue(ctx, ev);
+    if (nav_ac.tag == JS_TAG_OBJECT) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, ev, "__ne_abort_controller", nav_ac, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    } else {
+        JS_FreeValue(ctx, nav_ac);
+    }
     unsafe {
         * = JS_DefinePropertyValueStr(ctx, ev, "__nav_trusted", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, ev, "__nav_owner", JS_DupValue(ctx, nav_obj), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
@@ -8002,11 +8004,17 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
                     * = JS_SetPropertyStr(ctx, init_obj, "userInitiated", jsBool(false));
                     * = JS_SetPropertyStr(ctx, init_obj, "hashChange", jsBool(hash_change));
                 }
+                const nav_ac = navAttachNewAbortSignal(ctx, g, init_obj);
                 let cargs: [2]JSValue = [jsNewString(ctx, "navigate"), init_obj];
                 const ev = unsafe { JS_CallConstructor(ctx, ne_ctor, 2, @ptrCast(&cargs[0])) };
                 JS_FreeValue(ctx, cargs[0]);
                 JS_FreeValue(ctx, cargs[1]);
                 if (!jsIsException(ev)) {
+                    if (nav_ac.tag == JS_TAG_OBJECT) {
+                        unsafe { * = JS_DefinePropertyValueStr(ctx, ev, "__ne_abort_controller", nav_ac, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+                    } else {
+                        JS_FreeValue(ctx, nav_ac);
+                    }
                     unsafe {
                         * = JS_DefinePropertyValueStr(ctx, ev, "__nav_trusted", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                         * = JS_DefinePropertyValueStr(ctx, ev, "__nav_owner", JS_DupValue(ctx, nav_obj), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);

@@ -2411,3 +2411,7 @@
 
 ### Phase 2967 & 2968 (2026-12-28) — **🚀 `+5 PASS / 0 回归`，`wpt-tier1` 达 `1,594 / 1,933 (82.46%)`（本会话 `+196 PASS`）**
 - `promise_test` `if (_settled) return;` 守卫一举收官 `precommitHandler-redirect-throws.html` **7/7 PASS**；`_checkSingleElCsp` `img-src` 阻断收官 `inherited-csp-list-modifications-are-local.html` **3/3 PASS**；免费收割 +3（`generic-0_1-{img,script}-src`、`same-document-away-and-back-location-api`）。
+
+### Phase 2969 (2026-12-28) — **🎉🎉 达成 `+200 PASS` 里程碑！`wpt-tier1` 达 `1,598 / 1,933 (82.67%)`（总计 `13,295 / 13,734 = 96.80%`）**
+- 6 处内部 `NavigateEvent` 构造全量补齐 `signal` 并收紧 `qjs_navigate_event_ctor` WebIDL 校验（`event-constructor` **6/6 PASS**）；`_collectIframeCspPolicies` 补 `<meta>` 与 `csp` 属性继承（`iframe-srcdoc-inheritance` **2/2 PASS**）；免费收割 +2（`script-src-wildcards-disallowed` **3/3**、`import-scripts-redirect` **3/3**）。
+- 本会话接手（`1,398`）至今净增 **`+200 PASS`**，**6/6 核心回归全绿**！

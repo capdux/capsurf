@@ -949,6 +949,27 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
             * = JS_SetPropertyStr(ctx, init_obj, "hashChange", jsBool(same_doc && hlHasHash(target_url)));
             * = JS_SetPropertyStr(ctx, init_obj, "userInitiated", jsBool(false));
             * = JS_SetPropertyStr(ctx, init_obj, "destination", dest);
+            let nav_ac = jsUndefined();
+            defer JS_FreeValue(ctx, nav_ac);
+            const ac_ctor = hlGetPropStr(ctx, global, "AbortController");
+            if (JS_IsFunction(ctx, ac_ctor)) {
+                let ac_args: [1]JSValue = [jsUndefined()];
+                const ac = hlClearException(ctx, JS_CallConstructor(ctx, ac_ctor, 0, unsafe { @ptrCast(&ac_args[0]) }));
+                if (ac.tag == JS_TAG_OBJECT) {
+                    const sig = hlGetPropStr(ctx, ac, "signal");
+                    * = JS_SetPropertyStr(ctx, init_obj, "signal", sig);
+                    nav_ac = ac;
+                } else {
+                    JS_FreeValue(ctx, ac);
+                }
+            }
+            JS_FreeValue(ctx, ac_ctor);
+            if (nav_ac.tag != JS_TAG_OBJECT) {
+                const sig = JS_NewObject(ctx);
+                * = JS_SetPropertyStr(ctx, sig, "aborted", jsBool(false));
+                * = JS_SetPropertyStr(ctx, sig, "reason", jsUndefined());
+                * = JS_SetPropertyStr(ctx, init_obj, "signal", sig);
+            }
             const pending_dl = hlGetPropStr(ctx, global, "__capsurf_nav_download_request");
             let has_pending_dl = false;
             if (!jsIsException(pending_dl) && pending_dl.tag == JS_TAG_STRING) {
@@ -969,6 +990,12 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
             const nav_ev = hlClearException(ctx, JS_CallConstructor(ctx, nav_ev_ctor, 2, unsafe { @ptrCast(&ctor_args[0]) }));
             defer JS_FreeValue(ctx, nav_ev);
             if (!jsIsUndefined(nav_ev) && !jsIsException(nav_ev)) {
+                if (nav_ac.tag == JS_TAG_OBJECT) {
+                    unsafe {
+                        * = JS_DefinePropertyValueStr(ctx, nav_ev, "__ne_abort_controller", nav_ac, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                    }
+                    nav_ac = jsUndefined();
+                }
                 unsafe {
                     * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_trusted", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                     * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_owner", JS_DupValue(ctx, nav_inst), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);

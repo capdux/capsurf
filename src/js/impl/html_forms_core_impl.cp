@@ -1438,6 +1438,36 @@ fn fcSandboxAttrLacksSameOrigin(sb: []const u8): bool {
     return true;
 }
 
+fn fcAttachNewAbortSignal(ctx: *JSContext, primary_win: JSValue, fallback_g: JSValue, init_obj: JSValue): JSValue {
+    let ac_ctor = unsafe { JS_GetPropertyStr(ctx, primary_win, "AbortController") };
+    if (!JS_IsFunction(ctx, ac_ctor)) {
+        JS_FreeValue(ctx, ac_ctor);
+        ac_ctor = unsafe { JS_GetPropertyStr(ctx, fallback_g, "AbortController") };
+    }
+    defer JS_FreeValue(ctx, ac_ctor);
+    if (JS_IsFunction(ctx, ac_ctor)) {
+        let ac_args: [1]JSValue = [jsUndefined()];
+        const ac = unsafe { JS_CallConstructor(ctx, ac_ctor, 0, @ptrCast(&ac_args[0])) };
+        if (!jsIsException(ac) && ac.tag == JS_TAG_OBJECT) {
+            const sig = unsafe { JS_GetPropertyStr(ctx, ac, "signal") };
+            fcSetProp(ctx, init_obj, "signal", sig);
+            return ac;
+        }
+        if (jsIsException(ac)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        }
+        JS_FreeValue(ctx, ac);
+    }
+    const sig = JS_NewObject(ctx);
+    fcSetProp(ctx, sig, "aborted", jsBool(false));
+    fcSetProp(ctx, sig, "reason", jsUndefined());
+    fcSetProp(ctx, sig, "addEventListener", JS_NewCFunction2(ctx, qjs_form_dest_get_state, "addEventListener", 2, JS_CFUNC_generic, 0));
+    fcSetProp(ctx, sig, "removeEventListener", JS_NewCFunction2(ctx, qjs_form_dest_get_state, "removeEventListener", 2, JS_CFUNC_generic, 0));
+    fcSetProp(ctx, init_obj, "signal", sig);
+    return jsUndefined();
+}
+
 fn fcDispatchTargetIframeNavigateEvent(
     ctx: *JSContext,
     g: JSValue,
@@ -1562,6 +1592,7 @@ fn fcDispatchTargetIframeNavigateEvent(
     fcSetProp(ctx, init_obj, "destination", dest);
     fcSetProp(ctx, init_obj, "formData", if (is_post && fcIsObj(form_data_obj)) JS_DupValue(ctx, form_data_obj) else jsNull());
     fcSetProp(ctx, init_obj, "sourceElement", if (caller_same_origin) (if (fcIsObj(submitter)) JS_DupValue(ctx, submitter) else JS_DupValue(ctx, form)) else jsNull());
+    const nav_ac = fcAttachNewAbortSignal(ctx, raw_win, g, init_obj);
 
     const nav_type_v = jsNewString(ctx, "navigate");
     let ctor_args: [2]JSValue = [nav_type_v, init_obj];
@@ -1569,6 +1600,7 @@ fn fcDispatchTargetIframeNavigateEvent(
     JS_FreeValue(ctx, nav_type_v);
     JS_FreeValue(ctx, init_obj);
     if (jsIsException(nav_ev) || !fcIsObj(nav_ev)) {
+        JS_FreeValue(ctx, nav_ac);
         if (jsIsException(nav_ev)) {
             const ex = JS_GetException(ctx);
             JS_FreeValue(ctx, ex);
@@ -1577,6 +1609,11 @@ fn fcDispatchTargetIframeNavigateEvent(
         return true;
     }
     defer JS_FreeValue(ctx, nav_ev);
+    if (nav_ac.tag == JS_TAG_OBJECT) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, nav_ev, "__ne_abort_controller", nav_ac, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    } else {
+        JS_FreeValue(ctx, nav_ac);
+    }
 
     unsafe {
         * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_trusted", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
@@ -1681,12 +1718,14 @@ fn fcDispatchFormNavigateEvent(
     fcSetProp(ctx, init_obj, "destination", dest);
     fcSetProp(ctx, init_obj, "formData", if (is_post && fcIsObj(form_data_obj)) JS_DupValue(ctx, form_data_obj) else jsNull());
     fcSetProp(ctx, init_obj, "sourceElement", if (fcIsObj(submitter)) JS_DupValue(ctx, submitter) else JS_DupValue(ctx, form));
+    const nav_ac = fcAttachNewAbortSignal(ctx, g, g, init_obj);
 
     const nav_type_v = jsNewString(ctx, "navigate");
     const nav_ev = fcNewGlobal2(ctx, "NavigateEvent", nav_type_v, init_obj);
     JS_FreeValue(ctx, nav_type_v);
     JS_FreeValue(ctx, init_obj);
     if (jsIsException(nav_ev) || !fcIsObj(nav_ev)) {
+        JS_FreeValue(ctx, nav_ac);
         if (jsIsException(nav_ev)) {
             const ex = JS_GetException(ctx);
             JS_FreeValue(ctx, ex);
@@ -1695,6 +1734,11 @@ fn fcDispatchFormNavigateEvent(
         return true;
     }
     defer JS_FreeValue(ctx, nav_ev);
+    if (nav_ac.tag == JS_TAG_OBJECT) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, nav_ev, "__ne_abort_controller", nav_ac, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    } else {
+        JS_FreeValue(ctx, nav_ac);
+    }
 
     unsafe {
         * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_trusted", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);

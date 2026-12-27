@@ -4408,7 +4408,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          this.cache = opts.cache !== undefined ? String(opts.cache) : (isReq && input.cache ? String(input.cache) : 'default');\n" ++
     "          this.redirect = opts.redirect !== undefined ? String(opts.redirect) : (isReq && input.redirect ? String(input.redirect) : 'follow');\n" ++
     "          this.referrer = opts.referrer !== undefined ? String(opts.referrer) : (isReq && input.referrer !== undefined ? String(input.referrer) : 'about:client');\n" ++
-    "          this.referrerPolicy = opts.referrerPolicy !== undefined ? String(opts.referrerPolicy) : (isReq && input.referrerPolicy !== undefined ? String(input.referrerPolicy) : '');\n" ++
+    "          this.referrerPolicy = opts.referrerPolicy !== undefined ? String(opts.referrerPolicy) : (isReq && input.referrerPolicy !== undefined ? String(input.referrerPolicy) : 'strict-origin-when-cross-origin');\n" ++
     "          this.integrity = opts.integrity !== undefined ? String(opts.integrity) : (isReq && input.integrity !== undefined ? String(input.integrity) : '');\n" ++
     "          this.keepalive = opts.keepalive !== undefined ? Boolean(opts.keepalive) : (isReq ? Boolean(input.keepalive) : false);\n" ++
     "          this.destination = (isReq && input.destination !== undefined) ? String(input.destination) : '';\n" ++

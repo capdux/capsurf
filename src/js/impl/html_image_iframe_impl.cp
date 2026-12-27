@@ -2938,12 +2938,16 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\            }
             \\          } catch (_eNavSe) {}
             \\          try {
+            \\            var navAc = (contentWindow && typeof contentWindow.AbortController === "function")
+            \\              ? new contentWindow.AbortController()
+            \\              : (typeof AbortController === "function" ? new AbortController() : null);
             \\            nev = new NavEvCtor("navigate", {
             \\              cancelable: true,
             \\              canIntercept: destSameOriginWithTarget,
             \\              navigationType: navType,
             \\              hashChange: isHashChange,
             \\              userInitiated: false,
+            \\              signal: navAc ? navAc.signal : { aborted: false, reason: undefined, addEventListener: function () {}, removeEventListener: function () {} },
             \\              downloadRequest: navDlReq,
             \\              sourceElement: navSrcEl,
             \\              destination: {
@@ -2955,6 +2959,7 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\                getState: function () { return undefined; }
             \\              }
             \\            });
+            \\            if (navAc) Object.defineProperty(nev, "__ne_abort_controller", { value: navAc, configurable: true, writable: true });
             \\            Object.defineProperty(nev, "__nav_trusted", { value: true, configurable: true, writable: true });
             \\            Object.defineProperty(nev, "__nav_owner", { value: targetNav, configurable: true, writable: true });
             \\            Object.defineProperty(nev, "__nav_dispatching", { value: true, configurable: true, writable: true });

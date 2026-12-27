@@ -3960,6 +3960,8 @@ const WPT_SHIM_P7: []const u8 =
     "                  var rOrig = new URL(resolvedTgt).origin;\n" ++
     "                  if (tOrig && tOrig !== 'null' && tOrig === rOrig) canIntTgt = true;\n" ++
     "                } catch (_eOrgT) {}\n" ++
+    "                var navAcTgt = (typeof ((tgtWin && tgtWin.AbortController) || root.AbortController) === 'function') ? new ((tgtWin && tgtWin.AbortController) || root.AbortController)() : null;\n" ++
+    "                var navSigTgt = navAcTgt ? navAcTgt.signal : { aborted: false, reason: undefined, addEventListener: function() {}, removeEventListener: function() {} };\n" ++
     "                var nevTgt = new NavEvCtorT('navigate', {\n" ++
     "                  cancelable: true,\n" ++
     "                  canIntercept: canIntTgt,\n" ++
@@ -3967,6 +3969,7 @@ const WPT_SHIM_P7: []const u8 =
     "                  hashChange: hashChgTgt,\n" ++
     "                  userInitiated: false,\n" ++
     "                  sourceElement: this,\n" ++
+    "                  signal: navSigTgt,\n" ++
     "                  destination: {\n" ++
     "                    url: resolvedTgt,\n" ++
     "                    sameDocument: sameDocTgt,\n" ++
@@ -3976,6 +3979,7 @@ const WPT_SHIM_P7: []const u8 =
     "                    getState: function() { return undefined; }\n" ++
     "                  }\n" ++
     "                });\n" ++
+    "                if (navAcTgt) { try { Object.defineProperty(nevTgt, '__ne_abort_controller', { value: navAcTgt, configurable: true, writable: true }); } catch (_eAcT) {} }\n" ++
     "                try { Object.defineProperty(nevTgt, '__nav_trusted', { value: true, configurable: true, writable: true }); } catch (_eNt1) {}\n" ++
     "                try { Object.defineProperty(nevTgt, '__nav_owner', { value: tgtNav, configurable: true, writable: true }); } catch (_eNt2) {}\n" ++
     "                try { Object.defineProperty(nevTgt, '__nav_dispatching', { value: true, configurable: true, writable: true }); } catch (_eNt3) {}\n" ++
@@ -4471,7 +4475,14 @@ const WPT_SHIM_P7: []const u8 =
     "          }\n" ++
     "        }\n" ++
     "      } catch (_eMp) {}\n" ++
-    "      if (pols.length === 0 && doc && doc !== root.document) {\n" ++
+    "      if (doc && doc !== root.document) {\n" ++
+    "        try {\n" ++
+    "          var fe = (win && win.frameElement) || null;\n" ++
+    "          if (fe && typeof fe.getAttribute === 'function') {\n" ++
+    "            var feCsp = fe.getAttribute('csp');\n" ++
+    "            if (feCsp) addPol(feCsp);\n" ++
+    "          }\n" ++
+    "        } catch (_eFeCsp) {}\n" ++
     "        try {\n" ++
     "          var du = String((doc.URL || doc.baseURI || (win && win.location && win.location.href) || '')).toLowerCase();\n" ++
     "          if (du.indexOf('about:srcdoc') === 0 || du.indexOf('javascript:') === 0) {\n" ++
@@ -4479,7 +4490,17 @@ const WPT_SHIM_P7: []const u8 =
     "            var pDoc = (pWin && pWin.document) || root.document;\n" ++
     "            if (pDoc && pDoc._cspHeader) addPol(pDoc._cspHeader);\n" ++
     "            if (pWin && pWin._cspHdr) addPol(pWin._cspHdr);\n" ++
-    "            if (pWin === root && root.__capsurf_doc_csp) addPol(root.__capsurf_doc_csp);\n" ++
+    "            if ((pWin === root || (!pWin && pDoc === root.document)) && root.__capsurf_doc_csp) addPol(root.__capsurf_doc_csp);\n" ++
+    "            if (pDoc && typeof pDoc.querySelectorAll === 'function') {\n" ++
+    "              var pMetas = pDoc.querySelectorAll('meta[http-equiv]');\n" ++
+    "              for (var pmi = 0; pmi < pMetas.length; pmi++) {\n" ++
+    "                var phe = String((pMetas[pmi].getAttribute && pMetas[pmi].getAttribute('http-equiv')) || pMetas[pmi].httpEquiv || '').trim().toLowerCase();\n" ++
+    "                if (phe === 'content-security-policy') {\n" ++
+    "                  var pmc = (pMetas[pmi].getAttribute && pMetas[pmi].getAttribute('content')) || pMetas[pmi].content || '';\n" ++
+    "                  if (pmc) addPol(pmc);\n" ++
+    "                }\n" ++
+    "              }\n" ++
+    "            }\n" ++
     "          }\n" ++
     "        } catch (_eInh) {}\n" ++
     "      }\n" ++
@@ -4618,12 +4639,16 @@ const WPT_SHIM_P7: []const u8 =
     "      var _origAppendChildCsp = root.Node.prototype.appendChild;\n" ++
     "      var _wrappedAppendChildCsp = function(child) {\n" ++
     "        var res = _origAppendChildCsp.apply(this, arguments);\n" ++
-    "        if (child && child.nodeType === 1 && String(child.tagName || '').toUpperCase() === 'IFRAME') {\n" ++
-    "          var od = this && this.ownerDocument;\n" ++
-    "          if (od && od !== root.document) {\n" ++
-    "            var ow = od.defaultView || null;\n" ++
-    "            var ps = _collectIframeCspPolicies(ow, od, null);\n" ++
-    "            if (ps.length > 0) _checkSingleElCsp(ow, od, child, 'frame-src', ps);\n" ++
+    "        if (child && child.nodeType === 1) {\n" ++
+    "          var _cspTag = String(child.tagName || '').toUpperCase();\n" ++
+    "          var _cspDir = (_cspTag === 'IFRAME' || _cspTag === 'FRAME') ? 'frame-src' : (_cspTag === 'IMG' ? 'img-src' : '');\n" ++
+    "          if (_cspDir) {\n" ++
+    "            var od = this && this.ownerDocument;\n" ++
+    "            if (od && od !== root.document) {\n" ++
+    "              var ow = od.defaultView || null;\n" ++
+    "              var ps = _collectIframeCspPolicies(ow, od, null);\n" ++
+    "              if (ps.length > 0) _checkSingleElCsp(ow, od, child, _cspDir, ps);\n" ++
+    "            }\n" ++
     "          }\n" ++
     "        }\n" ++
     "        return res;\n" ++
