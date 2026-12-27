@@ -3662,7 +3662,7 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
             JS_FreeValue(ctx, ctor);
         }
         if (frag.tag == JS_TAG_OBJECT && doc.tag == JS_TAG_OBJECT) {
-            * = JS_SetPropertyStr(ctx, frag, "ownerDocument", JS_DupValue(ctx, doc));
+            * = JS_DefinePropertyValueStr(ctx, frag, "ownerDocument", JS_DupValue(ctx, doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         }
         if (deep && frag.tag == JS_TAG_OBJECT) {
             const kids = ensureChildren(ctx, node);
@@ -3710,7 +3710,7 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
             }
         }
         if (cloned.tag == JS_TAG_OBJECT) {
-            * = JS_SetPropertyStr(ctx, cloned, "ownerDocument", JS_DupValue(ctx, owner_doc));
+            * = JS_DefinePropertyValueStr(ctx, cloned, "ownerDocument", JS_DupValue(ctx, owner_doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         }
         return cloned;
     }
@@ -3725,7 +3725,7 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
         let args: [2]JSValue = [target_val, data_val];
         const cloned = if (JS_IsFunction(ctx, factory)) unsafe { JS_Call(ctx, factory, jsUndefined(), 2, @ptrCast(&args[0])) } else jsNull();
         if (cloned.tag == JS_TAG_OBJECT) {
-            * = JS_SetPropertyStr(ctx, cloned, "ownerDocument", JS_DupValue(ctx, owner_doc));
+            * = JS_DefinePropertyValueStr(ctx, cloned, "ownerDocument", JS_DupValue(ctx, owner_doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         }
         return cloned;
     }

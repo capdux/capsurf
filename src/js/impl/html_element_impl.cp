@@ -1627,6 +1627,7 @@ fn readLifecycleCallback(ctx: *JSContext, proto: JSValue, cb_name: [*:0]const u8
 
 fn upgradeMatchingInShadowTree(
     ctx: *JSContext,
+    registry_val: JSValue,
     node: JSValue,
     tag_name: []const u8,
     has_extends: bool,
@@ -1638,44 +1639,49 @@ fn upgradeMatchingInShadowTree(
     const alloc = std.heap.c_allocator;
     const nt = getPropIntOrNeg1(ctx, node, "nodeType");
     if (nt == 1) {
-        let ns_val = unsafe { JS_GetPropertyStr(ctx, node, "_namespaceURI") };
-        if (jsIsUndefined(ns_val)) {
-            JS_FreeValue(ctx, ns_val);
-            ns_val = unsafe { JS_GetPropertyStr(ctx, node, "namespaceURI") };
-        }
-        let is_xhtml = true;
-        if (!jsIsUndefined(ns_val) && !jsIsNull(ns_val)) {
-            let nlen: usize = 0;
-            const nptr = JS_ToCStringLen2(ctx, &nlen, ns_val, 0);
-            if (nptr != null) {
-                is_xhtml = std.mem.eql(u8, unsafe { nptr.?[0..nlen] }, "http://www.w3.org/1999/xhtml");
-                JS_FreeCString(ctx, nptr);
+        const node_reg = getNodeCustomElementRegistry(ctx, node);
+        const reg_matches = jsSameObj(node_reg, registry_val);
+        JS_FreeValue(ctx, node_reg);
+        if (reg_matches) {
+            let ns_val = unsafe { JS_GetPropertyStr(ctx, node, "_namespaceURI") };
+            if (jsIsUndefined(ns_val)) {
+                JS_FreeValue(ctx, ns_val);
+                ns_val = unsafe { JS_GetPropertyStr(ctx, node, "namespaceURI") };
             }
-        }
-        JS_FreeValue(ctx, ns_val);
-
-        if (is_xhtml) {
-            if (local_s := getElementLocalLower(ctx, node, alloc)) {
-                defer heFree(alloc, local_s);
-                let matched = false;
-                if (has_extends) {
-                    if (std.mem.eql(u8, local_s, extends_tag)) {
-                        const is_attr = getCustomIsValueJs(ctx, node);
-                        if (!jsIsNull(is_attr) && !jsIsUndefined(is_attr)) {
-                            let ilen: usize = 0;
-                            const iptr = JS_ToCStringLen2(ctx, &ilen, is_attr, 0);
-                            if (iptr != null) {
-                                matched = std.mem.eql(u8, unsafe { iptr.?[0..ilen] }, tag_name);
-                                JS_FreeCString(ctx, iptr);
-                            }
-                        }
-                        JS_FreeValue(ctx, is_attr);
-                    }
-                } else {
-                    matched = std.mem.eql(u8, local_s, tag_name);
+            let is_xhtml = true;
+            if (!jsIsUndefined(ns_val) && !jsIsNull(ns_val)) {
+                let nlen: usize = 0;
+                const nptr = JS_ToCStringLen2(ctx, &nlen, ns_val, 0);
+                if (nptr != null) {
+                    is_xhtml = std.mem.eql(u8, unsafe { nptr.?[0..nlen] }, "http://www.w3.org/1999/xhtml");
+                    JS_FreeCString(ctx, nptr);
                 }
-                if (matched) {
-                    upgradeCustomElementInternal(ctx, node, ctor, up_opts);
+            }
+            JS_FreeValue(ctx, ns_val);
+
+            if (is_xhtml) {
+                if (local_s := getElementLocalLower(ctx, node, alloc)) {
+                    defer heFree(alloc, local_s);
+                    let matched = false;
+                    if (has_extends) {
+                        if (std.mem.eql(u8, local_s, extends_tag)) {
+                            const is_attr = getCustomIsValueJs(ctx, node);
+                            if (!jsIsNull(is_attr) && !jsIsUndefined(is_attr)) {
+                                let ilen: usize = 0;
+                                const iptr = JS_ToCStringLen2(ctx, &ilen, is_attr, 0);
+                                if (iptr != null) {
+                                    matched = std.mem.eql(u8, unsafe { iptr.?[0..ilen] }, tag_name);
+                                    JS_FreeCString(ctx, iptr);
+                                }
+                            }
+                            JS_FreeValue(ctx, is_attr);
+                        }
+                    } else {
+                        matched = std.mem.eql(u8, local_s, tag_name);
+                    }
+                    if (matched) {
+                        upgradeCustomElementInternal(ctx, node, ctor, up_opts);
+                    }
                 }
             }
         }
@@ -1683,7 +1689,7 @@ fn upgradeMatchingInShadowTree(
 
     const sr = unsafe { JS_GetPropertyStr(ctx, node, "_shadowRoot") };
     if (isObjectOrFunction(sr)) {
-        upgradeMatchingInShadowTree(ctx, sr, tag_name, has_extends, extends_tag, ctor, up_opts);
+        upgradeMatchingInShadowTree(ctx, registry_val, sr, tag_name, has_extends, extends_tag, ctor, up_opts);
     }
     JS_FreeValue(ctx, sr);
 
@@ -1702,7 +1708,7 @@ fn upgradeMatchingInShadowTree(
         let ki: i32 = 0;
         while (ki < k_len) : (ki += 1) {
             const child = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(ki)));
-            upgradeMatchingInShadowTree(ctx, child, tag_name, has_extends, extends_tag, ctor, up_opts);
+            upgradeMatchingInShadowTree(ctx, registry_val, child, tag_name, has_extends, extends_tag, ctor, up_opts);
             JS_FreeValue(ctx, child);
         }
     }
@@ -1971,7 +1977,7 @@ fn upgradeMatchingInShadowTree(
             * = JS_SetPropertyStr(ctx, up_opts, "tagName", JS_DupValue(ctx, tag_name_js));
             * = JS_SetPropertyStr(ctx, up_opts, "fireConnectedCallback", jsBool(true));
         }
-        upgradeMatchingInShadowTree(ctx, doc, tag_name, has_extends, extends_tag_buf, ctor, up_opts);
+        upgradeMatchingInShadowTree(ctx, this_val, doc, tag_name, has_extends, extends_tag_buf, ctor, up_opts);
         JS_FreeValue(ctx, up_opts);
     }
     JS_FreeValue(ctx, doc);
@@ -2678,6 +2684,7 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, registry_val: JSVa
                     return sdef;
                 }
                 JS_FreeValue(ctx, sdef);
+                return jsNull();
             }
         }
     }
