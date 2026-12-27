@@ -182,6 +182,8 @@ struct EventSourceData {
     ready_state: u32,
     closed: bool,
     last_event_id: []u8,
+    retry_ms: u32,
+    reconnect_count: u32,
     onopen: JSValue,
     onmessage: JSValue,
     onerror: JSValue,
@@ -2359,11 +2361,33 @@ fn esFail(ctx: *JSContext, es_obj: JSValue, d: *EventSourceData) {
                 freeSlice(d.last_event_id);
                 d.last_event_id = dupSlice(ev_info.last_event_id);
             }
+            if (ev_info.retry_ms > 0) {
+                d.retry_ms = ev_info.retry_ms;
+            }
             const msg_evt = createMessageEventObj(ctx, ev_info.event_type, ev_info.data, d.origin, d.last_event_id);
             dispatchTargetEvent(ctx, es_obj, msg_evt, esGetInlineHandler(d, ev_info.event_type));
             JS_FreeValue(ctx, msg_evt);
         }
         pos = chunk_end;
+    }
+    if (!d.closed && d.ready_state != 2 && d.reconnect_count < 8) {
+        d.reconnect_count += 1;
+        d.ready_state = 0;
+        const delay_ms: u32 = if (d.retry_ms > 500) 500 else d.retry_ms;
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const set_timeout = unsafe { JS_GetPropertyStr(ctx, global, "setTimeout") };
+        defer JS_FreeValue(ctx, set_timeout);
+        if (JS_IsFunction(ctx, set_timeout)) {
+            let fdata: [1]JSValue = [es_obj];
+            const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_es_start_cb, "esStart", 0, 0, 1, @ptrCast(&fdata)) };
+            let args: [2]JSValue = [cb, jsInt(@as(i32, @intCast(delay_ms)))];
+            const tr = unsafe { JS_Call(ctx, set_timeout, global, 2, @ptrCast(&args)) };
+            JS_FreeValue(ctx, cb);
+            if (jsIsException(tr)) clearPendingException(ctx) else JS_FreeValue(ctx, tr);
+        } else if (jsIsException(set_timeout)) {
+            clearPendingException(ctx);
+        }
     }
     return jsUndefined();
 }
@@ -2538,6 +2562,8 @@ fn esFail(ctx: *JSContext, es_obj: JSValue, d: *EventSourceData) {
         ready_state: 0,
         closed: false,
         last_event_id: dupSlice(""),
+        retry_ms: 50,
+        reconnect_count: 0,
         onopen: jsNull(),
         onmessage: jsNull(),
         onerror: jsNull(),

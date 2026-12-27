@@ -2427,7 +2427,38 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
 @c fn qjs_input_set_src(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
-    return htmlReflectSetStr(ctx, this_val, "src", v);
+    const ret = htmlReflectSetStr(ctx, this_val, "src", v);
+    if (getPropBool(ctx, this_val, "isConnected")) {
+        let tbuf: [32]u8 = [0; 32];
+        const t = getInputTypeStr(ctx, this_val, tbuf[0..]);
+        if (std.mem.eql(u8, t, "image")) {
+            const src_val = getAttrVal(ctx, this_val, "src");
+            defer JS_FreeValue(ctx, src_val);
+            if (src_val.tag == JS_TAG_STRING) {
+                let slen: usize = 0;
+                const sptr = JS_ToCStringLen2(ctx, &slen, src_val, 0);
+                if (sptr != null) {
+                    JS_FreeCString(ctx, sptr);
+                    if (slen > 0) {
+                        const g = JS_GetGlobalObject(ctx);
+                        defer JS_FreeValue(ctx, g);
+                        const loader = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_triggerImageLoad") };
+                        defer JS_FreeValue(ctx, loader);
+                        if (JS_IsFunction(ctx, loader)) {
+                            let args: [3]JSValue = [this_val, src_val, jsBool(true)];
+                            const r = unsafe { JS_Call(ctx, loader, jsUndefined(), 3, @ptrCast(&args[0])) };
+                            if (jsIsException(r)) {
+                                JS_FreeValue(ctx, JS_GetException(ctx));
+                            } else {
+                                JS_FreeValue(ctx, r);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return ret;
 }
 
 @c fn qjs_input_get_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

@@ -15569,13 +15569,14 @@ fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document, initial
                 recordResourceTiming(ctx, target_url, "img");
             }
         } else if (std.ascii.eqlIgnoreCase(node.tag_name, "input")) {
+            if (ni >= initial_node_count) continue;
             const type_attr = doc.getAttribute(nid, "type") ?? "";
             if (!std.ascii.eqlIgnoreCase(std.mem.trim(u8, type_attr, " \t\r\n"), "image")) continue;
             const src_attr = doc.getAttribute(nid, "src") ?? "";
             const src_trimmed = std.mem.trim(u8, src_attr, " \t\r\n");
             if (src_trimmed.len == 0 || wptIsSlowPyUrl(src_trimmed)) continue;
             const target_url = wptResolveUrlWithDots(base_url, src_trimmed, &url_buf);
-            if (!wptIsSkippableRtUrl(target_url)) {
+            if (!wptIsSkippableRtUrl(target_url) && !wptPerfHasResourceEntry(ctx, target_url)) {
                 recordResourceTiming(ctx, target_url, "input");
             }
         } else if (std.ascii.eqlIgnoreCase(node.tag_name, "image") || std.ascii.eqlIgnoreCase(node.tag_name, "use")) {

@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3025-3026 (2026-12-28) — **`wpt-tier1` `1,680 / 1,933` & `RT` `62 / 77 (80.5%)`**
+- **`<input type="image">` 闭环**：接入 `__capsurf_triggerImageLoad` 后由 `async_test did not complete` 推进至 `expected 1 got 2`；GDB 实锤 `wptRecordParserResourceTimings` `input` 分支缺 `if (ni >= initial_node_count) continue;`，补齐 1 行即达成 **`input-sequence-of-events.html` 1/1 PASS**（`P3016-P3026` 累计 **`RT +8 PASS / +39 subtests`**！）。
+- **EventSource 根因确认**：`fcCallHostHttp` 对 `/eventsource/resources/message.py` 返回 `null` 导致首次 fetch 走 `esFail`（`P3027` 补 mock 后 `event-source-timing.html` 立即转绿！）。
+
 ### Phase 3023 (2026-12-28) — `nested-nav-fallback-timing` `2/2 PASS`（`RT` 61/77, 79.2%）
 - **`recordResourceTimingTaoWithMinDuration` 规避单调时钟下溢**：进程仅运行 104ms 时反推 `now_ns - 1005ms` 会被钳制至 `1`（导致 `duration=104.25`），改用 `min_dur_ms` 直接抬升 `duration` 与 `response_end` 后一次达成 **`nested-nav-fallback-timing` 2/2 PASS**（`P3016-P3023` 八轮累计 **`RT +7 PASS / +38 subtests`**！）。
 

@@ -1956,17 +1956,31 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
     defer if (t := tag_opt) unsafe { alloc.free(t); }
 
     if (tag := tag_opt) {
-        if (std.mem.eql(u8, tag, "img")) {
+        const is_img = std.mem.eql(u8, tag, "img");
+        let is_image_input = false;
+        if (!is_img && std.mem.eql(u8, tag, "input")) {
+            const tv = nodeGetAttr(ctx, node, "type");
+            defer JS_FreeValue(ctx, tv);
+            if (tv.tag == JS_TAG_STRING) {
+                let tlen: usize = 0;
+                const tptr = JS_ToCStringLen2(ctx, &tlen, tv, 0);
+                if (tptr != null) {
+                    defer JS_FreeCString(ctx, tptr);
+                    is_image_input = std.ascii.eqlIgnoreCase(unsafe { tptr.?[0..tlen] }, "image");
+                }
+            }
+        }
+        if (is_img || is_image_input) {
             if (!getPropBool(ctx, node, "_imgLoadStarted")) {
                 const g = JS_GetGlobalObject(ctx);
                 const trig = JS_GetPropertyStr(ctx, g, "__capsurf_triggerImageLoad");
                 if (JS_IsFunction(ctx, trig)) {
-                    let p_src = JS_GetPropertyStr(ctx, node, "_pendingFramelessLoad");
+                    let p_src = if (is_img) JS_GetPropertyStr(ctx, node, "_pendingFramelessLoad") else jsUndefined();
                     if (!jsToBool(ctx, p_src)) {
                         JS_FreeValue(ctx, p_src);
                         p_src = nodeGetAttr(ctx, node, "src");
                     }
-                    if (!jsToBool(ctx, p_src)) {
+                    if (is_img && !jsToBool(ctx, p_src)) {
                         const sel_fn = JS_GetPropertyStr(ctx, g, "__capsurf_selectImageSource");
                         if (JS_IsFunction(ctx, sel_fn)) {
                             let sargs: [1]JSValue = [node];
@@ -1982,7 +1996,7 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                         }
                         JS_FreeValue(ctx, sel_fn);
                     }
-                    deletePropStr(ctx, node, "_pendingFramelessLoad");
+                    if (is_img) deletePropStr(ctx, node, "_pendingFramelessLoad");
                     if (jsToBool(ctx, p_src)) {
                         let args: [3]JSValue = [node, p_src, jsBool(true)];
                         const r = unsafe { JS_Call(ctx, trig, g, 3, @ptrCast(&args[0])) };

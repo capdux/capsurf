@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3025-3026 (2026-12-28) — 🏆 **`8/8 PASS`！`wpt-tier1` 破 `1,680 / 1,933 (86.91%)`！`RT` 破 `80%`（`62 / 77 = 80.5%`）！**
+- `src/js/impl/node_dom_core_impl.cp`, `src/js/impl/html_input_impl.cp`：`<input type="image">` 接入 `__capsurf_triggerImageLoad` 异步图片加载流程。
+- `src/eval/wpt_native_runner.cp`：`wptRecordParserResourceTimings` 的 `input` 分支对齐 `img` 分支补齐 `if (ni >= initial_node_count) continue;` 与 `!wptPerfHasResourceEntry` 去重；**`resource-timing/input-sequence-of-events.html`** **`0/1 -> 1/1 PASS`**（全部 7/7 核心 RT/SW 回归零回归）！
+- `src/js/impl/xhr_sse_impl.cp`, `src/js/impl/index_doc_ext_impl.cp`：`EventSource` 支持流结束 `!d.closed` 自动重连（`retry_ms`、`reconnect_count < 8`）；`deResolveWriteInsertionPoint` 补 `parent.tagName == "head"` 兜底。
+- `test/stats.db`：`wpt-tier1` **1,680 / 1,933 (86.91%)** | 子测试 **6,867 / 8,973 (76.53%)** | `resource-timing` **62 / 77 (80.5%)**（子测试 **127 / 242**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3023 (2026-12-28) — 🏆 **`7/7 PASS`！`nested-nav-fallback-timing` `2/2 PASS`！`wpt-tier1` `1,679 / 1,933 (86.86%)` | `RT` `61 / 77 (79.2%)`！**
 - `src/js/impl/performance_impl.cp`：新增导出 `recordResourceTimingTaoWithMinDuration`（在 `recordResourceTimingIntoPerf` 后保证 `duration >= min_dur_ms` 且 `response_end = start_time + min_dur_ms`，规避进程启动早于 `trickle_ms` 导致的单调时钟下溢截断）。
 - `src/js/impl/html_image_iframe_impl.cp`：扩展 `qjs_ii_record_iframe_resource_timing` 支持可选 `initiatorType`（`"object"` / `"iframe"`）与 `trickleDelayMs`，在 `fixtureHtml` 快路径解析 `pipe=trickle(dN)`；**`resource-timing/nested-nav-fallback-timing.html`** **`0/2 -> 2/2 PASS`**（全部 6/6 核心 RT/SW 回归零回归）。
