@@ -2094,6 +2094,19 @@ fn iiParseSlowImageDelayMs(url: []const u8): i32 {
     return jsUndefined();
 }
 
+@c fn qjs_ii_record_iframe_resource_timing(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const alloc = std.heap.c_allocator;
+    const url = iiToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsUndefined();
+    defer unsafe { alloc.free(url); }
+    if (url.len == 0 || iiAsciiStartsWithIgnoreCase(url, "data:") || iiAsciiStartsWithIgnoreCase(url, "about:")) {
+        return jsUndefined();
+    }
+    recordResourceTiming(ctx, url, "iframe");
+    return jsUndefined();
+}
+
 @c fn qjs_ii_trigger_image_load(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsUndefined();
@@ -8811,6 +8824,9 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      else if (pathNoQ.endsWith(".svg")) fixtureMime = "image/svg+xml";
             \\      Promise.resolve().then(function () {
             \\        if (iframeEl._navSeq !== seq) return;
+            \\        if (typeof globalThis.__capsurf_recordIframeResourceTiming === "function") {
+            \\          globalThis.__capsurf_recordIframeResourceTiming(resolvedUrl);
+            \\        }
             \\        return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, fixtureHtml, fixtureMime ? { mimeType: fixtureMime, navType: navType, targetIdx: navTargetIdx } : ((navType || navTargetIdx >= 0) ? { navType: navType, targetIdx: navTargetIdx } : undefined))).then(function () {
             \\          if (iframeEl._navSeq !== seq) return;
             \\          var docReady = "";
@@ -11087,6 +11103,7 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_isImgDisplayNone", qjs_ii_is_img_display_none, 1);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_triggerImageLoad", qjs_ii_trigger_image_load, 3);
     iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_ensureImgResourceTiming", qjs_ii_ensure_img_resource_timing, 1);
+    iiDefineGlobalBothMethod(ctx, global_obj, "__capsurf_recordIframeResourceTiming", qjs_ii_record_iframe_resource_timing, 1);
 
     const img_fetch_js =
         \\(function() {
@@ -11124,6 +11141,9 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\        img._imgError = false;
         \\        img._lastCandidate = rawSrc;
         \\        img._lastDims = { width: 0, height: 0 };
+        \\        if (typeof globalThis.__capsurf_ensureImgResourceTiming === "function") {
+        \\          globalThis.__capsurf_ensureImgResourceTiming(resolvedSrc);
+        \\        }
         \\        img.dispatchEvent(new Event("load"));
         \\        return;
         \\      }
@@ -11230,6 +11250,9 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\      } else {
         \\        img._imgError = true;
         \\        img._lastDims = { width: 0, height: 0 };
+        \\        if (typeof globalThis.__capsurf_ensureImgResourceTiming === "function") {
+        \\          globalThis.__capsurf_ensureImgResourceTiming(resolvedSrc);
+        \\        }
         \\        img.dispatchEvent(new Event("error"));
         \\      }
         \\    }).catch(function() {
@@ -11238,6 +11261,9 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\      img._imgError = true;
         \\      img._lastCandidate = rawSrc;
         \\      img._lastDims = { width: 0, height: 0 };
+        \\      if (typeof globalThis.__capsurf_ensureImgResourceTiming === "function") {
+        \\        globalThis.__capsurf_ensureImgResourceTiming(resolvedSrc);
+        \\      }
         \\      img.dispatchEvent(new Event("error"));
         \\    });
         \\  };

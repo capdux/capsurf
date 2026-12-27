@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3016 (2026-12-28) — 🚀 **`RT` 爆发 `+22` 子测试 (`iframe-non-html` 4/4 PASS, `iframe-sequence-of-events` 0/19 -> 18/19)！`wpt-tier1` `1,673 / 1,933 (86.55%)`！**
+- `src/js/impl/html_image_iframe_impl.cp`：新增不按 URL 去重的 `qjs_ii_record_iframe_resource_timing`，并在 iframe fixture 快速路径 `__capsurf_apply_iframe_html` 之前补记 `initiatorType: "iframe"`；同时在 `__capsurf_fetchImageLoad` 的 `opaque_empty` / `else` / `.catch()` 分支补调 `__capsurf_ensureImgResourceTiming`。
+- 实测：`resource-timing/iframe-non-html.html` **`0/4 -> 4/4 PASS`**、`resource-timing/iframe-sequence-of-events.html` **`0/19 -> 18/19`（+18）**；全部 5/5 SW/focus 核心回归零回归。（`resource_subframe_self_navigation` 1/4->0/4 将于 `P3017` 补 self-nav 过滤。）
+- `test/stats.db`：`wpt-tier1` **1,673 / 1,933 (86.55%)** | 子测试 **6,841 / 8,966 (76.30%)** | `resource-timing` **55 / 77**（子测试 **109 / 242**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3014 (2026-12-28) — 🚀 **重大底座修复：`wtgCacheBuildResponseValue` `JS_ParseJSON` `\0` 终止符修复**（`cache-put` `6/27 -> 14/27`！）
 - `src/js/impl/wtg/wtg_cache_popup.cp`：修复 `wtgCacheBuildResponseValue` 向 QuickJS `JS_ParseJSON` 传入无 `\0` 结尾切片导致的堆越界 `SyntaxError`（此前所有 `cache.match()` 均被 `wtgClearExc` 吞错返回 `undefined`）；改用 `JS_ToCStringLen2` + `defer JS_FreeCString`，修复 `statusText: ""` 被误改为 `"OK"`，并对 `204`/`205`/`304` 传 `jsNull()` 作为 `ctor_body`。
 - 实测：`cache-put.https.any.html` **`6/27 -> 14/27`（+8）**、`cache-match.https.any.html` **`18/25`**、`cache-add.https.any.html` **`9/24`**（全部 3/3 核心 SW 回归零回归）。

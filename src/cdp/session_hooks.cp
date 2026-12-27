@@ -3922,6 +3922,22 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "            var sType = (swRes.type !== undefined && swRes.type) ? String(swRes.type) : 'basic';\n" ++
     "            var sHdrs = (swRes.headers && typeof swRes.headers === 'object') ? swRes.headers : {};\n" ++
     "            var sTxt = (swRes.body !== undefined && swRes.body !== null) ? String(swRes.body) : '';\n" ++
+    "            var sU8 = null;\n" ++
+    "            if (typeof swRes.bodyBase64 === 'string' && swRes.bodyBase64.length > 0 && typeof atob === 'function') {\n" ++
+    "              try {\n" ++
+    "                var sBin = atob(swRes.bodyBase64);\n" ++
+    "                sU8 = new Uint8Array(sBin.length);\n" ++
+    "                for (var sbi = 0; sbi < sBin.length; sbi++) sU8[sbi] = sBin.charCodeAt(sbi) & 255;\n" ++
+    "                if (swRes.body === undefined || swRes.body === null) {\n" ++
+    "                  if (typeof TextDecoder === 'function') {\n" ++
+    "                    try { sTxt = new TextDecoder('utf-8').decode(sU8); } catch (e) { sTxt = sBin; }\n" ++
+    "                  } else {\n" ++
+    "                    sTxt = sBin;\n" ++
+    "                  }\n" ++
+    "                }\n" ++
+    "              } catch (e) { sU8 = null; }\n" ++
+    "            }\n" ++
+    "            var sMime = sHdrs['content-type'] || '';\n" ++
     "            var sResp = {\n" ++
     "              ok: sStatus >= 200 && sStatus < 300,\n" ++
     "              status: sStatus,\n" ++
@@ -3937,8 +3953,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "              },\n" ++
     "              text: function() { this.bodyUsed = true; return Promise.resolve(sTxt); },\n" ++
     "              json: function() { this.bodyUsed = true; return Promise.resolve(JSON.parse(sTxt)); },\n" ++
-    "              arrayBuffer: function() { this.bodyUsed = true; var b = new Uint8Array(sTxt.length); for (var i = 0; i < sTxt.length; i++) b[i] = sTxt.charCodeAt(i) & 255; return Promise.resolve(b.buffer); },\n" ++
-    "              blob: function() { this.bodyUsed = true; return Promise.resolve(typeof Blob !== 'undefined' ? new Blob([sTxt], { type: sHdrs['content-type'] || '' }) : { size: sTxt.length, type: sHdrs['content-type'] || '', text: function() { return Promise.resolve(sTxt); } }); },\n" ++
+    "              arrayBuffer: function() { this.bodyUsed = true; if (sU8) return Promise.resolve(sU8.slice(0).buffer); var b = new Uint8Array(sTxt.length); for (var i = 0; i < sTxt.length; i++) b[i] = sTxt.charCodeAt(i) & 255; return Promise.resolve(b.buffer); },\n" ++
+    "              blob: function() { this.bodyUsed = true; var _bsrc = sU8 ? sU8.slice(0) : sTxt; return Promise.resolve(typeof Blob !== 'undefined' ? new Blob([_bsrc], { type: sMime }) : { size: _bsrc.length, type: sMime, text: function() { return Promise.resolve(sTxt); } }); },\n" ++
     "              clone: function() { return Object.assign({}, sResp); }\n" ++
     "            };\n" ++
     "            return sResp;\n" ++
@@ -4084,7 +4100,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        },\n" ++
     "        text: function() { this.bodyUsed = true; return Promise.resolve(mtxt); },\n" ++
     "        json: function() { this.bodyUsed = true; return Promise.resolve(JSON.parse(mtxt)); },\n" ++
-    "        arrayBuffer: function() { this.bodyUsed = true; return Promise.resolve(u8.slice(0).buffer); }\n" ++
+    "        arrayBuffer: function() { this.bodyUsed = true; return Promise.resolve(u8.slice(0).buffer); },\n" ++
+    "        blob: function() { this.bodyUsed = true; return Promise.resolve(typeof Blob !== 'undefined' ? new Blob([u8.slice(0)], { type: hdrMap['content-type'] || '' }) : { size: u8.length, type: hdrMap['content-type'] || '', text: function() { return Promise.resolve(mtxt); } }); }\n" ++
     "      });\n" ++
     "    }\n" ++
     "    var body = rawResp;\n" ++

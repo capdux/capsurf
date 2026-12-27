@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3016 (2026-12-28) — `iframe-non-html` `4/4` & `iframe-sequence-of-events` `18/19`（`RT` 子测试 `88 -> 109`）
+- **Iframe fixture 快速路径补记 RT**：在 `__capsurf_apply_iframe_html` 前调 `__capsurf_recordIframeResourceTiming(resolvedUrl)`（不去重），保证 `responseEnd < DCL` 且 `change_src` 连续两次导航各记 1 条，一次拿下 **+22 子测试**（`iframe-non-html` 4/4 PASS、`iframe-sequence-of-events` 18/19）。
+- **待收尾**：`iframe-sequence-of-events` 仅剩第 1 条 `delay=500` 时序断言（`got 126.5 > 607.25`）；`resource_subframe_self_navigation` 需区分父窗口发起 vs iframe 自身导航。
+
 ### Phase 3014 (2026-12-28) — `JS_ParseJSON` 缺 `\0` 终止符根治（Cache API 全族解封）
 - **根因**：`vendor/quickjs/quickjs.c:51328` 强制要求 `JS_ParseJSON` 输入以 `\0` 结尾；原 `wtgCacheBuildResponseValue` 传入 `OwnedBytes.toOwnedSlice()` 导致全族 `cache.match()` 抛 `SyntaxError` 并被吞成 `undefined`。改用 `JS_ToCStringLen2` 后 `cache-put` 立即从 `6/27` 跃升至 **`14/27`**，`cache-match` 达 **`18/25`**。
 
