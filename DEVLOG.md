@@ -2399,3 +2399,6 @@
 
 ### Phase 2963 (2026-12-28) — **🚀 `+1 PASS / 0 回归`，`wpt-tier1` 达 `1,581 / 1,933 (81.79%)`（本会话 `+183 PASS`）**
 - `navigate-multiple-location.html` **1/1 PASS**（去重 `hlSyncNavigationApi` + pending non-intercepted 中止循环，`5/5` 回归全绿）；`deResolveWriteInsertionPoint` 补 `parent_in_head` 推进 `render-blocking-status-link.html`。
+
+### Phase 2964 (2026-12-28) — **🚀 `+1 PASS / 0 回归`，`service-workers/` 突破 `70/193`，`wpt-tier1` 达 `1,582 / 1,933 (81.84%)`**
+- `controller-with-no-fetch-event-handler.https.html` **5/5 PASS**（排除 `/cors-denied.txt` 默认 `ACAO: *`，`5/5` 回归全绿）；`render-blocking-status-link.html` 清除 `stylesheet-head-dynamic-dom`。

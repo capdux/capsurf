@@ -42,6 +42,7 @@ import {
     JS_GetException,
     JS_Call,
     JS_CallConstructor,
+    JS_ParseJSON,
     JS_ToCStringLen2,
     JS_ToFloat64,
     JS_ToInt32,
@@ -604,6 +605,94 @@ fn swLoadScriptSource(ctx: *JSContext, global: JSValue, abs_url_v: JSValue, orig
         }
     } else {
         JS_FreeValue(ctx, nfix_fn);
+    }
+
+    const http_req_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_http_request") };
+    defer JS_FreeValue(ctx, http_req_fn);
+    if (JS_IsFunction(ctx, http_req_fn)) {
+        const m_get = jsNewString(ctx, "GET");
+        defer JS_FreeValue(ctx, m_get);
+        const empty_s = jsNewString(ctx, "");
+        defer JS_FreeValue(ctx, empty_s);
+        const hdr_s = jsNewString(ctx, "{}");
+        defer JS_FreeValue(ctx, hdr_s);
+        let hargs: [5]JSValue = [abs_url_v, m_get, empty_s, empty_s, hdr_s];
+        const resp_v = unsafe { JS_Call(ctx, http_req_fn, global, 5, @ptrCast(&hargs[0])) };
+        if (jsIsException(resp_v)) {
+            swClearExc(ctx);
+        } else {
+            defer JS_FreeValue(ctx, resp_v);
+            if (resp_v.tag == JS_TAG_STRING) {
+                let rlen: usize = 0;
+                const rptr = unsafe { JS_ToCStringLen2(ctx, &rlen, resp_v, 0) };
+                if (rptr != null) {
+                    const rstr = unsafe { rptr.?[0..rlen] };
+                    const parsed = unsafe { JS_ParseJSON(ctx, @ptrCast(rstr.ptr), rstr.len, "<sw-http>") };
+                    unsafe { JS_FreeCString(ctx, rptr); }
+                    if (jsIsException(parsed)) {
+                        swClearExc(ctx);
+                    } else {
+                        defer JS_FreeValue(ctx, parsed);
+                        if (parsed.tag == JS_TAG_OBJECT) {
+                            let status_code: i32 = 200;
+                            const st_v = unsafe { JS_GetPropertyStr(ctx, parsed, "status") };
+                            if (jsIsException(st_v)) {
+                                swClearExc(ctx);
+                            } else {
+                                if (!jsIsUndefined(st_v) && !jsIsNull(st_v)) {
+                                    * = JS_ToInt32(ctx, &status_code, st_v);
+                                }
+                                JS_FreeValue(ctx, st_v);
+                            }
+                            if (status_code >= 200 && status_code <= 299) {
+                                const body_v = unsafe { JS_GetPropertyStr(ctx, parsed, "body") };
+                                if (jsIsException(body_v)) {
+                                    swClearExc(ctx);
+                                } else if (body_v.tag == JS_TAG_STRING) {
+                                    return body_v;
+                                } else {
+                                    JS_FreeValue(ctx, body_v);
+                                }
+                                const b64_v = unsafe { JS_GetPropertyStr(ctx, parsed, "bodyBase64") };
+                                if (jsIsException(b64_v)) {
+                                    swClearExc(ctx);
+                                } else if (b64_v.tag == JS_TAG_STRING) {
+                                    defer JS_FreeValue(ctx, b64_v);
+                                    let blen: usize = 0;
+                                    const bptr = unsafe { JS_ToCStringLen2(ctx, &blen, b64_v, 0) };
+                                    if (bptr != null) {
+                                        defer unsafe { JS_FreeCString(ctx, bptr); }
+                                        const b64_s = unsafe { bptr.?[0..blen] };
+                                        if (blen == 0) {
+                                            return jsNewString(ctx, "");
+                                        }
+                                        const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64_s) catch 0;
+                                        if (dec_len > 0) {
+                                            let dec_buf = OwnedBytes.init(std.heap.c_allocator);
+                                            defer dec_buf.deinit();
+                                            dec_buf.reserve(dec_len) catch {};
+                                            if (dec_buf.capacity() >= dec_len) {
+                                                dec_buf.len = dec_len;
+                                                dec_buf.items = dec_buf.buf[0..dec_len];
+                                                let dec_ok = true;
+                                                std.base64.standard.Decoder.decode(dec_buf.asMutSlice(), b64_s) catch {
+                                                    dec_ok = false;
+                                                };
+                                                if (dec_ok) {
+                                                    return jsNewString(ctx, dec_buf.asSlice());
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    JS_FreeValue(ctx, b64_v);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     return jsNull();

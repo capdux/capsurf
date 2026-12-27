@@ -13351,7 +13351,7 @@ fn wptDispatchRawHttpRequest(
     }
     wptApplyPipeHeaderQuery(alloc, query, *static_hdr_buf, *has_pipe_ct, *has_pipe_acao, *pipe_status);
     if (!has_pipe_ct) wptAppendJsonHdr(alloc, &static_hdr_buf, "content-type", mime);
-    if (!has_pipe_acao) wptAppendJsonHdr(alloc, &static_hdr_buf, "access-control-allow-origin", "*");
+    if (!has_pipe_acao && !std.mem.endsWith(u8, path_no_q, "/cors-denied.txt")) wptAppendJsonHdr(alloc, &static_hdr_buf, "access-control-allow-origin", "*");
     let status_text: []const u8 = "OK";
     if (pipe_status == 404) status_text = "Not Found";
     return wptMakeHttpMetaJson(raw_ctx, alloc, pipe_status, status_text, raw_url, static_hdr_buf.items, body);

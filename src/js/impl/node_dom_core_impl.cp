@@ -1653,7 +1653,8 @@ fn ndcScriptTextSink(ctx: *JSContext, node: JSValue): []const u8 {
                         anc = next_anc;
                     }
                     JS_FreeValue(ctx, anc);
-                    const is_render_blocking = in_head && !is_media_print && (is_stylesheet || has_blocking_render);
+                    const is_parser_inserted = getPropBool(ctx, node, "_isParserInserted");
+                    const is_render_blocking = in_head && !is_media_print && (has_blocking_render || (is_stylesheet && is_parser_inserted));
                     let prefetch_body_size: usize = 0;
                     if (is_prefetch) {
                         const g_pf = JS_GetGlobalObject(ctx);

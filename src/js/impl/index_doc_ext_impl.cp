@@ -3068,6 +3068,33 @@ fn deSubtreeHasCustomElement(ctx: *JSContext, node: JSValue): bool {
     return false;
 }
 
+fn deMarkParserInsertedLinks(ctx: *JSContext, node: JSValue, depth: u32) {
+    if (depth > 64 || !deIsObj(node)) return;
+    if (deGetNodeType(ctx, node) != 1) return;
+    const tn = JS_GetPropertyStr(ctx, node, "tagName");
+    defer JS_FreeValue(ctx, tn);
+    if (!jsIsNull(tn) && !jsIsUndefined(tn)) {
+        let tlen: usize = 0;
+        const tptr = JS_ToCStringLen2(ctx, &tlen, tn, 0);
+        if (tptr != null) {
+            const ts = unsafe { tptr.?[0..tlen] };
+            if (std.ascii.eqlIgnoreCase(ts, "link")) {
+                * = JS_SetPropertyStr(ctx, node, "_isParserInserted", jsBool(true));
+            }
+            JS_FreeCString(ctx, tptr);
+        }
+    }
+    let child = JS_GetPropertyStr(ctx, node, "firstChild");
+    let guard: u32 = 0;
+    while (deIsObj(child) && guard < 4096) : (guard += 1) {
+        deMarkParserInsertedLinks(ctx, child, depth + 1);
+        const next = JS_GetPropertyStr(ctx, child, "nextSibling");
+        JS_FreeValue(ctx, child);
+        child = next;
+    }
+    JS_FreeValue(ctx, child);
+}
+
 fn deInsertParsedNode(ctx: *JSContext, parent: JSValue, before: JSValue, node: JSValue, use_ib: bool) {
     if (!deIsObj(node)) return;
     const has_ce = deSubtreeHasCustomElement(ctx, node);
@@ -3245,6 +3272,7 @@ fn deInsertParsedNode(ctx: *JSContext, parent: JSValue, before: JSValue, node: J
                             let rargs: [1]JSValue = [fc];
                             JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, rm, temp, 1, &rargs)));
                         }
+                        deMarkParserInsertedLinks(ctx, fc, 0);
                         if (in_reopen_head && JS_IsFunction(ctx, head_ac) && deIsHeadMetadataNode(ctx, arena, fc)) {
                             let hargs: [1]JSValue = [fc];
                             JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, head_ac, head, 1, &hargs)));

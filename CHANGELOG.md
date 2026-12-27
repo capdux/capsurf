@@ -3889,3 +3889,9 @@
 ## Phase 2963 (2026-12-28) — **🚀 `navigate-multiple-location.html` `1/1 PASS` / 0 回归！`wpt-tier1` 达 `1,581 / 1,933 (81.79%)`！**
 - [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp) + [history_location_impl.cp](file:///data/dev/capsurf/src/js/impl/history_location_impl.cp)：`nav_obj` 新增 pending non-intercepted 槽位/seq 及有界中止循环，去重 `hlHandleLocationNavigate` 重复 `hlSyncNavigationApi`（**`navigation-api/navigate-event/navigate-multiple-location.html` 1/1 PASS**！`5/5` 兄弟回归全绿！）。
 - [index_doc_ext_impl.cp](file:///data/dev/capsurf/src/js/impl/index_doc_ext_impl.cp)：`deResolveWriteInsertionPoint` 补 `parent_in_head` 分支（`render-blocking-status-link.html` 清除 `stylesheet-head-dynamic-docWrite` 并推进至 `stylesheet-head-dynamic-dom`）。
+
+## Phase 2964 (2026-12-28) — **🚀 `controller-with-no-fetch-event-handler.https.html` `5/5 PASS` / 0 回归！`wpt-tier1` 达 `1,582 / 1,933 (81.84%)`！**
+- [wpt_native_runner.cp](file:///data/dev/capsurf/src/eval/wpt_native_runner.cp)：排除 `/cors-denied.txt` 默认注入 `ACAO: *`（**`service-workers/service-worker/controller-with-no-fetch-event-handler.https.html` 5/5 PASS**！`service-workers/` 突破 `70/193`！）。
+- [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp)：`swLoadScriptSource` 回退调用 `__capsurf_http_request` 并解码 `bodyBase64`。
+- [index_doc_ext_impl.cp](file:///data/dev/capsurf/src/js/impl/index_doc_ext_impl.cp) + [node_dom_core_impl.cp](file:///data/dev/capsurf/src/js/impl/node_dom_core_impl.cp)：`deMarkParserInsertedLinks` 标记 `document.write` `<link>`，`qjs_ndc_link_load_cb` 要求 `has_blocking_render || (is_stylesheet && is_parser_inserted)`（`render-blocking-status-link.html` 清除 `stylesheet-head-dynamic-dom`）。
+- **兄弟回归（5/5 全绿）**：`fetch-event` **43/43**、`fetch-event-redirect` **56/56**、`registration-end-to-end` **1/1**、`claim-affect-other-registration` **1/1**、`navigate-multiple-location` **1/1**。
