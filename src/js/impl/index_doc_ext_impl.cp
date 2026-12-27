@@ -2661,7 +2661,27 @@ fn deResolveWriteInsertionPoint(ctx: *JSContext, global: JSValue, doc: JSValue, 
         }
     }
 
-    if (parent_in_body) {
+    let parent_in_head = false;
+    if (!parent_in_body && deIsObj(script) && deIsObj(parent)) {
+        const head = JS_GetPropertyStr(ctx, doc, "head");
+        defer JS_FreeValue(ctx, head);
+        if (deIsObj(head)) {
+            if (deSameObj(parent, head)) {
+                parent_in_head = true;
+            } else {
+                const contains_fn = JS_GetPropertyStr(ctx, head, "contains");
+                if (JS_IsFunction(ctx, contains_fn)) {
+                    let cargs: [1]JSValue = [parent];
+                    const cr = deClearException(ctx, JS_Call(ctx, contains_fn, head, 1, &cargs));
+                    parent_in_head = jsToBool(ctx, cr);
+                    JS_FreeValue(ctx, cr);
+                }
+                JS_FreeValue(ctx, contains_fn);
+            }
+        }
+    }
+
+    if (parent_in_body || parent_in_head) {
         let wa = JS_GetPropertyStr(ctx, doc, "_writeAnchors");
         if (!deIsObj(wa)) {
             JS_FreeValue(ctx, wa);

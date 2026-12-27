@@ -2396,3 +2396,6 @@
 
 ### Phase 2962 (2026-12-28) — **🚀 `+2 PASS / 0 回归`，`wpt-tier1` 达 `1,580 / 1,933 (81.74%)`（本会话 `+182 PASS`）**
 - `form-reset-callback.html` **3/3**（`input`/`button[type=reset]` 点击经 `JS_EnqueueJob` 微任务调度）+ `ElementInternals-labels.html` **3/3**（`qjs_label_get_form` 识别 FACE）。
+
+### Phase 2963 (2026-12-28) — **🚀 `+1 PASS / 0 回归`，`wpt-tier1` 达 `1,581 / 1,933 (81.79%)`（本会话 `+183 PASS`）**
+- `navigate-multiple-location.html` **1/1 PASS**（去重 `hlSyncNavigationApi` + pending non-intercepted 中止循环，`5/5` 回归全绿）；`deResolveWriteInsertionPoint` 补 `parent_in_head` 推进 `render-blocking-status-link.html`。

@@ -1167,6 +1167,11 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
         hlPushSameDocNav(ctx, global, nav.current_href, if (eff_replace) "replaceState" else "fragment");
         const prev_nav_state = hlGetCurrentNavState(ctx, global);
         defer JS_FreeValue(ctx, prev_nav_state);
+        if (!jsIsUndefined(nav_inst) && !jsIsNull(nav_inst) && !jsIsException(nav_inst)) {
+            unsafe {
+                * = JS_DefinePropertyValueStr(ctx, nav_inst, "__nav_skip_dispatch_once", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            }
+        }
         * = hlSyncNavigationApi(
             ctx,
             global,
@@ -1176,6 +1181,11 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
             prev_nav_state,
             !std.mem.eql(u8, prev_href, nav.current_href),
         );
+        if (!jsIsUndefined(nav_inst) && !jsIsNull(nav_inst) && !jsIsException(nav_inst)) {
+            unsafe {
+                * = JS_DefinePropertyValueStr(ctx, nav_inst, "__nav_skip_dispatch_once", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            }
+        }
         hlScheduleHashChange(ctx, global, prev_href, nav.current_href);
         return jsUndefined();
     }

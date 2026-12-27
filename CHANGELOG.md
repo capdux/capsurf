@@ -3885,3 +3885,7 @@
 - [window_kbd_focus_impl.cp](file:///data/dev/capsurf/src/js/impl/window_kbd_focus_impl.cp) + [html_forms_extra_impl.cp](file:///data/dev/capsurf/src/js/impl/html_forms_extra_impl.cp)：`input[type=reset]` / `button[type=reset]` 点击经 `JS_EnqueueJob` 在微任务中触发 `reset`（保持直接 `form.reset()` 同步）（**`custom-elements/form-associated/form-reset-callback.html` 3/3 PASS**！）。
 - [html_forms_aux_impl.cp](file:///data/dev/capsurf/src/js/impl/html_forms_aux_impl.cp)：`qjs_label_get_form` 对 FACE 控件调用 `findAssociatedForm`（**`custom-elements/form-associated/ElementInternals-labels.html` 3/3 PASS**！）。
 - **兄弟回归**：`form-elements-namedItem` **3/3**、`attribute-changed-callback` **13/13** 全绿。
+
+## Phase 2963 (2026-12-28) — **🚀 `navigate-multiple-location.html` `1/1 PASS` / 0 回归！`wpt-tier1` 达 `1,581 / 1,933 (81.79%)`！**
+- [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp) + [history_location_impl.cp](file:///data/dev/capsurf/src/js/impl/history_location_impl.cp)：`nav_obj` 新增 pending non-intercepted 槽位/seq 及有界中止循环，去重 `hlHandleLocationNavigate` 重复 `hlSyncNavigationApi`（**`navigation-api/navigate-event/navigate-multiple-location.html` 1/1 PASS**！`5/5` 兄弟回归全绿！）。
+- [index_doc_ext_impl.cp](file:///data/dev/capsurf/src/js/impl/index_doc_ext_impl.cp)：`deResolveWriteInsertionPoint` 补 `parent_in_head` 分支（`render-blocking-status-link.html` 清除 `stylesheet-head-dynamic-docWrite` 并推进至 `stylesheet-head-dynamic-dom`）。
