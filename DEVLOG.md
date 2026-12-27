@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3029 (2026-12-28) — **`parser-sets-attributes-and-children` `5/5 PASS` & 子测试突破 `7,000` (`7,046 / 8,981 = 78.45%`)**
+- **`Text[Symbol.hasInstance]` 上移至 early return 之前**：408ms 增量编译后一次拿下 **`parser-sets-attributes-and-children` 5/5 PASS**（`9/9` 核心回归零回归）。
+- **`custom-elements` 零重编大丰收**：`builtin-coverage` 暴涨 `+143`、`adopted-callback` `+17`、`disconnected-callbacks` `+9`，单轮推动 `wpt-tier1` 子测试跨过 **`7,000`** 大关！
+
 ### Phase 3028 (2026-12-28) — `wpt-tier1` **87.02%** (`1,682/1,933`) & `parser-uses-registry-of-owner-document` `10/10`
 - **无窗口文档 & XML `ParsedElement` 双闭环**：`qjs_de_doc_query_selector` 委托 `documentElement` + `pe_proto` 链接 `Element.prototype` 后，**`parser-uses-registry-of-owner-document.html` 达成 10/10 PASS**（`custom-elements` 升至 **`116 / 161 = 72.0%`**）。
 - **`Text[Symbol.hasInstance]` 被 early return 跳过**：已定位 `index_boot_impl.cp:4794-4811` 处于 `ntp == text_proto` 早退之后，`P3029` 上移 18 行即可收复 `parser-sets-attributes-and-children.html` **5/5 PASS**。

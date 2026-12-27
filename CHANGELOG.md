@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3029 (2026-12-28) — 🏆 **`9/9 PASS`！`parser-sets-attributes-and-children` `5/5 PASS` + 零重编收割 `CE +175` 子测试（子测试破 `7,000`！）**
+- `src/js/impl/index_boot_impl.cp`：将 `ibPatchNativeTextProto` 中 `Text[Symbol.hasInstance]` 安装块移至所有 early return 之前；**`custom-elements/parser/parser-sets-attributes-and-children.html`** **`4/5 -> 5/5 PASS`**（全部 8/8 核心 CE/RT/SW 回归零回归）！
+- 零重编复测前 20 条 `custom-elements` 失败用例，大收割 **`+175` 子测试**：`builtin-coverage` **`111->254/444` (+143)**、`adopted-callback` **`31->48/71` (+17)**、`disconnected-callbacks` **`28->37/40` (+9)**、`newtarget-customized-builtins` `0->2/10`、`pseudo-class-defined-customized-builtins` `2/8->4/16`、`customized-built-in-constructor-exceptions` `1->2/5`、`form-disabled-callback` `1->2/10`。
+- `test/stats.db`：`wpt-tier1` **1,683 / 1,933 (87.07%)** | 子测试 **`7,046 / 8,981` (78.45%)** | `custom-elements` **117 / 161 (72.7%)**（子测试 **`3,533 / 4,288`**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3028 (2026-12-28) — 🏆 **`wpt-tier1` 正式突破 `87.0%`（`1,682 / 1,933 = 87.02%`）！`parser-uses-registry-of-owner-document.html` `10/10 PASS`！**
 - `src/js/impl/index_doc_ext_impl.cp`：`qjs_de_doc_query_selector` 对无 opaque `deIsJsDocument`（`new Document()`）委托 `documentElement.matches` / `querySelector`。
 - `src/js/impl/html_shim_parser_impl.cp`：将 `pe_proto`（`ParsedElement.prototype`）挂载到 `Element.prototype`（修复 XMLHttpRequest `text/xml` 文档的 `instanceof Element`）。

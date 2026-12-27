@@ -4670,7 +4670,28 @@ fn ibPatchNativeTextProto(ctx: *JSContext, global: JSValue, doc_proto: JSValue) 
     const text_ctor = JS_GetPropertyStr(ctx, global, "Text");
     defer JS_FreeValue(ctx, gdoc);
     defer JS_FreeValue(ctx, text_ctor);
-    if (!ibIsObj(gdoc) || (!ibIsObj(text_ctor) && !JS_IsFunction(ctx, text_ctor))) return;
+    if (!ibIsObj(text_ctor) && !JS_IsFunction(ctx, text_ctor)) return;
+
+    const patched_hi = JS_GetPropertyStr(ctx, text_ctor, "__capsurfHasInstance");
+    const is_patched_hi = jsToBool(ctx, patched_hi);
+    JS_FreeValue(ctx, patched_hi);
+    if (!is_patched_hi) {
+        const sym_ctor = JS_GetPropertyStr(ctx, global, "Symbol");
+        const hi_sym = if (ibIsObj(sym_ctor) || JS_IsFunction(ctx, sym_ctor)) JS_GetPropertyStr(ctx, sym_ctor, "hasInstance") else jsUndefined();
+        JS_FreeValue(ctx, sym_ctor);
+        if (!jsIsUndefined(hi_sym)) {
+            const hi_fn = JS_NewCFunction2(ctx, qjs_ib_text_has_instance, "Symbol.hasInstance", 1, JS_CFUNC_generic, 0);
+            const hi_atom = JS_ValueToAtom(ctx, hi_sym);
+            unsafe {
+                * = JS_DefinePropertyValue(ctx, text_ctor, hi_atom, hi_fn, JS_PROP_CONFIGURABLE);
+                * = JS_DefinePropertyValueStr(ctx, text_ctor, "__capsurfHasInstance", jsBool(true), JS_PROP_CONFIGURABLE);
+            }
+            JS_FreeAtom(ctx, hi_atom);
+        }
+        JS_FreeValue(ctx, hi_sym);
+    }
+
+    if (!ibIsObj(gdoc)) return;
     const text_proto = JS_GetPropertyStr(ctx, text_ctor, "prototype");
     defer JS_FreeValue(ctx, text_proto);
     if (!ibIsObj(text_proto)) return;
@@ -4789,25 +4810,6 @@ fn ibPatchNativeTextProto(ctx: *JSContext, global: JSValue, doc_proto: JSValue) 
             }
             JS_FreeValue(ctx, nes);
         }
-    }
-
-    const patched_hi = JS_GetPropertyStr(ctx, text_ctor, "__capsurfHasInstance");
-    const is_patched_hi = jsToBool(ctx, patched_hi);
-    JS_FreeValue(ctx, patched_hi);
-    if (!is_patched_hi) {
-        const sym_ctor = JS_GetPropertyStr(ctx, global, "Symbol");
-        const hi_sym = if (ibIsObj(sym_ctor) || JS_IsFunction(ctx, sym_ctor)) JS_GetPropertyStr(ctx, sym_ctor, "hasInstance") else jsUndefined();
-        JS_FreeValue(ctx, sym_ctor);
-        if (!jsIsUndefined(hi_sym)) {
-            const hi_fn = JS_NewCFunction2(ctx, qjs_ib_text_has_instance, "Symbol.hasInstance", 1, JS_CFUNC_generic, 0);
-            const hi_atom = JS_ValueToAtom(ctx, hi_sym);
-            unsafe {
-                * = JS_DefinePropertyValue(ctx, text_ctor, hi_atom, hi_fn, JS_PROP_CONFIGURABLE);
-                * = JS_DefinePropertyValueStr(ctx, text_ctor, "__capsurfHasInstance", jsBool(true), JS_PROP_CONFIGURABLE);
-            }
-            JS_FreeAtom(ctx, hi_atom);
-        }
-        JS_FreeValue(ctx, hi_sym);
     }
 }
 
