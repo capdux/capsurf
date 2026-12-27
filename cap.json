@@ -53,6 +53,10 @@
         "-Lvendor/wasm-micro-runtime/build-capsurf"
       ],
       "out_bin": "capsurf-lite"
+    },
+    "wpt_dbg": {
+      "entry": "test/wpt/wpt_native_cli.cp",
+      "out_bin": "bin_wpt_dbg/wpt_native_cli/test/wpt/wpt_native_cli"
     }
   },
   "nest": {

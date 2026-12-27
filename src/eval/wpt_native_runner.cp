@@ -13757,28 +13757,6 @@ pub struct WptNativeRunner {
         return summary;
     }
 
-    fn runWptWorkersRecursive(
-        wi: usize,
-        workers: usize,
-        wpt_root: []const u8,
-        rel_paths: []const []const u8,
-        next_idx: *std.atomic.Value(usize),
-        partials: *[16]WptBatchSummary,
-    ) {
-        if (wi >= workers) return;
-        const arg = WptWorkerArg{
-            wpt_root: wpt_root,
-            rel_paths: rel_paths,
-            next_idx: next_idx,
-            out: &partials[wi],
-        };
-        let t = spawn.cpu({ stack_size: 64 * 1024 * 1024 }, fn() {
-            wptWorkerMain(move arg);
-        });
-        runWptWorkersRecursive(wi + 1, workers, wpt_root, rel_paths, next_idx, partials);
-        t.join();
-    }
-
     /// Multi-threaded in-process WPT batch runner (zero subprocess, zero WebSocket).
     /// Uses a dynamic `std.atomic.Value(usize)` task queue with CP native
     /// `spawn.cpu({ stack_size: 64 * 1024 * 1024 }, ...)` + idempotent `task.join()`.
@@ -13796,8 +13774,27 @@ pub struct WptNativeRunner {
 
         let next_idx = std.atomic.Value(usize).init(0);
         let partials: [16]WptBatchSummary = [WptBatchSummary{}; 16];
+        let handles: [16]Task? = [null; 16];
 
-        runWptWorkersRecursive(0, workers, wpt_root, rel_paths, &next_idx, &partials);
+        let wi: usize = 0;
+        while (wi < workers) : (wi += 1) {
+            const arg = WptWorkerArg{
+                wpt_root: wpt_root,
+                rel_paths: rel_paths,
+                next_idx: &next_idx,
+                out: &partials[wi],
+            };
+            handles[wi] = spawn.cpu({ stack_size: 64 * 1024 * 1024 }, fn() {
+                wptWorkerMain(move arg);
+            });
+        }
+
+        let ji: usize = 0;
+        while (ji < workers) : (ji += 1) {
+            if (h := handles[ji]) {
+                h.join();
+            }
+        }
 
         let summary = WptBatchSummary{};
         let ai: usize = 0;

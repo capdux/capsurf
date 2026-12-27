@@ -163,13 +163,13 @@
 
 ## 10. WPT 高效构建与诊断实战速查（去重固化版）
 
-1. **权威构建、线程规则与防竞态护栏（Debug 优先）**：
-   - **默认 Debug（`-d`）优先**：日常修复/扫描统一走 `temp/fast_build.sh`（`-fno-llvm` + `-fstrip` + `-femit-bin=/dev/shm/...` + 独立 `--cache-dir /dev/shm/zig_cache_tmp`，全量转译+链接 ~30–50s）；**仅在 Debug 超时失败或需压测性能时才用 Release（`-r`）编译正式版**。
-   - **最新 CP 线程规则**：多线程入口支持源码装饰器 `@worker(<spec>)`（单数 `@worker`，如 `@worker(0)` / `@worker(4)` / `@worker("1/2")` / `@worker(-1)` / `@worker("max")`）或 CLI `cap build -w <spec>` / `cap run -w <spec>`（优先级：`CP_WORKER_COUNT > -w > @worker(...) > cap.json`）；`wpt_native_cli` 同进程内多线程直连内核并行执行（`runWptFileBatchConcurrent`）。
-   - **`fast_build.sh` 四项硬护栏**：
-     1. 外层必加 `set -e` 与 `RUST_MIN_STACK=67108864`（`bash -lc 'set -e; ulimit -s 131072; export RUST_MIN_STACK=67108864; bash temp/fast_build.sh'`），并核查输出中 `[cpc-modular] transpiled=N` 与修改数一致且无 `error[E0202]`/`CompileFailed`（防 `FAST_BUILD_OK` 掩盖转译失败）；
-     2. 源码已改但打印 `[Up-to-date]` 假跳过时，先 `rm -f bin_wpt_dbg/wpt_native_cli/test/wpt/wpt_native_cli`；更新了上游 `/data/dev/cp/lib/` / `packages/` 或 `cap_modules/*` 时，先删 `.cap/ws/bin_wpt_dbg_wpt_native_cli/zig/_ext/<hash>_<mod>.zig*` 或 `_lib/<mod>` 再 `touch test/wpt/wpt_native_cli.cp`；
-     3. **严禁子智能体编辑期间并发或重叠触发 `fast_build.sh`**（避免半写入文件或损坏 `zig-cache`）；`git checkout` 回滚源码后必须同步重编 `bin_wpt_dbg` 再跑下一轮探针；
+1. **权威构建、线程规则与防竞态护栏（Debug 常驻增量优先）**：
+   - **默认 Debug 常驻增量（`cap build -p wpt_dbg`）优先**：根目录 `cap.json` 已配置 `"profiles"."wpt_dbg"`（`entry: "test/wpt/wpt_native_cli.cp"`, `out_bin: "bin_wpt_dbg/wpt_native_cli/test/wpt/wpt_native_cli"`）；`/root/.cap/bin/cap` 默认内置常驻 Zig 0.17 原地增量编译守护进程（`cap __zigd`，`/tmp/cap-zigd-*.sock` + `/dev/shm/cap-zigd-*` 缓存，空闲 30 分钟自动退出），**无需 `-i`**。日常改码直接执行 `cap build -p wpt_dbg`（改源码后二次增量 `< 1s`；强制冷编用 `cap build -p wpt_dbg -f` / `--no-inc` / `CAP_NO_INC=1`；正式 Release 仍用 `cap build -r -f`）。已停用旧绕路脚本 `temp/fast_build.sh`。
+   - **最新 CP 线程规则**：多线程入口支持源码装饰器 `@worker(<spec>)`（单数 `@worker`，如 `@worker(0)` / `@worker(4)` / `@worker("1/2")` / `@worker(-1)` / `@worker("max")`）或 CLI `cap build -w <spec>` / `cap run -w <spec>`（优先级：`CP_WORKER_COUNT > -w > @worker(...) > cap.json`）；`wpt_native_cli` 同进程内多线程直连内核并行执行（`runWptFileBatchConcurrent` 使用原生 `spawn.cpu({ stack_size: 64 * 1024 * 1024 }, ...)` + `task.join()`）。
+   - **构建四项硬护栏**：
+     1. 外层必加 `set -e`（`bash -lc 'set -e; ulimit -s 262144; export RUST_MIN_STACK=268435456; /root/.cap/bin/cap build -p wpt_dbg'`），并核查输出中 `[cpc-modular] transpiled=N` 与修改数一致且无 `error[E0202]`/`CompileFailed`；
+     2. 更新了上游 `/data/dev/cp/lib/` / `packages/` 或 `cap_modules/*` 时，先删 `.cap/zig-wpt_dbg/_ext/<hash>_<mod>.zig*` 或 `_lib/<mod>` 再 `cap build -p wpt_dbg`；
+     3. **严禁子智能体编辑期间并发或重叠触发 `cap build -p wpt_dbg`**（避免半写入文件或损坏增量状态）；`git checkout` 回滚源码后必须同步重编 `bin_wpt_dbg` 再跑下一轮探针；
      4. **隔离快照双路零竞态**：每次构完立刻 `cp -f bin_wpt_dbg/wpt_native_cli/test/wpt/wpt_native_cli temp/wpt_dbg_pXXXX`，只读诊断路跑快照、修改/构建路独占 `bin_wpt_dbg`（确认无在途只读子智能体引用后再删旧快照）。
 2. **资源隔离、禁重测与批量扫描验收流程（先全量扫描入库 -> 按根因分类 -> 批量修复 -> 批量复测）**：
    - **严禁「改 1 个问题 -> 编 1 次 -> 测 1 次」**！新目录/新批次必须先批量扫描，能过的先过掉，失败全部登记 `test/stats.db`，按根因/报错指纹聚类（不一定按目录）统一批量修复后一次编译复测。
