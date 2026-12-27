@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3068 (2026-12-28) — 🏆 **六连满贯（`6/6 PASS`, `236/236` 子测试）！`connected-callbacks` `40/40` & `adopted-callback` `71/71` 双大满分！**
+- `src/js/impl/fragment_shadow_impl.cp`：移除 `qjs_df_append_child` / `qjs_df_insert_before` / `qjs_df_replace_child` 中在 `Node.prototype.*` 之后的重复 `fsNotifyConnectedCeIfNeeded` 调用及 3 个死辅助函数（`-49` 行！）。
+- `src/js/impl/html_shim_parser_impl.cp`：`qjs_parsed_element_append_child` / `qjs_parsed_element_insert_before` 补齐 `parsedCallAdoptSubtree`（优先 `adoptSubtreeOnInsert`）与 `parsedCallNotifyConnectedCE`（覆盖全部 XHR XML/HTML 文档收养与连接反应）。
+- **`custom-elements/connected-callbacks.html`**：`36/40 -> 40/40 PASS`！
+- **`custom-elements/adopted-callback.html`**：`63/71 -> 71/71 PASS`！
+- 4/4 核心 CE 回归全绿（`disconnected-callbacks` **40/40**、`ElementInternals-accessibility` **50/50**、`element-mutation` **15/15**、`Document-importNode` **20/20**）。
+- `test/stats.db`：`wpt-tier1` **1,730 / 1,935 (89.41%)** | 子测试 **`7,811 / 9,085` (85.98%)** | `custom-elements` **138 / 161 (85.71%, 3,722/4,307)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3067 (2026-12-28) — 🏆 **`TT` 六连满贯（+38 子测试）！`should-trusted-type-policy-creation-be-blocked-by-csp-001` `24/24` & `-003` `6/6`！`TT` `190/213`（子测试 `92.11%`）！**
 - `src/js/impl/trusted_types_impl.cp`：删除 `ttDispatchViolation` 中过期的手动 `dv.dispatchEvent(ev)` 补偿块（`-45` 行！根治与 `events_core_impl.cp` 原生冒泡叠加导致的全部 `2x` 重复上报）。
 - **`trusted-types/should-trusted-type-policy-creation-be-blocked-by-csp-001.html`**：`2/24 -> 24/24 PASS`！

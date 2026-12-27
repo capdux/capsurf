@@ -1514,6 +1514,50 @@ fn parsedCallNotifyDisconnectedCE(ctx: *JSContext, node: JSValue) {
     }
 }
 
+fn parsedGetGlobalInt(ctx: *JSContext, name: [*c]const u8): i32 {
+    const v = getGlobalProp(ctx, name);
+    defer JS_FreeValue(ctx, v);
+    if (v.tag == JS_TAG_INT) {
+        return @as(i32, @truncate(@as(i64, @bitCast(v.u.uint64))));
+    }
+    return 0;
+}
+
+fn parsedCallNotifyConnectedCE(ctx: *JSContext, node: JSValue) {
+    const fn_v = getGlobalProp(ctx, "notifyConnectedCustomElements");
+    defer JS_FreeValue(ctx, fn_v);
+    if (!JS_IsFunction(ctx, fn_v)) return;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let args: [1]JSValue = [node];
+    const res = JS_Call(ctx, fn_v, g, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    } else {
+        JS_FreeValue(ctx, res);
+    }
+}
+
+fn parsedCallAdoptSubtree(ctx: *JSContext, node: JSValue, old_doc: JSValue, new_doc: JSValue) {
+    const fn_v = getGlobalProp(ctx, "adoptSubtreeOnInsert");
+    defer JS_FreeValue(ctx, fn_v);
+    if (JS_IsFunction(ctx, fn_v)) {
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        let args: [3]JSValue = [node, old_doc, new_doc];
+        const res = JS_Call(ctx, fn_v, g, 3, unsafe { @ptrCast(&args[0]) });
+        if (jsIsException(res)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        } else {
+            JS_FreeValue(ctx, res);
+        }
+        return;
+    }
+    adoptParsedSubtree(ctx, node, old_doc, new_doc);
+}
+
 @c fn qjs_parsed_element_remove_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1 || !jsIsObject(unsafe { argv[0] })) {
         return webidlThrowTypeError(ctx, "Failed to execute 'removeChild' on 'Node': parameter 1 is not of type 'Node'.");
@@ -2688,6 +2732,9 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
         return JS_DupValue(ctx, child);
     }
 
+    const was_connected = parsedIsNodeConnected(ctx, child);
+    const will_be_connected = parsedIsNodeConnected(ctx, this_val);
+
     const old_parent = JS_GetPropertyStr(ctx, child, "parentNode");
     if (jsIsObject(old_parent)) {
         const rm_fn = JS_GetPropertyStr(ctx, old_parent, "removeChild");
@@ -2711,9 +2758,10 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
         new_doc = JS_DupValue(ctx, this_val);
     }
 
+    const doc_changed = !jsSameValue(old_doc, new_doc);
     * = JS_DefinePropertyValueStr(ctx, child, "_parentNode", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
-    if (!jsSameValue(old_doc, new_doc)) {
-        adoptParsedSubtree(ctx, child, old_doc, new_doc);
+    if (doc_changed) {
+        parsedCallAdoptSubtree(ctx, child, old_doc, new_doc);
     } else {
         * = JS_DefinePropertyValueStr(ctx, child, "ownerDocument", JS_DupValue(ctx, new_doc), JS_PROP_C_W_E);
     }
@@ -2723,6 +2771,9 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
     const kids = JS_GetPropertyStr(ctx, this_val, "_children");
     jsArrayPush(ctx, kids, child);
     JS_FreeValue(ctx, kids);
+    if (will_be_connected && (!was_connected || doc_changed) && parsedGetGlobalInt(ctx, "__capsurf_deferPostInsertionDepth") <= 0) {
+        parsedCallNotifyConnectedCE(ctx, child);
+    }
     return JS_DupValue(ctx, child);
 }
 
@@ -2790,6 +2841,9 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
         return JS_DupValue(ctx, new_child);
     }
 
+    const was_connected = parsedIsNodeConnected(ctx, new_child);
+    const will_be_connected = parsedIsNodeConnected(ctx, this_val);
+
     const old_parent = JS_GetPropertyStr(ctx, new_child, "parentNode");
     if (jsIsObject(old_parent)) {
         const rm_fn = JS_GetPropertyStr(ctx, old_parent, "removeChild");
@@ -2813,9 +2867,10 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
         new_doc = JS_DupValue(ctx, this_val);
     }
 
+    const doc_changed = !jsSameValue(old_doc, new_doc);
     * = JS_DefinePropertyValueStr(ctx, new_child, "_parentNode", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
-    if (!jsSameValue(old_doc, new_doc)) {
-        adoptParsedSubtree(ctx, new_child, old_doc, new_doc);
+    if (doc_changed) {
+        parsedCallAdoptSubtree(ctx, new_child, old_doc, new_doc);
     } else {
         * = JS_DefinePropertyValueStr(ctx, new_child, "ownerDocument", JS_DupValue(ctx, new_doc), JS_PROP_C_W_E);
     }
@@ -2825,6 +2880,9 @@ fn normNsSlice(ctx: *JSContext, alloc: std.mem.Allocator, ns_val: JSValue): ([]u
     const cur_idx = jsArrayIndexOf(ctx, kids, ref_child);
     const ins_idx: u32 = if (cur_idx >= 0) @as(u32, @intCast(cur_idx)) else jsArrayLen(ctx, kids);
     jsArraySpliceInsert(ctx, kids, ins_idx, new_child);
+    if (will_be_connected && (!was_connected || doc_changed) && parsedGetGlobalInt(ctx, "__capsurf_deferPostInsertionDepth") <= 0) {
+        parsedCallNotifyConnectedCE(ctx, new_child);
+    }
     return JS_DupValue(ctx, new_child);
 }
 

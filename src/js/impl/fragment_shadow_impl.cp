@@ -678,34 +678,6 @@ fn fsIsNodeConnected(ctx: *JSContext, node: JSValue): bool {
     return jsToBool(ctx, v);
 }
 
-fn fsDocsDiffer(ctx: *JSContext, a: JSValue, b: JSValue): bool {
-    const da = JS_GetPropertyStr(ctx, a, "ownerDocument");
-    defer JS_FreeValue(ctx, da);
-    const db = JS_GetPropertyStr(ctx, b, "ownerDocument");
-    defer JS_FreeValue(ctx, db);
-    return da.tag == JS_TAG_OBJECT && db.tag == JS_TAG_OBJECT && !fsStrictEq(da, db);
-}
-
-fn fsNotifyConnectedCeIfNeeded(ctx: *JSContext, child: JSValue) {
-    const g = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, g);
-    const notify_fn = JS_GetPropertyStr(ctx, g, "notifyConnectedCustomElements");
-    defer JS_FreeValue(ctx, notify_fn);
-    if (JS_IsFunction(ctx, notify_fn)) {
-        let args: [1]JSValue = [child];
-        const r = unsafe { JS_Call(ctx, notify_fn, g, 1, @ptrCast(&args[0])) };
-        if (jsIsException(r)) fsClearException(ctx) else JS_FreeValue(ctx, r);
-    }
-}
-
-fn fsShouldTrackShadowCe(ctx: *JSContext, parent: JSValue, child: JSValue): bool {
-    return parent.tag == JS_TAG_OBJECT &&
-        child.tag == JS_TAG_OBJECT &&
-        fsGetIntProp(ctx, parent, "nodeType", 0) == DOCUMENT_FRAGMENT_NODE &&
-        fsGetIntProp(ctx, child, "nodeType", 0) != DOCUMENT_FRAGMENT_NODE &&
-        fsIsNodeConnected(ctx, parent);
-}
-
 @c fn qjs_df_append_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'appendChild' on 'Node': 1 argument required, but only 0 present.");
@@ -713,17 +685,10 @@ fn fsShouldTrackShadowCe(ctx: *JSContext, parent: JSValue, child: JSValue): bool
     const child = unsafe { argv[0] };
     if (child.tag != JS_TAG_OBJECT) return JS_DupValue(ctx, child);
 
-    const track_ce = fsShouldTrackShadowCe(ctx, this_val, child);
-    const was_connected = if (track_ce) fsIsNodeConnected(ctx, child) else false;
-    const doc_changed = if (track_ce) fsDocsDiffer(ctx, child, this_val) else false;
-
     fsDetachFromOwnerFragmentAndParent(ctx, child, this_val);
     const res = fsCallProtoMethod1(ctx, "Node", "appendChild", this_val, child);
     if (jsIsException(res)) return res;
     fsSetHiddenProp(ctx, child, "_ownerFragment", this_val);
-    if (track_ce && !was_connected && !doc_changed && fsIsNodeConnected(ctx, child)) {
-        fsNotifyConnectedCeIfNeeded(ctx, child);
-    }
     return res;
 }
 
@@ -738,17 +703,10 @@ fn fsShouldTrackShadowCe(ctx: *JSContext, parent: JSValue, child: JSValue): bool
     const ref_child = unsafe { argv[1] };
     if (new_child.tag != JS_TAG_OBJECT) return JS_DupValue(ctx, new_child);
 
-    const track_ce = fsShouldTrackShadowCe(ctx, this_val, new_child);
-    const was_connected = if (track_ce) fsIsNodeConnected(ctx, new_child) else false;
-    const doc_changed = if (track_ce) fsDocsDiffer(ctx, new_child, this_val) else false;
-
     fsDetachFromOwnerFragmentAndParent(ctx, new_child, this_val);
     const res = fsCallProtoMethod2(ctx, "Node", "insertBefore", this_val, new_child, ref_child);
     if (jsIsException(res)) return res;
     fsSetHiddenProp(ctx, new_child, "_ownerFragment", this_val);
-    if (track_ce && !was_connected && !doc_changed && fsIsNodeConnected(ctx, new_child)) {
-        fsNotifyConnectedCeIfNeeded(ctx, new_child);
-    }
     return res;
 }
 
@@ -1284,17 +1242,10 @@ fn fsStampAndUpgradeParsedSubtree(
     if (new_child.tag != JS_TAG_OBJECT) return JS_DupValue(ctx, new_child);
     if (old_child.tag != JS_TAG_OBJECT) return JS_DupValue(ctx, old_child);
 
-    const track_ce = fsShouldTrackShadowCe(ctx, this_val, new_child);
-    const was_connected = if (track_ce) fsIsNodeConnected(ctx, new_child) else false;
-    const doc_changed = if (track_ce) fsDocsDiffer(ctx, new_child, this_val) else false;
-
     fsDetachFromOwnerFragmentAndParent(ctx, new_child, jsUndefined());
     const res = fsCallProtoMethod2(ctx, "Node", "replaceChild", this_val, new_child, old_child);
     if (jsIsException(res)) return res;
     fsSetHiddenProp(ctx, new_child, "_ownerFragment", this_val);
-    if (track_ce && !was_connected && !doc_changed && fsIsNodeConnected(ctx, new_child)) {
-        fsNotifyConnectedCeIfNeeded(ctx, new_child);
-    }
     return res;
 }
 

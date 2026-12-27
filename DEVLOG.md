@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3068 (2026-12-28) — **`connected-callbacks` `40/40` & `adopted-callback` `71/71` 双大满分（`236/236` 子测试！）**
+- `fragment_shadow_impl.cp`（`-49` 行消除双 `connectedCallback`）+ `html_shim_parser_impl.cp`（`ParsedElement` 接入 `adoptSubtreeOnInsert` + `notifyConnectedCustomElements`），`custom-elements` 跃升至 **`138 / 161 (85.71%)`**、`wpt-tier1` **`1,730 / 1,935 (89.41%)`**！
+
 ### Phase 3067 (2026-12-28) — **`TT` +38 子测试（`190/213`, 子测试 `92.11%`）：`-45` 行消除 `2x` 双派发**
 - 移除 `ttDispatchViolation` 中过期的手动 `dv.dispatchEvent(ev)`，一次拿下 `policy-creation-001` **`24/24`** 与 `-003` **`6/6`**（`-002` **`18/21`**、`sink-001` **`6/15`**）。
 
