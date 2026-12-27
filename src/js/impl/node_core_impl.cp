@@ -3910,7 +3910,6 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
         const alloc_doc = std.heap.c_allocator;
         const orig_ct_s_ob = jsStringOrEmpty(ctx, orig_ct, alloc_doc);
         const orig_ct_s = orig_ct_s_ob.asSlice();
-        defer alloc_doc.free(orig_ct_s);
         if (!is_xml_doc && orig_is_html.tag == JS_TAG_BOOL && !jsToBool(ctx, orig_is_html) &&
             orig_ct.tag == JS_TAG_STRING && !std.mem.eql(u8, orig_ct_s, "text/html")) {
             is_xml_doc = true;

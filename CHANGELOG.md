@@ -3597,3 +3597,7 @@
 - **`ServiceWorkerGlobalScope` 结构化消息与事件**（[session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp)）：`js_capsurf_worker_post` 对非字符串对象做 `JSON.stringify` 序列化避免变成 `"[object Object]"`；补齐 `ExtendableEvent.waitUntil` 链式排空与 `InstallEvent.addRoutes`。
 - **回滚守门**：`performance_impl.cp` 的 `resourcetimingbufferfull` 改动触发 `performance-timeline/droppedentriescount.any.html` 回归（`21/21 -> 20/21`），当轮 `git checkout` 回滚，复测恢复 **`21/21 (101/101)`**。
 - **回归门禁**：`WPT_THREADS=4` 动态队列跑满 **`40/40` 文件、`1,058/1,058` subtests（5.16s）零回归**。
+
+## Phase 2843 (2026-12-27) — 🛠️ **1 行修复根治全部 `6` 条 `custom-elements/` `SIGABRT` 堆损坏（`CRASH_-6: 6 -> 0`）**
+- [src/js/impl/node_core_impl.cp](file:///data/dev/capsurf/src/js/impl/node_core_impl.cp#L3911-L3913)：删除 `cloneNodeImpl` `DOCUMENT_NODE` 分支中对 `OwnedBytes` 借用视图 `orig_ct_s_ob.asSlice()` 的多余 `defer alloc_doc.free(orig_ct_s);`（双重释放破坏 glibc tcache）。
+- 实测验收：原 `6` 条 `SIGABRT` 全部正常退出（**`CRASH_-6: 6 -> 0`**），其中 `custom-elements/connected-callbacks-html-fragment-parsing.html` 直接 **`8/8 PASS`**（`wpt-tier1` **`831 / 1,933 = 43.0%`**，较首扫 `+57 PASS`）；回归门禁 `WPT_THREADS=4` **`18/18 = 956/956`（1.25s）零回归**。

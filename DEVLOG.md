@@ -2207,3 +2207,6 @@
 
 ### Phase 2842 (2026-12-27) — **`wpt-tier1` 达 `830 / 1,933 = 42.9%`（`+56` vs 首扫），回滚守门 100% 生效**
 - `performance_impl.cp` 改动引入 `droppedentriescount.any.html` 回归（`21/21 -> 20/21`），按铁律当轮单文件回滚；`web_apis_misc_impl.cp` + `history_location_impl.cp` + `session_hooks.cp` 全部通过 `cpc brief --strict-raii` 与 `40/40 = 1,058/1,058` 回归门禁。
+
+### Phase 2843 (2026-12-27) — **1 行根治 `wpt-tier1` 全部 6 条 `SIGABRT`（`OwnedBytes` 双重释放）**
+- `node_core_impl.cp:3913` 在 `OwnedBytes.asSlice()` 借用视图上多余调用 `defer alloc_doc.free(orig_ct_s)`，Debug allocator 写入 `0xaa` 绕过 glibc tcache 双重释放检测，最终在 `createJsElement` 处爆出 `malloc(): unaligned tcache chunk detected`。删除 1 行后 `6/6` 崩溃全部清零，并免费收获 `connected-callbacks-html-fragment-parsing.html` `8/8 PASS`。
