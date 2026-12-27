@@ -2495,3 +2495,6 @@
 
 ### Phase 3002-3003 (2026-12-28) — **🎉🎉 `custom-elements/` 突破 `70.2%` (`113/161`)！`wpt-tier1` 达 `1,659 / 1,933 (85.83%)`、功能点 `6,732 / 8,950 (75.22%)`**
 - 免费收割 `reactions/Element.html` **`47/47`**；补齐 `SameValue(ctor_res, element)` + `AlreadyConstructed` 哨兵抛 `TypeError`（**`upgrading-parser-created-element.html` 1/6 -> 6/6 满绿**！）；`qjs_ndc_link_load_cb` 主动调 `sh._loadLinkSheet()`；**5/5 核心回归全绿**。
+
+### Phase 3004 (2026-12-28) — **🎉🎉 `5/5` 满分全扫，`wpt-tier1` 达 `1,660 / 1,933 (85.88%)`、`service-workers/` `93/193 (48.2%)`**
+- `qjs_sw_state_advance_cb` `magic == 3` 保留既有 `_sw_activated_gen`（**`unregister-then-register.https.html` 4/4 满绿**）；**4/4 核心回归全绿**。

@@ -4071,3 +4071,7 @@
 - [html_element_impl.cp](file:///data/dev/capsurf/src/js/impl/html_element_impl.cp) + [html_innertext_slot_impl.cp](file:///data/dev/capsurf/src/js/impl/html_innertext_slot_impl.cp)：`upgradeCustomElementInternal` 补齐 `SameValue(ctor_res, element)` 校验；`qjs_builtin_html_element_ctor` / `qjs_its_html_element_ctor` 实现 `AlreadyConstructed` 哨兵抛 `TypeError` 并以 `stack.pop()` 清理（**`custom-elements/upgrading/upgrading-parser-created-element.html` 1/6 -> 6/6 满绿**！`custom-elements/` 突破 **`113/161 = 70.2%`**！）。
 - [node_dom_core_impl.cp](file:///data/dev/capsurf/src/js/impl/node_dom_core_impl.cp)：`qjs_ndc_link_load_cb` 在 `sh._syncFromOwner()` 后主动调用 `sh._loadLinkSheet()`。
 - **兄弟回归（5/5 全绿）**：`reactions/Element` **47/47**、`reactions/Range` **10/10**、`reactions/Node` **14/14**、`fetch-event` **43/43**、`fetch-cors-xhr` **41/41**。
+
+## Phase 3004 (2026-12-28) — **🎉🎉 `5/5` 满分全扫（`+1 PASS / 0 回归`）！`wpt-tier1` 达 `1,660 / 1,933 (85.88%)`、功能点 `6,733 / 8,950 (75.23%)`！**
+- [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp)：`qjs_sw_state_advance_cb` `magic == 3` 仅在 `_sw_activated_gen < 0` 时写入，避免覆写 `activating` 期间的代数（**`service-workers/service-worker/unregister-then-register.https.html` 3/4 -> 4/4 满绿**！`service-workers/` 达 **`93/193 = 48.2%`**！）。
+- **兄弟回归（4/4 全绿）**：`unregister-controller` **3/3**、`fetch-event` **43/43**、`fetch-cors-xhr` **41/41**、`clients-matchall-blob-url-worker` **2/2**。

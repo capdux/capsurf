@@ -899,10 +899,10 @@ fn swNotifyWorkerUpdateFound(ctx: *JSContext, reg: JSValue) {
     } else if (magic == 3) {
         if (!swStrPropEquals(ctx, sw, "state", "activating")) return jsUndefined();
         if (swWaitForHostActivated(ctx, reg, sw, store, storage_key_v)) return jsUndefined();
-        const act_gen = swBumpGen(ctx);
-        unsafe {
-            * = JS_SetPropertyStr(ctx, sw, "state", jsNewString(ctx, "activated"));
-            * = JS_SetPropertyStr(ctx, reg, "_sw_activated_gen", jsInt(act_gen));
+        unsafe { * = JS_SetPropertyStr(ctx, sw, "state", jsNewString(ctx, "activated")); }
+        if (swGetGenProp(ctx, reg, "_sw_activated_gen") < 0) {
+            const act_gen = swBumpGen(ctx);
+            unsafe { * = JS_SetPropertyStr(ctx, reg, "_sw_activated_gen", jsInt(act_gen)); }
         }
         * = cwDispatchEvent(ctx, sw, "statechange", false);
         swResolveReady(ctx, store, storage_key_v, reg);
