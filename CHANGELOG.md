@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3054 (2026-12-28) — **为 `wtgWindowOpen` 补齐独立 `popup_win.history` 会话历史栈（零回归）**
+- `src/js/impl/wtg/wtg_cache_popup.cp`：新增 `_histStack` / `_histIdx` 与完整 `history` 对象（`length`/`state`/`pushState`/`replaceState`/`back`/`forward`/`go`），同步维护 `wtgPopupLocationSet` 的 `assign`/`replace` 导航历史（`window.html` `3/4`、`fetch-request-redirect` `35/35`、`fetch-request-xhr` `13/13` 全绿零回归）。
+- 诊断新线索：`resource-timing/nested-context-navigations-*.html` 的 `window.open()` 实际走 `src/eval/wpt_native_runner.cp` 的 iframe-backed `__capsurf_open_popup`，后续可直接在该路径补齐 `history.back()` 跨文档导航。
+
 ### Phase 3053 (2026-12-28) — **`CSP inheritance/window.html` `1/4 -> 3/4`（`blob:` & `javascript:` 双绿！`CSP` `470/567`）**
 - `src/eval/wpt_native_runner.cp`：`_collectIframeCspPolicies` 新增 `blob:` / `about:blank` / popup (`_capsurf_isTopLevelPopup` / `opener`) CSP 继承，并优先从 `win.opener` 解析父窗口；同步补充 `Node.prototype.insertBefore` CSP 守卫。
 - `src/js/impl/html_image_iframe_impl.cp`：`javascript:` 与 `blob:` 分支在调用 `__capsurf_apply_iframe_html` 时同步透传 `inheritCsp`；**`content-security-policy/inheritance/window.html`** **`1/4 -> 3/4`**（5/5 回归全绿零回归）。

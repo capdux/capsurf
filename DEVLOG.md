@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3054 (2026-12-28) — **`wtgWindowOpen` 独立 `popup_win.history` 上线**
+- 补齐 `popup_win` 会话历史栈（`pushState`/`replaceState`/`back`/`forward`/`go`）并确认 `nested-context-navigations-*` 实际走 iframe-backed `__capsurf_open_popup` 路径。
+
 ### Phase 3053 (2026-12-28) — **`CSP inheritance/window.html` `3/4`（`CSP` `470/567`）**
 - 打通 `window.open('blob:...')` 与 `window.open('javascript:...')` 同步 CSP 继承（`_collectIframeCspPolicies` 识别 `opener`/`about:blank`/`blob:` + `inheritCsp` 透传），收复 2 个子测试。
 
