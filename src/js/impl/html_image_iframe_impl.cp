@@ -7575,6 +7575,18 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\        if (!buEv) buEv = new Event("beforeunload", { bubbles: false, cancelable: true });
             \\        iframeEl._contentWindow.dispatchEvent(buEv);
             \\      } catch (e) {}
+            \\      var __phWin = iframeEl._contentWindow;
+            \\      if (typeof Promise === "function") {
+            \\        Promise.resolve().then(function () {
+            \\          if (!__phWin || typeof __phWin.dispatchEvent !== "function") return;
+            \\          __phWin._nav_unloading = true;
+            \\          try {
+            \\            __phWin.dispatchEvent(new Event("pagehide", { bubbles: false, cancelable: false }));
+            \\          } catch (e) {} finally {
+            \\            __phWin._nav_unloading = false;
+            \\          }
+            \\        });
+            \\      }
             \\      __unloadStart = Date.now();
             \\      try {
             \\        iframeEl._contentWindow.dispatchEvent(new Event("unload", { bubbles: false, cancelable: false }));

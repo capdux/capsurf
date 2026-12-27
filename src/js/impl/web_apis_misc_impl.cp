@@ -4,6 +4,7 @@
 // VTTRegion, NavigateEvent, Navigation (+ global.navigation), CookieChangeEvent.
 
 import { OwnedBytes, ManagedVec } from "cap:col";
+import { hlScrollToFragment } from "./history_location_impl.cp";
 
 import {
     JSRuntime,
@@ -2168,6 +2169,47 @@ fn navEvGetProp(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8, fallback
 @c fn qjs_navigate_event_scroll(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (webidlCheckBrand(ctx, this_val, g_navigate_event_class_id) == null) return jsException();
+    const ic_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_intercepted") };
+    const is_intercepted = jsToBool(ctx, ic_v);
+    JS_FreeValue(ctx, ic_v);
+    if (!is_intercepted) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'scroll' on 'NavigateEvent': Cannot scroll on a NavigateEvent that was not intercepted.", "InvalidStateError");
+    }
+    const dp_v = unsafe { JS_GetPropertyStr(ctx, this_val, "defaultPrevented") };
+    const is_dp = jsToBool(ctx, dp_v);
+    JS_FreeValue(ctx, dp_v);
+    if (is_dp) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'scroll' on 'NavigateEvent': The event has already been canceled.", "InvalidStateError");
+    }
+    const sc_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_scrollCalled") };
+    const already_called = jsToBool(ctx, sc_v);
+    JS_FreeValue(ctx, sc_v);
+    if (already_called) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'scroll' on 'NavigateEvent': scroll() has already been called.", "InvalidStateError");
+    }
+    const owner = unsafe { JS_GetPropertyStr(ctx, this_val, "__nav_owner") };
+    defer JS_FreeValue(ctx, owner);
+    if (owner.tag != JS_TAG_OBJECT || navIsDetached(ctx, owner)) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'scroll' on 'NavigateEvent': Cannot scroll in a detached window.", "InvalidStateError");
+    }
+    const tr_v = unsafe { JS_GetPropertyStr(ctx, owner, "__nav_transition") };
+    const has_transition = tr_v.tag == JS_TAG_OBJECT;
+    JS_FreeValue(ctx, tr_v);
+    const ongoing_ev = unsafe { JS_GetPropertyStr(ctx, owner, "__nav_ongoing_ev") };
+    const is_ongoing = ongoing_ev.tag == JS_TAG_OBJECT && ongoing_ev.u.uint64 == this_val.u.uint64;
+    JS_FreeValue(ctx, ongoing_ev);
+    if (!has_transition || !is_ongoing) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'scroll' on 'NavigateEvent': The navigation transition is not active.", "InvalidStateError");
+    }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "_scrollCalled", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    let target_url = jsUndefined();
+    const dest = unsafe { JS_GetPropertyStr(ctx, this_val, "__ne_destination") };
+    if (dest.tag == JS_TAG_OBJECT) {
+        target_url = unsafe { JS_GetPropertyStr(ctx, dest, "__nd_url") };
+    }
+    JS_FreeValue(ctx, dest);
+    defer JS_FreeValue(ctx, target_url);
+    navDoScroll(ctx, owner, target_url);
     return jsUndefined();
 }
 
@@ -2203,6 +2245,7 @@ fn navEvGetProp(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8, fallback
     let precommit_val = jsUndefined();
     defer JS_FreeValue(ctx, precommit_val);
     let focus_reset_manual: i32 = -1; // -1 = unset, 0 = after-transition, 1 = manual
+    let scroll_manual: i32 = -1; // -1 = unset, 0 = after-transition, 1 = manual
     if (opts.tag == JS_TAG_OBJECT) {
         const fr = unsafe { JS_GetPropertyStr(ctx, opts, "focusReset") };
         if (jsIsException(fr)) return fr;
@@ -2230,11 +2273,13 @@ fn navEvGetProp(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8, fallback
             JS_FreeValue(ctx, sc);
             if (sc_ptr == null) return jsException();
             const sc_s = unsafe { sc_ptr.?[0..sc_len] };
-            const sc_ok = std.mem.eql(u8, sc_s, "after-transition") || std.mem.eql(u8, sc_s, "manual");
+            const is_sc_after = std.mem.eql(u8, sc_s, "after-transition");
+            const is_sc_manual = std.mem.eql(u8, sc_s, "manual");
             JS_FreeCString(ctx, sc_ptr);
-            if (!sc_ok) {
+            if (!is_sc_after && !is_sc_manual) {
                 return webidlThrowTypeError(ctx, "Failed to execute 'intercept' on 'NavigateEvent': Failed to read the 'scroll' property from 'NavigationInterceptOptions': The provided value is not a valid enum value of type NavigationScrollBehavior.");
             }
+            scroll_manual = if (is_sc_manual) 1 else 0;
         } else {
             JS_FreeValue(ctx, sc);
         }
@@ -2271,6 +2316,10 @@ fn navEvGetProp(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8, fallback
     if (focus_reset_manual >= 0) {
         const fr_val = if (focus_reset_manual == 1) jsNewString(ctx, "manual") else jsNewString(ctx, "after-transition");
         unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "_focusReset", fr_val, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    }
+    if (scroll_manual >= 0) {
+        const sc_val = if (scroll_manual == 1) jsNewString(ctx, "manual") else jsNewString(ctx, "after-transition");
+        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "_scroll", sc_val, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     }
     if (JS_IsFunction(ctx, handler_val)) {
         const arr = unsafe { JS_GetPropertyStr(ctx, this_val, "_interceptHandlers") };
@@ -2494,7 +2543,7 @@ fn navGetLocationHref(ctx: *JSContext): JSValue {
     return jsNewString(ctx, "");
 }
 
-fn navCreateEntry(ctx: *JSContext, url_val: JSValue, key_val: JSValue, id_val: JSValue, idx: i32, same_doc: bool, state_val: JSValue): JSValue {
+fn navCreateEntry(ctx: *JSContext, nav_obj: JSValue, url_val: JSValue, key_val: JSValue, id_val: JSValue, idx: i32, same_doc: bool, state_val: JSValue): JSValue {
     const entry = JS_NewObjectClass(ctx, g_nav_history_entry_class_id);
     if (jsIsException(entry)) return entry;
     const g = JS_GetGlobalObject(ctx);
@@ -2502,6 +2551,7 @@ fn navCreateEntry(ctx: *JSContext, url_val: JSValue, key_val: JSValue, id_val: J
     JS_FreeValue(ctx, g);
     unsafe {
         JS_SetOpaque(entry, @ptrFromInt(1));
+        * = JS_DefinePropertyValueStr(ctx, entry, "__nhe_owner", JS_DupValue(ctx, nav_obj), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, entry, "__nhe_url", JS_DupValue(ctx, url_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, entry, "__nhe_key", JS_DupValue(ctx, key_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, entry, "__nhe_id", JS_DupValue(ctx, id_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
@@ -2740,7 +2790,7 @@ fn navEnsureEntries(ctx: *JSContext, nav_obj: JSValue): JSValue {
     const id_s = navNextUid("nav-id", id_buf[0..]);
     const key_val = jsNewString(ctx, key_s);
     const id_val = jsNewString(ctx, id_s);
-    const entry = navCreateEntry(ctx, href, key_val, id_val, 0, true, jsUndefined());
+    const entry = navCreateEntry(ctx, nav_obj, href, key_val, id_val, 0, true, jsUndefined());
     JS_FreeValue(ctx, href);
     JS_FreeValue(ctx, key_val);
     JS_FreeValue(ctx, id_val);
@@ -3309,6 +3359,72 @@ fn navDispatchCurrentEntryChange(ctx: *JSContext, nav_obj: JSValue, nav_type: JS
     JS_FreeValue(ctx, r);
 }
 
+fn navDoScroll(ctx: *JSContext, nav_obj: JSValue, target_url_val: JSValue) {
+    const realm_g = navGetRealmGlobal(ctx, nav_obj);
+    defer JS_FreeValue(ctx, realm_g);
+    if (realm_g.tag != JS_TAG_OBJECT) return;
+    if (target_url_val.tag == JS_TAG_STRING) {
+        let u_len: usize = 0;
+        const u_ptr = wmToStringSlice(ctx, target_url_val, &u_len);
+        if (u_ptr != null) {
+            const url_s = unsafe { u_ptr.?[0..u_len] };
+            const has_hash = std.mem.indexOfScalar(u8, url_s, '#') != null;
+            if (has_hash) {
+                hlScrollToFragment(ctx, realm_g, url_s);
+                JS_FreeCString(ctx, u_ptr);
+                return;
+            }
+            JS_FreeCString(ctx, u_ptr);
+        }
+    }
+    const scroll_fn = unsafe { JS_GetPropertyStr(ctx, realm_g, "scrollTo") };
+    defer JS_FreeValue(ctx, scroll_fn);
+    if (JS_IsFunction(ctx, scroll_fn)) {
+        let sargs: [2]JSValue = [jsInt(0), jsInt(0)];
+        const sr = unsafe { JS_Call(ctx, scroll_fn, realm_g, 2, @ptrCast(&sargs[0])) };
+        if (jsIsException(sr)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, sr);
+    }
+}
+
+fn navMaybeScroll(ctx: *JSContext, nav_obj: JSValue, state_obj: JSValue) {
+    const sc_v = unsafe { JS_GetPropertyStr(ctx, state_obj, "scroll") };
+    let is_manual = false;
+    if (sc_v.tag == JS_TAG_STRING) {
+        let sc_len: usize = 0;
+        const sc_ptr = wmToStringSlice(ctx, sc_v, &sc_len);
+        if (sc_ptr != null) {
+            is_manual = std.mem.eql(u8, unsafe { sc_ptr.?[0..sc_len] }, "manual");
+            JS_FreeCString(ctx, sc_ptr);
+        }
+    }
+    JS_FreeValue(ctx, sc_v);
+    if (is_manual) return;
+
+    const ev = unsafe { JS_GetPropertyStr(ctx, state_obj, "ev") };
+    defer JS_FreeValue(ctx, ev);
+    if (ev.tag == JS_TAG_OBJECT) {
+        const called_v = unsafe { JS_GetPropertyStr(ctx, ev, "_scrollCalled") };
+        const already_called = jsToBool(ctx, called_v);
+        JS_FreeValue(ctx, called_v);
+        if (already_called) return;
+        unsafe { * = JS_DefinePropertyValueStr(ctx, ev, "_scrollCalled", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    }
+
+    let target_url = unsafe { JS_GetPropertyStr(ctx, state_obj, "targetUrl") };
+    if (target_url.tag != JS_TAG_STRING && ev.tag == JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, target_url);
+        target_url = jsUndefined();
+        const dest = unsafe { JS_GetPropertyStr(ctx, ev, "__ne_destination") };
+        if (dest.tag == JS_TAG_OBJECT) {
+            target_url = unsafe { JS_GetPropertyStr(ctx, dest, "__nd_url") };
+        }
+        JS_FreeValue(ctx, dest);
+    }
+    defer JS_FreeValue(ctx, target_url);
+    navDoScroll(ctx, nav_obj, target_url);
+}
+
 fn navMaybeResetFocus(ctx: *JSContext, nav_obj: JSValue, state_obj: JSValue) {
     const fr_v = unsafe { JS_GetPropertyStr(ctx, state_obj, "focusReset") };
     let is_manual = false;
@@ -3421,6 +3537,7 @@ fn navMaybeResetFocus(ctx: *JSContext, nav_obj: JSValue, state_obj: JSValue) {
     unsafe { * = JS_SetPropertyStr(ctx, state_obj, "pending", jsInt(pending)); }
     if (pending <= 0) {
         navClearOngoing(ctx, nav_obj);
+        navMaybeScroll(ctx, nav_obj, state_obj);
         navMaybeResetFocus(ctx, nav_obj, state_obj);
         navDispatchSimpleEvent(ctx, nav_obj, "navigatesuccess");
         navClearTransition(ctx, nav_obj);
@@ -3496,6 +3613,7 @@ fn navCommitDeferredSwap(
     if (ev.tag == JS_TAG_OBJECT) {
         navAbortEventSignal(ctx, ev, err_val);
     }
+    navMaybeScroll(ctx, nav_obj, state_obj);
     navMaybeResetFocus(ctx, nav_obj, state_obj);
     navDispatchErrorEvent(ctx, nav_obj, err_val);
     navClearTransition(ctx, nav_obj);
@@ -3589,6 +3707,7 @@ fn navPrecommitCommit(ctx: *JSContext, pstate: JSValue) {
     const res_f = unsafe { JS_GetPropertyStr(ctx, pstate, "res_f") };
     const rej_f = unsafe { JS_GetPropertyStr(ctx, pstate, "rej_f") };
     const focus_reset_v = unsafe { JS_GetPropertyStr(ctx, pstate, "focus_reset") };
+    const scroll_behavior_v = unsafe { JS_GetPropertyStr(ctx, pstate, "scroll_behavior") };
     defer {
         JS_FreeValue(ctx, nav_obj);
         JS_FreeValue(ctx, ev);
@@ -3604,6 +3723,7 @@ fn navPrecommitCommit(ctx: *JSContext, pstate: JSValue) {
         JS_FreeValue(ctx, res_f);
         JS_FreeValue(ctx, rej_f);
         JS_FreeValue(ctx, focus_reset_v);
+        JS_FreeValue(ctx, scroll_behavior_v);
     }
 
     let cur_idx: i32 = 0;
@@ -3655,7 +3775,7 @@ fn navPrecommitCommit(ctx: *JSContext, pstate: JSValue) {
             * = unsafe { JS_SetPropertyUint32(ctx, new_arr, @intCast(i), existing_e) };
         }
         const new_idx = cur_idx + 1;
-        const new_entry = navCreateEntry(ctx, final_url_val, dest_key, dest_id, new_idx, same_doc, state_val);
+        const new_entry = navCreateEntry(ctx, nav_obj, final_url_val, dest_key, dest_id, new_idx, same_doc, state_val);
         if (!jsIsException(new_entry)) {
             JS_FreeValue(ctx, committed_entry);
             committed_entry = JS_DupValue(ctx, new_entry);
@@ -3673,7 +3793,7 @@ fn navPrecommitCommit(ctx: *JSContext, pstate: JSValue) {
         }
     } else if (std.mem.eql(u8, nt_slice, "replace")) {
         unsafe { * = JS_DefinePropertyValueStr(ctx, prev_entry, "__nhe_index", jsInt(-1), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
-        const new_entry = navCreateEntry(ctx, final_url_val, dest_key, dest_id, cur_idx, same_doc, state_val);
+        const new_entry = navCreateEntry(ctx, nav_obj, final_url_val, dest_key, dest_id, cur_idx, same_doc, state_val);
         if (!jsIsException(new_entry)) {
             JS_FreeValue(ctx, committed_entry);
             committed_entry = JS_DupValue(ctx, new_entry);
@@ -3726,6 +3846,13 @@ fn navPrecommitCommit(ctx: *JSContext, pstate: JSValue) {
         } else {
             * = JS_SetPropertyStr(ctx, state_obj, "focusReset", jsNewString(ctx, "after-transition"));
         }
+        if (scroll_behavior_v.tag == JS_TAG_STRING) {
+            * = JS_SetPropertyStr(ctx, state_obj, "scroll", JS_DupValue(ctx, scroll_behavior_v));
+        } else {
+            * = JS_SetPropertyStr(ctx, state_obj, "scroll", jsNewString(ctx, "after-transition"));
+        }
+        * = JS_SetPropertyStr(ctx, state_obj, "ev", JS_DupValue(ctx, ev));
+        * = JS_SetPropertyStr(ctx, state_obj, "targetUrl", JS_DupValue(ctx, final_url_val));
     }
     navSetOngoing(ctx, nav_obj, ev, state_obj, rej_f);
 
@@ -3801,6 +3928,7 @@ fn navPrecommitCommit(ctx: *JSContext, pstate: JSValue) {
             unsafe { * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(true)); }
             navClearOngoing(ctx, nav_obj);
             navAbortEventSignal(ctx, ev, sync_err);
+            navMaybeScroll(ctx, nav_obj, state_obj);
             navMaybeResetFocus(ctx, nav_obj, state_obj);
             navDispatchErrorEvent(ctx, nav_obj, sync_err);
             navClearTransition(ctx, nav_obj);
@@ -3813,6 +3941,7 @@ fn navPrecommitCommit(ctx: *JSContext, pstate: JSValue) {
     } else if (pending == 0) {
         if (!navStateIsFailed(ctx, state_obj)) {
             navClearOngoing(ctx, nav_obj);
+            navMaybeScroll(ctx, nav_obj, state_obj);
             navMaybeResetFocus(ctx, nav_obj, state_obj);
             navDispatchSimpleEvent(ctx, nav_obj, "navigatesuccess");
             navClearTransition(ctx, nav_obj);
@@ -3887,6 +4016,7 @@ fn navStartPrecommit(
     const pstate = JS_NewObject(ctx);
     defer JS_FreeValue(ctx, pstate);
     const ev_fr = unsafe { JS_GetPropertyStr(ctx, ev, "_focusReset") };
+    const ev_sc = unsafe { JS_GetPropertyStr(ctx, ev, "_scroll") };
     let start_focus_seq: i32 = 0;
     {
         const doc_s = unsafe { JS_GetPropertyStr(ctx, realm_g, "document") };
@@ -3922,6 +4052,12 @@ fn navStartPrecommit(
         } else {
             JS_FreeValue(ctx, ev_fr);
             * = JS_SetPropertyStr(ctx, pstate, "focus_reset", jsNewString(ctx, "after-transition"));
+        }
+        if (ev_sc.tag == JS_TAG_STRING) {
+            * = JS_SetPropertyStr(ctx, pstate, "scroll_behavior", ev_sc);
+        } else {
+            JS_FreeValue(ctx, ev_sc);
+            * = JS_SetPropertyStr(ctx, pstate, "scroll_behavior", jsNewString(ctx, "after-transition"));
         }
         * = JS_SetPropertyStr(ctx, pstate, "res_c", JS_DupValue(ctx, res_c));
         * = JS_SetPropertyStr(ctx, pstate, "rej_c", JS_DupValue(ctx, rej_c));
@@ -4559,7 +4695,7 @@ fn navPerformNavigationWithCaps(
             * = unsafe { JS_SetPropertyUint32(ctx, new_arr, @intCast(i), existing_e) };
         }
         const new_idx = cur_idx + 1;
-        const new_entry = navCreateEntry(ctx, target_url_val, dest_key, dest_id, new_idx, same_doc, state_val);
+        const new_entry = navCreateEntry(ctx, nav_obj, target_url_val, dest_key, dest_id, new_idx, same_doc, state_val);
         JS_FreeValue(ctx, committed_entry);
         committed_entry = JS_DupValue(ctx, new_entry);
         unsafe {
@@ -4570,7 +4706,7 @@ fn navPerformNavigationWithCaps(
         navBumpJointHistoryExtra(ctx, g, realm_g);
     } else if (std.mem.eql(u8, nt_slice, "replace")) {
         unsafe { * = JS_DefinePropertyValueStr(ctx, prev_entry, "__nhe_index", jsInt(-1), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
-        const new_entry = navCreateEntry(ctx, target_url_val, dest_key, dest_id, cur_idx, same_doc, state_val);
+        const new_entry = navCreateEntry(ctx, nav_obj, target_url_val, dest_key, dest_id, cur_idx, same_doc, state_val);
         JS_FreeValue(ctx, committed_entry);
         committed_entry = JS_DupValue(ctx, new_entry);
         unsafe {
@@ -4801,6 +4937,7 @@ fn navPerformNavigationWithCaps(
     JS_FreeValue(ctx, nt_val);
     const state_obj = JS_NewObject(ctx);
     const ev_fr = unsafe { JS_GetPropertyStr(ctx, ev, "_focusReset") };
+    const ev_sc = unsafe { JS_GetPropertyStr(ctx, ev, "_scroll") };
     let start_focus_seq: i32 = 0;
     {
         const doc_s = unsafe { JS_GetPropertyStr(ctx, realm_g, "document") };
@@ -4821,6 +4958,13 @@ fn navPerformNavigationWithCaps(
             JS_FreeValue(ctx, ev_fr);
             * = JS_SetPropertyStr(ctx, state_obj, "focusReset", jsNewString(ctx, "after-transition"));
         }
+        if (ev_sc.tag == JS_TAG_STRING) {
+            * = JS_SetPropertyStr(ctx, state_obj, "scroll", ev_sc);
+        } else {
+            JS_FreeValue(ctx, ev_sc);
+            * = JS_SetPropertyStr(ctx, state_obj, "scroll", jsNewString(ctx, "after-transition"));
+        }
+        * = JS_SetPropertyStr(ctx, state_obj, "ev", JS_DupValue(ctx, ev));
     }
     navSetOngoing(ctx, nav_obj, ev, state_obj, rf[1]);
     const p_ctor = unsafe { JS_GetPropertyStr(ctx, realm_g, "Promise") };
@@ -4884,6 +5028,7 @@ fn navPerformNavigationWithCaps(
             unsafe { * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(true)); }
             navClearOngoing(ctx, nav_obj);
             navAbortEventSignal(ctx, ev, sync_err);
+            navMaybeScroll(ctx, nav_obj, state_obj);
             navMaybeResetFocus(ctx, nav_obj, state_obj);
             navDispatchErrorEvent(ctx, nav_obj, sync_err);
             navClearTransition(ctx, nav_obj);
@@ -4896,6 +5041,7 @@ fn navPerformNavigationWithCaps(
     } else if (pending == 0) {
         if (!navStateIsFailed(ctx, state_obj)) {
             navClearOngoing(ctx, nav_obj);
+            navMaybeScroll(ctx, nav_obj, state_obj);
             navMaybeResetFocus(ctx, nav_obj, state_obj);
             navDispatchSimpleEvent(ctx, nav_obj, "navigatesuccess");
             navClearTransition(ctx, nav_obj);
@@ -4966,32 +5112,11 @@ fn navGetHandler(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8): JSValu
 }
 
 fn navSetHandler(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, key: [*:0]const u8, ev_type: [*:0]const u8): JSValue {
+    * = ev_type;
     if (webidlCheckBrand(ctx, this_val, g_navigation_class_id) == null) return jsException();
-    const prev = unsafe { JS_GetPropertyStr(ctx, this_val, key) };
-    if (JS_IsFunction(ctx, prev)) {
-        const rem = unsafe { JS_GetPropertyStr(ctx, this_val, "removeEventListener") };
-        if (JS_IsFunction(ctx, rem)) {
-            let rargs: [2]JSValue = [jsNewString(ctx, std.mem.span(ev_type)), prev];
-            const r = unsafe { JS_Call(ctx, rem, this_val, 2, @ptrCast(&rargs[0])) };
-            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
-            JS_FreeValue(ctx, r);
-            JS_FreeValue(ctx, rargs[0]);
-        }
-        JS_FreeValue(ctx, rem);
-    }
-    JS_FreeValue(ctx, prev);
     const val = wmGetArg(argc, argv, 0);
     if (JS_IsFunction(ctx, val)) {
         unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, key, JS_DupValue(ctx, val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
-        const add = unsafe { JS_GetPropertyStr(ctx, this_val, "addEventListener") };
-        if (JS_IsFunction(ctx, add)) {
-            let aargs: [2]JSValue = [jsNewString(ctx, std.mem.span(ev_type)), val];
-            const r = unsafe { JS_Call(ctx, add, this_val, 2, @ptrCast(&aargs[0])) };
-            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
-            JS_FreeValue(ctx, r);
-            JS_FreeValue(ctx, aargs[0]);
-        }
-        JS_FreeValue(ctx, add);
     } else {
         unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, key, jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
     }
@@ -5029,6 +5154,7 @@ fn navMakeResult(ctx: *JSContext): JSValue {
 @c fn qjs_navigation_entries(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (webidlCheckBrand(ctx, this_val, g_navigation_class_id) == null) return jsException();
+    if (navIsDetached(ctx, this_val)) return JS_NewArray(ctx);
     const entries = navEnsureEntries(ctx, this_val);
     if (jsIsException(entries)) return entries;
     defer JS_FreeValue(ctx, entries);
@@ -5045,6 +5171,7 @@ fn navMakeResult(ctx: *JSContext): JSValue {
 @c fn qjs_navigation_get_current_entry(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (webidlCheckBrand(ctx, this_val, g_navigation_class_id) == null) return jsException();
+    if (navIsDetached(ctx, this_val)) return jsNull();
     const entries = navEnsureEntries(ctx, this_val);
     if (jsIsException(entries)) return entries;
     defer JS_FreeValue(ctx, entries);
@@ -5057,6 +5184,7 @@ fn navMakeResult(ctx: *JSContext): JSValue {
 @c fn qjs_navigation_get_can_go_back(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (webidlCheckBrand(ctx, this_val, g_navigation_class_id) == null) return jsException();
+    if (navIsDetached(ctx, this_val)) return jsBool(false);
     const entries = navEnsureEntries(ctx, this_val);
     if (jsIsException(entries)) return entries;
     JS_FreeValue(ctx, entries);
@@ -5066,6 +5194,7 @@ fn navMakeResult(ctx: *JSContext): JSValue {
 @c fn qjs_navigation_get_can_go_forward(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (webidlCheckBrand(ctx, this_val, g_navigation_class_id) == null) return jsException();
+    if (navIsDetached(ctx, this_val)) return jsBool(false);
     const entries = navEnsureEntries(ctx, this_val);
     if (jsIsException(entries)) return entries;
     defer JS_FreeValue(ctx, entries);
@@ -5755,7 +5884,7 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
             * = unsafe { JS_SetPropertyUint32(ctx, new_arr, @intCast(i), existing_e) };
         }
         const new_idx = cur_idx + 1;
-        const new_entry = navCreateEntry(ctx, url_val, dest_key, dest_id, new_idx, true, state_val);
+        const new_entry = navCreateEntry(ctx, nav_obj, url_val, dest_key, dest_id, new_idx, true, state_val);
         if (!jsIsException(new_entry)) {
             JS_FreeValue(ctx, committed_entry);
             committed_entry = JS_DupValue(ctx, new_entry);
@@ -5770,7 +5899,7 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
         }
     } else if (std.mem.eql(u8, nt_slice, "replace")) {
         unsafe { * = JS_DefinePropertyValueStr(ctx, prev_entry, "__nhe_index", jsInt(-1), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
-        const new_entry = navCreateEntry(ctx, url_val, dest_key, dest_id, cur_idx, true, state_val);
+        const new_entry = navCreateEntry(ctx, nav_obj, url_val, dest_key, dest_id, cur_idx, true, state_val);
         if (!jsIsException(new_entry)) {
             JS_FreeValue(ctx, committed_entry);
             committed_entry = JS_DupValue(ctx, new_entry);
@@ -5926,7 +6055,7 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
             * = unsafe { JS_SetPropertyUint32(ctx, new_arr, @intCast(i), existing_e) };
         }
         const new_idx = cur_idx + 1;
-        const new_entry = navCreateEntry(ctx, url_val, dest_key, dest_id, new_idx, true, state_val);
+        const new_entry = navCreateEntry(ctx, nav_obj, url_val, dest_key, dest_id, new_idx, true, state_val);
         if (!jsIsException(new_entry)) {
             JS_FreeValue(ctx, committed_entry);
             committed_entry = JS_DupValue(ctx, new_entry);
@@ -5941,7 +6070,7 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
         }
     } else {
         unsafe { * = JS_DefinePropertyValueStr(ctx, prev_entry, "__nhe_index", jsInt(-1), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
-        const new_entry = navCreateEntry(ctx, url_val, dest_key, dest_id, cur_idx, true, state_val);
+        const new_entry = navCreateEntry(ctx, nav_obj, url_val, dest_key, dest_id, cur_idx, true, state_val);
         if (!jsIsException(new_entry)) {
             JS_FreeValue(ctx, committed_entry);
             committed_entry = JS_DupValue(ctx, new_entry);
@@ -5984,6 +6113,7 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
 
     const state_obj = JS_NewObject(ctx);
     const ev_fr = unsafe { JS_GetPropertyStr(ctx, ev, "_focusReset") };
+    const ev_sc = unsafe { JS_GetPropertyStr(ctx, ev, "_scroll") };
     let start_focus_seq: i32 = 0;
     {
         const doc_s = unsafe { JS_GetPropertyStr(ctx, realm_g, "document") };
@@ -6004,6 +6134,13 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
             JS_FreeValue(ctx, ev_fr);
             * = JS_SetPropertyStr(ctx, state_obj, "focusReset", jsNewString(ctx, "after-transition"));
         }
+        if (ev_sc.tag == JS_TAG_STRING) {
+            * = JS_SetPropertyStr(ctx, state_obj, "scroll", ev_sc);
+        } else {
+            JS_FreeValue(ctx, ev_sc);
+            * = JS_SetPropertyStr(ctx, state_obj, "scroll", jsNewString(ctx, "after-transition"));
+        }
+        * = JS_SetPropertyStr(ctx, state_obj, "ev", JS_DupValue(ctx, ev));
     }
     navSetOngoing(ctx, nav_obj, ev, state_obj, rf[1]);
 
@@ -6072,6 +6209,7 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
             unsafe { * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(true)); }
             navClearOngoing(ctx, nav_obj);
             navAbortEventSignal(ctx, ev, sync_err);
+            navMaybeScroll(ctx, nav_obj, state_obj);
             navMaybeResetFocus(ctx, nav_obj, state_obj);
             navDispatchErrorEvent(ctx, nav_obj, sync_err);
             navClearTransition(ctx, nav_obj);
@@ -6084,6 +6222,7 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
     } else if (pending == 0) {
         if (!navStateIsFailed(ctx, state_obj)) {
             navClearOngoing(ctx, nav_obj);
+            navMaybeScroll(ctx, nav_obj, state_obj);
             navMaybeResetFocus(ctx, nav_obj, state_obj);
             navDispatchSimpleEvent(ctx, nav_obj, "navigatesuccess");
             navClearTransition(ctx, nav_obj);
@@ -6182,28 +6321,48 @@ fn navObjGetSlot(ctx: *JSContext, this_val: JSValue, class_id: u32, key: [*:0]co
     return v;
 }
 
+fn nheIsDetached(ctx: *JSContext, entry: JSValue): bool {
+    const owner = unsafe { JS_GetPropertyStr(ctx, entry, "__nhe_owner") };
+    if (jsIsException(owner)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    defer JS_FreeValue(ctx, owner);
+    return navIsDetached(ctx, owner);
+}
+
 @c fn qjs_nhe_get_url(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_nav_history_entry_class_id) == null) return jsException();
+    if (nheIsDetached(ctx, this_val)) return jsNewString(ctx, "");
     return navObjGetSlot(ctx, this_val, g_nav_history_entry_class_id, "__nhe_url", jsNull());
 }
 
 @c fn qjs_nhe_get_key(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_nav_history_entry_class_id) == null) return jsException();
+    if (nheIsDetached(ctx, this_val)) return jsNewString(ctx, "");
     return navObjGetSlot(ctx, this_val, g_nav_history_entry_class_id, "__nhe_key", jsNewString(ctx, ""));
 }
 
 @c fn qjs_nhe_get_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_nav_history_entry_class_id) == null) return jsException();
+    if (nheIsDetached(ctx, this_val)) return jsNewString(ctx, "");
     return navObjGetSlot(ctx, this_val, g_nav_history_entry_class_id, "__nhe_id", jsNewString(ctx, ""));
 }
 
 @c fn qjs_nhe_get_index(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_nav_history_entry_class_id) == null) return jsException();
+    if (nheIsDetached(ctx, this_val)) return jsInt(-1);
     return navObjGetSlot(ctx, this_val, g_nav_history_entry_class_id, "__nhe_index", jsInt(-1));
 }
 
 @c fn qjs_nhe_get_same_document(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_nav_history_entry_class_id) == null) return jsException();
+    if (nheIsDetached(ctx, this_val)) return jsBool(false);
     return navObjGetSlot(ctx, this_val, g_nav_history_entry_class_id, "__nhe_sameDocument", jsBool(false));
 }
 

@@ -606,7 +606,7 @@ fn hlPercentDecode(alloc: std.mem.Allocator, input: []const u8): []u8 {
     };
 }
 
-fn hlScrollToFragment(ctx: *JSContext, global: JSValue, full_url: []const u8) {
+pub fn hlScrollToFragment(ctx: *JSContext, global: JSValue, full_url: []const u8) {
     const hash_idx_opt = std.mem.indexOfScalar(u8, full_url, '#');
     if (hash_idx_opt == null) return;
     const raw_frag = full_url[hash_idx_opt.? + 1 ..];
@@ -1394,8 +1394,8 @@ fn hlLocationSetUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8,
                 jsNull(),
                 true,
             );
+            hlScrollToFragment(ctx, global, nav.current_href);
         }
-        hlScrollToFragment(ctx, global, nav.current_href);
         hlScheduleHashChange(ctx, global, prev_href, nav.current_href);
     }
     return jsUndefined();
