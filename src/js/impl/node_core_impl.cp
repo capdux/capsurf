@@ -5956,6 +5956,40 @@ fn ncApplyFallbackRegistryRec(ctx: *JSContext, node: JSValue, target_ce: JSValue
     }
 }
 
+fn ncNodeHasIsValueRec(ctx: *JSContext, node: JSValue, deep: bool, depth: u32): bool {
+    if (depth > 128 || node.tag != JS_TAG_OBJECT || jsIsNull(node)) return false;
+    const is_v = JS_GetPropertyStr(ctx, node, "_isValue");
+    let has_is = false;
+    if (is_v.tag == JS_TAG_STRING) {
+        const is_ob = jsStringOrEmpty(ctx, is_v, std.heap.c_allocator);
+        has_is = is_ob.asSlice().len > 0;
+    }
+    JS_FreeValue(ctx, is_v);
+    if (has_is) return true;
+    if (!deep) return false;
+
+    let kids = JS_GetPropertyStr(ctx, node, "_children");
+    if (jsIsUndefined(kids) || jsIsNull(kids)) {
+        JS_FreeValue(ctx, kids);
+        kids = JS_GetPropertyStr(ctx, node, "childNodes");
+    }
+    defer JS_FreeValue(ctx, kids);
+    if (kids.tag == JS_TAG_OBJECT && !jsIsNull(kids)) {
+        const lv = JS_GetPropertyStr(ctx, kids, "length");
+        let klen: i32 = 0;
+        * = JS_ToInt32(ctx, &klen, lv);
+        JS_FreeValue(ctx, lv);
+        let i: u32 = 0;
+        while (i < @as(u32, @intCast(if (klen > 0) klen else 0))) : (i += 1) {
+            const c = JS_GetPropertyUint32(ctx, kids, i);
+            const found = ncNodeHasIsValueRec(ctx, c, true, depth + 1);
+            JS_FreeValue(ctx, c);
+            if (found) return true;
+        }
+    }
+    return false;
+}
+
 fn ncImportElementWithTargetDoc(ctx: *JSContext, g: JSValue, target_doc: JSValue, target_ce: JSValue, node: JSValue, deep: bool): JSValue {
     const alloc = std.heap.c_allocator;
     const ns = JS_GetPropertyStr(ctx, node, "namespaceURI");
@@ -6017,6 +6051,15 @@ fn ncImportElementWithTargetDoc(ctx: *JSContext, g: JSValue, target_doc: JSValue
     }
     JS_FreeValue(ctx, attrs);
 
+    const src_is = JS_GetPropertyStr(ctx, node, "_isValue");
+    if (src_is.tag == JS_TAG_STRING) {
+        const src_is_ob = jsStringOrEmpty(ctx, src_is, alloc);
+        if (src_is_ob.asSlice().len > 0) {
+            * = JS_DefinePropertyValueStr(ctx, cloned, "_isValue", JS_DupValue(ctx, src_is), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        }
+    }
+    JS_FreeValue(ctx, src_is);
+
     if (deep) {
         const kids = ensureChildren(ctx, node);
         const klen = getArrayLength(ctx, kids);
@@ -6054,12 +6097,20 @@ fn ncImportElementWithTargetDoc(ctx: *JSContext, g: JSValue, target_doc: JSValue
 
     ncSetOwnerDocRec(ctx, g, cloned, target_doc);
     const src_cer = ncGetExplicitNodeCustomElementRegistry(ctx, node);
-    if (src_cer.tag == JS_TAG_OBJECT && !jsIsNull(src_cer)) {
+    const g_ce = JS_GetPropertyStr(ctx, g, "customElements");
+    const src_is_global_ce = (src_cer.tag == JS_TAG_OBJECT && !jsIsNull(src_cer) && g_ce.tag == JS_TAG_OBJECT && !jsIsNull(g_ce) && jsSameObject(src_cer, g_ce));
+    JS_FreeValue(ctx, g_ce);
+    const has_target_ce = (target_ce.tag == JS_TAG_OBJECT && !jsIsNull(target_ce));
+    if (has_target_ce && src_is_global_ce && !jsSameObject(src_cer, target_ce)) {
+        JS_FreeValue(ctx, src_cer);
+        * = JS_DefinePropertyValueStr(ctx, cloned, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, cloned, "_customElementRegistry", JS_DupValue(ctx, target_ce), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    } else if (src_cer.tag == JS_TAG_OBJECT && !jsIsNull(src_cer)) {
         * = JS_DefinePropertyValueStr(ctx, cloned, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, cloned, "_customElementRegistry", src_cer, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     } else {
         JS_FreeValue(ctx, src_cer);
-        if (target_ce.tag == JS_TAG_OBJECT && !jsIsNull(target_ce)) {
+        if (has_target_ce) {
             * = JS_DefinePropertyValueStr(ctx, cloned, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
             * = JS_DefinePropertyValueStr(ctx, cloned, "_customElementRegistry", JS_DupValue(ctx, target_ce), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         }
@@ -6146,7 +6197,8 @@ fn ncImportElementWithTargetDoc(ctx: *JSContext, g: JSValue, target_doc: JSValue
         const src_cer = ncGetExplicitNodeCustomElementRegistry(ctx, node);
         const has_null_src_cer = jsIsNull(src_cer);
         JS_FreeValue(ctx, src_cer);
-        if (!has_null_src_cer) {
+        const has_is_val = ncNodeHasIsValueRec(ctx, node, deep, 0);
+        if (!has_null_src_cer && !has_is_val) {
             let nargs: [2]JSValue = [node, jsBool(deep)];
             const nc = unsafe { JS_Call(ctx, orig_import, this_val, 2, @ptrCast(&nargs[0])) };
             if (!jsIsException(nc) && nc.tag == JS_TAG_OBJECT && !jsIsNull(nc)) {

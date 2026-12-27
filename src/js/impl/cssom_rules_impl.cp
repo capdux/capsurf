@@ -6379,6 +6379,7 @@ fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSS
 
     if ((status_i >= 200 && status_i < 300) || (is_opaque && status_i == 0)) {
         let mime_ok = true;
+        let is_nosniff = false;
         const hdrs_v2 = unsafe { JS_GetPropertyStr(ctx, res, "headers") };
         if (hdrs_v2.tag == JS_TAG_OBJECT && !jsIsNull(hdrs_v2)) {
             const ct_v = unsafe { JS_GetPropertyStr(ctx, hdrs_v2, "content-type") };
@@ -6392,8 +6393,44 @@ fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSS
                 }
             }
             JS_FreeValue(ctx, ct_v);
+
+            const xcto_v = unsafe { JS_GetPropertyStr(ctx, hdrs_v2, "x-content-type-options") };
+            if (xcto_v.tag == JS_TAG_STRING) {
+                if (xcto_s := jsValToSliceAlloc(ctx, xcto_v)) {
+                    if (crContainsIgnoreCase(xcto_s, "nosniff")) {
+                        is_nosniff = true;
+                    }
+                    freeSliceAlloc(xcto_s);
+                }
+            }
+            JS_FreeValue(ctx, xcto_v);
         }
         JS_FreeValue(ctx, hdrs_v2);
+        if (!mime_ok && !is_opaque && data.origin_clean && !is_nosniff) {
+            let doc_v = jsUndefined();
+            const on_v = unsafe { JS_GetPropertyStr(ctx, sheet_val, "ownerNode") };
+            if (on_v.tag == JS_TAG_OBJECT && !jsIsNull(on_v)) {
+                doc_v = unsafe { JS_GetPropertyStr(ctx, on_v, "ownerDocument") };
+            }
+            JS_FreeValue(ctx, on_v);
+            if (doc_v.tag != JS_TAG_OBJECT || jsIsNull(doc_v)) {
+                JS_FreeValue(ctx, doc_v);
+                doc_v = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+            }
+            if (doc_v.tag == JS_TAG_OBJECT && !jsIsNull(doc_v)) {
+                const cm_v = unsafe { JS_GetPropertyStr(ctx, doc_v, "compatMode") };
+                if (cm_v.tag == JS_TAG_STRING) {
+                    if (cm_s := jsValToSliceAlloc(ctx, cm_v)) {
+                        if (std.mem.eql(u8, cm_s, "BackCompat")) {
+                            mime_ok = true;
+                        }
+                        freeSliceAlloc(cm_s);
+                    }
+                }
+                JS_FreeValue(ctx, cm_v);
+            }
+            JS_FreeValue(ctx, doc_v);
+        }
         if (!mime_ok) return true;
 
         if (data.base_url == null) {
@@ -6606,10 +6643,9 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
     }
 
     sheetRefreshOriginClean(ctx, sheet_val, data);
-    if (!data.origin_clean) return;
 
     if (status_i >= 200 && status_i < 300) {
-        if (data.base_url == null) {
+        if (data.origin_clean && data.base_url == null) {
             if (fu := data.final_url) {
                 setOptSlice(&data.base_url, fu);
             } else {
@@ -6621,7 +6657,14 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
         if (rt_v.tag == JS_TAG_STRING) {
             if (rt_s := jsValToSliceAlloc(ctx, rt_v)) {
                 defer freeSliceAlloc(rt_s);
-                sheetReparseText(ctx, sheet_val, data, rt_s);
+                if (data.origin_clean) {
+                    sheetReparseText(ctx, sheet_val, data, rt_s);
+                }
+                let css_base_url: []const u8 = href_s;
+                if (fu := data.final_url) {
+                    if (fu.len > 0) css_base_url = fu;
+                }
+                sheetTriggerCssSubresourceFetches(ctx, g, rt_s, css_base_url, href_s);
             }
         }
     }

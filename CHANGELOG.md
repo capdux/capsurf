@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3043 (2026-12-28) — 🏆 **里程碑！`wpt-tier1` 突破 `1,700` 文件（`1,700 / 1,935`）！`Document-importNode-customized-builtins` `2/2 PASS` + `fetch-request-css-base-url` `3/5`！**
+- `src/js/impl/node_core_impl.cp`：新增 `ncNodeHasIsValueRec` 并在 `ncImportElementWithTargetDoc` 中复制 `_isValue`；当 `target_ce` 有效且源节点为源文档全局 registry 时采用 `target_ce`（保留 scoped registry）；**`custom-elements/upgrading/Document-importNode-customized-builtins.html`** **`0/2 -> 2/2 PASS`**（`registries/Document-importNode.html` 保持 **`20/20 PASS`** 零回归）！
+- `src/js/impl/cssom_rules_impl.cp`：`sheetTryLoadViaServiceWorker` 按 `ownerNode.ownerDocument.compatMode === "BackCompat"` 在 quirks mode 下放行同源非 `nosniff` CSS 响应 MIME；`sheetLoadLinkIfNeeded` 同步 XHR 兜底分支对跨域/重定向 CSS 也触发 `sheetTriggerCssSubresourceFetches`；**`service-workers/service-worker/fetch-request-css-base-url.https.html`** **`2/5 -> 3/5`**（`new Response()` 子测试转绿）。
+- `test/stats.db`：`wpt-tier1` **1,700 / 1,935 (87.86%)** | 子测试 **`7,228 / 9,058` (79.80%)** | `custom-elements` **133 / 161 (82.61%)** | `service-workers` **101 / 193 (52.33%, 414/706)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3042 (2026-12-28) — 🏆 **`fetch-request-redirect` `27/35 -> 32/35`（Cache API 全部 `6/6` 转绿！）**
 - `src/cdp/session_hooks.cp`：将 `CacheStorageEntry.cache_buf` 从 `[128]u8` 扩至 `[1024]u8`、`url_buf` 从 `[512]u8` 扩至 `[2048]u8`，根治 214 字节 `cacheName` 静默截断导致的全部 `cache.match()` miss。
 - `src/js/impl/wtg/wtg_cache_popup.cp`：新增 `wtgCacheDecodeBase64ToUint8Array` 与 `wtgCacheApplyOpaqueProps`，在 `cache.put()` -> `cache.match()` 往返中完整保留 `opaque` 隐藏属性（`_capsurf_opaque_body_b64` / `_capsurf_opaque_body` / `_capsurf_opaque_headers`）并支持 `bodyBase64` 二进制响应重建；**`service-workers/service-worker/fetch-request-redirect.https.html`** 升至 **`32/35`**（全部 6 个 Cache API 子测试 100% 通过！）。

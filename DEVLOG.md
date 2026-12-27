@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3043 (2026-12-28) — **`wpt-tier1` 突破 `1,700 / 1,935`：`Document-importNode-customized-builtins` `2/2 PASS` & `css-base-url` `3/5`**
+- `ncImportElementWithTargetDoc` 补齐 `_isValue` 复制并区分全局 vs scoped registry 继承，收复 customized built-in `importNode` 全满分（`Document-importNode` 保持 `20/20`）；`sheetTryLoadViaServiceWorker` 改查 `ownerNode.ownerDocument.compatMode` 准确识别 iframe quirks mode。
+
 ### Phase 3042 (2026-12-28) — **`fetch-request-redirect` `32/35`（Cache API 全线打通）**
 - 扩充 `CacheStorageEntry` 键名/URL 缓冲（`128->1024`, `512->2048`）并完整保留 `opaque` 隐藏属性与 `bodyBase64` 二进制响应，一次收复全部 5 个 SW Cache API 失败子测试（`27/35 -> 32/35`）。
 
