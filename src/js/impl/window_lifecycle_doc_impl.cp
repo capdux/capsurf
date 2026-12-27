@@ -1270,6 +1270,7 @@ fn wldApplyScrollTo(ctx: *JSContext, g: JSValue, raw_x: f64, raw_y: f64) {
 
     wldSetGlobalBoth(ctx, g, "pageXOffset", jsFloat(target_x));
     wldSetGlobalBoth(ctx, g, "scrollX", jsFloat(target_x));
+    wldSetGlobalBoth(ctx, g, "_scrollY", jsFloat(target_y));
     wldSetGlobalBoth(ctx, g, "pageYOffset", jsFloat(target_y));
     wldSetGlobalBoth(ctx, g, "scrollY", jsFloat(target_y));
 
@@ -1290,6 +1291,48 @@ fn wldPromiseReject(ctx: *JSContext, g: JSValue, err_val: JSValue): JSValue {
     if (!JS_IsFunction(ctx, rej_fn)) return jsException();
     let args: [1]JSValue = [err_val];
     return unsafe { JS_Call(ctx, rej_fn, p_ctor, 1, @ptrCast(&args[0])) };
+}
+
+@tls let g_wld_in_clamp_scroll_y: bool = false;
+
+@c fn qjs_wld_scroll_y_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let sy = wldGetPropF64(ctx, g, "_scrollY", 0.0);
+    if (sy <= 0.0) return jsFloat(0.0);
+    if (g_wld_in_clamp_scroll_y) return jsFloat(sy);
+    g_wld_in_clamp_scroll_y = true;
+    defer { g_wld_in_clamp_scroll_y = false; }
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    defer JS_FreeValue(ctx, doc);
+    if (wldIsObj(doc)) {
+        const de = unsafe { JS_GetPropertyStr(ctx, doc, "documentElement") };
+        defer JS_FreeValue(ctx, de);
+        if (wldIsObj(de)) {
+            const sh = wldGetPropF64(ctx, de, "scrollHeight", 0.0);
+            if (sh > 0.0) {
+                let vh = wldGetPropF64(ctx, g, "innerHeight", 0.0);
+                if (vh == 0.0) vh = 720.0;
+                const max_y = @max(0.0, sh - vh);
+                if (sy > max_y) {
+                    sy = max_y;
+                    wldSetGlobalBoth(ctx, g, "_scrollY", jsFloat(max_y));
+                }
+            }
+        }
+    }
+    return jsFloat(sy);
+}
+
+@c fn qjs_wld_scroll_y_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const val = if (argc >= 1) unsafe { argv[0] } else jsFloat(0.0);
+    const sy = wldToF64OrZero(ctx, val);
+    wldSetGlobalBoth(ctx, g, "_scrollY", jsFloat(sy));
+    return jsUndefined();
 }
 
 @c fn qjs_wld_scroll_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3472,9 +3515,16 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
     JS_FreeValue(ctx, dpr);
 
     wldSetGlobalOnlyGt(ctx, g, "scrollX", jsInt(0));
-    wldSetGlobalOnlyGt(ctx, g, "scrollY", jsInt(0));
+    wldSetGlobalOnlyGt(ctx, g, "_scrollY", jsFloat(0.0));
+    wldDefinePropGetSet(ctx, g, "scrollY", qjs_wld_scroll_y_get, qjs_wld_scroll_y_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     wldSetGlobalOnlyGt(ctx, g, "pageXOffset", jsInt(0));
-    wldSetGlobalOnlyGt(ctx, g, "pageYOffset", jsInt(0));
+    wldDefinePropGetSet(ctx, g, "pageYOffset", qjs_wld_scroll_y_get, qjs_wld_scroll_y_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    const gt_sy = unsafe { JS_GetPropertyStr(ctx, g, "globalThis") };
+    if (wldIsObj(gt_sy) && !wldSameObj(gt_sy, g)) {
+        wldDefinePropGetSet(ctx, gt_sy, "scrollY", qjs_wld_scroll_y_get, qjs_wld_scroll_y_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        wldDefinePropGetSet(ctx, gt_sy, "pageYOffset", qjs_wld_scroll_y_get, qjs_wld_scroll_y_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    }
+    JS_FreeValue(ctx, gt_sy);
     wldSetGlobalOnlyGt(ctx, g, "innerWidth", jsInt(1280));
     wldSetGlobalOnlyGt(ctx, g, "innerHeight", jsInt(720));
     wldSetGlobalOnlyGt(ctx, g, "outerWidth", jsInt(1280));

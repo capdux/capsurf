@@ -2240,6 +2240,33 @@ fn wtgUpdatePopupLoc(ctx: *JSContext, global: JSValue, popup_loc: JSValue, full_
     }
     defer JS_FreeValue(ctx, resolved);
 
+    let r_len: usize = 0;
+    const r_ptr = unsafe { JS_ToCStringLen2(ctx, &r_len, resolved, 0) };
+    if (r_ptr != null) {
+        const r_slice = unsafe { r_ptr.?[0..r_len] };
+        const r_trimmed = std.mem.trimStart(u8, r_slice, " \t\n\r\x0c");
+        const is_js_url = std.ascii.startsWithIgnoreCase(r_trimmed, "javascript:");
+        unsafe { JS_FreeCString(ctx, r_ptr); }
+        if (is_js_url) {
+            const csp_chk = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_check_js_url_csp") };
+            defer JS_FreeValue(ctx, csp_chk);
+            if (JS_IsFunction(ctx, csp_chk)) {
+                const popup_doc = unsafe { JS_GetPropertyStr(ctx, popup_win, "document") };
+                defer JS_FreeValue(ctx, popup_doc);
+                const chk_args: [2]JSValue = [ popup_doc, resolved ];
+                const chk_res = unsafe { JS_Call(ctx, csp_chk, global, 2, @ptrCast(&chk_args[0])) };
+                if (jsIsException(chk_res)) {
+                    wtgClearExc(ctx);
+                    JS_FreeValue(ctx, chk_res);
+                } else {
+                    const chk_ok = jsToBool(ctx, chk_res);
+                    JS_FreeValue(ctx, chk_res);
+                    if (!chk_ok) return jsUndefined();
+                }
+            }
+        }
+    }
+
     wtgPopupDispatchSimpleEvent(ctx, global, popup_win, "beforeunload");
     const cmp_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_close_message_ports_for_window") };
     if (JS_IsFunction(ctx, cmp_fn)) {

@@ -593,6 +593,7 @@ const WPT_SHIM_P0: []const u8 =
     "  };\n" ++
     "  var _setupProps = {};\n" ++
     "  var _setupPromise = Promise.resolve();\n" ++
+    "  var _firstPromiseTestStarted = false;\n" ++
     "  var _activeAsyncTests = [];\n" ++
     "  var _resultCallbacks = [];\n" ++
     "  var _completionCallbacks = [];\n" ++
@@ -1286,12 +1287,26 @@ const WPT_SHIM_P1: []const u8 =
     "      done: function() {}\n" ++
     "    };\n" ++
     "    _activeAsyncTests.push(pToken);\n" ++
-    "    _setupPromise = _setupPromise.then(function() {\n" ++
-    "      return fn.call(t, t);\n" ++
-    "    }).then(\n" ++
-    "      function() { if (_settled) return; _settled = true; pToken._done = true; entry.status = 'PASS'; entry.message = ''; runCleanups(); _notifyResult(entry); },\n" ++
-    "      _settleFail\n" ++
-    "    );\n" ++
+    "    if (!_firstPromiseTestStarted) {\n" ++
+    "      _firstPromiseTestStarted = true;\n" ++
+    "      var _firstRes;\n" ++
+    "      try {\n" ++
+    "        _firstRes = Promise.resolve(fn.call(t, t));\n" ++
+    "      } catch (_fe) {\n" ++
+    "        _firstRes = Promise.reject(_fe);\n" ++
+    "      }\n" ++
+    "      _setupPromise = _firstRes.then(\n" ++
+    "        function() { if (_settled) return; _settled = true; pToken._done = true; entry.status = 'PASS'; entry.message = ''; runCleanups(); _notifyResult(entry); },\n" ++
+    "        _settleFail\n" ++
+    "      );\n" ++
+    "    } else {\n" ++
+    "      _setupPromise = _setupPromise.then(function() {\n" ++
+    "        return fn.call(t, t);\n" ++
+    "      }).then(\n" ++
+    "        function() { if (_settled) return; _settled = true; pToken._done = true; entry.status = 'PASS'; entry.message = ''; runCleanups(); _notifyResult(entry); },\n" ++
+    "        _settleFail\n" ++
+    "      );\n" ++
+    "    }\n" ++
     "  }\n" ++
     "  function on_event(object, event, callback) {\n" ++
     "    if (object && typeof object.addEventListener === 'function') {\n" ++
@@ -1357,25 +1372,29 @@ const WPT_SHIM_P1: []const u8 =
     "    }\n" ++
     "  }\n" ++
     "  function fetch_tests_from_worker(worker) {\n" ++
-    "    if (!worker || typeof worker.addEventListener !== 'function') return;\n" ++
+    "    if (!worker || typeof worker.addEventListener !== 'function') return Promise.resolve();\n" ++
     "    var token = { _done: false };\n" ++
     "    _activeAsyncTests.push(token);\n" ++
-    "    worker.addEventListener('message', function(ev) {\n" ++
-    "      var d = ev && ev.data;\n" ++
-    "      if (!d || typeof d !== 'object') return;\n" ++
-    "      if (Array.isArray(d.__capsurf_worker_tests)) {\n" ++
-    "        for (var i = 0; i < d.__capsurf_worker_tests.length; i++) report.tests.push(d.__capsurf_worker_tests[i]);\n" ++
-    "        token._done = true;\n" ++
-    "      } else if (d.type === 'complete' && Array.isArray(d.tests)) {\n" ++
-    "        for (var j = 0; j < d.tests.length; j++) {\n" ++
-    "          var wt = d.tests[j];\n" ++
-    "          var st = wt.status === 0 ? 'PASS' : (wt.status === 2 ? 'TIMEOUT' : 'FAIL');\n" ++
-    "          report.tests.push({ name: String(wt.name || ''), status: st, message: wt.message ? String(wt.message) : '', stack: wt.stack ? String(wt.stack) : '' });\n" ++
+    "    return new Promise(function(resolve) {\n" ++
+    "      worker.addEventListener('message', function(ev) {\n" ++
+    "        var d = ev && ev.data;\n" ++
+    "        if (!d || typeof d !== 'object') return;\n" ++
+    "        if (Array.isArray(d.__capsurf_worker_tests)) {\n" ++
+    "          for (var i = 0; i < d.__capsurf_worker_tests.length; i++) report.tests.push(d.__capsurf_worker_tests[i]);\n" ++
+    "          token._done = true;\n" ++
+    "          resolve();\n" ++
+    "        } else if (d.type === 'complete' && Array.isArray(d.tests)) {\n" ++
+    "          for (var j = 0; j < d.tests.length; j++) {\n" ++
+    "            var wt = d.tests[j];\n" ++
+    "            var st = wt.status === 0 ? 'PASS' : (wt.status === 2 ? 'TIMEOUT' : 'FAIL');\n" ++
+    "            report.tests.push({ name: String(wt.name || ''), status: st, message: wt.message ? String(wt.message) : '', stack: wt.stack ? String(wt.stack) : '' });\n" ++
+    "          }\n" ++
+    "          token._done = true;\n" ++
+    "          resolve();\n" ++
     "        }\n" ++
-    "        token._done = true;\n" ++
-    "      }\n" ++
+    "      });\n" ++
+    "      worker.addEventListener('error', function() { token._done = true; resolve(); });\n" ++
     "    });\n" ++
-    "    worker.addEventListener('error', function() { token._done = true; });\n" ++
     "  }\n" ++
     "  function fetch_tests_from_window(win) {\n" ++
     "    if (!win || typeof win.addEventListener !== 'function') return;\n" ++
@@ -10653,24 +10672,45 @@ fn wptMakeHttpMetaJson(
                 }
             }
             if (d_idx := default_idx) {
-                const dir = &pol.directives[d_idx];
+                const doc_origin = wptDocOrigin();
                 let pf_ok = false;
-                if (dir.count > 0) {
-                    const doc_origin = wptDocOrigin();
-                    let vi: usize = 0;
-                    while (vi < dir.count) : (vi += 1) {
-                        const src = dir.values[vi];
-                        if (std.ascii.eqlIgnoreCase(src, "'self'") && doc_origin.len > 0 && target_url.len >= doc_origin.len && std.ascii.startsWithIgnoreCase(target_url, doc_origin)) {
-                            if (target_url.len == doc_origin.len || target_url[doc_origin.len] == '/' || target_url[doc_origin.len] == '?' || target_url[doc_origin.len] == '#') {
-                                pf_ok = true;
-                                break;
+                let di_chk: usize = 0;
+                while (di_chk < pol.directive_count && !pf_ok) : (di_chk += 1) {
+                    const dname = pol.directives[di_chk].name;
+                    const is_fetch_dir = std.ascii.eqlIgnoreCase(dname, "default-src") ||
+                        std.ascii.eqlIgnoreCase(dname, "script-src") ||
+                        std.ascii.eqlIgnoreCase(dname, "script-src-elem") ||
+                        std.ascii.eqlIgnoreCase(dname, "style-src") ||
+                        std.ascii.eqlIgnoreCase(dname, "style-src-elem") ||
+                        std.ascii.eqlIgnoreCase(dname, "img-src") ||
+                        std.ascii.eqlIgnoreCase(dname, "connect-src") ||
+                        std.ascii.eqlIgnoreCase(dname, "font-src") ||
+                        std.ascii.eqlIgnoreCase(dname, "media-src") ||
+                        std.ascii.eqlIgnoreCase(dname, "object-src") ||
+                        std.ascii.eqlIgnoreCase(dname, "frame-src") ||
+                        std.ascii.eqlIgnoreCase(dname, "child-src") ||
+                        std.ascii.eqlIgnoreCase(dname, "worker-src") ||
+                        std.ascii.eqlIgnoreCase(dname, "manifest-src") ||
+                        std.ascii.eqlIgnoreCase(dname, "fenced-frame-src");
+                    if (!is_fetch_dir) continue;
+                    const dir = &pol.directives[di_chk];
+                    if (dir.count > 0) {
+                        let vi: usize = 0;
+                        while (vi < dir.count) : (vi += 1) {
+                            const src = dir.values[vi];
+                            if (std.ascii.eqlIgnoreCase(src, "'self'") && doc_origin.len > 0 && target_url.len >= doc_origin.len && std.ascii.startsWithIgnoreCase(target_url, doc_origin)) {
+                                if (target_url.len == doc_origin.len || target_url[doc_origin.len] == '/' || target_url[doc_origin.len] == '?' || target_url[doc_origin.len] == '#') {
+                                    pf_ok = true;
+                                    break;
+                                }
                             }
                         }
-                    }
-                    if (!pf_ok) {
-                        pf_ok = isSourceAllowed(pol, "default-src", target_url);
+                        if (!pf_ok) {
+                            pf_ok = isSourceAllowed(pol, dname, target_url);
+                        }
                     }
                 }
+                * = d_idx;
                 if (!pf_ok) {
                     allowed = false;
                     wptDispatchCspViolationEx(raw_ctx, target_url, "default-src", "default-src", "", pol.raw_text, false);
@@ -16537,6 +16577,20 @@ pub struct WptNativeRunner {
                 * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_native_check_js_url_csp", js_url_csp_fn);
                 const tt_eval_check_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeTtCheckScriptEval, "__capsurf_native_tt_check_eval", 2, JS_CFUNC_generic, 0);
                 * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_native_tt_check_eval", tt_eval_check_fn);
+                let style_csp_buf = OwnedBytes.init(allocator);
+                defer style_csp_buf.deinit();
+                let spi_init: usize = 0;
+                while (spi_init < g_wpt_csp_count) : (spi_init += 1) {
+                    const csp_raw_txt = g_wpt_csp_policies[spi_init].raw_text;
+                    if (csp_raw_txt.len == 0) continue;
+                    if (style_csp_buf.items.len > 0) {
+                        style_csp_buf.appendSlice("\n")?;
+                    }
+                    style_csp_buf.appendSlice(csp_raw_txt)?;
+                }
+                if (style_csp_buf.items.len > 0) {
+                    * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_style_csp_policies", JS_NewStringLen(ctx.raw_ctx, style_csp_buf.items.ptr, style_csp_buf.items.len));
+                }
             }
             if (!allow_eval_all) {
                 const eval_guard_js =
@@ -16713,6 +16767,341 @@ pub struct WptNativeRunner {
                     ctx.freeValue(exc);
                 } else {
                     ctx.freeValue(eg_val);
+                }
+            }
+            {
+                const style_csp_guard_js =
+                    "(function(g) {\n" ++
+                    "  if (g.__capsurf_style_csp_hooks_installed) return;\n" ++
+                    "  g.__capsurf_style_csp_hooks_installed = true;\n" ++
+                    "  var _inStyleCspClear = false;\n" ++
+                    "  var _inDomInsertDepth = 0;\n" ++
+                    "  var _origSetAttrMap = [];\n" ++
+                    "  var _origTextContentSetter = null;\n" ++
+                    "  function getStyleCspText() {\n" ++
+                    "    return String(g.__capsurf_style_csp_policies || g.__capsurf_doc_csp || '');\n" ++
+                    "  }\n" ++
+                    "  function isStyleConnected(node) {\n" ++
+                    "    if (!node) return false;\n" ++
+                    "    if (node.isConnected === true) return true;\n" ++
+                    "    if (node.isConnected === false) return false;\n" ++
+                    "    var cur = node;\n" ++
+                    "    var doc = node.ownerDocument || g.document || null;\n" ++
+                    "    var depth = 0;\n" ++
+                    "    while (cur && depth < 1024) {\n" ++
+                    "      if (cur === doc || cur.nodeType === 9) return true;\n" ++
+                    "      cur = cur.parentNode || cur._parent || null;\n" ++
+                    "      depth++;\n" ++
+                    "    }\n" ++
+                    "    return false;\n" ++
+                    "  }\n" ++
+                    "  function checkInlineStyleCsp(docCsp, nonce, isAttr) {\n" ++
+                    "    if (!docCsp) return { allowed: true, reportSample: false, originalPolicy: '' };\n" ++
+                    "    var policies = String(docCsp).split('\\n');\n" ++
+                    "    for (var pi = 0; pi < policies.length; pi++) {\n" ++
+                    "      var pol = policies[pi].trim();\n" ++
+                    "      if (!pol) continue;\n" ++
+                    "      var dirs = pol.split(';');\n" ++
+                    "      var styleElemDir = null, styleAttrDir = null, styleDir = null, defaultDir = null;\n" ++
+                    "      for (var di = 0; di < dirs.length; di++) {\n" ++
+                    "        var d = dirs[di].trim();\n" ++
+                    "        if (!d) continue;\n" ++
+                    "        var sp = d.search(/\\s/);\n" ++
+                    "        var name = (sp === -1 ? d : d.slice(0, sp)).toLowerCase();\n" ++
+                    "        var val = sp === -1 ? '' : d.slice(sp + 1).trim();\n" ++
+                    "        if (name === 'style-src-elem') styleElemDir = val;\n" ++
+                    "        else if (name === 'style-src-attr') styleAttrDir = val;\n" ++
+                    "        else if (name === 'style-src') styleDir = val;\n" ++
+                    "        else if (name === 'default-src') defaultDir = val;\n" ++
+                    "      }\n" ++
+                    "      var eff = isAttr\n" ++
+                    "        ? (styleAttrDir !== null ? styleAttrDir : (styleDir !== null ? styleDir : defaultDir))\n" ++
+                    "        : (styleElemDir !== null ? styleElemDir : (styleDir !== null ? styleDir : defaultDir));\n" ++
+                    "      if (eff === null) continue;\n" ++
+                    "      var tokens = eff.split(/\\s+/);\n" ++
+                    "      var hasUnsafeInline = false;\n" ++
+                    "      var hasNonceOrHash = false;\n" ++
+                    "      var nonceMatched = false;\n" ++
+                    "      var reportSample = false;\n" ++
+                    "      for (var ti = 0; ti < tokens.length; ti++) {\n" ++
+                    "        var tok = tokens[ti];\n" ++
+                    "        var low = tok.toLowerCase();\n" ++
+                    "        if (low === \"'unsafe-inline'\") hasUnsafeInline = true;\n" ++
+                    "        else if (low === \"'report-sample'\") reportSample = true;\n" ++
+                    "        else if (!isAttr && low.indexOf(\"'nonce-\") === 0 && low.charAt(low.length - 1) === \"'\") {\n" ++
+                    "          hasNonceOrHash = true;\n" ++
+                    "          if (nonce && tok.slice(7, -1) === nonce) nonceMatched = true;\n" ++
+                    "        } else if (/^'sha(?:256|384|512)-/i.test(low)) {\n" ++
+                    "          hasNonceOrHash = true;\n" ++
+                    "        }\n" ++
+                    "      }\n" ++
+                    "      if (!nonceMatched && !(hasUnsafeInline && !hasNonceOrHash)) {\n" ++
+                    "        return { allowed: false, reportSample: reportSample, originalPolicy: pol };\n" ++
+                    "      }\n" ++
+                    "    }\n" ++
+                    "    return { allowed: true, reportSample: false, originalPolicy: '' };\n" ++
+                    "  }\n" ++
+                    "  function dispatchStyleCspViolation(node, blockedUri, effectiveDir, violatedDir, sample, originalPolicy) {\n" ++
+                    "    var doc = (node && node.ownerDocument) || g.document || null;\n" ++
+                    "    var evTarget = (node && isStyleConnected(node) && typeof node.dispatchEvent === 'function')\n" ++
+                    "      ? node\n" ++
+                    "      : (doc && typeof doc.dispatchEvent === 'function' ? doc : g);\n" ++
+                    "    if (!evTarget || typeof evTarget.dispatchEvent !== 'function') return;\n" ++
+                    "    var docUri = String(g.__capsurf_csp_doc_uri || (doc && (doc.baseURI || doc.URL)) || (g.location && g.location.href) || '');\n" ++
+                    "    var init = {\n" ++
+                    "      bubbles: true,\n" ++
+                    "      cancelable: false,\n" ++
+                    "      composed: true,\n" ++
+                    "      documentURI: docUri,\n" ++
+                    "      blockedURI: blockedUri || 'inline',\n" ++
+                    "      violatedDirective: violatedDir || effectiveDir || '',\n" ++
+                    "      effectiveDirective: effectiveDir || violatedDir || '',\n" ++
+                    "      originalPolicy: originalPolicy || g.__capsurf_csp_orig_policy || '',\n" ++
+                    "      disposition: 'enforce',\n" ++
+                    "      sample: sample || '',\n" ++
+                    "      statusCode: 200\n" ++
+                    "    };\n" ++
+                    "    var evt;\n" ++
+                    "    if (typeof g.SecurityPolicyViolationEvent === 'function') {\n" ++
+                    "      evt = new g.SecurityPolicyViolationEvent('securitypolicyviolation', init);\n" ++
+                    "    } else if (typeof g.Event === 'function') {\n" ++
+                    "      evt = new g.Event('securitypolicyviolation', { bubbles: true, cancelable: false, composed: true });\n" ++
+                    "      for (var k in init) { try { evt[k] = init[k]; } catch (_ek) {} }\n" ++
+                    "    } else {\n" ++
+                    "      return;\n" ++
+                    "    }\n" ++
+                    "    try { evTarget.dispatchEvent(evt); } catch (_ed) {}\n" ++
+                    "  }\n" ++
+                    "  function fireStyleErrorEvent(node) {\n" ++
+                    "    if (node && typeof node.dispatchEvent === 'function' && typeof g.Event === 'function') {\n" ++
+                    "      try { node.dispatchEvent(new g.Event('error', { bubbles: false, cancelable: false })); } catch (_ee) {}\n" ++
+                    "    }\n" ++
+                    "  }\n" ++
+                    "  function clearStyleElement(node) {\n" ++
+                    "    _inStyleCspClear = true;\n" ++
+                    "    try {\n" ++
+                    "      if (_origTextContentSetter) _origTextContentSetter.call(node, '');\n" ++
+                    "      else node.textContent = '';\n" ++
+                    "    } catch (_ec) {}\n" ++
+                    "    finally { _inStyleCspClear = false; }\n" ++
+                    "  }\n" ++
+                    "  function clearStyleAttr(node) {\n" ++
+                    "    _inStyleCspClear = true;\n" ++
+                    "    try {\n" ++
+                    "      var called = false;\n" ++
+                    "      for (var i = 0; i < _origSetAttrMap.length; i++) {\n" ++
+                    "        if (typeof node.setAttribute === 'function' && _origSetAttrMap[i].wrapped === node.setAttribute) {\n" ++
+                    "          _origSetAttrMap[i].orig.call(node, 'style', '');\n" ++
+                    "          called = true;\n" ++
+                    "          break;\n" ++
+                    "        }\n" ++
+                    "      }\n" ++
+                    "      if (!called && typeof node.setAttribute === 'function') node.setAttribute('style', '');\n" ++
+                    "    } catch (_ea) {}\n" ++
+                    "    finally { _inStyleCspClear = false; }\n" ++
+                    "  }\n" ++
+                    "  function getStyleNonce(node) {\n" ++
+                    "    try {\n" ++
+                    "      return String((node.nonce !== undefined && node.nonce !== null && node.nonce !== '')\n" ++
+                    "        ? node.nonce\n" ++
+                    "        : ((node.getAttribute && node.getAttribute('nonce')) || ''));\n" ++
+                    "    } catch (_en) { return ''; }\n" ++
+                    "  }\n" ++
+                    "  function handleInsertedStyleSingle(node) {\n" ++
+                    "    if (!node || node.nodeType !== 1 || _inStyleCspClear) return;\n" ++
+                    "    var docCsp = getStyleCspText();\n" ++
+                    "    if (!docCsp) return;\n" ++
+                    "    var tag = String(node.localName || node.tagName || '').toLowerCase();\n" ++
+                    "    if (tag === 'style') {\n" ++
+                    "      var res = checkInlineStyleCsp(docCsp, getStyleNonce(node), false);\n" ++
+                    "      if (!res.allowed) {\n" ++
+                    "        var rawText = '';\n" ++
+                    "        try { rawText = String(node.textContent || node.innerText || ''); } catch (_eRt) {}\n" ++
+                    "        var sample = res.reportSample ? rawText.slice(0, 40) : '';\n" ++
+                    "        clearStyleElement(node);\n" ++
+                    "        dispatchStyleCspViolation(node, 'inline', 'style-src-elem', 'style-src-elem', sample, res.originalPolicy || docCsp);\n" ++
+                    "        fireStyleErrorEvent(node);\n" ++
+                    "      }\n" ++
+                    "      return;\n" ++
+                    "    }\n" ++
+                    "    if (node.hasAttribute && node.getAttribute && node.hasAttribute('style')) {\n" ++
+                    "      var sval = String(node.getAttribute('style') || '');\n" ++
+                    "      if (sval) {\n" ++
+                    "        var ares = checkInlineStyleCsp(docCsp, '', true);\n" ++
+                    "        if (!ares.allowed) {\n" ++
+                    "          var asample = ares.reportSample ? sval.slice(0, 40) : '';\n" ++
+                    "          clearStyleAttr(node);\n" ++
+                    "          dispatchStyleCspViolation(node, 'inline', 'style-src-attr', 'style-src-attr', asample, ares.originalPolicy || docCsp);\n" ++
+                    "        }\n" ++
+                    "      }\n" ++
+                    "    }\n" ++
+                    "  }\n" ++
+                    "  function collectInsertTargets(arg, out) {\n" ++
+                    "    if (!arg || typeof arg !== 'object') return;\n" ++
+                    "    if (arg.nodeType === 1) { out.push(arg); return; }\n" ++
+                    "    if (arg.nodeType === 11 && arg.childNodes) {\n" ++
+                    "      for (var i = 0; i < arg.childNodes.length; i++) collectInsertTargets(arg.childNodes[i], out);\n" ++
+                    "    }\n" ++
+                    "  }\n" ++
+                    "  function handleInsertedStyle(node) {\n" ++
+                    "    if (!node || _inStyleCspClear || node.nodeType !== 1) return;\n" ++
+                    "    var docCsp = getStyleCspText();\n" ++
+                    "    if (!docCsp) return;\n" ++
+                    "    handleInsertedStyleSingle(node);\n" ++
+                    "    if (typeof node.querySelectorAll === 'function') {\n" ++
+                    "      try {\n" ++
+                    "        var list = node.querySelectorAll('style, [style]');\n" ++
+                    "        for (var i = 0; i < list.length; i++) handleInsertedStyleSingle(list[i]);\n" ++
+                    "      } catch (_eQa) {}\n" ++
+                    "    }\n" ++
+                    "  }\n" ++
+                    "  g.__capsurf_handle_inserted_style = handleInsertedStyle;\n" ++
+                    "  var protoList = [];\n" ++
+                    "  function addProto(p) {\n" ++
+                    "    if (!p || typeof p !== 'object') return;\n" ++
+                    "    for (var i = 0; i < protoList.length; i++) {\n" ++
+                    "      if (protoList[i] === p) return;\n" ++
+                    "    }\n" ++
+                    "    protoList.push(p);\n" ++
+                    "  }\n" ++
+                    "  if (typeof g.Node === 'function' && g.Node.prototype) addProto(g.Node.prototype);\n" ++
+                    "  if (typeof g.Element === 'function' && g.Element.prototype) addProto(g.Element.prototype);\n" ++
+                    "  if (typeof g.HTMLElement === 'function' && g.HTMLElement.prototype) addProto(g.HTMLElement.prototype);\n" ++
+                    "  if (g.document) {\n" ++
+                    "    if (g.document.head) addProto(Object.getPrototypeOf(g.document.head));\n" ++
+                    "    if (g.document.body) addProto(Object.getPrototypeOf(g.document.body));\n" ++
+                    "    if (g.document.documentElement) addProto(Object.getPrototypeOf(g.document.documentElement));\n" ++
+                    "    if (typeof g.document.createElement === 'function') {\n" ++
+                    "      try { addProto(Object.getPrototypeOf(g.document.createElement('style'))); } catch (_eS) {}\n" ++
+                    "      try { addProto(Object.getPrototypeOf(g.document.createElement('div'))); } catch (_eD) {}\n" ++
+                    "    }\n" ++
+                    "  }\n" ++
+                    "  function wrapInsertMethod(proto, name, isMulti) {\n" ++
+                    "    if (!Object.prototype.hasOwnProperty.call(proto, name)) return;\n" ++
+                    "    var orig = proto[name];\n" ++
+                    "    if (typeof orig !== 'function' || orig.__capsurf_style_csp_wrapped) return;\n" ++
+                    "    var w = function() {\n" ++
+                    "      var isOuter = (_inDomInsertDepth === 0);\n" ++
+                    "      var targets = [];\n" ++
+                    "      if (isOuter && isStyleConnected(this)) {\n" ++
+                    "        if (isMulti) {\n" ++
+                    "          for (var ai = 0; ai < arguments.length; ai++) collectInsertTargets(arguments[ai], targets);\n" ++
+                    "        } else if (arguments.length > 0) {\n" ++
+                    "          collectInsertTargets(arguments[0], targets);\n" ++
+                    "        }\n" ++
+                    "      }\n" ++
+                    "      _inDomInsertDepth++;\n" ++
+                    "      var res;\n" ++
+                    "      try { res = orig.apply(this, arguments); } finally { _inDomInsertDepth--; }\n" ++
+                    "      if (isOuter && targets.length > 0) {\n" ++
+                    "        for (var ti = 0; ti < targets.length; ti++) {\n" ++
+                    "          if (isStyleConnected(targets[ti])) handleInsertedStyle(targets[ti]);\n" ++
+                    "        }\n" ++
+                    "      }\n" ++
+                    "      return res;\n" ++
+                    "    };\n" ++
+                    "    try { w.__capsurf_style_csp_wrapped = true; } catch (_ew1) {}\n" ++
+                    "    try { proto[name] = w; } catch (_ew2) {}\n" ++
+                    "  }\n" ++
+                    "  function wrapSetAttribute(proto) {\n" ++
+                    "    if (!Object.prototype.hasOwnProperty.call(proto, 'setAttribute')) return;\n" ++
+                    "    var orig = proto.setAttribute;\n" ++
+                    "    if (typeof orig !== 'function' || orig.__capsurf_style_csp_wrapped) return;\n" ++
+                    "    var w = function(name, value) {\n" ++
+                    "      if (!_inStyleCspClear && this && this.nodeType === 1 && String(name || '').toLowerCase() === 'style' && isStyleConnected(this)) {\n" ++
+                    "        var docCsp = getStyleCspText();\n" ++
+                    "        if (docCsp) {\n" ++
+                    "          var sval = String(value == null ? '' : value);\n" ++
+                    "          if (sval) {\n" ++
+                    "            var ares = checkInlineStyleCsp(docCsp, '', true);\n" ++
+                    "            if (!ares.allowed) {\n" ++
+                    "              var asample = ares.reportSample ? sval.slice(0, 40) : '';\n" ++
+                    "              _inStyleCspClear = true;\n" ++
+                    "              try { orig.call(this, name, ''); } finally { _inStyleCspClear = false; }\n" ++
+                    "              dispatchStyleCspViolation(this, 'inline', 'style-src-attr', 'style-src-attr', asample, ares.originalPolicy || docCsp);\n" ++
+                    "              return;\n" ++
+                    "            }\n" ++
+                    "          }\n" ++
+                    "        }\n" ++
+                    "      }\n" ++
+                    "      return orig.apply(this, arguments);\n" ++
+                    "    };\n" ++
+                    "    try { w.__capsurf_style_csp_wrapped = true; } catch (_esa1) {}\n" ++
+                    "    _origSetAttrMap.push({ orig: orig, wrapped: w });\n" ++
+                    "    try { proto.setAttribute = w; } catch (_esa2) {}\n" ++
+                    "  }\n" ++
+                    "  var wrappedSetters = [];\n" ++
+                    "  function wrapStyleTextProp(proto, prop) {\n" ++
+                    "    var cur = proto;\n" ++
+                    "    var depth = 0;\n" ++
+                    "    while (cur && depth < 16) {\n" ++
+                    "      var desc = null;\n" ++
+                    "      try { desc = Object.getOwnPropertyDescriptor(cur, prop); } catch (_edp) {}\n" ++
+                    "      if (desc && typeof desc.set === 'function') {\n" ++
+                    "        if (prop === 'textContent' && !_origTextContentSetter) _origTextContentSetter = desc.set;\n" ++
+                    "        if (desc.configurable !== false && !desc.set.__capsurf_style_csp_wrapped) {\n" ++
+                    "          var seen = false;\n" ++
+                    "          for (var si = 0; si < wrappedSetters.length; si++) {\n" ++
+                    "            if (wrappedSetters[si] === desc.set) { seen = true; break; }\n" ++
+                    "          }\n" ++
+                    "          if (!seen) {\n" ++
+                    "            wrappedSetters.push(desc.set);\n" ++
+                    "            (function(targetProto, pName, pDesc) {\n" ++
+                    "              var origSet = pDesc.set;\n" ++
+                    "              var newSet = function(val) {\n" ++
+                    "                if (!_inStyleCspClear && this && this.nodeType === 1 && String(this.localName || this.tagName || '').toLowerCase() === 'style' && isStyleConnected(this)) {\n" ++
+                    "                  var docCsp = getStyleCspText();\n" ++
+                    "                  if (docCsp) {\n" ++
+                    "                    var res = checkInlineStyleCsp(docCsp, getStyleNonce(this), false);\n" ++
+                    "                    if (!res.allowed) {\n" ++
+                    "                      var raw = String(val == null ? '' : val);\n" ++
+                    "                      var sample = res.reportSample ? raw.slice(0, 40) : '';\n" ++
+                    "                      _inStyleCspClear = true;\n" ++
+                    "                      try { origSet.call(this, ''); } finally { _inStyleCspClear = false; }\n" ++
+                    "                      dispatchStyleCspViolation(this, 'inline', 'style-src-elem', 'style-src-elem', sample, res.originalPolicy || docCsp);\n" ++
+                    "                      fireStyleErrorEvent(this);\n" ++
+                    "                      return;\n" ++
+                    "                    }\n" ++
+                    "                  }\n" ++
+                    "                }\n" ++
+                    "                return origSet.call(this, val);\n" ++
+                    "              };\n" ++
+                    "              try { newSet.__capsurf_style_csp_wrapped = true; } catch (_es1) {}\n" ++
+                    "              try {\n" ++
+                    "                Object.defineProperty(targetProto, pName, {\n" ++
+                    "                  get: pDesc.get,\n" ++
+                    "                  set: newSet,\n" ++
+                    "                  enumerable: pDesc.enumerable,\n" ++
+                    "                  configurable: pDesc.configurable\n" ++
+                    "                });\n" ++
+                    "              } catch (_es2) {}\n" ++
+                    "            })(cur, prop, desc);\n" ++
+                    "          }\n" ++
+                    "        }\n" ++
+                    "        break;\n" ++
+                    "      }\n" ++
+                    "      cur = Object.getPrototypeOf(cur);\n" ++
+                    "      depth++;\n" ++
+                    "    }\n" ++
+                    "  }\n" ++
+                    "  for (var pi = 0; pi < protoList.length; pi++) {\n" ++
+                    "    var pr = protoList[pi];\n" ++
+                    "    wrapInsertMethod(pr, 'appendChild', false);\n" ++
+                    "    wrapInsertMethod(pr, 'insertBefore', false);\n" ++
+                    "    wrapInsertMethod(pr, 'append', true);\n" ++
+                    "    wrapInsertMethod(pr, 'prepend', true);\n" ++
+                    "    wrapSetAttribute(pr);\n" ++
+                    "    wrapStyleTextProp(pr, 'innerHTML');\n" ++
+                    "    wrapStyleTextProp(pr, 'innerText');\n" ++
+                    "    wrapStyleTextProp(pr, 'textContent');\n" ++
+                    "  }\n" ++
+                    "})(typeof globalThis !== 'undefined' ? globalThis : this);\n";
+                const sg_val = ctx.evalWithFilename(style_csp_guard_js, "<wpt-csp-style-guard>");
+                if (jsIsException(sg_val)) {
+                    const exc = ctx.getException();
+                    ctx.freeValue(exc);
+                } else {
+                    ctx.freeValue(sg_val);
                 }
             }
         }

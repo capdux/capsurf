@@ -7136,11 +7136,19 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\(function(iframeEl, resolvedUrl, html, opts) {
             \\  opts = opts || {};
             \\  var hasSandbox = false;
-            \\  try { hasSandbox = Boolean(iframeEl && iframeEl.hasAttribute && iframeEl.hasAttribute("sandbox")); } catch (e) {}
+            \\  try {
+            \\    if (iframeEl && iframeEl._initialHasSandbox !== undefined) {
+            \\      hasSandbox = Boolean(iframeEl._initialHasSandbox);
+            \\    } else {
+            \\      hasSandbox = Boolean(iframeEl && iframeEl.hasAttribute && iframeEl.hasAttribute("sandbox"));
+            \\    }
+            \\  } catch (e) {}
             \\  var hasCspSandbox = Boolean(iframeEl && iframeEl._cspSandbox !== undefined && iframeEl._cspSandbox !== null);
             \\  var sandboxTokens = null;
             \\  if (hasSandbox) {
-            \\    var rawSb = (iframeEl.getAttribute && iframeEl.getAttribute("sandbox")) || "";
+            \\    var rawSb = (iframeEl && iframeEl._initialHasSandbox !== undefined && iframeEl._initialSandboxTokens !== undefined && iframeEl._initialSandboxTokens !== null)
+            \\      ? iframeEl._initialSandboxTokens
+            \\      : ((iframeEl.getAttribute && iframeEl.getAttribute("sandbox")) || "");
             \\    sandboxTokens = new Set(String(rawSb).trim().toLowerCase().split(/\s+/).filter(Boolean));
             \\  } else if (hasCspSandbox) {
             \\    var rawCspSb = String(iframeEl._cspSandbox || "").trim().toLowerCase();
@@ -7379,6 +7387,21 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\    }
             \\    if (iframeEl._contentWindow) {
             \\      iframeEl._contentWindow._opaqueSandbox = iframeEl._opaqueSandbox;
+            \\      if (iframeEl._opaqueSandbox) {
+            \\        try {
+            \\          var _sbNav = iframeEl._contentWindow.navigator;
+            \\          if (_sbNav && typeof _sbNav === "object" && _sbNav !== globalThis.navigator) {
+            \\            var _sbDomExCtor = iframeEl._contentWindow.DOMException || globalThis.DOMException;
+            \\            Object.defineProperty(_sbNav, "serviceWorker", {
+            \\              configurable: true,
+            \\              enumerable: true,
+            \\              get: function () {
+            \\                throw new _sbDomExCtor("Failed to read the 'serviceWorker' property from 'Navigator': Service worker is restricted because the document is sandboxed and lacks the 'allow-same-origin' flag.", "SecurityError");
+            \\              }
+            \\            });
+            \\          }
+            \\        } catch (_eSbSw) {}
+            \\      }
             \\      iframeEl._contentWindow.document = newDoc;
             \\      if (iframeEl._hasLoadedDocument && opts.navType !== "back_forward" && opts.navType !== "reload" && iframeEl._contentWindow.navigation && typeof globalThis.__capsurf_nav_sync_history === "function") {
             \\        try {
@@ -8801,6 +8824,22 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
     const iframe_el = unsafe { argv[0] };
     if (!iiIsObjectOrFunction(iframe_el)) return jsUndefined();
     const opts = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+
+    // Snapshot initial sandbox attribute at connection time so later dynamic
+    // modifications do not bypass sandboxing flags for the initial load.
+    const init_sb_existing = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_initialHasSandbox") };
+    const has_init_sb = !jsIsUndefined(init_sb_existing) && !jsIsNull(init_sb_existing);
+    JS_FreeValue(ctx, init_sb_existing);
+    if (!has_init_sb) {
+        const cur_has_sb = iiHasAttribute(ctx, iframe_el, "sandbox");
+        unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_initialHasSandbox", jsBool(cur_has_sb)); }
+        if (cur_has_sb) {
+            const raw_sb = iiGetAttribute(ctx, iframe_el, "sandbox");
+            unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_initialSandboxTokens", raw_sb); }
+        } else {
+            unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_initialSandboxTokens", jsNull()); }
+        }
+    }
 
     // Record monotonic insertion order into Document for indexed child browsing contexts.
     const ord_existing = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_capsurf_bc_order") };

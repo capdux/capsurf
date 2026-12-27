@@ -2367,3 +2367,10 @@
 ### Phase 2952 & 2953 (2026-12-28) — **🚀 连拿 `+8 PASS / 0 回归`，`wpt-tier1` 达 `1,544 / 1,933 (79.88%)`（距 `80%` 仅差 3 文件）**
 - `P2952`：`webrtc/` **5/5 满贯**（+3）、`media-src-blocked-{blob,data}-url`（+2）；`gdb` 4s 秒杀 `getClampedFrameScrollY` ↔ `getComputedStyle` 无限递归超时（补 `inClampFrameScrollY` 与 `sy <= 0` 快退）。
 - `P2953`：`Document-createElement-customized-builtins` **4/4**、`reactions/Animation` **3/3**、`request-idle-callback` **1/1**；单文件回退 `_loadEventFired` 守卫（`374ms` 增量重编），`activeelement-after-focusing-same-site-iframe` 恢复 **2/2 PASS**。
+
+### Phase 2954 (2026-12-28) — **🎉🎉 `wpt-tier1` 突破 `80.0%`（`1,550 / 1,933 = 80.19%`），总计 `13,247 / 13,734 (96.45%)`！**
+- **关键根因**：`wpt_native_runner.cp` 从未 eval `PAGE_RUNTIME_HOOKS_JS` / `PAGE_INSERTED_SCRIPT_HOOKS_JS`；抽离轻量 `<wpt-csp-style-guard>` 后 `style-src`/`style-sample` 4/4 一举全绿（`content-security-policy/` 跃至 **`196/245 = 80.0%`**）；`html_image_iframe_impl.cp` 快照初始 sandbox 属性收复 `sandboxed-iframe-navigator-serviceworker` **4/4**；`history_location_impl.cp` 一行补 `hlIsDocumentStillLoading` 收复 `navigate-location` **1/1**。
+- 本会话从 `1,398` 接手至今已累计净增 **`+152 PASS`**！
+
+### Phase 2955 (2026-12-28) — **🚀 `+2 PASS / 0 回归`，`wpt-tier1` 达 `1,552 / 1,933 (80.29%)`（本会话 `+154 PASS`）**
+- `promise_test` 首个测试同步启动（对齐上游 `testharness.js`），秒收 `empty-default-policy-report-only.html` **4/4 PASS**；`wptNativeCheckLinkCsp` `is_prefetch` 按任意 Fetch 指令放行，拿下 `prefetch-allowed-with-conflicting-permissive-policies.html` **1/1 PASS** 且守住 `prefetch-blocked-by-default*` **2/2** 零回归。

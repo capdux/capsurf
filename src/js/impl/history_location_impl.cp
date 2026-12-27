@@ -868,7 +868,7 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
 
     const same_doc = std.mem.eql(u8, hlSplitBeforeHash(target_url), hlSplitBeforeHash(nav.current_href));
     const is_same_url = std.mem.eql(u8, target_url, nav.current_href);
-    const eff_replace = is_replace || is_same_url;
+    const eff_replace = is_replace || is_same_url || hlIsDocumentStillLoading(ctx, global);
 
     let cur_origin_buf = OwnedBytes.init(alloc);
     let cur_proto_buf = OwnedBytes.init(alloc);

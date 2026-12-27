@@ -7313,7 +7313,15 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
     if (navIsInitialAboutBlank(ctx, cur_entry)) {
         return jsNull();
     }
-    const nt = jsNewString(ctx, "push");
+    let nt = jsNewString(ctx, "push");
+    const last_nt = unsafe { JS_GetPropertyStr(ctx, this_val, "__nav_last_nav_type") };
+    if (!jsIsException(last_nt) && last_nt.tag == JS_TAG_STRING) {
+        JS_FreeValue(ctx, nt);
+        nt = last_nt;
+    } else {
+        if (jsIsException(last_nt)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, last_nt);
+    }
     defer JS_FreeValue(ctx, nt);
     const act = navCreateActivation(ctx, cur_entry, jsNull(), nt);
     if (jsIsException(act)) return act;
@@ -7449,16 +7457,61 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
     const pending_act_url = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_act_pending_url") };
     if (!jsIsException(pending_act_url) && pending_act_url.tag == JS_TAG_STRING && navIsExactSameUrl(ctx, pending_act_url, url_val)) {
         JS_FreeValue(ctx, pending_act_url);
+        const cur_e_sync = unsafe { JS_GetPropertyUint32(ctx, entries, @intCast(cur_idx)) };
+        const new_doc_id = navGetDocId(ctx, cur_e_sync);
+        if (std.mem.eql(u8, effective_nt, "push") || std.mem.eql(u8, effective_nt, "replace") || std.mem.eql(u8, effective_nt, "traverse")) {
+            let need_act = false;
+            const cur_act = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_activation") };
+            if (jsIsException(cur_act) || jsIsUndefined(cur_act) || jsIsNull(cur_act)) {
+                if (jsIsException(cur_act)) JS_FreeValue(ctx, JS_GetException(ctx));
+                need_act = true;
+            } else {
+                const cur_nt = unsafe { JS_GetPropertyStr(ctx, cur_act, "__na_navigationType") };
+                if (!jsIsException(cur_nt) && cur_nt.tag == JS_TAG_STRING) {
+                    let cur_nt_len: usize = 0;
+                    const cur_nt_ptr = wmToStringSlice(ctx, cur_nt, &cur_nt_len);
+                    if (cur_nt_ptr != null) {
+                        const cur_nt_slice = unsafe { cur_nt_ptr.?[0..cur_nt_len] };
+                        if (!std.mem.eql(u8, cur_nt_slice, effective_nt)) {
+                            need_act = true;
+                        }
+                        JS_FreeCString(ctx, cur_nt_ptr);
+                    }
+                } else {
+                    if (jsIsException(cur_nt)) JS_FreeValue(ctx, JS_GetException(ctx));
+                    need_act = true;
+                }
+                JS_FreeValue(ctx, cur_nt);
+            }
+            JS_FreeValue(ctx, cur_act);
+            if (need_act && cur_e_sync.tag == JS_TAG_OBJECT) {
+                let prev_url = unsafe { JS_GetPropertyStr(ctx, prev_entry, "__nhe_url") };
+                if (jsIsException(prev_url)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                    prev_url = jsNewString(ctx, "");
+                }
+                const same_origin = !prev_is_initial_blank && navIsSameOriginUrl(ctx, prev_url, url_val);
+                JS_FreeValue(ctx, prev_url);
+                const act_from = if (same_origin) prev_entry else jsNull();
+                const act = navCreateActivation(ctx, cur_e_sync, act_from, effective_nt_val);
+                if (!jsIsException(act)) {
+                    unsafe {
+                        * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_activation", act, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                    }
+                } else {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                }
+            }
+            unsafe {
+                * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_last_nav_type", JS_DupValue(ctx, effective_nt_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            }
+        }
+        JS_FreeValue(ctx, cur_e_sync);
         unsafe {
             * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_act_pending_url", jsUndefined(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
             if (cur_doc_sync.tag == JS_TAG_OBJECT) {
                 * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_act_doc", JS_DupValue(ctx, cur_doc_sync), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
             }
-        }
-        const cur_e_sync = unsafe { JS_GetPropertyUint32(ctx, entries, @intCast(cur_idx)) };
-        const new_doc_id = navGetDocId(ctx, cur_e_sync);
-        JS_FreeValue(ctx, cur_e_sync);
-        unsafe {
             * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_cur_doc_id", jsInt(new_doc_id), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         }
         navUpdateSameDocumentFlags(ctx, entries, new_doc_id);
@@ -7685,6 +7738,9 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
                 }
             } else {
                 JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+            unsafe {
+                * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_last_nav_type", JS_DupValue(ctx, effective_nt_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
             }
             if (cur_doc_sync.tag == JS_TAG_OBJECT) {
                 unsafe {
