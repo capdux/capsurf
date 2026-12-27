@@ -2829,7 +2829,7 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\    var isSameDocHash = !!(curNoHash && resNoHash === curNoHash && (String(resolved).indexOf("#") !== -1 || String(current).indexOf("#") !== -1));
             \\    var isHashChange = !!(isSameDocHash && current !== resolved);
             \\    var navType = navMode === "reload" ? "reload" : (navMode === "replace" ? "replace" : "push");
-            \\    if (!loc._capsurf_inHistoryRestore && contentWindow && contentWindow.navigation && typeof contentWindow.navigation.dispatchEvent === "function") {
+            \\    if (!loc._capsurf_inHistoryRestore && !(contentWindow && contentWindow.__capsurf_skip_nav_sync) && contentWindow && contentWindow.navigation && typeof contentWindow.navigation.dispatchEvent === "function") {
             \\      var targetNav = contentWindow.navigation;
             \\      var NavEvCtor = (contentWindow && contentWindow.NavigateEvent) ||
             \\        (typeof globalThis !== "undefined" && globalThis.NavigateEvent);
@@ -2887,11 +2887,15 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\            });
             \\            Object.defineProperty(nev, "__nav_trusted", { value: true, configurable: true, writable: true });
             \\            Object.defineProperty(nev, "__nav_owner", { value: targetNav, configurable: true, writable: true });
+            \\            Object.defineProperty(nev, "__nav_dispatching", { value: true, configurable: true, writable: true });
             \\          } catch (_eNavNew) { nev = null; }
             \\          if (nev) {
             \\            try {
             \\              targetNav.dispatchEvent(nev);
             \\            } catch (_eNavDisp) {}
+            \\            finally {
+            \\              try { Object.defineProperty(nev, "__nav_dispatching", { value: false, configurable: true, writable: true }); } catch (_eNavDispF) {}
+            \\            }
             \\            if (nev.defaultPrevented) {
             \\              return;
             \\            }
@@ -7561,19 +7565,24 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  if (!iframeEl._contentWindow) {
             \\    globalThis.__capsurf_getOrCreateIframeWindow(iframeEl, { skipInitialNavigation: true });
             \\  } else if ((iframeEl._hasLoadedDocument || (iframeEl._isTopLevelPopup && iframeEl._navSeq > 0)) && !isJsUrlEarly && typeof iframeEl._contentWindow.dispatchEvent === "function") {
+            \\    iframeEl._contentWindow._nav_unloading = true;
             \\    try {
-            \\      var buEv = null;
-            \\      if (typeof BeforeUnloadEvent === "function") {
-            \\        try { buEv = new BeforeUnloadEvent("beforeunload", { bubbles: false, cancelable: true }); } catch (_eBu) {}
-            \\      }
-            \\      if (!buEv) buEv = new Event("beforeunload", { bubbles: false, cancelable: true });
-            \\      iframeEl._contentWindow.dispatchEvent(buEv);
-            \\    } catch (e) {}
-            \\    __unloadStart = Date.now();
-            \\    try {
-            \\      iframeEl._contentWindow.dispatchEvent(new Event("unload", { bubbles: false, cancelable: false }));
-            \\    } catch (e) {}
-            \\    __unloadEnd = Date.now();
+            \\      try {
+            \\        var buEv = null;
+            \\        if (typeof BeforeUnloadEvent === "function") {
+            \\          try { buEv = new BeforeUnloadEvent("beforeunload", { bubbles: false, cancelable: true }); } catch (_eBu) {}
+            \\        }
+            \\        if (!buEv) buEv = new Event("beforeunload", { bubbles: false, cancelable: true });
+            \\        iframeEl._contentWindow.dispatchEvent(buEv);
+            \\      } catch (e) {}
+            \\      __unloadStart = Date.now();
+            \\      try {
+            \\        iframeEl._contentWindow.dispatchEvent(new Event("unload", { bubbles: false, cancelable: false }));
+            \\      } catch (e) {}
+            \\      __unloadEnd = Date.now();
+            \\    } finally {
+            \\      iframeEl._contentWindow._nav_unloading = false;
+            \\    }
             \\    if (__unloadEnd < __unloadStart) __unloadEnd = __unloadStart;
             \\    __hasUnloadTiming = true;
             \\    if (typeof iframeEl._contentWindow._capsurf_resetForNewDocument === "function") {

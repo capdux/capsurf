@@ -1369,7 +1369,7 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
     if (isInstanceOfGlobal(ctx, v, "URL") || isInstanceOfGlobal(ctx, v, "URLSearchParams")) {
         return webidlThrowDOMException(ctx, "URL and URLSearchParams objects cannot be cloned.", "DataCloneError");
     }
-    if (isInstanceOfGlobal(ctx, v, "Response") || isInstanceOfGlobal(ctx, v, "Request") || isInstanceOfGlobal(ctx, v, "Headers")) {
+    if (isInstanceOfGlobal(ctx, v, "Response") || isInstanceOfGlobal(ctx, v, "Request") || isInstanceOfGlobal(ctx, v, "Headers") || isInstanceOfGlobal(ctx, v, "Node")) {
         return webidlThrowDOMException(ctx, "Platform object cannot be cloned.", "DataCloneError");
     }
     {

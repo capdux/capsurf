@@ -2803,6 +2803,23 @@ fn navIsDetached(ctx: *JSContext, nav_obj: JSValue): bool {
     return false;
 }
 
+fn navIsUnloading(ctx: *JSContext, nav_obj: JSValue): bool {
+    if (nav_obj.tag != JS_TAG_OBJECT) return false;
+    const rg = navGetRealmGlobal(ctx, nav_obj);
+    defer JS_FreeValue(ctx, rg);
+    if (rg.tag == JS_TAG_OBJECT) {
+        const ru = unsafe { JS_GetPropertyStr(ctx, rg, "_nav_unloading") };
+        if (jsIsException(ru)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            const res = jsToBool(ctx, ru);
+            JS_FreeValue(ctx, ru);
+            if (res) return true;
+        }
+    }
+    return false;
+}
+
 fn navIsInitialAboutBlank(ctx: *JSContext, cur_entry: JSValue): bool {
     if (cur_entry.tag != JS_TAG_OBJECT) return false;
     const uv = unsafe { JS_GetPropertyStr(ctx, cur_entry, "__nhe_url") };
@@ -4159,6 +4176,18 @@ fn navIsSameDocument(ctx: *JSContext, cur_url_val: JSValue, target_url_val: JSVa
     return std.mem.eql(u8, cs[0..c_hash], ts[0..t_hash]);
 }
 
+fn navIsExactSameUrl(ctx: *JSContext, cur_url_val: JSValue, target_url_val: JSValue): bool {
+    let c_len: usize = 0;
+    const c_ptr = wmToStringSlice(ctx, cur_url_val, &c_len);
+    if (c_ptr == null) return false;
+    defer JS_FreeCString(ctx, c_ptr);
+    let t_len: usize = 0;
+    const t_ptr = wmToStringSlice(ctx, target_url_val, &t_len);
+    if (t_ptr == null) return false;
+    defer JS_FreeCString(ctx, t_ptr);
+    return std.mem.eql(u8, unsafe { c_ptr.?[0..c_len] }, unsafe { t_ptr.?[0..t_len] });
+}
+
 fn navUpdateLocationHash(ctx: *JSContext, realm_g: JSValue, target_url_val: JSValue) {
     let t_len: usize = 0;
     const t_ptr = wmToStringSlice(ctx, target_url_val, &t_len);
@@ -4673,7 +4702,13 @@ fn navPerformNavigationWithCaps(
                 return navMakeResultPair(ctx, realm_g, pending_committed, pending_finished);
             }
             JS_FreeValue(ctx, nt_val);
+            if (realm_g.tag == JS_TAG_OBJECT) {
+                unsafe { * = JS_DefinePropertyValueStr(ctx, realm_g, "_nav_unloading", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+            }
             navDispatchSimpleEvent(ctx, realm_g, "pagehide");
+            if (realm_g.tag == JS_TAG_OBJECT) {
+                unsafe { * = JS_DefinePropertyValueStr(ctx, realm_g, "_nav_unloading", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+            }
             navMaybeNavigateIframe(ctx, g, realm_g, target_url_val, nt_slice);
             if (has_outer) return jsUndefined();
             const pending_committed = navMakePendingPromiseInRealm(ctx, realm_g);
@@ -5152,6 +5187,9 @@ fn navMakeResult(ctx: *JSContext): JSValue {
     if (navIsDetached(ctx, this_val)) {
         return navMakeRejectedResultForNav(ctx, this_val, "InvalidStateError", "Cannot navigate in a detached window.");
     }
+    if (navIsUnloading(ctx, this_val)) {
+        return navMakeRejectedResultForNav(ctx, this_val, "InvalidStateError", "Cannot navigate during unload.");
+    }
 
     if (is_auto) {
         let c_len: usize = 0;
@@ -5171,7 +5209,10 @@ fn navMakeResult(ctx: *JSContext): JSValue {
     const new_id = jsNewString(ctx, navNextUid("nav-id", id_buf[0..]));
     defer JS_FreeValue(ctx, new_id);
 
-    const same_doc = navIsSameDocument(ctx, cur_url, resolved_url);
+    let same_doc = navIsSameDocument(ctx, cur_url, resolved_url);
+    if (!is_replace && same_doc && navIsExactSameUrl(ctx, cur_url, resolved_url)) {
+        same_doc = false;
+    }
     if (is_replace) {
         const key_val = unsafe { JS_GetPropertyStr(ctx, cur_entry, "__nhe_key") };
         defer JS_FreeValue(ctx, key_val);
@@ -5236,6 +5277,9 @@ fn navMakeResult(ctx: *JSContext): JSValue {
     if (navIsDetached(ctx, this_val)) {
         return navMakeRejectedResultForNav(ctx, this_val, "InvalidStateError", "Cannot reload in a detached window.");
     }
+    if (navIsUnloading(ctx, this_val)) {
+        return navMakeRejectedResultForNav(ctx, this_val, "InvalidStateError", "Cannot navigate during unload.");
+    }
     return navPerformNavigation(ctx, this_val, "reload", cur_url, cur_idx, cur_key, cur_id, state_val, has_state, info_val, false);
 }
 
@@ -5275,6 +5319,52 @@ fn navMakeResult(ctx: *JSContext): JSValue {
     }
     let target_idx: i32 = 0;
     * = unsafe { JS_ToInt32(ctx, &target_idx, idx_v) };
+    const entries = navEnsureEntries(ctx, nav_obj);
+    let key_found = false;
+    if (!jsIsException(entries)) {
+        defer JS_FreeValue(ctx, entries);
+        let key_len: usize = 0;
+        const key_ptr = wmToStringSlice(ctx, t_key, &key_len);
+        if (key_ptr != null) {
+            defer JS_FreeCString(ctx, key_ptr);
+            const want_key = unsafe { key_ptr.?[0..key_len] };
+            const n = navGetArrayLen(ctx, entries);
+            let i: u32 = 0;
+            while (i < n) : (i += 1) {
+                const e = unsafe { JS_GetPropertyUint32(ctx, entries, i) };
+                const ek = unsafe { JS_GetPropertyStr(ctx, e, "__nhe_key") };
+                let ek_len: usize = 0;
+                const ek_ptr = wmToStringSlice(ctx, ek, &ek_len);
+                if (ek_ptr != null) {
+                    if (std.mem.eql(u8, unsafe { ek_ptr.?[0..ek_len] }, want_key)) {
+                        target_idx = @intCast(i);
+                        key_found = true;
+                    }
+                    JS_FreeCString(ctx, ek_ptr);
+                }
+                JS_FreeValue(ctx, ek);
+                JS_FreeValue(ctx, e);
+                if (key_found) break;
+            }
+        }
+    } else {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    if (!key_found) {
+        const realm_g = navGetRealmGlobal(ctx, nav_obj);
+        defer JS_FreeValue(ctx, realm_g);
+        const exc = navMakeDOMExceptionInRealm(ctx, realm_g, "The navigation entry was removed.", "AbortError");
+        let a1: [1]JSValue = [exc];
+        const r1 = unsafe { JS_Call(ctx, rej_c, jsUndefined(), 1, @ptrCast(&a1[0])) };
+        if (jsIsException(r1)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r1);
+        let a2: [1]JSValue = [exc];
+        const r2 = unsafe { JS_Call(ctx, rej_f, jsUndefined(), 1, @ptrCast(&a2[0])) };
+        if (jsIsException(r2)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r2);
+        JS_FreeValue(ctx, exc);
+        return jsUndefined();
+    }
     const same_doc = jsToBool(ctx, same_v);
     const rv = navPerformNavigationWithCaps(
         ctx,
@@ -5314,6 +5404,9 @@ fn navMakeResult(ctx: *JSContext): JSValue {
 }
 
 fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, target_idx: i32, info_val: JSValue): JSValue {
+    if (navIsUnloading(ctx, nav_obj)) {
+        return navMakeRejectedResultForNav(ctx, nav_obj, "InvalidStateError", "Cannot navigate during unload.");
+    }
     const cur_idx = navGetCurrentIndex(ctx, nav_obj);
     const cur_entry = unsafe { JS_GetPropertyUint32(ctx, entries, @intCast(cur_idx)) };
     defer JS_FreeValue(ctx, cur_entry);
