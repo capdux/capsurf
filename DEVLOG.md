@@ -2305,3 +2305,10 @@
 - **SW `claim` & `url-parsing` 双转绿**：`qjs_sw_container_get_controller` 遍历 `_sw_regs` 按同 `_sw_storage_key` 选取最长匹配 scope 且允许未激活更长 scope 阻断短 scope（`claim-not-using-registration.https.html` 2/2）；默认 scope 相对 `abs_url_v` 解析 `"./"`（`url-parsing.https.html` 3/3）。
 - **回归即撤**：`html_element_impl.cp` 外层 `document.readyState === "loading"` 门控误伤 `activeelement-after-focusing-same-site-iframe.html`（`2/2 -> 1/2`），当轮回退恢复 **2/2 PASS**。
 - **推进中**：`CustomElementRegistry-upgrade.html` `2->3/5`、`cached-image-gets-single-entry.html` `7->4` 条、`performance-timeline.https.html` `undefined->NaN`。
+
+### Phase 2940 (2026-12-28) — **单轮 `+9 PASS / 0 回归`，`wpt-tier1` 达 `1,419 / 1,933 (73.41%)`，总计 `13,116 / 13,734 (95.50%)`**
+- **三大关键根因收官**：
+  1. `qjs_helper_attach_internals`（`html_element_impl.cp`）补查 scoped `CustomElementRegistry` 的 `by_ctor_map`，一举收官 `CustomElementRegistry-upgrade.html` **5/5**。
+  2. SW polyfill `g.Response.prototype.formData()`（`session_hooks.cp`）补齐，一举收官 `fetch-event-respond-with-custom-response.https.html` **11/11**。
+  3. `wpt_native_runner.cp` `wptCspStripUrlForReport` + 动态 `img.src` CSP setter 拦截 + 内联脚本行号 `\n` 填充，一举拿下 **6 条** CSP `rem 1`。
+- **备忘**：`cap:col.OwnedBytes` 方法为 `reserve` / `appendByte` / `appendSlice` / `asSlice`（无 `ensureTotalCapacity`/`append`）。

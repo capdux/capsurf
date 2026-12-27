@@ -4414,6 +4414,48 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        g.Response.prototype.json = function() {\n" ++
     "          return this.text().then(function(t) { return JSON.parse(t); });\n" ++
     "        };\n" ++
+    "        g.Response.prototype.formData = function() {\n" ++
+    "          var ct = String((this.headers && typeof this.headers.get === 'function' ? this.headers.get('content-type') : '') || '');\n" ++
+    "          return this.text().then(function(txt) {\n" ++
+    "            var fd = new g.FormData();\n" ++
+    "            var lower = ct.toLowerCase();\n" ++
+    "            if (lower.indexOf('application/x-www-form-urlencoded') !== -1) {\n" ++
+    "              if (typeof g.URLSearchParams === 'function') {\n" ++
+    "                var usp = new g.URLSearchParams(txt);\n" ++
+    "                usp.forEach(function(v, k) { fd.append(k, v); });\n" ++
+    "                return fd;\n" ++
+    "              }\n" ++
+    "              var qs = txt.length > 0 ? txt.split('&') : [];\n" ++
+    "              for (var qi = 0; qi < qs.length; qi++) {\n" ++
+    "                var eq = qs[qi].indexOf('=');\n" ++
+    "                if (eq >= 0) fd.append(decodeURIComponent(qs[qi].slice(0, eq).replace(/\\+/g, ' ')), decodeURIComponent(qs[qi].slice(eq + 1).replace(/\\+/g, ' ')));\n" ++
+    "                else if (qs[qi].length > 0) fd.append(decodeURIComponent(qs[qi].replace(/\\+/g, ' ')), '');\n" ++
+    "              }\n" ++
+    "              return fd;\n" ++
+    "            }\n" ++
+    "            var m = /boundary=(?:\"([^\"]+)\"|([^;\\s]+))/i.exec(ct);\n" ++
+    "            if (!m) throw new TypeError('Invalid MIME type for formData()');\n" ++
+    "            var boundary = '--' + (m[1] || m[2]);\n" ++
+    "            var sections = txt.split(boundary);\n" ++
+    "            for (var si = 1; si < sections.length; si++) {\n" ++
+    "              var sec = sections[si];\n" ++
+    "              if (sec.indexOf('--') === 0) break;\n" ++
+    "              if (sec.indexOf('\\r\\n') === 0) sec = sec.slice(2);\n" ++
+    "              else if (sec.indexOf('\\n') === 0) sec = sec.slice(1);\n" ++
+    "              var sepIdx = sec.indexOf('\\r\\n\\r\\n');\n" ++
+    "              var sepLen = 4;\n" ++
+    "              if (sepIdx === -1) { sepIdx = sec.indexOf('\\n\\n'); sepLen = 2; }\n" ++
+    "              if (sepIdx === -1) continue;\n" ++
+    "              var hdrPart = sec.slice(0, sepIdx);\n" ++
+    "              var bodyPart = sec.slice(sepIdx + sepLen);\n" ++
+    "              if (bodyPart.slice(-2) === '\\r\\n') bodyPart = bodyPart.slice(0, -2);\n" ++
+    "              else if (bodyPart.slice(-1) === '\\n') bodyPart = bodyPart.slice(0, -1);\n" ++
+    "              var nm = /name=\"([^\"]*)\"/i.exec(hdrPart);\n" ++
+    "              if (nm) fd.append(nm[1], bodyPart);\n" ++
+    "            }\n" ++
+    "            return fd;\n" ++
+    "          });\n" ++
+    "        };\n" ++
     "        g.Response.prototype.clone = function() {\n" ++
     "          var initBody = this._rawBytes ? this._rawBytes.slice() : (this._rawBlob ? this._rawBlob : this._body);\n" ++
     "          var c = new g.Response(initBody, { status: this.status, statusText: this.statusText, url: this.url, headers: this.headers, _allowAnyStatus: true });\n" ++

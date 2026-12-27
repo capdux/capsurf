@@ -2597,10 +2597,22 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, registry_val: JSVa
     if (!heRequireElementBrand(ctx, this_val)) {
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
-    const state = getCeRealmState(ctx) orelse return jsUndefined();
+    const global_state = getCeRealmState(ctx) orelse return jsUndefined();
     const ctor = unsafe { JS_GetPropertyStr(ctx, this_val, "constructor") };
     defer JS_FreeValue(ctx, ctor);
-    const def = jsCollGet(ctx, state.by_ctor_map, ctor);
+    let state: *CeRealmState = global_state;
+    const node_reg = getNodeCustomElementRegistry(ctx, this_val);
+    if (isObjectOrFunction(node_reg)) {
+        if (scoped_state := getCerState(ctx, node_reg)) {
+            state = scoped_state;
+        }
+    }
+    JS_FreeValue(ctx, node_reg);
+    let def = jsCollGet(ctx, state.by_ctor_map, ctor);
+    if (!isObjectOrFunction(def) && state != global_state) {
+        JS_FreeValue(ctx, def);
+        def = jsCollGet(ctx, global_state.by_ctor_map, ctor);
+    }
     defer JS_FreeValue(ctx, def);
     if (!isObjectOrFunction(def)) {
         return webidlThrowDOMException(ctx, "Failed to execute 'attachInternals' on 'HTMLElement': The target element is not a custom element.", "NotSupportedError");
@@ -2619,7 +2631,7 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, registry_val: JSVa
     if (is_disabled) {
         return webidlThrowDOMException(ctx, "Failed to execute 'attachInternals' on 'HTMLElement': ElementInternals are disabled for this custom element.", "NotSupportedError");
     }
-    if (jsCollHas(ctx, state.internals_map, this_val)) {
+    if (jsCollHas(ctx, global_state.internals_map, this_val)) {
         return webidlThrowDOMException(ctx, "Failed to execute 'attachInternals' on 'HTMLElement': ElementInternals for the specified element was already attached.", "NotSupportedError");
     }
     const form_assoc_v = unsafe { JS_GetPropertyStr(ctx, def, "formAssociated") };
@@ -2627,7 +2639,7 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, registry_val: JSVa
     JS_FreeValue(ctx, form_assoc_v);
     const internals = createElementInternalsInstance(ctx, this_val, form_assoc);
     if (jsIsException(internals)) return internals;
-    jsCollSet(ctx, state.internals_map, this_val, internals);
+    jsCollSet(ctx, global_state.internals_map, this_val, internals);
     return internals;
 }
 
@@ -2867,6 +2879,33 @@ fn isDialogOpen(ctx: *JSContext, el: JSValue): bool {
     jsCollSet(ctx, state.dialog_modal_map, this_val, jsBool(true));
     unsafe { * = JS_SetPropertyStr(ctx, this_val, "_isModalDialog", jsBool(true)); }
     callElSetAttr(ctx, this_val, "open", "");
+    // HTML dialog focusing steps: focus the modal dialog in its ownerDocument.
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    let doc = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+    if (!isObjectOrFunction(doc)) {
+        JS_FreeValue(ctx, doc);
+        doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    }
+    defer JS_FreeValue(ctx, doc);
+    if (isObjectOrFunction(doc)) {
+        const prev_active = unsafe { JS_GetPropertyStr(ctx, doc, "_activeElement") };
+        const already_active = heIsSameObj(prev_active, this_val);
+        if (!already_active) {
+            unsafe { * = JS_SetPropertyStr(ctx, doc, "_activeElement", JS_DupValue(ctx, this_val)); }
+            const seq_v = unsafe { JS_GetPropertyStr(ctx, doc, "_focusChangeSeq") };
+            let seq: i32 = 0;
+            if (seq_v.tag == JS_TAG_INT) * = unsafe { JS_ToInt32(ctx, &seq, seq_v) };
+            JS_FreeValue(ctx, seq_v);
+            unsafe { * = JS_SetPropertyStr(ctx, doc, "_focusChangeSeq", jsInt(seq +% 1)); }
+            heSyncFocusedNode(ctx, global, this_val);
+            if (isObjectOrFunction(prev_active)) {
+                heDispatchFocusEvent(ctx, prev_active, "blur", false, this_val);
+            }
+            heDispatchFocusEvent(ctx, this_val, "focus", false, prev_active);
+        }
+        JS_FreeValue(ctx, prev_active);
+    }
     return jsUndefined();
 }
 

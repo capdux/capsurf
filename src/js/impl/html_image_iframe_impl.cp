@@ -6738,22 +6738,10 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      if (oDoc && typeof oDoc === "object") {
             \\        try { oDoc._activeElement = iframeEl; } catch (_) {}
             \\      }
-            \\      g.__capsurf_focused_window = contentWindow;
-            \\      var stFn = (typeof g.setTimeout === "function") ? g.setTimeout : null;
-            \\      if (stFn) {
-            \\        stFn(function () {
-            \\          try {
-            \\            var iDoc = contentWindow.document;
-            \\            var iBody = iDoc && iDoc.body;
-            \\            if (iBody && typeof iBody.dispatchEvent === "function") {
-            \\              var FeCtor = contentWindow.FocusEvent || g.FocusEvent || contentWindow.Event || g.Event;
-            \\              if (typeof FeCtor === "function") {
-            \\                var fev = new FeCtor("focus", { bubbles: false, cancelable: false });
-            \\                iBody.dispatchEvent(fev);
-            \\              }
-            \\            }
-            \\          } catch (_) {}
-            \\        }, 0);
+            \\      if (typeof g.__capsurf_switchFocusedWindow === "function") {
+            \\        g.__capsurf_switchFocusedWindow(contentWindow);
+            \\      } else {
+            \\        g.__capsurf_focused_window = contentWindow;
             \\      }
             \\      return;
             \\    }
