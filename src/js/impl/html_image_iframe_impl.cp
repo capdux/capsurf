@@ -4237,6 +4237,9 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\        frameHistoryState = null;
             \\      },
             \\      pushState: function (state, unused, url) {
+            \\        if (!win.__capsurf_sw_creation_url) {
+            \\          win.__capsurf_sw_creation_url = (win.location && win.location.href) || "";
+            \\        }
             \\        applyFrameHistoryUrl(url);
             \\        var curUrl = (win.location && win.location.href) || frameHistoryEntries[frameHistoryIdx].url;
             \\        frameHistoryEntries.length = frameHistoryIdx + 1;
@@ -4248,6 +4251,9 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\        }
             \\      },
             \\      replaceState: function (state, unused, url) {
+            \\        if (!win.__capsurf_sw_creation_url) {
+            \\          win.__capsurf_sw_creation_url = (win.location && win.location.href) || "";
+            \\        }
             \\        applyFrameHistoryUrl(url);
             \\        var curUrl = (win.location && win.location.href) || frameHistoryEntries[frameHistoryIdx].url;
             \\        frameHistoryEntries[frameHistoryIdx] = { state: state, url: curUrl };

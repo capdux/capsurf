@@ -2422,3 +2422,6 @@
 ### Phase 2971 (2026-12-28) — **🎉🎉 `fetch-event-referrer-policy` `42/42` 满绿！总计突破 `13,300`（`13,301 / 13,734 = 96.85%`）！**
 - `qjs_fetch` 按 `this_val.location.href` 解析相对 `init.referrer` 一举清零最后 7 条子测试（`fetch-event-referrer-policy` **42/42**、`fetch-event` **43/43**、`fetch-event-redirect` **56/56** 三大 SW 测试全部满绿！）。
 - 同步收官 `non-nonceable-elements` **10/10**、`iframe-csp-attribute` **4/4** 与免费收割 `service-worker-sandbox` **8/8**（`content-security-policy/` 达 **`213 / 245 = 86.9%`**！）。
+
+### Phase 2972 (2026-12-28) — **🏆 `9/9` 满分全扫（+4/4 目标 + 5/5 回归），`wpt-tier1` 达 `1,608 / 1,933 (83.19%)`（本会话 `+210 PASS`）**
+- `service-workers/` 三连满绿：`fetch-event-handled` **8/8**、`fetch-event-after-navigation-within-page` **2/2**、`fetch-waits-for-activate` **2/2**（`75 / 193`！）；`content-security-policy/`：`script-nonces-hidden` **12/12**（`214 / 245 = 87.3%`！）。

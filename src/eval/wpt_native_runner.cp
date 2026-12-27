@@ -15010,6 +15010,46 @@ fn wptUpgradeParserCustomElement(ctx: *JsContext, dc: *JsDomContext, doc: *const
     // Perform microtask checkpoint immediately when stack is empty inside the parser
     ctx.drainJobs();
 
+    // Hide parser-inserted nonce on custom elements after upgrade/microtask checkpoint
+    // so attributeChangedCallback sees ("nonce", null, val) -> connectedCallback -> ("nonce", val, "").
+    const get_attr_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, el, "getAttribute") };
+    if (JS_IsFunction(ctx.raw_ctx, get_attr_fn)) {
+        const nonce_name_s = "nonce";
+        const nonce_name_v = unsafe { JS_NewStringLen(ctx.raw_ctx, nonce_name_s.ptr, nonce_name_s.len) };
+        let ngargs: [1]JSValue = [nonce_name_v];
+        const cur_nonce_v = unsafe { JS_Call(ctx.raw_ctx, get_attr_fn, el, 1, @ptrCast(&ngargs[0])) };
+        if (jsIsException(cur_nonce_v)) {
+            ctx.freeValue(ctx.getException());
+        } else {
+            if (cur_nonce_v.tag == JS_TAG_STRING) {
+                let nlen: usize = 0;
+                const nptr = JS_ToCStringLen2(ctx.raw_ctx, &nlen, cur_nonce_v, 0);
+                if (nptr != null) {
+                    JS_FreeCString(ctx.raw_ctx, nptr);
+                }
+                if (nlen > 0) {
+                    const set_attr_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, el, "setAttribute") };
+                    if (JS_IsFunction(ctx.raw_ctx, set_attr_fn)) {
+                        const empty_s = "";
+                        const empty_v = unsafe { JS_NewStringLen(ctx.raw_ctx, empty_s.ptr, 0) };
+                        let nsargs: [2]JSValue = [nonce_name_v, empty_v];
+                        const sr = unsafe { JS_Call(ctx.raw_ctx, set_attr_fn, el, 2, @ptrCast(&nsargs[0])) };
+                        if (jsIsException(sr)) ctx.freeValue(ctx.getException()) else ctx.freeValue(sr);
+                        ctx.freeValue(empty_v);
+                    }
+                    ctx.freeValue(set_attr_fn);
+                    // setAttribute("nonce", "") overwrites _cryptographicNonce with ""; restore the parser-inserted nonce.
+                    unsafe {
+                        * = JS_DefinePropertyValueStr(ctx.raw_ctx, el, "_cryptographicNonce", JS_DupValue(ctx.raw_ctx, cur_nonce_v), 3);
+                    }
+                }
+            }
+            ctx.freeValue(cur_nonce_v);
+        }
+        ctx.freeValue(nonce_name_v);
+    }
+    ctx.freeValue(get_attr_fn);
+
     // Post-construction conformance check: no new attributes may be added during construction/microtasks
     let after_attr_len: i32 = 0;
     const after_attrs_v = unsafe { JS_GetPropertyStr(ctx.raw_ctx, el, "attributes") };

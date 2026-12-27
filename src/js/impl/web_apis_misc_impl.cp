@@ -838,9 +838,12 @@ fn swBuildRegKey(ctx: *JSContext, storage_key: []const u8, scope_v: JSValue): JS
             JS_FreeValue(ctx, old_active);
         }
         * = cwDispatchEvent(ctx, sw, "statechange", false);
-        swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 3);
+        if (!swWaitForHostActivated(ctx, reg, sw, store, storage_key_v)) {
+            swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 3);
+        }
     } else if (magic == 3) {
         if (!swStrPropEquals(ctx, sw, "state", "activating")) return jsUndefined();
+        if (swWaitForHostActivated(ctx, reg, sw, store, storage_key_v)) return jsUndefined();
         const act_gen = swBumpGen(ctx);
         unsafe {
             * = JS_SetPropertyStr(ctx, sw, "state", jsNewString(ctx, "activated"));
@@ -850,6 +853,53 @@ fn swBuildRegKey(ctx: *JSContext, storage_key: []const u8, scope_v: JSValue): JS
         swResolveReady(ctx, store, storage_key_v, reg);
     }
     return jsUndefined();
+}
+
+fn swWaitForHostActivated(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSValue, storage_key_v: JSValue): bool {
+    const wid = swGetGenProp(ctx, sw, "_sw_worker_id");
+    if (wid <= 0) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const is_act_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_host_is_activating") };
+    if (jsIsException(is_act_fn)) {
+        swClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, is_act_fn);
+    if (!JS_IsFunction(ctx, is_act_fn)) return false;
+    let qargs: [1]JSValue = [jsInt(wid)];
+    const is_act_v = unsafe { JS_Call(ctx, is_act_fn, g, 1, @ptrCast(&qargs[0])) };
+    if (jsIsException(is_act_v)) {
+        swClearExc(ctx);
+        return false;
+    }
+    const is_activating = jsToBool(ctx, is_act_v);
+    JS_FreeValue(ctx, is_act_v);
+    if (!is_activating) return false;
+
+    const on_act_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_host_on_activated") };
+    if (jsIsException(on_act_fn)) {
+        swClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, on_act_fn);
+    if (!JS_IsFunction(ctx, on_act_fn)) return false;
+
+    let fd: [4]JSValue = [reg, sw, store, storage_key_v];
+    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_sw_state_advance_cb, "swStateAdvance", 0, 3, 4, @ptrCast(&fd[0])) };
+    if (jsIsException(cb)) {
+        swClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, cb);
+    let wargs: [2]JSValue = [jsInt(wid), cb];
+    const r = unsafe { JS_Call(ctx, on_act_fn, g, 2, @ptrCast(&wargs[0])) };
+    if (jsIsException(r)) {
+        swClearExc(ctx);
+        return false;
+    }
+    JS_FreeValue(ctx, r);
+    return true;
 }
 
 fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSValue, storage_key_v: JSValue, step: i32) {
@@ -1779,7 +1829,21 @@ fn swIsOwnerWindowDetached(ctx: *JSContext, owner_win: JSValue): bool {
         const regs = unsafe { JS_GetPropertyStr(ctx, store, "_sw_regs") };
         if (!jsIsException(regs) && regs.tag == JS_TAG_OBJECT && !jsIsNull(regs)) {
             defer JS_FreeValue(ctx, regs);
-            const win_href_v = swGetActiveBaseHref(ctx, this_val, g);
+            let win_href_v = jsUndefined();
+            if (owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) {
+                const doc_url_gen = swGetGenProp(ctx, owner_win, "__capsurf_sw_doc_url_gen");
+                if (doc_url_gen == doc_gen) {
+                    const doc_url_v = unsafe { JS_GetPropertyStr(ctx, owner_win, "__capsurf_sw_doc_url") };
+                    if (!jsIsException(doc_url_v) && doc_url_v.tag == JS_TAG_STRING && jsToBool(ctx, doc_url_v)) {
+                        win_href_v = doc_url_v;
+                    } else {
+                        if (jsIsException(doc_url_v)) swClearExc(ctx) else JS_FreeValue(ctx, doc_url_v);
+                    }
+                }
+            }
+            if (jsIsUndefined(win_href_v)) {
+                win_href_v = swGetActiveBaseHref(ctx, this_val, g);
+            }
             defer JS_FreeValue(ctx, win_href_v);
             let wh_len: usize = 0;
             const wh_ptr = wmToStringSlice(ctx, win_href_v, &wh_len);
@@ -1886,6 +1950,18 @@ fn swIsOwnerWindowDetached(ctx: *JSContext, owner_win: JSValue): bool {
                 }
                 if (jsIsException(obj_ctor)) swClearExc(ctx) else JS_FreeValue(ctx, obj_ctor);
                 if (best_act.tag == JS_TAG_OBJECT && !jsIsNull(best_act)) {
+                    if (owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) {
+                        const existing_url = unsafe { JS_GetPropertyStr(ctx, owner_win, "__capsurf_sw_doc_url") };
+                        const existing_gen = swGetGenProp(ctx, owner_win, "__capsurf_sw_doc_url_gen");
+                        const has_existing = !jsIsException(existing_url) && existing_url.tag == JS_TAG_STRING && jsToBool(ctx, existing_url);
+                        if (jsIsException(existing_url)) swClearExc(ctx) else JS_FreeValue(ctx, existing_url);
+                        if (!has_existing || existing_gen != doc_gen) {
+                            unsafe {
+                                * = JS_SetPropertyStr(ctx, owner_win, "__capsurf_sw_doc_url", JS_DupValue(ctx, win_href_v));
+                                * = JS_SetPropertyStr(ctx, owner_win, "__capsurf_sw_doc_url_gen", jsInt(doc_gen));
+                            }
+                        }
+                    }
                     const wrapped_act = swGetOrCreateRealmWorker(ctx, g, owner_win, doc_gen, best_act);
                     JS_FreeValue(ctx, best_act);
                     return wrapped_act;

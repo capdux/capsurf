@@ -2113,6 +2113,7 @@ pub struct Document {
         while (i < _.nodes.items.len) : (i += 1) {
             let node = &_.nodes.items[i];
             if (node.node_type != NodeType.Element) continue;
+            if (std.mem.indexOfScalar(u8, node.tag_name, '-') != null) continue;
             let ai: usize = 0;
             while (ai < node.attr_count) : (ai += 1) {
                 if (std.ascii.eqlIgnoreCase(node.attrs[ai].name, "nonce")) {

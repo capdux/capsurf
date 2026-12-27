@@ -3040,7 +3040,10 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.clientId = (init && init.clientId !== undefined) ? String(init.clientId) : '';\n" ++
     "    this.resultingClientId = (init && init.resultingClientId !== undefined) ? String(init.resultingClientId) : '';\n" ++
     "    this.preloadResponse = (init && init.preloadResponse !== undefined) ? init.preloadResponse : Promise.resolve(undefined);\n" ++
-    "    this.handled = Promise.resolve(undefined);\n" ++
+    "    var _resH, _rejH;\n" ++
+    "    this.handled = new Promise(function(res, rej) { _resH = res; _rejH = rej; });\n" ++
+    "    this._resolveHandled = _resH;\n" ++
+    "    this._rejectHandled = _rejH;\n" ++
     "    this._respondWithCalled = false;\n" ++
     "    this._dispatchDone = false;\n" ++
     "    this._responsePromise = null;\n" ++
@@ -4736,20 +4739,26 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    Promise.resolve().then(function() { fe._dispatchDone = true; });\n" ++
     "    if (!fe._respondWithCalled || !fe._responsePromise) {\n" ++
     "      if (fe.defaultPrevented) {\n" ++
+    "        if (typeof fe._rejectHandled === 'function') fe._rejectHandled(new TypeError('FetchEvent defaultPrevented'));\n" ++
     "        return Promise.resolve({ responded: true, error: 'FetchEvent defaultPrevented' });\n" ++
     "      }\n" ++
+    "      if (typeof fe._resolveHandled === 'function') fe._resolveHandled(undefined);\n" ++
     "      return Promise.resolve({ responded: false, response: null });\n" ++
     "    }\n" ++
     "    return fe._responsePromise.then(function(resp) {\n" ++
     "      var isRespObj = Boolean(resp && typeof resp === 'object' && ((typeof g.Response === 'function' && (resp instanceof g.Response)) || (typeof resp.status === 'number' && typeof resp.text === 'function' && (('bodyUsed' in resp) || typeof resp.type === 'string' || typeof resp.headers === 'object'))));\n" ++
     "      if (!isRespObj) {\n" ++
+    "        if (typeof fe._rejectHandled === 'function') fe._rejectHandled(new TypeError('Response expected'));\n" ++
     "        return { responded: true, error: 'TypeError: Response expected' };\n" ++
     "      }\n" ++
     "      if (resp.bodyUsed === true) {\n" ++
+    "        if (typeof fe._rejectHandled === 'function') fe._rejectHandled(new TypeError('Response body is already used'));\n" ++
     "        return { responded: true, error: 'TypeError: Response body is already used' };\n" ++
     "      }\n" ++
+    "      if (typeof fe._resolveHandled === 'function') fe._resolveHandled(undefined);\n" ++
     "      return { responded: true, response: resp };\n" ++
     "    }, function(err) {\n" ++
+    "      if (typeof fe._rejectHandled === 'function') fe._rejectHandled(err);\n" ++
     "      return { responded: true, error: String(err && err.message ? err.message : err) };\n" ++
     "    });\n" ++
     "  };\n" ++
@@ -4865,6 +4874,12 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    if (!_swActWaiters[wid]) _swActWaiters[wid] = [];\n" ++
     "    _swActWaiters[wid].push(fn);\n" ++
     "  }\n" ++
+    "  g.__capsurf_sw_host_is_activating = function(wid) {\n" ++
+    "    return _swActState[wid] === 'activating';\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_host_on_activated = function(wid, fn) {\n" ++
+    "    if (typeof fn === 'function') _onSwActivated(wid, fn);\n" ++
+    "  };\n" ++
     "  function _originOf(urlStr) {\n" ++
     "    if (!urlStr) return 'null';\n" ++
     "    try { return new URL(urlStr).origin || 'null'; } catch (e) { return 'null'; }\n" ++
