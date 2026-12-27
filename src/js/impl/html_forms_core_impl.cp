@@ -214,6 +214,11 @@ fn fcCall3(ctx: *JSContext, func: JSValue, this_val: JSValue, a0: JSValue, a1: J
     return JS_Call(ctx, func, this_val, 3, unsafe { @ptrCast(&args[0]) });
 }
 
+fn fcCall4(ctx: *JSContext, func: JSValue, this_val: JSValue, a0: JSValue, a1: JSValue, a2: JSValue, a3: JSValue): JSValue {
+    let args: [4]JSValue = [a0, a1, a2, a3];
+    return JS_Call(ctx, func, this_val, 4, unsafe { @ptrCast(&args[0]) });
+}
+
 fn fcCallMethod0(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
     if (!fcIsObj(obj)) return jsUndefined();
     const m = unsafe { JS_GetPropertyStr(ctx, obj, name) };
@@ -3659,6 +3664,16 @@ fn reflectGet(ctx: *JSContext, target: JSValue, prop: JSValue, receiver: JSValue
     return fcCall3(ctx, get_fn, refl, target, prop, receiver);
 }
 
+fn reflectSet(ctx: *JSContext, target: JSValue, prop: JSValue, val: JSValue, receiver: JSValue): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const refl = unsafe { JS_GetPropertyStr(ctx, g, "Reflect") };
+    defer JS_FreeValue(ctx, refl);
+    const set_fn = unsafe { JS_GetPropertyStr(ctx, refl, "set") };
+    defer JS_FreeValue(ctx, set_fn);
+    return fcCall4(ctx, set_fn, refl, target, prop, val, receiver);
+}
+
 @c fn qjs_form_proxy_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const target = fcArgAt(argc, argv, 0);
@@ -5057,6 +5072,36 @@ fn isAllDigits(s: []const u8): bool {
     return reflectGet(ctx, target, prop, receiver);
 }
 
+@c fn qjs_select_proxy_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const target = fcArgAt(argc, argv, 0);
+    const prop = fcArgAt(argc, argv, 1);
+    const val = fcArgAt(argc, argv, 2);
+    const receiver = fcArgAt(argc, argv, 3);
+
+    if (prop.tag == JS_TAG_STRING && fcIsObj(receiver) && receiver.u.uint64 != target.u.uint64 && selRequireSelectBrand(ctx, receiver)) {
+        if (ps := fcJsValToAlloc(ctx, prop)) {
+            defer hfCFree(ps);
+            if (isCanonicalArrayIndex(ps)) {
+                const idx = std.fmt.parseInt(u32, ps, 10) catch 0xFFFF_FFFF;
+                if (idx != 0xFFFF_FFFF) {
+                    const opts = unsafe { JS_GetPropertyStr(ctx, receiver, "options") };
+                    defer JS_FreeValue(ctx, opts);
+                    if (fcIsObj(opts)) {
+                        const sst = getSelectState(ctx, receiver);
+                        fcSetProp(ctx, sst, "selectedIndex", jsUndefined());
+                        JS_FreeValue(ctx, sst);
+                        const rc = JS_SetPropertyUint32(ctx, opts, idx, JS_DupValue(ctx, val));
+                        if (rc < 0) return jsException();
+                        return jsBool(rc != 0);
+                    }
+                }
+            }
+        }
+    }
+    return reflectSet(ctx, target, prop, val, receiver);
+}
+
 // ============================================================================
 // HTMLTextAreaElement & Selection Mixin Implementation
 // ============================================================================
@@ -5987,6 +6032,7 @@ fn registerHtmlFormsCoreImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     if (JS_IsFunction(ctx, proxy_ctor)) {
         const shandler = JS_NewObject(ctx);
         webidlDefineMethod(ctx, shandler, "get", qjs_select_proxy_get, 3);
+        webidlDefineMethod(ctx, shandler, "set", qjs_select_proxy_set, 4);
         const starget = JS_NewObject(ctx);
         * = JS_SetPrototype(ctx, starget, html_el_proto);
         let sp_args: [2]JSValue = [starget, shandler];

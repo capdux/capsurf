@@ -2193,6 +2193,32 @@ fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
     return r;
 }
 
+fn deNotifyAndClearChildren(ctx: *JSContext, container: JSValue) {
+    if (!deIsObj(container)) return;
+    const kids = JS_GetPropertyStr(ctx, container, "_children");
+    defer JS_FreeValue(ctx, kids);
+    if (!deIsObj(kids)) return;
+    const len = deGetArrayLen(ctx, kids);
+    if (len > 0) {
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const fn_v = JS_GetPropertyStr(ctx, global, "notifyDisconnectedCustomElements");
+        if (JS_IsFunction(ctx, fn_v)) {
+            let i: i32 = 0;
+            while (i < len) : (i += 1) {
+                const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
+                if (deIsObj(k)) {
+                    let args: [1]JSValue = [k];
+                    JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, fn_v, global, 1, &args)));
+                }
+                JS_FreeValue(ctx, k);
+            }
+        }
+        JS_FreeValue(ctx, fn_v);
+    }
+    * = JS_SetPropertyStr(ctx, kids, "length", jsInt(0));
+}
+
 @c fn qjs_de_doc_open(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -3531,6 +3557,33 @@ fn deInsertParsedNode(ctx: *JSContext, parent: JSValue, before: JSValue, node: J
             JS_FreeValue(ctx, ce);
         }
         deSyncIframeNamedGlobals(ctx, this_val);
+    } else if (!had_scripts && !defer_scripts &&
+        deIsObj(this_val) &&
+        !deHasTruthyProp(ctx, this_val, "_reopened") &&
+        !deHasTruthyProp(ctx, this_val, "_currentScript") &&
+        !deHasTruthyProp(ctx, this_val, "currentScript"))
+    {
+        const body = JS_GetPropertyStr(ctx, this_val, "body");
+        defer JS_FreeValue(ctx, body);
+        if (deIsObj(body)) {
+            const body_rm = JS_GetPropertyStr(ctx, body, "removeChild");
+            if (JS_IsFunction(ctx, body_rm)) {
+                let clr_guard: i32 = 0;
+                while (clr_guard < 4096) : (clr_guard += 1) {
+                    const bfc = JS_GetPropertyStr(ctx, body, "firstChild");
+                    if (!deIsObj(bfc)) {
+                        JS_FreeValue(ctx, bfc);
+                        break;
+                    }
+                    let bargs: [1]JSValue = [bfc];
+                    JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, body_rm, body, 1, &bargs)));
+                    JS_FreeValue(ctx, bfc);
+                }
+            } else {
+                deNotifyAndClearChildren(ctx, body);
+            }
+            JS_FreeValue(ctx, body_rm);
+        }
     }
     if (defer_scripts) {
         const dv = JS_GetPropertyStr(ctx, this_val, "defaultView");
@@ -3567,18 +3620,10 @@ fn deInsertParsedNode(ctx: *JSContext, parent: JSValue, before: JSValue, node: J
     if (deIsObj(this_val)) {
         * = JS_SetPropertyStr(ctx, this_val, "_reopenActive", jsBool(true));
         const head = JS_GetPropertyStr(ctx, this_val, "head");
-        if (deIsObj(head)) {
-            const hc = JS_GetPropertyStr(ctx, head, "_children");
-            if (deIsObj(hc)) { * = JS_SetPropertyStr(ctx, hc, "length", jsInt(0)); }
-            JS_FreeValue(ctx, hc);
-        }
+        deNotifyAndClearChildren(ctx, head);
         JS_FreeValue(ctx, head);
         const body = JS_GetPropertyStr(ctx, this_val, "body");
-        if (deIsObj(body)) {
-            const bc = JS_GetPropertyStr(ctx, body, "_children");
-            if (deIsObj(bc)) { * = JS_SetPropertyStr(ctx, bc, "length", jsInt(0)); }
-            JS_FreeValue(ctx, bc);
-        }
+        deNotifyAndClearChildren(ctx, body);
         JS_FreeValue(ctx, body);
     }
     return JS_Call(ctx, doc_open, this_val, argc, argv);

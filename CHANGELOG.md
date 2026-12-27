@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3037 (2026-12-28) — **`HTMLSelectElement` `7/7 PASS` + `Document.html` `8/12 -> 10/12`**
+- `src/js/impl/html_forms_core_impl.cp`：新增 `qjs_select_proxy_set` 并挂载到 `__capsurf_selectIndexedPropsProxy` 拦截 `select[i] = opt` 索引赋值，**`custom-elements/reactions/HTMLSelectElement.html`** **`5/7 -> 7/7 PASS`**！
+- `src/js/impl/index_doc_ext_impl.cp`：新增 `deNotifyAndClearChildren` 并在 `qjs_de_parsed_doc_open` / `qjs_de_doc_write_impl`（空字符串隐式 open）中通知断开自定义元素，**`custom-elements/reactions/Document.html`** **`8/12 -> 10/12`**。
+- 备注：复测抓到 `custom-elements/reactions/HTMLOptionElement.html`（`2/2 -> 1/2`）为该测试用主文档 `document.createElement` 创建后插入 iframe `contentDocument`（与 Scoped CER 规范 `element-mutation.html` 15/15 要求保留创建期 registry 冲突，源于 `P3036` 固化 `createElement` registry）。
+- `test/stats.db`：`wpt-tier1` **1,694 / 1,933 (87.64%)** | 子测试 **`7,170 / 9,000` (79.67%)** | `custom-elements` **128 / 161 (79.5%)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3036 (2026-12-28) — 🏆 **`12/13 PASS`（0 回归）！`element-mutation` `15/15` + `Document-importNode` `20/20` 双满分！`CE` `128 / 161 (79.5%)`！**
 - `src/js/impl/index_boot_impl.cp`：`document.createElement` 无 `options.customElementRegistry` 且 `doc` 关联非空 registry 时写入 `_hasCustomElementRegistry = true, _customElementRegistry = doc_cer`（避免插入带 scoped registry 的 ShadowRoot 后被动态覆盖）；**`custom-elements/registries/element-mutation.html`** **`6/15 -> 15/15 PASS`**！
 - `src/js/impl/node_core_impl.cp`：`qjs_nc_doc_import_node` 完整解析 `ImportNodeOptions`（`selfOnly` / `customElementRegistry`，显式 `null` 抛 `TypeError`），`ncImportElementWithTargetDoc` 保留后代已有非 null registry 并新增 `ncApplyFallbackRegistryRec` 重建 null-registry 子树；**`custom-elements/registries/Document-importNode.html`** **`11/20 -> 20/20 PASS`**！

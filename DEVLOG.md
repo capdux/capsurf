@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3037 (2026-12-28) — **`HTMLSelectElement` `7/7 PASS` & `Document.html` `10/12`**
+- `select` 代理 `set` 陷阱 (`qjs_select_proxy_set`) 补齐索引赋值触发 `connectedCallback`/`disconnectedCallback`；`deNotifyAndClearChildren` 补齐 `document.open()`/`write('')` 断开回调。
+- 确认 `HTMLOptionElement.html:21` 测试本身调用了主文档 `document.createElement('custom-element')` 后 `option.appendChild` 到 iframe `contentDocument`，在 `P3036` 固化创建期 registry 后按 Scoped CER 规范保留了主文档 registry。
+
 ### Phase 3036 (2026-12-28) — **`element-mutation` `15/15` & `Document-importNode` `20/20`（`CE` 128/161, 79.5%）**
 - **`createElement` 固化创建期 registry**：防止后续 `append`/`prepend` 到 scoped ShadowRoot 时被错误继承，一次收复 `element-mutation.html` **15/15 PASS**。
 - **`ImportNodeOptions` & fallback registry 闭环**：完整对齐规范解析 `{ selfOnly, customElementRegistry }` 与 null-registry 子树回落重建，一次收复 `Document-importNode.html` **20/20 PASS**（**`P3030-P3036` 连续拿下 11 个 `CE` 满分文件！**）。
