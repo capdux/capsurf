@@ -14367,6 +14367,19 @@ fn wptHasActiveMutationObservers(ctx: *JsContext): bool {
     return has_mo;
 }
 
+fn wptHasCustomElementTagAfter(doc: *const Document, start_nid: usize, max_nid: usize): bool {
+    const limit = @min(max_nid, doc.nodes.items.len);
+    if (start_nid >= limit) return false;
+    let si: usize = start_nid;
+    while (si < limit) : (si += 1) {
+        const n = &doc.nodes.items[si];
+        if (n.node_type == NodeType.Element && n.tag_name.len > 0 && n.tag_name.len <= 256 && std.mem.indexOfScalar(u8, n.tag_name, '-') != null) {
+            return true;
+        }
+    }
+    return false;
+}
+
 fn wptHasDefinedCustomElementAfter(ctx: *JsContext, doc: *const Document, start_nid: usize, max_nid: usize): bool {
     const limit = @min(max_nid, doc.nodes.items.len);
     if (start_nid >= limit) return false;
@@ -15164,26 +15177,32 @@ fn wptDispatchParserImgLoadEvents(
     }
 }
 
-fn wptUpgradeParserCustomElement(ctx: *JsContext, dc: *JsDomContext, doc: *const Document, nid: NodeId) {
+fn wptUpgradeParserCustomElement(ctx: *JsContext, dc: *JsDomContext, doc: *Document, nid: NodeId, parent_nid: NodeId): bool {
     const ni = @as(usize, nid);
-    if (ni == 0 || ni >= doc.nodes.items.len) return;
+    if (ni == 0 || ni >= doc.nodes.items.len) return false;
     const node = &doc.nodes.items[ni];
-    if (node.node_type != NodeType.Element) return;
-    if (std.mem.indexOfScalar(u8, node.tag_name, '-') == null) return;
+    if (node.node_type != NodeType.Element) return false;
+    if (std.mem.indexOfScalar(u8, node.tag_name, '-') == null) return false;
     // Skip parser-time upgrade if this element or any ancestor has the customelementregistry attribute.
     let cur_nid: NodeId = nid;
+    let used_parent_hint = false;
     let ce_depth: usize = 0;
     while (cur_nid != NULL_NODE && ce_depth < 128) : (ce_depth += 1) {
         const cur_ni = @as(usize, cur_nid);
         if (cur_ni >= doc.nodes.items.len) break;
         const cur_node = &doc.nodes.items[cur_ni];
         if (cur_node.node_type == NodeType.Element) {
-            if (cur_node.getAttribute("customelementregistry") != null) return;
+            if (cur_node.getAttribute("customelementregistry") != null) return false;
         }
-        cur_nid = cur_node.parent;
+        if (cur_node.parent == NULL_NODE && !used_parent_hint && cur_nid == nid && parent_nid != NULL_NODE) {
+            used_parent_hint = true;
+            cur_nid = parent_nid;
+        } else {
+            cur_nid = cur_node.parent;
+        }
     }
     let tag_buf: [256]u8 = undefined;
-    if (node.tag_name.len == 0 || node.tag_name.len > tag_buf.len) return;
+    if (node.tag_name.len == 0 || node.tag_name.len > tag_buf.len) return false;
     let ti: usize = 0;
     while (ti < node.tag_name.len) : (ti += 1) {
         tag_buf[ti] = std.ascii.toLower(node.tag_name[ti]);
@@ -15194,10 +15213,10 @@ fn wptUpgradeParserCustomElement(ctx: *JsContext, dc: *JsDomContext, doc: *const
     defer ctx.freeValue(g);
     const ce_reg = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "customElements") };
     defer ctx.freeValue(ce_reg);
-    if (ce_reg.tag != JS_TAG_OBJECT) return;
+    if (ce_reg.tag != JS_TAG_OBJECT) return false;
     const get_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, ce_reg, "get") };
     defer ctx.freeValue(get_fn);
-    if (!JS_IsFunction(ctx.raw_ctx, get_fn)) return;
+    if (!JS_IsFunction(ctx.raw_ctx, get_fn)) return false;
     const tag_js = JS_NewStringLen(ctx.raw_ctx, lower_tag.ptr, lower_tag.len);
     defer ctx.freeValue(tag_js);
     let gargs: [1]JSValue = [tag_js];
@@ -15205,17 +15224,17 @@ fn wptUpgradeParserCustomElement(ctx: *JsContext, dc: *JsDomContext, doc: *const
     defer ctx.freeValue(ctor);
     if (jsIsException(ctor)) {
         ctx.freeValue(ctx.getException());
-        return;
+        return false;
     }
-    if (!JS_IsFunction(ctx.raw_ctx, ctor)) return;
+    if (!JS_IsFunction(ctx.raw_ctx, ctor)) return false;
 
     const up_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "upgradeCustomElement") };
     defer ctx.freeValue(up_fn);
-    if (!JS_IsFunction(ctx.raw_ctx, up_fn)) return;
+    if (!JS_IsFunction(ctx.raw_ctx, up_fn)) return false;
 
     const el = createJsElement(ctx.raw_ctx, dc, nid);
     defer ctx.freeValue(el);
-    if (el.tag != JS_TAG_OBJECT) return;
+    if (el.tag != JS_TAG_OBJECT) return false;
 
     // Check if already upgraded to this constructor's prototype
     const cproto = unsafe { JS_GetPropertyStr(ctx.raw_ctx, ctor, "prototype") };
@@ -15229,7 +15248,7 @@ fn wptUpgradeParserCustomElement(ctx: *JsContext, dc: *JsDomContext, doc: *const
             if (already) {
                 ctx.freeValue(ipo);
                 ctx.freeValue(cproto);
-                return;
+                return false;
             }
         }
         ctx.freeValue(ipo);
@@ -15246,16 +15265,44 @@ fn wptUpgradeParserCustomElement(ctx: *JsContext, dc: *JsDomContext, doc: *const
     }
     ctx.freeValue(init_attrs_v);
 
+    const construct_before_append = parent_nid != NULL_NODE &&
+        @as(usize, parent_nid) < doc.nodes.items.len &&
+        doc.nodes.items[ni].parent == NULL_NODE;
+
     const opts = JS_NewObject(ctx.raw_ctx);
     unsafe {
         * = JS_SetPropertyStr(ctx.raw_ctx, opts, "tagName", JS_DupValue(ctx.raw_ctx, tag_js));
-        * = JS_SetPropertyStr(ctx.raw_ctx, opts, "fireConnectedCallback", jsBool(true));
+        * = JS_SetPropertyStr(ctx.raw_ctx, opts, "fireConnectedCallback", jsBool(!construct_before_append));
         * = JS_SetPropertyStr(ctx.raw_ctx, opts, "hideAttributesInConstructor", jsBool(true));
     }
+    // Perform a microtask checkpoint before constructing a custom element for a parser token.
+    ctx.drainJobs();
+
     let uargs: [3]JSValue = [el, ctor, opts];
     const ur = unsafe { JS_Call(ctx.raw_ctx, up_fn, g, 3, @ptrCast(&uargs[0])) };
     if (jsIsException(ur)) ctx.freeValue(ctx.getException()) else ctx.freeValue(ur);
     ctx.freeValue(opts);
+
+    let appended = false;
+    if (construct_before_append) {
+        if (doc.nodes.items[ni].parent == NULL_NODE) {
+            doc.appendChild(parent_nid, nid);
+            wptInvalidateChildrenCache(ctx, dc, parent_nid);
+            appended = true;
+        }
+        const is_conn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, el, "isConnected") };
+        const conn_bool = !jsIsException(is_conn) && jsToBool(ctx.raw_ctx, is_conn);
+        if (jsIsException(is_conn)) ctx.freeValue(ctx.getException()) else ctx.freeValue(is_conn);
+        if (conn_bool) {
+            const conn_cb = unsafe { JS_GetPropertyStr(ctx.raw_ctx, el, "connectedCallback") };
+            if (JS_IsFunction(ctx.raw_ctx, conn_cb)) {
+                let cargs: [1]JSValue = [jsUndefined()];
+                const cr = unsafe { JS_Call(ctx.raw_ctx, conn_cb, el, 0, @ptrCast(&cargs[0])) };
+                if (jsIsException(cr)) ctx.freeValue(ctx.getException()) else ctx.freeValue(cr);
+            }
+            ctx.freeValue(conn_cb);
+        }
+    }
 
     // Perform microtask checkpoint immediately when stack is empty inside the parser
     ctx.drainJobs();
@@ -15352,6 +15399,7 @@ fn wptUpgradeParserCustomElement(ctx: *JsContext, dc: *JsDomContext, doc: *const
         ctx.freeValue(unk_ctor);
     }
     ctx.freeValue(after_attrs_v);
+    return appended;
 }
 
 fn wptRecordParserBlockingLinkUrls(ctx: *JSContext, doc: *const Document, initial_node_count: usize) {
@@ -18302,10 +18350,15 @@ pub struct WptNativeRunner {
                     const dn = deferred_nodes.items[deferred_cursor];
                     if (@as(usize, dn.nid) < doc.nodes.items.len && @as(usize, dn.parent) < doc.nodes.items.len) {
                         if (doc.nodes.items[@as(usize, dn.nid)].parent == NULL_NODE) {
-                            doc.appendChild(dn.parent, dn.nid);
+                            let appended = false;
                             if (dc := dom_ctx) {
-                                wptInvalidateChildrenCache(&ctx, dc, dn.parent);
-                                wptUpgradeParserCustomElement(&ctx, dc, &doc, dn.nid);
+                                appended = wptUpgradeParserCustomElement(&ctx, dc, &doc, dn.nid, dn.parent);
+                            }
+                            if (!appended && doc.nodes.items[@as(usize, dn.nid)].parent == NULL_NODE) {
+                                doc.appendChild(dn.parent, dn.nid);
+                                if (dc := dom_ctx) {
+                                    wptInvalidateChildrenCache(&ctx, dc, dn.parent);
+                                }
                             }
                         }
                     }
@@ -18523,6 +18576,31 @@ pub struct WptNativeRunner {
                     eval_val = JS_EvalFunction(ctx.raw_ctx, compiled);
                 }
             } else {
+                if (!mo_stream_active &&
+                    wptHasCustomElementTagAfter(&doc, cur_script_end_nid + 1, initial_node_count) &&
+                    std.mem.indexOf(u8, code_to_eval, "customElements") != null)
+                {
+                    let dk_pre_ce: usize = cur_script_end_nid + 1;
+                    while (dk_pre_ce < initial_node_count && dk_pre_ce < doc.nodes.items.len) : (dk_pre_ce += 1) {
+                        const dparent_pre_ce = doc.nodes.items[dk_pre_ce].parent;
+                        if (dparent_pre_ce != NULL_NODE && @as(usize, dparent_pre_ce) < initial_node_count) {
+                            deferred_nodes.push(WptDeferredNode{
+                                nid: @as(NodeId, @intCast(dk_pre_ce)),
+                                parent: dparent_pre_ce,
+                            })?;
+                        }
+                    }
+                    let ri_pre_ce: usize = deferred_nodes.items.len;
+                    while (ri_pre_ce > 0) {
+                        ri_pre_ce -= 1;
+                        const dn_pre_ce = deferred_nodes.items[ri_pre_ce];
+                        doc.removeChild(dn_pre_ce.nid);
+                        if (dc := dom_ctx) {
+                            wptInvalidateChildrenCache(&ctx, dc, dn_pre_ce.parent);
+                        }
+                    }
+                    mo_stream_active = true;
+                }
                 if (has_executed_parser_script && !mo_stream_active && wptHasActiveMutationObservers(&ctx)) {
                     let dk: usize = cur_script_end_nid + 1;
                     while (dk < initial_node_count && dk < doc.nodes.items.len) : (dk += 1) {
@@ -18717,10 +18795,15 @@ pub struct WptNativeRunner {
                 const dn = deferred_nodes.items[deferred_cursor];
                 if (@as(usize, dn.nid) < doc.nodes.items.len && @as(usize, dn.parent) < doc.nodes.items.len) {
                     if (doc.nodes.items[@as(usize, dn.nid)].parent == NULL_NODE) {
-                        doc.appendChild(dn.parent, dn.nid);
+                        let appended = false;
                         if (dc := dom_ctx) {
-                            wptInvalidateChildrenCache(&ctx, dc, dn.parent);
-                            wptUpgradeParserCustomElement(&ctx, dc, &doc, dn.nid);
+                            appended = wptUpgradeParserCustomElement(&ctx, dc, &doc, dn.nid, dn.parent);
+                        }
+                        if (!appended && doc.nodes.items[@as(usize, dn.nid)].parent == NULL_NODE) {
+                            doc.appendChild(dn.parent, dn.nid);
+                            if (dc := dom_ctx) {
+                                wptInvalidateChildrenCache(&ctx, dc, dn.parent);
+                            }
                         }
                     }
                 }

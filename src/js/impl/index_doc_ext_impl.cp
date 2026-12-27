@@ -2327,6 +2327,12 @@ fn deNotifyAndClearChildren(ctx: *JSContext, container: JSValue) {
             JS_FreeValue(ctx, clr);
         }
         JS_FreeValue(ctx, wa);
+        const head = JS_GetPropertyStr(ctx, this_val, "head");
+        deNotifyAndClearChildren(ctx, head);
+        JS_FreeValue(ctx, head);
+        const body = JS_GetPropertyStr(ctx, this_val, "body");
+        deNotifyAndClearChildren(ctx, body);
+        JS_FreeValue(ctx, body);
     }
     const orig = unsafe { func_data[0] };
     if (JS_IsFunction(ctx, orig)) {

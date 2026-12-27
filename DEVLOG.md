@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3041 (2026-12-28) — **`parser-constructs-custom-element-synchronously` `1/1 PASS` & `Document.html` `11/12`（`wpt-tier1` 1,699/1,933）**
+- 脚本执行前预摘除含自定义元素标签的后续 `deferred_nodes`，并在挂树前同步构造自定义元素，确保构造期间 `parent.childNodes.length === 3`；`10/10` 核心 CE 回归零回归。
+- `qjs_de_doc_open` 补齐 `deNotifyAndClearChildren`，收复 `Document.html` 的 `open()` 断开反应。
+
 ### Phase 3040 (2026-12-28) — **`TT DOMParser` `1/1 PASS` & SW `self.caches` 上线（`wpt-tier1` 1,698/1,933）**
 - `iiIsCrossOriginIframe` 区分异步 `data:` 导航 commit 前后状态，避免误拦截同步读取初始 `about:blank` `contentDocument`；Worker `JSContext` 完整复用 `installCacheAndStorage` 与共享 `@tls g_cache_entries` 存储，解锁 SW Cache API 子测试。
 

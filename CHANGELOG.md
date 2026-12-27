@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3041 (2026-12-28) — 🏆 **`parser-constructs-custom-element-synchronously` `1/1 PASS` + `Document.html` `11/12`！`wpt-tier1` `1,699 / 1,933`（距 `1,700` 仅差 1！）**
+- `src/eval/wpt_native_runner.cp`：新增 `wptHasCustomElementTagAfter`，在非 module `<script>` 执行前按需激活 `mo_stream_active` 摘除后续 `deferred_nodes`；`wptUpgradeParserCustomElement` 改为构造前先 `ctx.drainJobs()`、先构造再 `appendChild` 后触发 `connectedCallback`；**`custom-elements/parser/parser-constructs-custom-element-synchronously.html`** **`0/1 -> 1/1 PASS`**！
+- `src/js/impl/index_doc_ext_impl.cp`：`qjs_de_doc_open` 补齐 `deNotifyAndClearChildren`（`head` / `body`）；**`custom-elements/reactions/Document.html`** **`10/12 -> 11/12`**（`open()` 断开回调转绿）。
+- `src/js/impl/node_dom_core_impl.cp`：`notifyConnectedCustomElementsHelper` 增加 `_customElementState === "custom"` 早退判断。
+- 10/10 核心 CE 回归全绿零回归。
+- `test/stats.db`：`wpt-tier1` **1,699 / 1,933 (87.89%)** | 子测试 **`7,188 / 9,006` (79.81%)** | `custom-elements` **132 / 161 (81.99%)**（子测试 **`3,672 / 4,307`**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3040 (2026-12-28) — 🏆 **`TT DOMParser` `1/1 PASS` + SW 独立 `JSContext` 接入 `self.caches`！`wpt-tier1` `1,698 / 1,933`（距 `1,700` 仅差 2！）**
 - `src/js/impl/html_image_iframe_impl.cp`：`iiIsCrossOriginIframe` 对 `data:` iframe 在 `_hasLoadedDocument == false`（尚未 commit）期间不误判为跨域，保留初始同源 `about:blank` `contentDocument`；**`trusted-types/DOMParser-parseFromString-regression.html`** **`0/1 -> 1/1 PASS`**！
 - `src/cdp/session_hooks.cp`：在 `registerWorkerHooksOnly` 与 Worker 独立 `JSContext` 补齐 4 个 `__capsurf_cache_*` hook 并调用 `installCacheAndStorage(w_ctx, wg)`；**`service-workers/service-worker/fetch-request-redirect.https.html`** 解锁 Cache API 全部 6 个新子测试并升至 **`27/35`**（`fetch-request-xhr` **13/13**、`unregister-then-register` **4/4**、`extendable-event-async-waituntil` **14/14** 全绿）。

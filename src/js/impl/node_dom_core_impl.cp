@@ -2649,8 +2649,20 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
         if (JS_IsFunction(ctx, ctor)) {
             const cproto = JS_GetPropertyStr(ctx, ctor, "prototype");
             const is_p = callMethod1(ctx, cproto, "isPrototypeOf", node);
-            const already_upgraded = !jsIsException(is_p) && jsToBool(ctx, is_p);
+            let already_upgraded = !jsIsException(is_p) && jsToBool(ctx, is_p);
             if (jsIsException(is_p)) clearExc(ctx) else JS_FreeValue(ctx, is_p);
+            if (!already_upgraded) {
+                const st_v = JS_GetPropertyStr(ctx, node, "_customElementState");
+                if (st_v.tag == JS_TAG_STRING) {
+                    let slen: usize = 0;
+                    const scs = JS_ToCStringLen2(ctx, &slen, st_v, 0);
+                    if (scs != null) {
+                        already_upgraded = std.mem.eql(u8, unsafe { scs.?[0..slen] }, "custom");
+                        JS_FreeCString(ctx, scs);
+                    }
+                }
+                JS_FreeValue(ctx, st_v);
+            }
             JS_FreeValue(ctx, cproto);
 
             if (!already_upgraded) {
