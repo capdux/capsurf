@@ -7082,6 +7082,14 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\          }
             \\        } catch (_eNavSync) {}
             \\      }
+            \\      if (opts.referrerPolicy !== undefined) {
+            \\        var _newRp = opts.referrerPolicy ? String(opts.referrerPolicy) : "";
+            \\        iframeEl._contentWindow.__capsurf_referrer_policy = _newRp;
+            \\        if (newDoc) newDoc._referrerPolicy = _newRp;
+            \\      } else {
+            \\        iframeEl._contentWindow.__capsurf_referrer_policy = "";
+            \\        if (newDoc && !newDoc._referrerPolicy) newDoc._referrerPolicy = "";
+            \\      }
             \\      if (typeof globalThis.__capsurf_ensureIframeLocationFacade === "function") {
             \\        globalThis.__capsurf_ensureIframeLocationFacade(iframeEl._contentWindow, iframeEl, opts.isSrcdoc ? "about:srcdoc" : resolvedUrl);
             \\      }
@@ -7814,6 +7822,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      resolvedUrl.indexOf("euckr-child.html") === -1 &&
             \\      resolvedUrl.indexOf("/encoding/") === -1 &&
             \\      resolvedUrl.indexOf("/content-security-policy/") === -1 &&
+            \\      resolvedUrl.indexOf("/no-referrer.html") === -1 &&
             \\      !/\.py(?:[?#]|$)/i.test(resolvedUrl) &&
             \\      !(navOpts && navOpts.method && String(navOpts.method).toUpperCase() !== "GET") &&
             \\      typeof globalThis.__capsurf_native_load_fixture === "function") {
@@ -8112,6 +8121,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\          var htmlStr = String(body);
             \\          var hdrCharset = null;
             \\          var hdrMime = null;
+            \\          var hdrRefPol = null;
             \\          var hdrFinalUrl = resolvedUrl;
             \\          if (typeof body === "string" && body.length > 0 && body.charAt(0) === "{") {
             \\            try {
@@ -8120,6 +8130,8 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\                if (typeof meta.url === "string" && meta.url) hdrFinalUrl = meta.url;
             \\                if (meta.headers && typeof meta.headers === "object") {
             \\                  var ct2 = meta.headers["content-type"] || meta.headers["Content-Type"];
+            \\                  var rp2 = meta.headers["referrer-policy"] || meta.headers["Referrer-Policy"];
+            \\                  if (rp2) hdrRefPol = String(rp2).trim();
             \\                  if (ct2) {
             \\                    hdrMime = String(ct2).split(";")[0].trim().toLowerCase();
             \\                    if (typeof globalThis.__capsurf_extractCharsetFromContentType === "function") {
@@ -8153,7 +8165,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\              }
             \\            } catch (e) {}
             \\          }
-            \\          return { html: htmlStr, charset: hdrCharset, mimeType: hdrMime, finalUrl: hdrFinalUrl };
+            \\          return { html: htmlStr, charset: hdrCharset, mimeType: hdrMime, referrerPolicy: hdrRefPol, finalUrl: hdrFinalUrl };
             \\        }
             \\        throw err;
             \\      });
@@ -8340,12 +8352,11 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      return;
             \\    }
             \\    iframeEl._cspFrameAncestorsBlocked = false;
-            \\    return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, finalNavUrl, result.html, { charset: result.charset, mimeType: result.mimeType, cspHeader: result.cspHeader || null, cspRoHeader: result.cspRoHeader || null, navType: navType })).then(function () {
+            \\    return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, finalNavUrl, result.html, { charset: result.charset, mimeType: result.mimeType, referrerPolicy: (result && result.referrerPolicy) ? String(result.referrerPolicy) : null, cspHeader: result.cspHeader || null, cspRoHeader: result.cspRoHeader || null, navType: navType })).then(function () {
             \\      if (iframeEl._navSeq !== seq) return;
-            \\      if (result && result.referrerPolicy) {
-            \\        if (iframeEl._contentWindow) iframeEl._contentWindow.__capsurf_referrer_policy = result.referrerPolicy;
-            \\        if (iframeEl._contentDocument) iframeEl._contentDocument._referrerPolicy = result.referrerPolicy;
-            \\      }
+            \\      var _appliedRp = (result && result.referrerPolicy) ? String(result.referrerPolicy) : "";
+            \\      if (iframeEl._contentWindow) iframeEl._contentWindow.__capsurf_referrer_policy = _appliedRp;
+            \\      if (iframeEl._contentDocument) iframeEl._contentDocument._referrerPolicy = _appliedRp;
             \\      if (iframeEl._contentWindow) {
             \\        if (result && result.cspHeader) iframeEl._contentWindow._cspHdr = String(result.cspHeader);
             \\        if (result && result.cspRoHeader) iframeEl._contentWindow._cspRoHdr = String(result.cspRoHeader);

@@ -4127,7 +4127,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          this.integrity = opts.integrity !== undefined ? String(opts.integrity) : (isReq && input.integrity !== undefined ? String(input.integrity) : '');\n" ++
     "          this.keepalive = opts.keepalive !== undefined ? Boolean(opts.keepalive) : (isReq ? Boolean(input.keepalive) : false);\n" ++
     "          this.destination = (isReq && input.destination !== undefined) ? String(input.destination) : '';\n" ++
-    "          this._body = opts.body !== undefined ? opts.body : (isReq ? input._body : null);\n" ++
+    "          this._body = opts.body !== undefined ? opts.body : (isReq ? (input._body !== undefined ? input._body : (input.body !== undefined ? input.body : null)) : null);\n" ++
     "          this.bodyUsed = false;\n" ++
     "        };\n" ++
     "        g.Request.prototype.clone = function() {\n" ++
@@ -4351,11 +4351,11 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  g.__capsurf_sw_dispatch_fetch = function(reqObj) {\n" ++
     "    if (!_isServiceWorker || _closing) return Promise.resolve({ responded: false, response: null });\n" ++
     "    var req = (reqObj && typeof reqObj === 'object') ? reqObj : { url: String(reqObj || ''), method: 'GET', headers: {} };\n" ++
+    "    var clientId = (req && req.clientId !== undefined) ? String(req.clientId) : '';\n" ++
+    "    var resultingClientId = (req && req.resultingClientId !== undefined) ? String(req.resultingClientId) : '';\n" ++
     "    if (typeof g.Request === 'function' && !(req instanceof g.Request)) {\n" ++
     "      req = new g.Request(req);\n" ++
     "    }\n" ++
-    "    var clientId = (req && req.clientId !== undefined) ? String(req.clientId) : '';\n" ++
-    "    var resultingClientId = (req && req.resultingClientId !== undefined) ? String(req.resultingClientId) : '';\n" ++
     "    var fe = new FetchEvent('fetch', {\n" ++
     "      request: req,\n" ++
     "      clientId: clientId,\n" ++
@@ -4466,6 +4466,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "  if (typeof g.__capsurf_sw_host_match_all === 'function') return;\n" ++
     "  var _nextCid = 1;\n" ++
     "  var _focusSeq = 0;\n" ++
+    "  var _pendingResulting = Object.create(null);\n" ++
     "  function _originOf(urlStr) {\n" ++
     "    if (!urlStr) return 'null';\n" ++
     "    try { return new URL(urlStr).origin || 'null'; } catch (e) { return 'null'; }\n" ++
@@ -4488,8 +4489,10 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "  g.__capsurf_sw_init_focus_tracking = function(win) {\n" ++
     "    return _ensureClient(win || g);\n" ++
     "  };\n" ++
-    "  g.__capsurf_sw_alloc_client_id = function() {\n" ++
-    "    return 'sw-client-' + (_nextCid++);\n" ++
+    "  g.__capsurf_sw_alloc_client_id = function(urlStr) {\n" ++
+    "    var id = 'sw-client-' + (_nextCid++);\n" ++
+    "    if (urlStr) _pendingResulting[id] = String(urlStr);\n" ++
+    "    return id;\n" ++
     "  };\n" ++
     "  g.__capsurf_sw_find_controller_for_url = function(urlStr) {\n" ++
     "    if (!urlStr) return 0;\n" ++
@@ -4649,6 +4652,20 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      var info = _winInfo(entry);\n" ++
     "      if (swOrig !== 'null' && _originOf(info.url) !== swOrig) return '';\n" ++
     "      return JSON.stringify(info);\n" ++
+    "    }\n" ++
+    "    var pendUrl = _pendingResulting[clientId];\n" ++
+    "    if (pendUrl) {\n" ++
+    "      var pendBase = pendUrl.split('#')[0];\n" ++
+    "      for (var j = 0; j < wins.length; j++) {\n" ++
+    "        var pe = wins[j];\n" ++
+    "        var pInfo = _winInfo(pe);\n" ++
+    "        var pUrlBase = String(pInfo.url || '').split('#')[0];\n" ++
+    "        if (pUrlBase && (pInfo.url === pendUrl || pUrlBase === pendBase)) {\n" ++
+    "          if (swOrig !== 'null' && _originOf(pInfo.url) !== swOrig) return '';\n" ++
+    "          pInfo.id = clientId;\n" ++
+    "          return JSON.stringify(pInfo);\n" ++
+    "        }\n" ++
+    "      }\n" ++
     "    }\n" ++
     "    return '';\n" ++
     "  };\n" ++
@@ -5008,6 +5025,12 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
                     * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "resultingClientId", rcid_v) };
                 } else {
                     JS_FreeValue(w_ctx, rcid_v);
+                }
+                const body_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "body") };
+                if (body_v.tag == JS_TAG_STRING) {
+                    * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "body", body_v) };
+                } else {
+                    JS_FreeValue(w_ctx, body_v);
                 }
             } else if (jsIsException(opts_obj)) {
                 const exc = JS_GetException(w_ctx);

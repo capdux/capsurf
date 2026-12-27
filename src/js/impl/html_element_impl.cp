@@ -5094,10 +5094,35 @@ fn heScheduleIframeBodyFocusEvent(ctx: *JSContext, global: JSValue, target: JSVa
     JS_FreeCString(ctx, tag_ptr);
     if (!tag_is_iframe) return;
 
-    const cdoc = unsafe { JS_GetPropertyStr(ctx, target, "contentDocument") };
+    let cdoc = unsafe { JS_GetPropertyStr(ctx, target, "contentDocument") };
     if (jsIsException(cdoc)) {
         heClearExc(ctx);
-        return;
+        cdoc = jsNull();
+    }
+    if (!isObjectOrFunction(cdoc)) {
+        JS_FreeValue(ctx, cdoc);
+        cdoc = unsafe { JS_GetPropertyStr(ctx, target, "_contentDocument") };
+        if (jsIsException(cdoc)) {
+            heClearExc(ctx);
+            cdoc = jsNull();
+        }
+    }
+    if (!isObjectOrFunction(cdoc)) {
+        JS_FreeValue(ctx, cdoc);
+        const cw = unsafe { JS_GetPropertyStr(ctx, target, "_contentWindow") };
+        if (jsIsException(cw)) {
+            heClearExc(ctx);
+            cdoc = jsNull();
+        } else if (isObjectOrFunction(cw)) {
+            cdoc = unsafe { JS_GetPropertyStr(ctx, cw, "document") };
+            if (jsIsException(cdoc)) {
+                heClearExc(ctx);
+                cdoc = jsNull();
+            }
+        } else {
+            cdoc = jsNull();
+        }
+        JS_FreeValue(ctx, cw);
     }
     defer JS_FreeValue(ctx, cdoc);
     if (!isObjectOrFunction(cdoc)) return;
@@ -5850,6 +5875,7 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
         JS_FreeValue(ctx, tn_v);
     }
     if (is_iframe_focus) {
+        let switched_iframe_win = false;
         const cw = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentWindow") };
         if (cw.tag == JS_TAG_OBJECT && !jsIsNull(cw)) {
             const sw_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_switchFocusedWindow") };
@@ -5857,11 +5883,14 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
                 let sargs: [1]JSValue = [cw];
                 const sr = unsafe { JS_Call(ctx, sw_fn, global, 1, @ptrCast(&sargs[0])) };
                 if (jsIsException(sr)) heClearExc(ctx) else JS_FreeValue(ctx, sr);
+                switched_iframe_win = true;
             }
             JS_FreeValue(ctx, sw_fn);
         }
         JS_FreeValue(ctx, cw);
-        heScheduleIframeBodyFocusEvent(ctx, global, this_val, "focus");
+        if (!switched_iframe_win) {
+            heScheduleIframeBodyFocusEvent(ctx, global, this_val, "focus");
+        }
     }
     return jsUndefined();
 }

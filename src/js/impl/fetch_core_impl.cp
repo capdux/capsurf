@@ -2345,8 +2345,9 @@ fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncStat
     if (st.is_navigation) {
         const alloc_cid_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_alloc_client_id") };
         if (JS_IsFunction(ctx, alloc_cid_fn)) {
-            let no_args: [1]JSValue = [jsUndefined()];
-            const rcid_res = JS_Call(ctx, alloc_cid_fn, global, 0, unsafe { @ptrCast(&no_args[0]) });
+            let cid_args: [1]JSValue = [jsNewString(ctx, st.url)];
+            const rcid_res = JS_Call(ctx, alloc_cid_fn, global, 1, unsafe { @ptrCast(&cid_args[0]) });
+            JS_FreeValue(ctx, cid_args[0]);
             if (jsIsException(rcid_res)) {
                 const exc = JS_GetException(ctx);
                 JS_FreeValue(ctx, exc);
@@ -2361,6 +2362,9 @@ fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncStat
             JS_FreeValue(ctx, exc);
         }
         JS_FreeValue(ctx, alloc_cid_fn);
+    }
+    if (st.body_bytes.len > 0) {
+        * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "body", jsNewString(ctx, st.body_bytes)) };
     }
     const opts_json_val = JS_JSONStringify(ctx, opts_obj, jsUndefined(), jsUndefined());
     JS_FreeValue(ctx, opts_obj);
