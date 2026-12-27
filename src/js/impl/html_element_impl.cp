@@ -1174,10 +1174,31 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
     JS_FreeValue(ctx, ctor_proto);
     unsafe { * = JS_SetPropertyStr(ctx, element, "_customElementState", jsNewString(ctx, "precustomized")); }
 
-    let nid = getPropIntOrNeg1(ctx, element, "_nid");
-    if (nid <= 0) nid = getPropIntOrNeg1(ctx, element, "_id");
-    if (nid > 0) {
-        jsCollSet(ctx, state.upgraded_node_ids, jsInt(nid), ctor);
+    let is_scoped_el = false;
+    const el_has_cer = unsafe { JS_GetPropertyStr(ctx, element, "_hasCustomElementRegistry") };
+    if (jsIsException(el_has_cer)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    } else {
+        if (JS_ToBool(ctx, el_has_cer) > 0) {
+            const el_reg = unsafe { JS_GetPropertyStr(ctx, element, "_customElementRegistry") };
+            if (jsIsException(el_reg)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+                is_scoped_el = true;
+            } else {
+                is_scoped_el = !jsSameObj(el_reg, state.current_custom_elements);
+                JS_FreeValue(ctx, el_reg);
+            }
+        }
+        JS_FreeValue(ctx, el_has_cer);
+    }
+    if (!is_scoped_el) {
+        let nid = getPropIntOrNeg1(ctx, element, "_nid");
+        if (nid <= 0) nid = getPropIntOrNeg1(ctx, element, "_id");
+        if (nid > 0) {
+            jsCollSet(ctx, state.upgraded_node_ids, jsInt(nid), ctor);
+        }
     }
 
     // 3. Instantiate via constructor

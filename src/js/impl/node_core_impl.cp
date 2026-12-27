@@ -3918,6 +3918,17 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
             }
             JS_FreeValue(ctx, n_root);
         }
+        if (!has_node_cer && doc.tag == JS_TAG_OBJECT) {
+            const inert_v = JS_GetPropertyStr(ctx, doc, "_isInertTemplateDocument");
+            const tpl_v = JS_GetPropertyStr(ctx, doc, "_isTemplateDoc");
+            const is_inert = jsToBool(ctx, inert_v) || jsToBool(ctx, tpl_v);
+            JS_FreeValue(ctx, inert_v);
+            JS_FreeValue(ctx, tpl_v);
+            if (is_inert) {
+                has_node_cer = true;
+                node_cer = jsNull();
+            }
+        }
         defer JS_FreeValue(ctx, node_cer);
 
         let clone = jsNull();
@@ -4048,6 +4059,7 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
                         has_cer = jsToBool(ctx, sr_has_cer);
                         JS_FreeValue(ctx, sr_has_cer);
                     }
+                    let sr_cer_copy = jsNull();
                     if (has_cer) {
                         let sr_cer = JS_GetPropertyStr(ctx, src_sr, "_customElementRegistry");
                         if (jsIsException(sr_cer)) {
@@ -4057,6 +4069,7 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
                             JS_FreeValue(ctx, sr_cer);
                             sr_cer = jsNull();
                         }
+                        sr_cer_copy = JS_DupValue(ctx, sr_cer);
                         * = JS_SetPropertyStr(ctx, init_obj, "customElementRegistry", sr_cer);
                     }
                     JS_FreeValue(ctx, sr_df);
@@ -4065,6 +4078,10 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
                     const cloned_sr = unsafe { JS_Call(ctx, attach_fn, clone, 1, @ptrCast(&a_args[0])) };
                     JS_FreeValue(ctx, init_obj);
                     if (!jsIsException(cloned_sr) && cloned_sr.tag == JS_TAG_OBJECT && !jsIsNull(cloned_sr)) {
+                        if (has_cer) {
+                            * = JS_DefinePropertyValueStr(ctx, cloned_sr, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                            * = JS_DefinePropertyValueStr(ctx, cloned_sr, "_customElementRegistry", JS_DupValue(ctx, sr_cer_copy), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                        }
                         const sr_kids = ensureChildren(ctx, src_sr);
                         const sr_klen = getArrayLength(ctx, sr_kids);
                         let ski: i32 = 0;
@@ -4073,6 +4090,20 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
                             const csk = cloneNodeImpl(ctx, sk, true);
                             JS_FreeValue(ctx, sk);
                             if (!jsIsException(csk)) {
+                                if (has_cer && csk.tag == JS_TAG_OBJECT && !jsIsNull(csk)) {
+                                    const c_has = JS_GetPropertyStr(ctx, csk, "_hasCustomElementRegistry");
+                                    let c_has_explicit = false;
+                                    if (jsIsException(c_has)) {
+                                        clearPendingException(ctx);
+                                    } else {
+                                        c_has_explicit = jsToBool(ctx, c_has);
+                                        JS_FreeValue(ctx, c_has);
+                                    }
+                                    if (!c_has_explicit) {
+                                        * = JS_DefinePropertyValueStr(ctx, csk, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                        * = JS_DefinePropertyValueStr(ctx, csk, "_customElementRegistry", JS_DupValue(ctx, sr_cer_copy), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                    }
+                                }
                                 let ca: [1]JSValue = [csk];
                                 const cr = qjs_node_append_child(ctx, cloned_sr, 1, unsafe { @ptrCast(&ca[0]) });
                                 if (jsIsException(cr)) clearPendingException(ctx) else JS_FreeValue(ctx, cr);
@@ -4085,6 +4116,7 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
                     } else if (jsIsException(cloned_sr)) {
                         clearPendingException(ctx);
                     }
+                    JS_FreeValue(ctx, sr_cer_copy);
                     JS_FreeValue(ctx, cloned_sr);
                 }
                 JS_FreeValue(ctx, attach_fn);

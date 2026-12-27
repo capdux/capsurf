@@ -19,6 +19,7 @@ import {
     JS_NewClass,
     JS_NewObject,
     JS_NewObjectClass,
+    JS_NewError,
     JS_SetClassProto,
     JS_SetConstructor,
     JS_GetGlobalObject,
@@ -320,6 +321,50 @@ fn ttFormatSample(ctx: *JSContext, sink_name: []const u8, input_val: JSValue, bu
     return buf[0..pos];
 }
 
+struct TtStackLoc {
+    file: []const u8;
+    line: i32;
+    col: i32;
+    found: bool;
+}
+
+fn ttParseStackLoc(stack_s: []const u8): TtStackLoc {
+    let it = std.mem.splitScalar(u8, stack_s, '\n');
+    while (line_raw := it.next()) {
+        const line = ttTrimAsciiWhitespace(line_raw);
+        if (line.len == 0) continue;
+
+        let body: []const u8 = "";
+        if (line.len > 0 && line[line.len - 1] == ')') {
+            if (lp := std.mem.lastIndexOfScalar(u8, line, '(')) {
+                body = line[lp + 1 .. line.len - 1];
+            }
+        } else if (at_pos := std.mem.indexOf(u8, line, "at ")) {
+            body = ttTrimAsciiWhitespace(line[at_pos + 3 ..]);
+        }
+        if (body.len == 0) continue;
+
+        const c2 = std.mem.lastIndexOfScalar(u8, body, ':') ?? continue;
+        const col_s = body[c2 + 1 ..];
+        const rest1 = body[0..c2];
+        const c1 = std.mem.lastIndexOfScalar(u8, rest1, ':') ?? continue;
+        const line_s = rest1[c1 + 1 ..];
+        const fname = rest1[0..c1];
+        if (fname.len == 0 || fname[0] == '<') continue;
+
+        const ln = std.fmt.parseInt(i32, line_s, 10) catch continue;
+        const cn = std.fmt.parseInt(i32, col_s, 10) catch continue;
+        if (ln <= 0) continue;
+        return TtStackLoc{
+            file: fname,
+            line: ln,
+            col: if (cn > 0) cn else 0,
+            found: true,
+        };
+    }
+    return TtStackLoc{ file: "", line: 0, col: 0, found: false };
+}
+
 fn ttDispatchViolation(
     ctx: *JSContext,
     blocked_uri: []const u8,
@@ -378,6 +423,40 @@ fn ttDispatchViolation(
     * = unsafe { JS_SetPropertyStr(ctx, init_obj, "disposition", jsNewString(ctx, disp)) };
     * = unsafe { JS_SetPropertyStr(ctx, init_obj, "sample", jsNewString(ctx, sample)) };
     * = unsafe { JS_SetPropertyStr(ctx, init_obj, "statusCode", jsInt(200)) };
+
+    let loc_set = false;
+    const err_obj = JS_NewError(ctx);
+    if (!jsIsException(err_obj)) {
+        const st_v = unsafe { JS_GetPropertyStr(ctx, err_obj, "stack") };
+        if (jsIsException(st_v)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            if (st_v.tag == JS_TAG_STRING) {
+                let st_len: usize = 0;
+                const st_cstr = unsafe { JS_ToCStringLen2(ctx, &st_len, st_v, 0) };
+                if (st_cstr != null) {
+                    const st_slice = unsafe { st_cstr.?[0..st_len] };
+                    const loc = ttParseStackLoc(st_slice);
+                    if (loc.found) {
+                        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "sourceFile", jsNewString(ctx, loc.file)) };
+                        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "lineNumber", jsInt(loc.line)) };
+                        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "columnNumber", jsInt(loc.col)) };
+                        loc_set = true;
+                    }
+                    unsafe { JS_FreeCString(ctx, st_cstr); }
+                }
+            }
+            JS_FreeValue(ctx, st_v);
+        }
+        JS_FreeValue(ctx, err_obj);
+    } else {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    if (!loc_set) {
+        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "sourceFile", jsNewString(ctx, "")) };
+        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "lineNumber", jsInt(0)) };
+        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "columnNumber", jsInt(0)) };
+    }
 
     const ev_type = jsNewString(ctx, "securitypolicyviolation");
     let ctor_args: [2]JSValue = [ ev_type, init_obj ];
