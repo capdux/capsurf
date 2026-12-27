@@ -15080,6 +15080,17 @@ fn wptUpgradeParserCustomElement(ctx: *JsContext, dc: *JsDomContext, doc: *const
         ctx.freeValue(rem_fn);
         const failed_s = "failed";
         unsafe { * = JS_SetPropertyStr(ctx.raw_ctx, el, "_customElementState", JS_NewStringLen(ctx.raw_ctx, failed_s.ptr, failed_s.len)); }
+        const uce_map = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "__capsurf_upgradedCustomNodeIds") };
+        if (uce_map.tag == JS_TAG_OBJECT) {
+            const del_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, uce_map, "delete") };
+            if (JS_IsFunction(ctx.raw_ctx, del_fn)) {
+                let dargs: [1]JSValue = [jsInt(@as(i32, @intCast(nid)))];
+                const dr = unsafe { JS_Call(ctx.raw_ctx, del_fn, uce_map, 1, @ptrCast(&dargs[0])) };
+                if (jsIsException(dr)) ctx.freeValue(ctx.getException()) else ctx.freeValue(dr);
+            }
+            ctx.freeValue(del_fn);
+        }
+        ctx.freeValue(uce_map);
         const unk_ctor = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "HTMLUnknownElement") };
         if (unk_ctor.tag == JS_TAG_OBJECT) {
             const unk_proto = unsafe { JS_GetPropertyStr(ctx.raw_ctx, unk_ctor, "prototype") };

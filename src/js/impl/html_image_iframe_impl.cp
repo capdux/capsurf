@@ -4732,7 +4732,15 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\            var rDelay = parseFloat(rm[1]);
             \\            var rTarget = (rm[2] || "").trim();
             \\            if (!isNaN(rDelay) && rDelay >= 0 && rTarget) {
-            \\              metaRefresh = { delay: rDelay, target: rTarget };
+            \\              metaRefresh = { delay: rDelay, target: rTarget, isSelfRefresh: false };
+            \\            }
+            \\          } else {
+            \\            var rmSelf = rc.match(/^(\d+(?:\.\d+)?)\s*$/);
+            \\            if (rmSelf) {
+            \\              var rSelfDelay = parseFloat(rmSelf[1]);
+            \\              if (!isNaN(rSelfDelay) && rSelfDelay >= 0) {
+            \\                metaRefresh = { delay: rSelfDelay, target: String(doc.URL || "about:blank"), isSelfRefresh: true };
+            \\              }
             \\            }
             \\          }
             \\        }
@@ -4752,12 +4760,77 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\    var mrFrame = win.frameElement;
             \\    var mrSeq = mrFrame._navSeq || 0;
             \\    var mrBase = String(doc.baseURI || doc.URL || "about:blank");
+            \\    var mrCurUrl = String(doc.URL || "about:blank");
+            \\    var mrIsSelfRefresh = !!metaRefresh.isSelfRefresh;
             \\    var mrResolved = metaRefresh.target;
             \\    try { mrResolved = new URL(metaRefresh.target, mrBase).href; } catch (_eMr) {}
             \\    var mrMs = Math.max(0, Math.round(metaRefresh.delay * 1000));
             \\    setTimeout(function () {
             \\      if ((mrFrame._navSeq || 0) !== mrSeq) return;
-            \\      try { globalThis.__capsurf_navigate_iframe(mrFrame, mrResolved); } catch (_eMrNav) {}
+            \\      if (!win.__capsurf_skip_nav_sync && win.navigation && typeof win.navigation.dispatchEvent === "function") {
+            \\        var mrNav = win.navigation;
+            \\        var mrNavEvCtor = (win && win.NavigateEvent) ||
+            \\          (typeof globalThis !== "undefined" && globalThis.NavigateEvent);
+            \\        if (typeof mrNavEvCtor === "function") {
+            \\          var mrCurOrigin = "null";
+            \\          var mrResOrigin = "null";
+            \\          try { mrCurOrigin = new URL(mrCurUrl).origin; } catch (_eMrCo) {}
+            \\          try { mrResOrigin = new URL(mrResolved).origin; } catch (_eMrRo) {}
+            \\          if (mrFrame._opaqueSandbox) {
+            \\            mrCurOrigin = "null";
+            \\          } else {
+            \\            try {
+            \\              if (mrFrame.hasAttribute && mrFrame.hasAttribute("sandbox")) {
+            \\                var mrSb = String(mrFrame.getAttribute("sandbox") || "").trim().toLowerCase();
+            \\                if (!mrSb || mrSb.split(/\s+/).indexOf("allow-same-origin") === -1) mrCurOrigin = "null";
+            \\              }
+            \\            } catch (_eMrSb) {}
+            \\          }
+            \\          var mrCanIntercept = mrIsSelfRefresh || (mrCurOrigin !== "null" && mrResOrigin !== "null" && mrCurOrigin === mrResOrigin);
+            \\          var mrNavType = mrIsSelfRefresh ? "reload" : "push";
+            \\          var mrNev = null;
+            \\          try {
+            \\            var mrNavAc = (win && typeof win.AbortController === "function")
+            \\              ? new win.AbortController()
+            \\              : (typeof AbortController === "function" ? new AbortController() : null);
+            \\            mrNev = new mrNavEvCtor("navigate", {
+            \\              cancelable: true,
+            \\              canIntercept: mrCanIntercept,
+            \\              navigationType: mrNavType,
+            \\              hashChange: false,
+            \\              userInitiated: false,
+            \\              signal: mrNavAc ? mrNavAc.signal : { aborted: false, reason: undefined, addEventListener: function () {}, removeEventListener: function () {} },
+            \\              downloadRequest: null,
+            \\              sourceElement: null,
+            \\              formData: null,
+            \\              destination: {
+            \\                url: mrResolved,
+            \\                sameDocument: false,
+            \\                key: "",
+            \\                id: "",
+            \\                index: -1,
+            \\                getState: function () { return undefined; }
+            \\              }
+            \\            });
+            \\            if (mrNavAc) Object.defineProperty(mrNev, "__ne_abort_controller", { value: mrNavAc, configurable: true, writable: true });
+            \\            Object.defineProperty(mrNev, "__nav_trusted", { value: true, configurable: true, writable: true });
+            \\            Object.defineProperty(mrNev, "__nav_owner", { value: mrNav, configurable: true, writable: true });
+            \\            Object.defineProperty(mrNev, "__nav_dispatching", { value: true, configurable: true, writable: true });
+            \\          } catch (_eMrNew) { mrNev = null; }
+            \\          if (mrNev) {
+            \\            try {
+            \\              mrNav.dispatchEvent(mrNev);
+            \\            } catch (_eMrDisp) {}
+            \\            finally {
+            \\              try { Object.defineProperty(mrNev, "__nav_dispatching", { value: false, configurable: true, writable: true }); } catch (_eMrDispF) {}
+            \\            }
+            \\            if (mrNev.defaultPrevented) {
+            \\              return;
+            \\            }
+            \\          }
+            \\        }
+            \\      }
+            \\      try { globalThis.__capsurf_navigate_iframe(mrFrame, mrResolved, mrIsSelfRefresh ? { type: "reload" } : undefined); } catch (_eMrNav) {}
             \\    }, mrMs);
             \\  }
             \\  if (scripts.length === 0) return Promise.resolve();
@@ -8078,8 +8151,59 @@ fn iiHandleIframeSrcdocNavigation(ctx: *JSContext, iframe_el: JSValue, html: JSV
             \\  if (!iframeEl) return;
             \\  if (!iframeEl._contentWindow) {
             \\    globalThis.__capsurf_getOrCreateIframeWindow(iframeEl, { skipInitialNavigation: true });
-            \\  } else if (iframeEl._hasLoadedDocument && typeof iframeEl._contentWindow._capsurf_resetForNewDocument === "function") {
-            \\    try { iframeEl._contentWindow._capsurf_resetForNewDocument(); } catch (_) {}
+            \\  } else {
+            \\    var _sdWin = iframeEl._contentWindow;
+            \\    if (iframeEl._hasLoadedDocument && !_sdWin.__capsurf_skip_nav_sync && _sdWin.navigation && typeof _sdWin.navigation.dispatchEvent === "function") {
+            \\      var _sdNav = _sdWin.navigation;
+            \\      var _sdNavEvCtor = (_sdWin && _sdWin.NavigateEvent) ||
+            \\        (typeof globalThis !== "undefined" && globalThis.NavigateEvent);
+            \\      if (typeof _sdNavEvCtor === "function") {
+            \\        var _sdNavType = (navOpts && (navOpts === "reload" ? "reload" : navOpts.type)) || "push";
+            \\        var _sdNev = null;
+            \\        try {
+            \\          var _sdNavAc = (_sdWin && typeof _sdWin.AbortController === "function")
+            \\            ? new _sdWin.AbortController()
+            \\            : (typeof AbortController === "function" ? new AbortController() : null);
+            \\          _sdNev = new _sdNavEvCtor("navigate", {
+            \\            cancelable: true,
+            \\            canIntercept: false,
+            \\            navigationType: _sdNavType,
+            \\            hashChange: false,
+            \\            userInitiated: false,
+            \\            signal: _sdNavAc ? _sdNavAc.signal : { aborted: false, reason: undefined, addEventListener: function () {}, removeEventListener: function () {} },
+            \\            downloadRequest: null,
+            \\            sourceElement: null,
+            \\            formData: null,
+            \\            destination: {
+            \\              url: "about:srcdoc",
+            \\              sameDocument: false,
+            \\              key: "",
+            \\              id: "",
+            \\              index: -1,
+            \\              getState: function () { return undefined; }
+            \\            }
+            \\          });
+            \\          if (_sdNavAc) Object.defineProperty(_sdNev, "__ne_abort_controller", { value: _sdNavAc, configurable: true, writable: true });
+            \\          Object.defineProperty(_sdNev, "__nav_trusted", { value: true, configurable: true, writable: true });
+            \\          Object.defineProperty(_sdNev, "__nav_owner", { value: _sdNav, configurable: true, writable: true });
+            \\          Object.defineProperty(_sdNev, "__nav_dispatching", { value: true, configurable: true, writable: true });
+            \\        } catch (_eSdNew) { _sdNev = null; }
+            \\        if (_sdNev) {
+            \\          try {
+            \\            _sdNav.dispatchEvent(_sdNev);
+            \\          } catch (_eSdDisp) {}
+            \\          finally {
+            \\            try { Object.defineProperty(_sdNev, "__nav_dispatching", { value: false, configurable: true, writable: true }); } catch (_eSdDispF) {}
+            \\          }
+            \\          if (_sdNev.defaultPrevented) {
+            \\            return;
+            \\          }
+            \\        }
+            \\      }
+            \\    }
+            \\    if (iframeEl._hasLoadedDocument && typeof _sdWin._capsurf_resetForNewDocument === "function") {
+            \\      try { _sdWin._capsurf_resetForNewDocument(); } catch (_) {}
+            \\    }
             \\  }
             \\  var seq = (iframeEl._navSeq = (iframeEl._navSeq || 0) + 1);
             \\  iframeEl._loadEventFired = false;

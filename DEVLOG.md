@@ -2440,3 +2440,8 @@
 - **In-use ServiceWorker 注销保活**：`qjs_sw_container_get_controller` 按 `doc_gen` 快照 controller，`g.__capsurf_sw_has_client(wid)` 使 `unregister()` 在仍有受控客户端时不立即 `__capsurf_worker_terminate(wid)`，拿下 `unregister-controller.https.html` **3/3 满绿**！
 - **Opaque Sandbox `caches` 双层兜底**：补齐 `iframe.sandbox` 反射属性兜底、自有属性双通道判定及 `wtgCacheStorage*` 入口 `_opaqueSandbox` reject `SecurityError`，拿下 `sandboxed-iframes.https.html` **2/2 满绿**！
 - 清理 `test/stats.db` 中 2 条 `dir='/service-workers/service-worker/'` 重复行，恢复规范总数 `1,933`；**6/6 SW 核心回归全绿**。
+
+### Phase 2978-2979 (2026-12-28) — **🎉🎉 双里程碑突破：`wpt-tier1` 84.17% (`1,627 / 1,933`) & 总计 97.01% (`13,324 / 13,734`)！**
+- **`navigation-api/` +5 PASS（`397/443 = 89.6%`）**：`qjs_capsurf_nav_sync_history` 补 `navAbortOngoing`（`replaceState-inside-back-handler` 1/1）、meta refresh 纯延迟与 `NavigateEvent`（`navigate-meta-refresh` 1/1）、srcdoc `NavigateEvent`（`navigate-to-srcdoc` 1/1）+ 免费收割 2 项（`signal-abort-window-stop-in-onnavigate`、`navigation-back-cross-document-preventDefault`）。
+- **`custom-elements/` +4 PASS（`107/161 = 66.5%`）**：`has_anim_css` 补 `:state(` 退回 `rawmap`（`state-css-selector` 10/10、`state-css-selector-nth-of` 3/3）、改读 `"delegatesFocus"` getter（`disabled-delegatesFocus` 1/1）、`wptUpgradeParserCustomElement` 降级删除 `__capsurf_upgradedCustomNodeIds` 残留（`microtasks-and-constructors` 5/5）。
+- **6/6 核心回归全绿**（含 `state-css-selector-shadow-dom` 3/3、`postmessage` 5/5、`unregister-controller` 3/3、`fetch-event` 43/43）。

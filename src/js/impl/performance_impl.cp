@@ -1218,30 +1218,63 @@ fn recordResourceTimingIntoPerf(
 fn syncNavTimingWorkerStart(ctx: *JSContext, this_val: JSValue, d: *PerfEntryData) {
     if (d.worker_start > 0.0) return;
     if (getNavTimingPtr(ctx, this_val) == null) return;
+    let has_ctrl = false;
     const win = readOwnerOrGlobalWindow(ctx, this_val);
-    defer JS_FreeValue(ctx, win);
-    if (win.tag != JS_TAG_OBJECT || jsIsNull(win)) return;
-    const nav = unsafe { JS_GetPropertyStr(ctx, win, "navigator") };
-    if (jsIsException(nav)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-        return;
+    if (win.tag == JS_TAG_OBJECT && !jsIsNull(win)) {
+        const nav = unsafe { JS_GetPropertyStr(ctx, win, "navigator") };
+        if (jsIsException(nav)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            if (nav.tag == JS_TAG_OBJECT && !jsIsNull(nav)) {
+                const sw = unsafe { JS_GetPropertyStr(ctx, nav, "serviceWorker") };
+                if (jsIsException(sw)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else {
+                    if (sw.tag == JS_TAG_OBJECT && !jsIsNull(sw)) {
+                        const ctrl = unsafe { JS_GetPropertyStr(ctx, sw, "controller") };
+                        if (jsIsException(ctrl)) {
+                            JS_FreeValue(ctx, JS_GetException(ctx));
+                        } else {
+                            if (ctrl.tag == JS_TAG_OBJECT && !jsIsNull(ctrl)) {
+                                has_ctrl = true;
+                            }
+                            JS_FreeValue(ctx, ctrl);
+                        }
+                    }
+                    JS_FreeValue(ctx, sw);
+                }
+            }
+            JS_FreeValue(ctx, nav);
+        }
     }
-    defer JS_FreeValue(ctx, nav);
-    if (nav.tag != JS_TAG_OBJECT || jsIsNull(nav)) return;
-    const sw = unsafe { JS_GetPropertyStr(ctx, nav, "serviceWorker") };
-    if (jsIsException(sw)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-        return;
+    JS_FreeValue(ctx, win);
+
+    if (!has_ctrl && d.name.len > 0) {
+        const global = JS_GetGlobalObject(ctx);
+        const find_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_find_controller_for_url") };
+        if (jsIsException(find_fn)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            if (JS_IsFunction(ctx, find_fn)) {
+                let fargs: [1]JSValue = [jsNewString(ctx, d.name)];
+                const res = unsafe { JS_Call(ctx, find_fn, global, 1, @ptrCast(&fargs[0])) };
+                JS_FreeValue(ctx, fargs[0]);
+                if (jsIsException(res)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else {
+                    let wid_f: f64 = 0.0;
+                    if (JS_ToFloat64(ctx, &wid_f, res) == 0 && wid_f > 0.0) {
+                        has_ctrl = true;
+                    }
+                    JS_FreeValue(ctx, res);
+                }
+            }
+            JS_FreeValue(ctx, find_fn);
+        }
+        JS_FreeValue(ctx, global);
     }
-    defer JS_FreeValue(ctx, sw);
-    if (sw.tag != JS_TAG_OBJECT || jsIsNull(sw)) return;
-    const ctrl = unsafe { JS_GetPropertyStr(ctx, sw, "controller") };
-    if (jsIsException(ctrl)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-        return;
-    }
-    defer JS_FreeValue(ctx, ctrl);
-    if (ctrl.tag == JS_TAG_OBJECT && !jsIsNull(ctrl)) {
+
+    if (has_ctrl && d.worker_start <= 0.0) {
         let ws: f64 = 0.5;
         if (d.fetch_start > d.start_time) {
             if (d.fetch_start < ws) {

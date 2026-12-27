@@ -8139,6 +8139,7 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
     defer JS_FreeValue(ctx, pending_non_intr_ev);
     if (!skip_dispatch_once) {
         navAbortPendingNonIntercepted(ctx, nav_obj);
+        navAbortOngoing(ctx, nav_obj);
         const g = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, g);
         const ne_ctor = unsafe { JS_GetPropertyStr(ctx, g, "NavigateEvent") };

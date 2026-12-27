@@ -3961,3 +3961,16 @@
   - `qjs_sw_post_message` 忽略 `"redundant"`；`qjs_sw_container_get_controller` 按 `doc_gen` 在 `owner_win` 快照 `__capsurf_sw_active_controller`；新增 `g.__capsurf_sw_has_client(wid)`，`unregister()` 在仍有受控客户端窗口时不立即 terminate worker（**`service-workers/service-worker/unregister-controller.https.html` 2/3 -> 3/3 满绿**！）。
 - [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp) + [wtg_cache_popup.cp](file:///data/dev/capsurf/src/js/impl/wtg/wtg_cache_popup.cp)：补齐 `HTMLIFrameElement.prototype.sandbox` 反射属性兜底、自有属性双通道判定及 `wtgCacheStorage*` 入口 `_opaqueSandbox` 拦截（**`service-workers/cache-storage/sandboxed-iframes.https.html` 1/2 -> 2/2 满绿**！）。
 - **兄弟回归（6/6 全绿）**：`fetch-event` **43/43**、`fetch-event-redirect` **56/56**、`fetch-event-referrer-policy` **42/42**、`request-end-to-end` **1/1**、`postmessage-to-client` **1/1**、`registration-iframe` **3/3**；`postmessage-msgport-to-client` **1/1**。
+
+## Phase 2978-2979 (2026-12-28) — **🎉🎉 突破 `wpt-tier1` 84% 与总计 `97.0%`（`+9 PASS / 0 回归`）！`1,627 / 1,933 (84.17%)` / 总计 `13,324 / 13,734 (97.01%)`！**
+- **免费收割（+2 PASS）**：`navigation-api/navigate-event/signal-abort-window-stop-in-onnavigate.html` **1/1**、`navigation-api/navigate-event/navigation-back-cross-document-preventDefault.html` **1/1**。
+- [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp) + [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)：
+  - `qjs_capsurf_nav_sync_history` 补充 `navAbortOngoing(ctx, nav_obj)`（**`replaceState-inside-back-handler.html` 1/1 PASS**！）；
+  - `scanMeta` 支持无 `;url=...` 纯延迟 `<meta http-equiv="refresh" content="0">` 并在 `setTimeout` 派发 `NavigateEvent`（**`navigate-meta-refresh.html` 1/1 PASS**！）；
+  - `__capsurf_handleIframeSrcdocNavigationImpl` 在 `_resetForNewDocument()` 前派发 `NavigateEvent`（**`navigate-to-srcdoc.html` 1/1 PASS**！`navigation-api/` 达 **`397/443 = 89.6%`**！）。
+- [window_css_gcs_impl.cp](file:///data/dev/capsurf/src/js/impl/window_css_gcs_impl.cp) + [html_element_impl.cp](file:///data/dev/capsurf/src/js/impl/html_element_impl.cp) + [wpt_native_runner.cp](file:///data/dev/capsurf/src/eval/wpt_native_runner.cp)：
+  - `has_anim_css` 扫描补充 `:state(` 使其退回 `rawmap`（**`state-css-selector.html` 10/10**、**`state-css-selector-nth-of.html` 3/3**，全部 `:state()` 3/3 满贯！）；
+  - `heFindFirstFocusableInShadowTree` / `qjs_he_focus` 改读 `"delegatesFocus"` getter 而非只写 `"_delegatesFocus"`（**`disabled-delegatesFocus.html` 1/1 PASS**！）；
+  - `wptUpgradeParserCustomElement` 降级后同步删除 `g.__capsurf_upgradedCustomNodeIds` 残留项（**`microtasks-and-constructors.html` 5/5 PASS**！`custom-elements/` 达 **`107/161 = 66.5%`**！）。
+- [performance_impl.cp](file:///data/dev/capsurf/src/js/impl/performance_impl.cp)：`syncNavTimingWorkerStart` 补充 `__capsurf_sw_find_controller_for_url(d.name)` 兜底。
+- **兄弟回归（6/6 全绿）**：`state-css-selector-shadow-dom` **3/3**、`postmessage` **5/5**、`unregister-controller` **3/3**、`fetch-event` **43/43**、`navigate-cross-document-event-order` **1/1**、`navigate-multiple-location` **1/1**。

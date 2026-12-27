@@ -2001,7 +2001,8 @@ fn gcsTryNativeComputedProp(
                     gcsContainsAsciiCI(txt, "@property") ||
                     gcsContainsAsciiCI(txt, "revert") ||
                     gcsContainsAsciiCI(txt, ":visited") ||
-                    gcsContainsAsciiCI(txt, ":link"))) {
+                    gcsContainsAsciiCI(txt, ":link") ||
+                    gcsContainsAsciiCI(txt, ":state("))) {
                     has_anim_css = true;
                 }
                 if (!has_imp_col && std.mem.indexOf(u8, txt, "!important") != null && std.mem.indexOf(u8, txt, "color") != null) {

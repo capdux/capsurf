@@ -6015,7 +6015,7 @@ fn heFindFirstFocusableInShadowTree(ctx: *JSContext, root: JSValue, depth: usize
             if (heIsFocusableElement(ctx, child)) return child;
             const nested_sr = unsafe { JS_GetPropertyStr(ctx, child, "_shadowRoot") };
             if (isObjectOrFunction(nested_sr)) {
-                const df_v = unsafe { JS_GetPropertyStr(ctx, nested_sr, "_delegatesFocus") };
+                const df_v = unsafe { JS_GetPropertyStr(ctx, nested_sr, "delegatesFocus") };
                 const nested_df = JS_ToBool(ctx, df_v) > 0;
                 JS_FreeValue(ctx, df_v);
                 if (nested_df) {
@@ -6049,7 +6049,7 @@ fn heFindFirstFocusableInShadowTree(ctx: *JSContext, root: JSValue, depth: usize
     if (!heIsFocusableElement(ctx, this_val)) {
         const sr = unsafe { JS_GetPropertyStr(ctx, this_val, "_shadowRoot") };
         if (isObjectOrFunction(sr)) {
-            const df_v = unsafe { JS_GetPropertyStr(ctx, sr, "_delegatesFocus") };
+            const df_v = unsafe { JS_GetPropertyStr(ctx, sr, "delegatesFocus") };
             const delegates = JS_ToBool(ctx, df_v) > 0;
             JS_FreeValue(ctx, df_v);
             if (delegates) {
