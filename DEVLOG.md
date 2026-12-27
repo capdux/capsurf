@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3051 (2026-12-28) — **`CSP` `report-sample` 校验上线（`CSP` 子测试 `463/567`）**
+- `fireEvalSpv` 与 `__capsurf_check_js_url_csp` 接入 `cspHasReportSample` 并支持 `targetEl` 派发目标，收复 `script-sample-no-opt-in` 的 `eval()-alikes` 子测试。
+
 ### Phase 3050 (2026-12-28) — **`wpt-tier1` 子测试突破 `80.0%`：`source-file` `17/17 PASS` & `precommitHandler-traverse` `3/3 PASS`**
 - `trusted_types_impl.cp` 补齐 `//# sourceURL=` 与 `ttNormalizeSourceFile`，一举拿下 `source-file.html` **17/17 PASS**；`web_apis_misc_impl.cp` 补齐 `traverse` `precommitHandler` 后置 `popstate` 派发与 `navIsDetached` 守卫，拿下 `precommitHandler-traverse.html` **3/3 PASS**。
 

@@ -3640,7 +3640,7 @@ const WPT_SHIM_P6: []const u8 =
     "            var rawSrc = '';\n" ++
     "            try { rawSrc = (typeof this.getAttribute === 'function' ? this.getAttribute('src') : '') || this.src || ''; } catch (_e) {}\n" ++
     "            if (typeof rawSrc === 'string' && rawSrc.trim().toLowerCase().indexOf('javascript:') === 0) {\n" ++
-    "              if (typeof root.__capsurf_check_js_url_csp === 'function' && !root.__capsurf_check_js_url_csp(this.ownerDocument || document, rawSrc.trim())) {\n" ++
+    "              if (typeof root.__capsurf_check_js_url_csp === 'function' && !root.__capsurf_check_js_url_csp(this.ownerDocument || document, rawSrc.trim(), this)) {\n" ++
     "                return origIframeDispatch.apply(this, arguments);\n" ++
     "              }\n" ++
     "              var jsCode = rawSrc.trim().slice(11);\n" ++
@@ -3693,9 +3693,34 @@ const WPT_SHIM_P6: []const u8 =
     "      }\n" ++
     "      return false;\n" ++
     "    }\n" ++
-    "    root.__capsurf_check_js_url_csp = function(doc, url) {\n" ++
+    "    function cspHasReportSample(pol, dirName) {\n" ++
+    "      if (!pol) return false;\n" ++
+    "      var dirs = String(pol).split(';');\n" ++
+    "      var elemVal = null, scriptVal = null, defaultVal = null;\n" ++
+    "      for (var di = 0; di < dirs.length; di++) {\n" ++
+    "        var d = dirs[di].trim();\n" ++
+    "        if (!d) continue;\n" ++
+    "        var sp = d.search(/\\s/);\n" ++
+    "        var name = (sp === -1 ? d : d.slice(0, sp)).toLowerCase();\n" ++
+    "        var val = sp === -1 ? '' : d.slice(sp + 1).trim();\n" ++
+    "        if (name === 'script-src-elem') elemVal = val;\n" ++
+    "        else if (name === 'script-src') scriptVal = val;\n" ++
+    "        else if (name === 'default-src') defaultVal = val;\n" ++
+    "      }\n" ++
+    "      var eff = (dirName === 'script-src-elem')\n" ++
+    "        ? (elemVal !== null ? elemVal : (scriptVal !== null ? scriptVal : defaultVal))\n" ++
+    "        : (scriptVal !== null ? scriptVal : defaultVal);\n" ++
+    "      if (eff === null) return false;\n" ++
+    "      var toks = eff.split(/\\s+/);\n" ++
+    "      for (var ti = 0; ti < toks.length; ti++) {\n" ++
+    "        if (toks[ti].toLowerCase() === \"'report-sample'\") return true;\n" ++
+    "      }\n" ++
+    "      return false;\n" ++
+    "    }\n" ++
+    "    root.__capsurf_check_js_url_csp = function(doc, url, targetEl) {\n" ++
     "      var uTrim = String(url || '').trim();\n" ++
     "      var targetDoc = doc || (typeof document !== 'undefined' ? document : null);\n" ++
+    "      var spvEl = (targetEl && typeof targetEl.dispatchEvent === 'function') ? targetEl : targetDoc;\n" ++
     "      if (targetDoc && typeof root.__capsurf_native_check_js_url_csp === 'function') {\n" ++
     "        var docPols = [];\n" ++
     "        try {\n" ++
@@ -3714,6 +3739,7 @@ const WPT_SHIM_P6: []const u8 =
     "        for (var dpi = 0; dpi < docPols.length; dpi++) {\n" ++
     "          if (!root.__capsurf_native_check_js_url_csp(uTrim, docPols[dpi])) {\n" ++
     "            try {\n" ++
+    "              var sampD = cspHasReportSample(docPols[dpi], 'script-src-elem') ? String(url || '').slice(0, 40) : '';\n" ++
     "              var initD = {\n" ++
     "                bubbles: true,\n" ++
     "                cancelable: false,\n" ++
@@ -3724,7 +3750,7 @@ const WPT_SHIM_P6: []const u8 =
     "                violatedDirective: 'script-src-elem',\n" ++
     "                originalPolicy: docPols[dpi],\n" ++
     "                disposition: 'enforce',\n" ++
-    "                sample: String(url || '').slice(0, 40),\n" ++
+    "                sample: sampD,\n" ++
     "                statusCode: 200\n" ++
     "              };\n" ++
     "              var evD = (typeof root.SecurityPolicyViolationEvent === 'function') ? new root.SecurityPolicyViolationEvent('securitypolicyviolation', initD) : ((typeof root.Event === 'function') ? new root.Event('securitypolicyviolation', { bubbles: true, composed: true }) : null);\n" ++
@@ -3732,18 +3758,18 @@ const WPT_SHIM_P6: []const u8 =
     "                if (!(evD instanceof (root.SecurityPolicyViolationEvent || Object))) {\n" ++
     "                  for (var kd in initD) { try { evD[kd] = initD[kd]; } catch (_ekd) {} }\n" ++
     "                }\n" ++
-    "                if (typeof targetDoc.dispatchEvent === 'function') {\n" ++
+    "                if (spvEl && typeof spvEl.dispatchEvent === 'function') {\n" ++
     "                  var targetWinD = targetDoc.defaultView || null;\n" ++
     "                  var spvSeenD = false;\n" ++
     "                  var spvProbeD = function() { spvSeenD = true; };\n" ++
     "                  if (targetWinD && typeof targetWinD.addEventListener === 'function') {\n" ++
     "                    try { targetWinD.addEventListener('securitypolicyviolation', spvProbeD); } catch (_ep1) {}\n" ++
     "                  }\n" ++
-    "                  targetDoc.dispatchEvent(evD);\n" ++
+    "                  spvEl.dispatchEvent(evD);\n" ++
     "                  if (targetWinD && typeof targetWinD.removeEventListener === 'function') {\n" ++
     "                    try { targetWinD.removeEventListener('securitypolicyviolation', spvProbeD); } catch (_ep2) {}\n" ++
     "                  }\n" ++
-    "                  if (!spvSeenD && targetWinD && targetWinD !== targetDoc && typeof targetWinD.dispatchEvent === 'function') {\n" ++
+    "                  if (!spvSeenD && targetWinD && targetWinD !== spvEl && typeof targetWinD.dispatchEvent === 'function') {\n" ++
     "                    try { targetWinD.dispatchEvent(evD); } catch (_ewp) {}\n" ++
     "                  }\n" ++
     "                }\n" ++
@@ -3756,6 +3782,8 @@ const WPT_SHIM_P6: []const u8 =
     "      if (root.__capsurf_csp_allow_js_url !== false) return true;\n" ++
     "      if (typeof root.__capsurf_native_check_js_url_csp === 'function' && root.__capsurf_native_check_js_url_csp(uTrim)) return true;\n" ++
     "      try {\n" ++
+    "        var origPolF = root.__capsurf_csp_orig_policy || '';\n" ++
+    "        var sampF = cspHasReportSample(origPolF, 'script-src-elem') ? String(url || '').slice(0, 40) : '';\n" ++
     "        var init = {\n" ++
     "          bubbles: true,\n" ++
     "          cancelable: false,\n" ++
@@ -3764,9 +3792,9 @@ const WPT_SHIM_P6: []const u8 =
     "          blockedURI: 'inline',\n" ++
     "          effectiveDirective: 'script-src-elem',\n" ++
     "          violatedDirective: 'script-src-elem',\n" ++
-    "          originalPolicy: root.__capsurf_csp_orig_policy || '',\n" ++
+    "          originalPolicy: origPolF,\n" ++
     "          disposition: 'enforce',\n" ++
-    "          sample: String(url || '').slice(0, 40),\n" ++
+    "          sample: sampF,\n" ++
     "          statusCode: 200\n" ++
     "        };\n" ++
     "        var ev = (typeof root.SecurityPolicyViolationEvent === 'function') ? new root.SecurityPolicyViolationEvent('securitypolicyviolation', init) : ((typeof root.Event === 'function') ? new root.Event('securitypolicyviolation', { bubbles: true, composed: true }) : null);\n" ++
@@ -3774,18 +3802,18 @@ const WPT_SHIM_P6: []const u8 =
     "          if (!(ev instanceof (root.SecurityPolicyViolationEvent || Object))) {\n" ++
     "            for (var k in init) { try { ev[k] = init[k]; } catch (_ek) {} }\n" ++
     "          }\n" ++
-    "          if (targetDoc && typeof targetDoc.dispatchEvent === 'function') {\n" ++
-    "            var targetWinF = targetDoc.defaultView || null;\n" ++
+    "          if (spvEl && typeof spvEl.dispatchEvent === 'function') {\n" ++
+    "            var targetWinF = (targetDoc && targetDoc.defaultView) || null;\n" ++
     "            var spvSeenF = false;\n" ++
     "            var spvProbeF = function() { spvSeenF = true; };\n" ++
     "            if (targetWinF && typeof targetWinF.addEventListener === 'function') {\n" ++
     "              try { targetWinF.addEventListener('securitypolicyviolation', spvProbeF); } catch (_efp1) {}\n" ++
     "            }\n" ++
-    "            targetDoc.dispatchEvent(ev);\n" ++
+    "            spvEl.dispatchEvent(ev);\n" ++
     "            if (targetWinF && typeof targetWinF.removeEventListener === 'function') {\n" ++
     "              try { targetWinF.removeEventListener('securitypolicyviolation', spvProbeF); } catch (_efp2) {}\n" ++
     "            }\n" ++
-    "            if (!spvSeenF && targetWinF && targetWinF !== targetDoc && typeof targetWinF.dispatchEvent === 'function') {\n" ++
+    "            if (!spvSeenF && targetWinF && targetWinF !== spvEl && typeof targetWinF.dispatchEvent === 'function') {\n" ++
     "              try { targetWinF.dispatchEvent(ev); } catch (_efwp) {}\n" ++
     "            }\n" ++
     "          } else if (typeof root.dispatchEvent === 'function') root.dispatchEvent(ev);\n" ++
@@ -3934,7 +3962,7 @@ const WPT_SHIM_P6: []const u8 =
     "            var oWinJs = (oDocJs && oDocJs.defaultView) || root;\n" ++
     "            var ttNavFn = (oWinJs && oWinJs.__capsurf_native_check_js_url_tt) || root.__capsurf_native_check_js_url_tt;\n" ++
     "            if (typeof ttNavFn === 'function' && !ttNavFn(rawHrefTrim)) return;\n" ++
-    "            if (typeof root.__capsurf_check_js_url_csp === 'function' && !root.__capsurf_check_js_url_csp(oDocJs, rawHrefTrim)) return;\n" ++
+    "            if (typeof root.__capsurf_check_js_url_csp === 'function' && !root.__capsurf_check_js_url_csp(oDocJs, rawHrefTrim, this)) return;\n" ++
     "          }\n" ++
     "          var hasDl = (typeof this.hasAttribute === 'function' && this.hasAttribute('download')) || (this.download !== undefined && this.download !== null && this.download !== '');\n" ++
     "          var tgt = (typeof this.getAttribute === 'function' ? this.getAttribute('target') : '') || this.target || '';\n" ++
@@ -17443,6 +17471,28 @@ pub struct WptNativeRunner {
                     "        }\n" ++
                     "      } catch (_eSt) {}\n" ++
                     "      var targetDoc = curWriteDoc || ((typeof g.document !== 'undefined' && g.document) ? g.document : null);\n" ++
+                    "      var origPol = g.__capsurf_csp_orig_policy || '';\n" ++
+                    "      var hasReportSample = false;\n" ++
+                    "      if (origPol) {\n" ++
+                    "        var pDirs = String(origPol).split(';');\n" ++
+                    "        var pScript = null, pDefault = null;\n" ++
+                    "        for (var pdi = 0; pdi < pDirs.length; pdi++) {\n" ++
+                    "          var pd = pDirs[pdi].trim();\n" ++
+                    "          if (!pd) continue;\n" ++
+                    "          var psp = pd.search(/\\s/);\n" ++
+                    "          var pName = (psp === -1 ? pd : pd.slice(0, psp)).toLowerCase();\n" ++
+                    "          var pVal = psp === -1 ? '' : pd.slice(psp + 1).trim();\n" ++
+                    "          if (pName === 'script-src') pScript = pVal;\n" ++
+                    "          else if (pName === 'default-src') pDefault = pVal;\n" ++
+                    "        }\n" ++
+                    "        var pEff = pScript !== null ? pScript : pDefault;\n" ++
+                    "        if (pEff !== null) {\n" ++
+                    "          var pToks = pEff.split(/\\s+/);\n" ++
+                    "          for (var pti = 0; pti < pToks.length; pti++) {\n" ++
+                    "            if (pToks[pti].toLowerCase() === \"'report-sample'\") { hasReportSample = true; break; }\n" ++
+                    "          }\n" ++
+                    "        }\n" ++
+                    "      }\n" ++
                     "      var init = {\n" ++
                     "        bubbles: true,\n" ++
                     "        cancelable: false,\n" ++
@@ -17451,9 +17501,9 @@ pub struct WptNativeRunner {
                     "        blockedURI: 'eval',\n" ++
                     "        effectiveDirective: 'script-src',\n" ++
                     "        violatedDirective: 'script-src',\n" ++
-                    "        originalPolicy: g.__capsurf_csp_orig_policy || '',\n" ++
+                    "        originalPolicy: origPol,\n" ++
                     "        disposition: 'enforce',\n" ++
-                    "        sample: String(sample == null ? '' : sample).slice(0, 40),\n" ++
+                    "        sample: hasReportSample ? String(sample == null ? '' : sample).slice(0, 40) : '',\n" ++
                     "        sourceFile: srcFile,\n" ++
                     "        lineNumber: lineNo,\n" ++
                     "        columnNumber: colNo,\n" ++

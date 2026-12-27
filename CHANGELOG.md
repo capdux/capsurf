@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3051 (2026-12-28) — **`CSP` `script-sample` `3/6` + `script-sample-no-opt-in` `0/4 -> 1/4`！`wpt-tier1` `7,266 / 9,059 (80.21%)`！**
+- `src/eval/wpt_native_runner.cp`：`__capsurf_check_js_url_csp` 新增 `cspHasReportSample` 与可选 `targetEl` 参数；`fireEvalSpv` 仅在违反策略含 `'report-sample'` 时填 `sample`；**`content-security-policy/securitypolicyviolation/script-sample-no-opt-in.html`** **`0/4 -> 1/4`**、`script-sample.html` **`3/6`**、`source-file.html` 保持 **`17/17 PASS`**。
+- `test/stats.db`：`wpt-tier1` **1,707 / 1,935 (88.22%)** | 子测试 **`7,266 / 9,059` (80.21%)** | `content-security-policy` **219 / 245 (89.39%, 463/567)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3050 (2026-12-28) — 🏆 **大满贯！`wpt-tier1` 子测试突破 `80.0%`（`7,262 / 9,059`, `80.16%`）！`source-file` `17/17 PASS` + `precommitHandler-traverse` `3/3 PASS`！**
 - `src/js/impl/trusted_types_impl.cp`：新增 TLS `eval` `//# sourceURL=` 跟踪与 `ttNormalizeSourceFile` CSP URL 归一化（剥离 fragment/query/userinfo、非网络 scheme 仅留 scheme、相对/非法 URL 置空）；**`content-security-policy/securitypolicyviolation/source-file.html`** **`0/17 -> 17/17 PASS`**！
 - `src/js/impl/web_apis_misc_impl.cp`：`qjs_nav_intercept_on_ok` 在派发 `navigatesuccess` 前增加 `navIsDetached` 守卫；`navPrecommitCommit` 在 `traverse` 启动 `handler` 后正确派发 `popstate`；**`navigation-api/precommit-handler/precommitHandler-traverse.html`** **`1/3 -> 3/3 PASS`**！
