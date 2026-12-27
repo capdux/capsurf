@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3012 (2026-12-28) — 🚀 `CE` `Element-customElementRegistry-exceptions` `3/3 PASS`！`wpt-tier1` **1,672 / 1,933 (86.50%)**
+- `src/js/impl/index_doc_ext_impl.cp`：`qjs_de_doc_write_impl` 在含 `shadowrootmode` 时延迟 `<script>` 至 `deSyncIframeNamedGlobals` 之后并使用 `this_val.defaultView` 执行；`custom-elements/registries/Element-customElementRegistry-exceptions.html` **`2/3 -> 3/3 PASS`**（`constructor-reentry` 4/4、`upgrading-parser-created-element` 6/6 零回归）。
+- `src/js/impl/wtg/wtg_cache_popup.cp`：`wtgCachePutThen` / `wtgCacheBuildResponseValue` 补齐 `redirected`/`type`/`url` 序列化与 `_allowAnyStatus: true` 并修复 `status: 0 -> 200` 误改（3/3 核心 SW 回归全绿）。
+- `test/stats.db`：`wpt-tier1` **1,672 / 1,933 (86.50%)** | 子测试 **6,818 / 8,966 (76.04%)** | `custom-elements` **115 / 161** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3011 (2026-12-28) — 🚀 `unregister-then-register-new-script` `3/3 PASS` + `fetch-request-redirect` `24/29`（iframe 重定向双全绿）！`wpt-tier1` **1,671 / 1,933 (86.45%)** | 子测试破 `76.0%`！
 - `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_reg_unregister` 在 `keep_alive == true` 时保留 `active` worker 及其状态（修复 `unregister-then-register-new-script.https.html` **`0/3 -> 3/3 PASS`**）；`magic==2` 消费 `reg._skip_waiting_pending`。
 - `src/js/impl/html_image_iframe_impl.cp`：`_isNavigation: true` 补齐 SW `redirected === true` 拒绝与 `opaqueredirect` 跟随，`__capsurf_fetchImageLoad` 收窄放行 `opaque` 图片；`fetch-request-redirect.https.html` **`22/29 -> 24/29`**（全部 2 条 iframe 重定向子测试转绿！）。

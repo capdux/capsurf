@@ -3268,9 +3268,18 @@ fn deInsertParsedNode(ctx: *JSContext, parent: JSValue, before: JSValue, node: J
 
     deUpdateCompatModeFromWrite(ctx, this_val, markup);
 
-    const had_scripts = deEnqueueWrittenScripts(ctx, global, state, markup);
-    const non_script = if (had_scripts) (deStripScriptsAlloc(arena, markup) catch return jsException()) else markup;
-    defer if (had_scripts) unsafe { arena.free(non_script); }
+    let defer_scripts = false;
+    let sr_scan: usize = 0;
+    while (sr_scan + 14 <= markup.len) : (sr_scan += 1) {
+        if (deStartsWithIgnoreCaseAt(markup, sr_scan, "shadowrootmode")) {
+            defer_scripts = true;
+            break;
+        }
+    }
+    const had_scripts = if (defer_scripts) false else deEnqueueWrittenScripts(ctx, global, state, markup);
+    const should_strip = had_scripts || defer_scripts;
+    const non_script = if (should_strip) (deStripScriptsAlloc(arena, markup) catch return jsException()) else markup;
+    defer if (should_strip) unsafe { arena.free(non_script); }
 
     if (non_script.len > 0) {
         deApplyBodyOpenAttrs(ctx, this_val, non_script);
@@ -3372,6 +3381,12 @@ fn deInsertParsedNode(ctx: *JSContext, parent: JSValue, before: JSValue, node: J
             JS_FreeValue(ctx, ce);
         }
         deSyncIframeNamedGlobals(ctx, this_val);
+    }
+    if (defer_scripts) {
+        const dv = JS_GetPropertyStr(ctx, this_val, "defaultView");
+        defer JS_FreeValue(ctx, dv);
+        const target_global = if (deIsObj(dv)) dv else global;
+        * = deEnqueueWrittenScripts(ctx, target_global, state, markup);
     }
     return jsUndefined();
 }

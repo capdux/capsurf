@@ -193,7 +193,7 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
     const p_body = unsafe { JS_GetPropertyStr(ctx, parsed, "body") };
     defer JS_FreeValue(ctx, p_body);
     let p_status = unsafe { JS_GetPropertyStr(ctx, parsed, "status") };
-    if (!jsToBool(ctx, p_status)) {
+    if (p_status.tag != JS_TAG_INT && p_status.tag != JS_TAG_FLOAT64) {
         JS_FreeValue(ctx, p_status);
         p_status = jsInt(200);
     }
@@ -210,6 +210,16 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
         p_headers = JS_NewObject(ctx);
     }
     defer JS_FreeValue(ctx, p_headers);
+    const p_redirected = unsafe { JS_GetPropertyStr(ctx, parsed, "redirected") };
+    defer JS_FreeValue(ctx, p_redirected);
+    const p_type = unsafe { JS_GetPropertyStr(ctx, parsed, "type") };
+    defer JS_FreeValue(ctx, p_type);
+    const p_url = unsafe { JS_GetPropertyStr(ctx, parsed, "url") };
+    defer JS_FreeValue(ctx, p_url);
+
+    const has_redirected = !jsIsUndefined(p_redirected) && !jsIsNull(p_redirected);
+    const has_type = p_type.tag == JS_TAG_STRING;
+    const has_url = p_url.tag == JS_TAG_STRING;
 
     const init_obj = JS_NewObject(ctx);
     defer JS_FreeValue(ctx, init_obj);
@@ -217,6 +227,10 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
         * = JS_SetPropertyStr(ctx, init_obj, "status", JS_DupValue(ctx, p_status));
         * = JS_SetPropertyStr(ctx, init_obj, "statusText", JS_DupValue(ctx, p_st_text));
         * = JS_SetPropertyStr(ctx, init_obj, "headers", JS_DupValue(ctx, p_headers));
+        * = JS_SetPropertyStr(ctx, init_obj, "_allowAnyStatus", jsBool(true));
+        if (has_redirected) * = JS_SetPropertyStr(ctx, init_obj, "redirected", jsBool(jsToBool(ctx, p_redirected)));
+        if (has_type) * = JS_SetPropertyStr(ctx, init_obj, "type", JS_DupValue(ctx, p_type));
+        if (has_url) * = JS_SetPropertyStr(ctx, init_obj, "url", JS_DupValue(ctx, p_url));
     }
 
     const resp_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Response") };
@@ -229,7 +243,9 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
         return jsUndefined();
     }
 
-    unsafe { * = JS_SetPropertyStr(ctx, init_obj, "url", JS_DupValue(ctx, full_url)); }
+    if (!has_url) {
+        unsafe { * = JS_SetPropertyStr(ctx, init_obj, "url", JS_DupValue(ctx, full_url)); }
+    }
     const mfr_fn = unsafe { JS_GetPropertyStr(ctx, global, "makeFetchedResponse") };
     defer JS_FreeValue(ctx, mfr_fn);
     if (JS_IsFunction(ctx, mfr_fn)) {
@@ -244,9 +260,11 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
     unsafe {
         * = JS_SetPropertyStr(ctx, fallback, "status", JS_DupValue(ctx, p_status));
         * = JS_SetPropertyStr(ctx, fallback, "statusText", JS_DupValue(ctx, p_st_text));
-        * = JS_SetPropertyStr(ctx, fallback, "url", JS_DupValue(ctx, full_url));
+        * = JS_SetPropertyStr(ctx, fallback, "url", JS_DupValue(ctx, if (has_url) p_url else full_url));
         * = JS_SetPropertyStr(ctx, fallback, "headers", JS_DupValue(ctx, p_headers));
         * = JS_SetPropertyStr(ctx, fallback, "_body", JS_DupValue(ctx, p_body));
+        if (has_redirected) * = JS_SetPropertyStr(ctx, fallback, "redirected", jsBool(jsToBool(ctx, p_redirected)));
+        if (has_type) * = JS_SetPropertyStr(ctx, fallback, "type", JS_DupValue(ctx, p_type));
     }
     return fallback;
 }
@@ -330,6 +348,12 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
 
     let st_val = jsInt(200);
     let st_text = jsNewString(ctx, "OK");
+    let res_redirected = jsBool(false);
+    let has_redirected = false;
+    let res_type = jsUndefined();
+    let has_type = false;
+    let res_url = jsUndefined();
+    let has_url = false;
     if (wtgIsObj(res)) {
         const rs = unsafe { JS_GetPropertyStr(ctx, res, "status") };
         if (rs.tag == JS_TAG_INT || rs.tag == JS_TAG_FLOAT64) {
@@ -349,6 +373,34 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
             }
         }
         JS_FreeValue(ctx, rst);
+        const rr = unsafe { JS_GetPropertyStr(ctx, res, "redirected") };
+        if (!jsIsUndefined(rr) && !jsIsNull(rr)) {
+            res_redirected = jsBool(jsToBool(ctx, rr));
+            has_redirected = true;
+        }
+        JS_FreeValue(ctx, rr);
+        const rt = unsafe { JS_GetPropertyStr(ctx, res, "type") };
+        if (!jsIsUndefined(rt) && !jsIsNull(rt)) {
+            const s = wtgToJsString(ctx, rt);
+            if (!jsIsException(s)) {
+                res_type = s;
+                has_type = true;
+            } else {
+                wtgClearExc(ctx);
+            }
+        }
+        JS_FreeValue(ctx, rt);
+        const ru = unsafe { JS_GetPropertyStr(ctx, res, "url") };
+        if (!jsIsUndefined(ru) && !jsIsNull(ru)) {
+            const s = wtgToJsString(ctx, ru);
+            if (!jsIsException(s)) {
+                res_url = s;
+                has_url = true;
+            } else {
+                wtgClearExc(ctx);
+            }
+        }
+        JS_FreeValue(ctx, ru);
     }
 
     let body_str = jsNewString(ctx, "");
@@ -368,6 +420,9 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
         * = JS_SetPropertyStr(ctx, payload_obj, "statusText", st_text);
         * = JS_SetPropertyStr(ctx, payload_obj, "headers", hdr_obj);
         * = JS_SetPropertyStr(ctx, payload_obj, "body", body_str);
+        if (has_redirected) * = JS_SetPropertyStr(ctx, payload_obj, "redirected", res_redirected);
+        if (has_type) * = JS_SetPropertyStr(ctx, payload_obj, "type", res_type);
+        if (has_url) * = JS_SetPropertyStr(ctx, payload_obj, "url", res_url);
     }
     const payload = JS_JSONStringify(ctx, payload_obj, jsUndefined(), jsUndefined());
     JS_FreeValue(ctx, payload_obj);

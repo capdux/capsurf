@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3012 (2026-12-28) — `Element-customElementRegistry-exceptions` `3/3`（`CE` 115/161）
+- **`document.write` + Declarative Shadow DOM 时序**：含 `shadowrootmode` 的片段在 `non_script` 插入建树且 `deSyncIframeNamedGlobals` 之后再以 `this_val.defaultView` 执行脚本，确保 `window.registry` 与 `registry.initialize(host.shadowRoot)` 生效（`Element-customElementRegistry-exceptions` **3/3 PASS**）。
+- **Cache API 线索**：`cache-put.https.any.html` 暴露 `Headers are immutable` 与 `cannot read property 'text' of undefined`（非 `Response` 路径），已列为 `P3013` 集群目标。
+
 ### Phase 3011 (2026-12-28) — `unregister-then-register-new-script` `3/3` & `fetch-request-redirect` `24/29`（`SW` 101/193）
 - **`qjs_sw_reg_unregister` 保留受控 `active`**：补齐 `if (!keep_alive)` 守卫后直接拿下 `unregister-then-register-new-script.https.html` **3/3 PASS**（且 `unregister-controller` 3/3、`unregister-then-register` 4/4 零回归）。
 - **SW 导航重定向闭环**：`_isNavigation` 拦截 SW `redirected === true` 并跟随 `opaqueredirect`，`fetch-request-redirect.https.html` 两个 iframe 重定向子测试全部转绿（`22/29 -> 24/29`）。
