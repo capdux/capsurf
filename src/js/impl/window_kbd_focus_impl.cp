@@ -4400,11 +4400,18 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
     const alloc = std.heap.page_allocator;
     const sender_orig_s = wkfToSlice(ctx, alloc, sender_orig);
     const target_orig_s = wkfGetWindowOrigin(ctx, global, alloc, target_win);
+    const sender_is_opaque = wkfEql(sender_orig_s, "null");
+    const target_is_opaque = wkfEql(target_orig_s, "null");
     const is_xorigin = wkfIsObj(sender_win) && wkfIsObj(target_win) &&
-        (!wkfEql(sender_orig_s, target_orig_s) || wkfEql(sender_orig_s, "null") || wkfEql(target_orig_s, "null"));
+        (!wkfEql(sender_orig_s, target_orig_s) || sender_is_opaque || target_is_opaque);
     wkfFreeSlice(alloc, sender_orig_s);
     wkfFreeSlice(alloc, target_orig_s);
-    if (is_xorigin) {
+    // Preserve `e.source === iframe.contentWindow` identity when an opaque-origin
+    // sandboxed iframe posts to its non-opaque embedder (embedder holds contentWindow
+    // directly, not a separate wkfXOriginSourceGetFn Proxy). Real cross-origin
+    // windows keep the Proxy wrapper so e.g. webmessaging/event.source.xorigin.sub.htm
+    // still throws SecurityError on e.source.document.
+    if (is_xorigin && !(sender_is_opaque && !target_is_opaque)) {
         const proxy_ctor = wkfGetStrProp(ctx, global, "Proxy");
         if (JS_IsFunction(ctx, proxy_ctor)) {
             const handler = JS_NewObject(ctx);

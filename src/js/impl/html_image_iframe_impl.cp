@@ -2826,7 +2826,80 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\    }
             \\    var curNoHash = String(current || "").split("#")[0];
             \\    var resNoHash = String(resolved || "").split("#")[0];
-            \\    if (curNoHash && resNoHash === curNoHash && (String(resolved).indexOf("#") !== -1 || String(current).indexOf("#") !== -1)) {
+            \\    var isSameDocHash = !!(curNoHash && resNoHash === curNoHash && (String(resolved).indexOf("#") !== -1 || String(current).indexOf("#") !== -1));
+            \\    var isHashChange = !!(isSameDocHash && current !== resolved);
+            \\    var navType = navMode === "reload" ? "reload" : (navMode === "replace" ? "replace" : "push");
+            \\    if (!loc._capsurf_inHistoryRestore && contentWindow && contentWindow.navigation && typeof contentWindow.navigation.dispatchEvent === "function") {
+            \\      var targetNav = contentWindow.navigation;
+            \\      var NavEvCtor = (contentWindow && contentWindow.NavigateEvent) ||
+            \\        (typeof globalThis !== "undefined" && globalThis.NavigateEvent);
+            \\      if (typeof NavEvCtor === "function") {
+            \\        var tgtOrigin = "null";
+            \\        var resOrigin = "null";
+            \\        var callerOrigin = "";
+            \\        try { tgtOrigin = new URL(current).origin; } catch (_eTo) {}
+            \\        try { resOrigin = new URL(resolved).origin; } catch (_eRo) {}
+            \\        if (iframeEl) {
+            \\          if (iframeEl._opaqueSandbox) {
+            \\            tgtOrigin = "null";
+            \\          } else {
+            \\            try {
+            \\              if (iframeEl.hasAttribute && iframeEl.hasAttribute("sandbox")) {
+            \\                var sbNav = String(iframeEl.getAttribute("sandbox") || "").trim().toLowerCase();
+            \\                if (!sbNav || sbNav.split(/\s+/).indexOf("allow-same-origin") === -1) tgtOrigin = "null";
+            \\              }
+            \\            } catch (_eSb) {}
+            \\          }
+            \\        }
+            \\        try {
+            \\          var _stkOrig = globalThis.__capsurf_active_window_stack;
+            \\          if (Array.isArray(_stkOrig) && _stkOrig.length > 0) {
+            \\            var _cwOrig = _stkOrig[_stkOrig.length - 1];
+            \\            var _rawCwOrig = (_cwOrig && _cwOrig.__capsurf_raw_win) || _cwOrig;
+            \\            if (_rawCwOrig && _rawCwOrig.location && _rawCwOrig.location.origin) {
+            \\              callerOrigin = String(_rawCwOrig.location.origin);
+            \\            }
+            \\          }
+            \\          if (!callerOrigin && globalThis.location && globalThis.location.origin) {
+            \\            callerOrigin = String(globalThis.location.origin);
+            \\          }
+            \\        } catch (_eCo) {}
+            \\        var callerSameOriginWithTarget = !callerOrigin || (tgtOrigin !== "null" && callerOrigin === tgtOrigin);
+            \\        var destSameOriginWithTarget = isSameDocHash || (tgtOrigin !== "null" && resOrigin !== "null" && tgtOrigin === resOrigin);
+            \\        var shouldFireNavEv = isSameDocHash || callerSameOriginWithTarget;
+            \\        if (shouldFireNavEv) {
+            \\          var nev = null;
+            \\          try {
+            \\            nev = new NavEvCtor("navigate", {
+            \\              cancelable: true,
+            \\              canIntercept: destSameOriginWithTarget,
+            \\              navigationType: navType,
+            \\              hashChange: isHashChange,
+            \\              userInitiated: false,
+            \\              destination: {
+            \\                url: resolved,
+            \\                sameDocument: isSameDocHash,
+            \\                key: "",
+            \\                id: "",
+            \\                index: -1,
+            \\                getState: function () { return undefined; }
+            \\              }
+            \\            });
+            \\            Object.defineProperty(nev, "__nav_trusted", { value: true, configurable: true, writable: true });
+            \\            Object.defineProperty(nev, "__nav_owner", { value: targetNav, configurable: true, writable: true });
+            \\          } catch (_eNavNew) { nev = null; }
+            \\          if (nev) {
+            \\            try {
+            \\              targetNav.dispatchEvent(nev);
+            \\            } catch (_eNavDisp) {}
+            \\            if (nev.defaultPrevented) {
+            \\              return;
+            \\            }
+            \\          }
+            \\        }
+            \\      }
+            \\    }
+            \\    if (isSameDocHash) {
             \\      var oldUrl = current;
             \\      current = resolved;
             \\      if (contentWindow && contentWindow.document) {
@@ -2932,7 +3005,7 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\    toString: function () { return current; },
             \\    valueOf: function () { return current; },
             \\    assign: function (v) { resolveAndNavigate(v); },
-            \\    replace: function (v) { resolveAndNavigate(v); },
+            \\    replace: function (v) { resolveAndNavigate(v, "replace"); },
             \\    reload: function () { resolveAndNavigate(current, "reload"); }
             \\  };
             \\  var parts = ["protocol", "host", "hostname", "port", "pathname", "search", "hash"];

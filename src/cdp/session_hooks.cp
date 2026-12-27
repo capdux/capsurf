@@ -2652,6 +2652,9 @@ fn findPoolForNativeWid(wid: i32): (*DedicatedWorkerPool)? {
     const payload = unsafe { pay_ptr.?[0..pay_len] };
 
     pushWorkerUpstream(wid, ev_name, payload);
+    if (c_ctx := findCreatorCtxForWorker(ctx)) {
+        scheduleWorkerPumpOnMainCtx(c_ctx, 0);
+    }
     if (wid > 0) {
         if (pool := findPoolForNativeWid(wid)) {
             const uwid = @as(u32, @intCast(wid));
@@ -3067,7 +3070,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.colorSpace = 'srgb';\n" ++
     "  }\n" ++
     "  g.ImageData = ImageData;\n" ++
-    "  var _workerId = 0, _scriptUrl = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _isServiceWorker = false, _swScope = '', _sharedPort = null;\n" ++
+    "  var _workerId = 0, _scriptUrl = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _isServiceWorker = false, _swScope = '', _swState = 'installing', _sharedPort = null;\n" ++
     "  var _listeners = new Map(), _handlers = new Map();\n" ++
     "  var _timers = [], _nextTimerId = 1;\n" ++
     "  var _startHr = g.__capsurf_hr_now(), _timeOrigin = Date.now();\n" ++
@@ -3441,9 +3444,10 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var rawEnv = null;\n" ++
     "    try { rawEnv = jsonStr ? JSON.parse(jsonStr) : null; } catch (_eEnv) {}\n" ++
     "    if (rawEnv && typeof rawEnv === 'object' && rawEnv.__t === 'capsurf_env') {\n" ++
-    "      data = _decodePayload(typeof rawEnv.d === 'string' ? rawEnv.d : JSON.stringify(rawEnv.d));\n" ++
+    "      var envPortCache = new Map();\n" ++
+    "      data = _decodePayload(typeof rawEnv.d === 'string' ? rawEnv.d : JSON.stringify(rawEnv.d), envPortCache);\n" ++
     "      if (Array.isArray(rawEnv.ports)) {\n" ++
-    "        for (var pi = 0; pi < rawEnv.ports.length; pi++) ports.push(_getOrCreateBridgePort(rawEnv.ports[pi]));\n" ++
+    "        for (var pi = 0; pi < rawEnv.ports.length; pi++) ports.push(_getOrCreateBridgePort(rawEnv.ports[pi], envPortCache));\n" ++
     "      }\n" ++
     "    } else {\n" ++
     "      data = _decodePayload(jsonStr);\n" ++
@@ -3900,6 +3904,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      g.skipWaiting = function() { return Promise.resolve(); };\n" ++
     "      g.clients = {\n" ++
     "        claim: function() {\n" ++
+    "          if (_swState !== 'activating' && _swState !== 'activated') {\n" ++
+    "            return Promise.reject(new DOMException('Only the active worker can claim clients.', 'InvalidStateError'));\n" ++
+    "          }\n" ++
     "          if (typeof g.__capsurf_sw_clients_claim === 'function') {\n" ++
     "            g.__capsurf_sw_clients_claim(_workerId, _swScope);\n" ++
     "          }\n" ++
@@ -4012,18 +4019,82 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          this.type = 'default';\n" ++
     "          this.redirected = false;\n" ++
     "          this.headers = (opts.headers instanceof g.Headers) ? opts.headers : new g.Headers(opts.headers);\n" ++
-    "          this._body = (body === undefined || body === null) ? null : String(body);\n" ++
+    "          this._body = null;\n" ++
+    "          this._rawBytes = null;\n" ++
+    "          this._rawBlob = null;\n" ++
+    "          if (body !== undefined && body !== null) {\n" ++
+    "            var hasCT = this.headers.has('content-type');\n" ++
+    "            if (body instanceof ArrayBuffer) {\n" ++
+    "              this._rawBytes = new Uint8Array(body.slice(0));\n" ++
+    "            } else if (ArrayBuffer.isView(body)) {\n" ++
+    "              this._rawBytes = new Uint8Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength));\n" ++
+    "            } else if (typeof URLSearchParams === 'function' && body instanceof URLSearchParams) {\n" ++
+    "              this._body = body.toString();\n" ++
+    "              if (!hasCT) this.headers.set('content-type', 'application/x-www-form-urlencoded;charset=UTF-8');\n" ++
+    "            } else if (typeof Blob !== 'undefined' && body instanceof Blob) {\n" ++
+    "              this._rawBlob = body;\n" ++
+    "              if (!hasCT && body.type) this.headers.set('content-type', body.type);\n" ++
+    "            } else if (typeof FormData !== 'undefined' && body instanceof FormData) {\n" ++
+    "              var boundary = '----capsurf' + String(Date.now());\n" ++
+    "              var parts = [];\n" ++
+    "              if (typeof body.forEach === 'function') {\n" ++
+    "                body.forEach(function(val, key) {\n" ++
+    "                  parts.push('--' + boundary + '\\r\\nContent-Disposition: form-data; name=\"' + String(key) + '\"\\r\\n\\r\\n' + String(val) + '\\r\\n');\n" ++
+    "                });\n" ++
+    "              }\n" ++
+    "              parts.push('--' + boundary + '--\\r\\n');\n" ++
+    "              this._body = parts.join('');\n" ++
+    "              if (!hasCT) this.headers.set('content-type', 'multipart/form-data; boundary=' + boundary);\n" ++
+    "            } else {\n" ++
+    "              this._body = String(body);\n" ++
+    "              if (!hasCT && typeof body === 'string') this.headers.set('content-type', 'text/plain;charset=UTF-8');\n" ++
+    "            }\n" ++
+    "          }\n" ++
     "          this.bodyUsed = false;\n" ++
     "        };\n" ++
     "        g.Response.prototype.text = function() {\n" ++
     "          this.bodyUsed = true;\n" ++
+    "          if (this._rawBytes) {\n" ++
+    "            if (typeof g.TextDecoder === 'function') {\n" ++
+    "              try { return Promise.resolve(new g.TextDecoder().decode(this._rawBytes)); } catch (e) {}\n" ++
+    "            }\n" ++
+    "            var out = '';\n" ++
+    "            for (var i = 0; i < this._rawBytes.length; i++) out += String.fromCharCode(this._rawBytes[i]);\n" ++
+    "            return Promise.resolve(out);\n" ++
+    "          }\n" ++
+    "          if (this._rawBlob && typeof this._rawBlob.text === 'function') return this._rawBlob.text();\n" ++
     "          return Promise.resolve(this._body === null ? '' : String(this._body));\n" ++
+    "        };\n" ++
+    "        g.Response.prototype.arrayBuffer = function() {\n" ++
+    "          this.bodyUsed = true;\n" ++
+    "          if (this._rawBytes) return Promise.resolve(this._rawBytes.slice().buffer);\n" ++
+    "          if (this._rawBlob && typeof this._rawBlob.arrayBuffer === 'function') return this._rawBlob.arrayBuffer();\n" ++
+    "          var s = this._body === null ? '' : String(this._body);\n" ++
+    "          if (typeof g.TextEncoder === 'function') {\n" ++
+    "            try { return Promise.resolve(new g.TextEncoder().encode(s).buffer); } catch (e) {}\n" ++
+    "          }\n" ++
+    "          var buf = new ArrayBuffer(s.length);\n" ++
+    "          var u8 = new Uint8Array(buf);\n" ++
+    "          for (var j = 0; j < s.length; j++) u8[j] = s.charCodeAt(j) & 0xff;\n" ++
+    "          return Promise.resolve(buf);\n" ++
+    "        };\n" ++
+    "        g.Response.prototype.blob = function() {\n" ++
+    "          this.bodyUsed = true;\n" ++
+    "          var ct = this.headers.get('content-type') || '';\n" ++
+    "          if (this._rawBlob) return Promise.resolve(this._rawBlob);\n" ++
+    "          if (typeof Blob !== 'undefined') {\n" ++
+    "            return Promise.resolve(new Blob([this._rawBytes ? this._rawBytes.slice() : (this._body === null ? '' : String(this._body))], { type: ct }));\n" ++
+    "          }\n" ++
+    "          return Promise.resolve({ size: 0, type: ct, text: this.text.bind(this) });\n" ++
     "        };\n" ++
     "        g.Response.prototype.json = function() {\n" ++
     "          return this.text().then(function(t) { return JSON.parse(t); });\n" ++
     "        };\n" ++
     "        g.Response.prototype.clone = function() {\n" ++
-    "          return new g.Response(this._body, { status: this.status, statusText: this.statusText, url: this.url, headers: this.headers, _allowAnyStatus: true });\n" ++
+    "          var initBody = this._rawBytes ? this._rawBytes.slice() : (this._rawBlob ? this._rawBlob : this._body);\n" ++
+    "          var c = new g.Response(initBody, { status: this.status, statusText: this.statusText, url: this.url, headers: this.headers, _allowAnyStatus: true });\n" ++
+    "          c.type = this.type; c.redirected = this.redirected;\n" ++
+    "          return c;\n" ++
     "        };\n" ++
     "        g.Response.error = function() {\n" ++
     "          var r = new g.Response(null, { status: 0, _allowAnyStatus: true });\n" ++
@@ -4095,14 +4166,18 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    }\n" ++
     "    Promise.resolve().then(function() {\n" ++
     "      if (_closing) return;\n" ++
+    "      _swState = 'installing';\n" ++
     "      var ie = new InstallEvent('install', { _trusted: true });\n" ++
     "      dispatchOnScope('install', ie);\n" ++
     "      return _waitAll(ie).then(function() {\n" ++
     "        if (_closing) return;\n" ++
+    "        _swState = 'activating';\n" ++
     "        var ae = new ExtendableEvent('activate', { _trusted: true });\n" ++
     "        dispatchOnScope('activate', ae);\n" ++
-    "        return _waitAll(ae);\n" ++
-    "      }, function() {});\n" ++
+    "        return _waitAll(ae).then(function() {\n" ++
+    "          if (!_closing) _swState = 'activated';\n" ++
+    "        });\n" ++
+    "      }, function() { _swState = 'redundant'; });\n" ++
     "    });\n" ++
     "  };\n" ++
     "  g.__capsurf_shared_worker_connect = function() {\n" ++
@@ -5028,6 +5103,9 @@ fn deliverWorkerPayload(wid: i32, pay_s: []const u8, include_ua: bool) {
     defer JS_FreeCString(ctx, pay_ptr);
     const pay_s = unsafe { pay_ptr.?[0..pay_len] };
     deliverWorkerPayload(wid, pay_s, include_ua);
+    if (g_worker_upstream_count > 0) {
+        scheduleWorkerPumpOnMainCtx(ctx, 0);
+    }
     return jsUndefined();
 }
 

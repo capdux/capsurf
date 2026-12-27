@@ -98,6 +98,7 @@ import {
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
+import { computeActiveWindowStorageKey } from "./messaging_impl.cp";
 
 @c {
     "quickjs.h",
@@ -3420,6 +3421,12 @@ fn idbReadObjOriginJs(ctx: *JSContext, obj: JSValue): JSValue {
 }
 
 fn idbGetOriginJsValue(ctx: *JSContext): JSValue {
+    let key_buf: [512]u8 = [0; 512];
+    const storage_key = computeActiveWindowStorageKey(ctx, key_buf[0..]);
+    if (storage_key.len > 0 && storage_key[0] != '|') {
+        return makeJsString(ctx, storage_key);
+    }
+
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 

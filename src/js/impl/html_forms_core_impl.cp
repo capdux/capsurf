@@ -1272,9 +1272,324 @@ fn scheduleMicrotask(ctx: *JSContext, cb: JSValue) {
     return jsUndefined();
 }
 
+@c fn qjs_form_dest_get_state(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsUndefined();
+}
+
 fn fcStripTrailingEmptyQuery(s: []const u8): []const u8 {
     if (s.len > 0 && s[s.len - 1] == '?') return s[0 .. s.len - 1];
     return s;
+}
+
+fn fcStripHash(s: []const u8): []const u8 {
+    if (idx := std.mem.indexOfScalar(u8, s, '#')) return s[0..idx];
+    return s;
+}
+
+fn fcUrlOriginToBuf(ctx: *JSContext, url_s: []const u8, out_buf: *OwnedBytes): bool {
+    const js_u = jsNewString(ctx, url_s);
+    const u_obj = fcNewGlobal1(ctx, "URL", js_u);
+    JS_FreeValue(ctx, js_u);
+    if (jsIsException(u_obj) || !fcIsObj(u_obj)) {
+        if (jsIsException(u_obj)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        }
+        JS_FreeValue(ctx, u_obj);
+        return false;
+    }
+    defer JS_FreeValue(ctx, u_obj);
+    const orig_v = unsafe { JS_GetPropertyStr(ctx, u_obj, "origin") };
+    defer JS_FreeValue(ctx, orig_v);
+    if (os := fcJsValToAlloc(ctx, orig_v)) {
+        out_buf.appendSlice(os) catch {};
+        hfCFree(os);
+        return true;
+    }
+    return false;
+}
+
+fn fcGetIframeTargetWindow(ctx: *JSContext, target_iframe: JSValue): JSValue {
+    const raw_win = unsafe { JS_GetPropertyStr(ctx, target_iframe, "_contentWindow") };
+    if (jsIsException(raw_win)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        JS_FreeValue(ctx, raw_win);
+    } else if (fcIsObj(raw_win)) {
+        return raw_win;
+    } else {
+        JS_FreeValue(ctx, raw_win);
+    }
+    const cw = unsafe { JS_GetPropertyStr(ctx, target_iframe, "contentWindow") };
+    if (jsIsException(cw)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        JS_FreeValue(ctx, cw);
+        return jsNull();
+    }
+    if (fcIsObj(cw)) {
+        const unwrapped = unsafe { JS_GetPropertyStr(ctx, cw, "__capsurf_raw_win") };
+        if (fcIsObj(unwrapped)) {
+            JS_FreeValue(ctx, cw);
+            return unwrapped;
+        }
+        JS_FreeValue(ctx, unwrapped);
+        return cw;
+    }
+    JS_FreeValue(ctx, cw);
+    return jsNull();
+}
+
+fn fcGetIframeTargetCurrentUrl(ctx: *JSContext, target_win: JSValue, out_buf: *OwnedBytes): bool {
+    const loc = unsafe { JS_GetPropertyStr(ctx, target_win, "location") };
+    if (jsIsException(loc)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+    } else if (fcIsObj(loc)) {
+        const href_v = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
+        if (jsIsException(href_v)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        } else if (hs := fcJsValToAlloc(ctx, href_v)) {
+            if (hs.len > 0) {
+                out_buf.appendSlice(hs) catch {};
+                hfCFree(hs);
+                JS_FreeValue(ctx, href_v);
+                JS_FreeValue(ctx, loc);
+                return true;
+            }
+            hfCFree(hs);
+        }
+        JS_FreeValue(ctx, href_v);
+    }
+    JS_FreeValue(ctx, loc);
+
+    const tdoc = unsafe { JS_GetPropertyStr(ctx, target_win, "document") };
+    if (jsIsException(tdoc)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+    } else if (fcIsObj(tdoc)) {
+        const durl = unsafe { JS_GetPropertyStr(ctx, tdoc, "_url") };
+        if (ds := fcJsValToAlloc(ctx, durl)) {
+            if (ds.len > 0) {
+                out_buf.appendSlice(ds) catch {};
+                hfCFree(ds);
+                JS_FreeValue(ctx, durl);
+                JS_FreeValue(ctx, tdoc);
+                return true;
+            }
+            hfCFree(ds);
+        }
+        JS_FreeValue(ctx, durl);
+    }
+    JS_FreeValue(ctx, tdoc);
+    return false;
+}
+
+fn fcSandboxAttrLacksSameOrigin(sb: []const u8): bool {
+    let i: usize = 0;
+    while (i < sb.len) {
+        while (i < sb.len && (sb[i] == ' ' || sb[i] == '\t' || sb[i] == '\n' || sb[i] == '\r')) : (i += 1) {}
+        const start = i;
+        while (i < sb.len && sb[i] != ' ' && sb[i] != '\t' && sb[i] != '\n' && sb[i] != '\r') : (i += 1) {}
+        if (i > start && std.ascii.eqlIgnoreCase(sb[start..i], "allow-same-origin")) return false;
+    }
+    return true;
+}
+
+fn fcDispatchTargetIframeNavigateEvent(
+    ctx: *JSContext,
+    g: JSValue,
+    target_iframe: JSValue,
+    form: JSValue,
+    submitter: JSValue,
+    target_url_v: JSValue,
+    is_post: bool,
+    form_data_obj: JSValue,
+    out_is_same_doc_hash: *bool,
+): bool {
+    out_is_same_doc_hash.* = false;
+    const raw_win = fcGetIframeTargetWindow(ctx, target_iframe);
+    defer JS_FreeValue(ctx, raw_win);
+    if (!fcIsObj(raw_win)) return true;
+
+    const nav_inst = unsafe { JS_GetPropertyStr(ctx, raw_win, "navigation") };
+    defer JS_FreeValue(ctx, nav_inst);
+    if (jsIsException(nav_inst)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return true;
+    }
+    if (!fcIsObj(nav_inst)) return true;
+
+    const nav_disp = unsafe { JS_GetPropertyStr(ctx, nav_inst, "dispatchEvent") };
+    defer JS_FreeValue(ctx, nav_disp);
+    if (!JS_IsFunction(ctx, nav_disp)) return true;
+
+    let nav_ev_ctor = unsafe { JS_GetPropertyStr(ctx, raw_win, "NavigateEvent") };
+    if (!JS_IsFunction(ctx, nav_ev_ctor)) {
+        JS_FreeValue(ctx, nav_ev_ctor);
+        nav_ev_ctor = unsafe { JS_GetPropertyStr(ctx, g, "NavigateEvent") };
+    }
+    defer JS_FreeValue(ctx, nav_ev_ctor);
+    if (!JS_IsFunction(ctx, nav_ev_ctor)) return true;
+
+    let cur_buf = OwnedBytes.init(std.heap.c_allocator);
+    defer cur_buf.deinit();
+    * = fcGetIframeTargetCurrentUrl(ctx, raw_win, &cur_buf);
+
+    const tgt_s = fcJsValToAlloc(ctx, target_url_v) ?? return true;
+    defer hfCFree(tgt_s);
+
+    const cur_s = cur_buf.items;
+    const cur_no_hash = fcStripHash(cur_s);
+    const res_no_hash = fcStripHash(tgt_s);
+    const has_hash = (std.mem.indexOfScalar(u8, tgt_s, '#') != null) || (std.mem.indexOfScalar(u8, cur_s, '#') != null);
+    const is_same_doc_hash = !is_post && cur_no_hash.len > 0 && std.mem.eql(u8, cur_no_hash, res_no_hash) && has_hash;
+    const is_hash_change = is_same_doc_hash && !std.mem.eql(u8, cur_s, tgt_s);
+    const is_replace = !is_same_doc_hash && cur_s.len > 0 && std.mem.eql(u8, fcStripTrailingEmptyQuery(tgt_s), fcStripTrailingEmptyQuery(cur_s));
+    out_is_same_doc_hash.* = is_same_doc_hash;
+
+    let tgt_orig = OwnedBytes.init(std.heap.c_allocator);
+    defer tgt_orig.deinit();
+    let is_opaque_sandbox = fcGetPropBool(ctx, target_iframe, "_opaqueSandbox");
+    if (!is_opaque_sandbox) {
+        const sb_v = fcGetAttrVal(ctx, target_iframe, "sandbox");
+        if (!jsIsNull(sb_v) && !jsIsUndefined(sb_v)) {
+            if (sbs := fcJsValToAlloc(ctx, sb_v)) {
+                is_opaque_sandbox = fcSandboxAttrLacksSameOrigin(sbs);
+                hfCFree(sbs);
+            }
+        }
+        JS_FreeValue(ctx, sb_v);
+    }
+    if (is_opaque_sandbox) {
+        tgt_orig.appendSlice("null") catch {};
+    } else if (!fcUrlOriginToBuf(ctx, cur_s, &tgt_orig)) {
+        tgt_orig.appendSlice("null") catch {};
+    }
+
+    let res_orig = OwnedBytes.init(std.heap.c_allocator);
+    defer res_orig.deinit();
+    if (!fcUrlOriginToBuf(ctx, tgt_s, &res_orig)) {
+        res_orig.appendSlice("null") catch {};
+    }
+
+    let caller_orig = OwnedBytes.init(std.heap.c_allocator);
+    defer caller_orig.deinit();
+    const gloc = unsafe { JS_GetPropertyStr(ctx, g, "location") };
+    if (fcIsObj(gloc)) {
+        const gorig_v = unsafe { JS_GetPropertyStr(ctx, gloc, "origin") };
+        if (gos := fcJsValToAlloc(ctx, gorig_v)) {
+            if (gos.len > 0) caller_orig.appendSlice(gos) catch {};
+            hfCFree(gos);
+        }
+        JS_FreeValue(ctx, gorig_v);
+        if (caller_orig.items.len == 0) {
+            const ghref_v = unsafe { JS_GetPropertyStr(ctx, gloc, "href") };
+            if (ghs := fcJsValToAlloc(ctx, ghref_v)) {
+                * = fcUrlOriginToBuf(ctx, ghs, &caller_orig);
+                hfCFree(ghs);
+            }
+            JS_FreeValue(ctx, ghref_v);
+        }
+    }
+    JS_FreeValue(ctx, gloc);
+
+    const tgt_o = tgt_orig.items;
+    const res_o = res_orig.items;
+    const caller_o = caller_orig.items;
+    const caller_same_origin = caller_o.len == 0 || (!std.mem.eql(u8, tgt_o, "null") && std.mem.eql(u8, caller_o, tgt_o));
+    const dest_same_origin = is_same_doc_hash || (!std.mem.eql(u8, tgt_o, "null") && !std.mem.eql(u8, res_o, "null") && std.mem.eql(u8, tgt_o, res_o));
+    const should_fire = is_same_doc_hash || caller_same_origin;
+    if (!should_fire) return true;
+
+    const dest = JS_NewObject(ctx);
+    fcSetProp(ctx, dest, "url", JS_DupValue(ctx, target_url_v));
+    fcSetProp(ctx, dest, "key", jsNewString(ctx, ""));
+    fcSetProp(ctx, dest, "id", jsNewString(ctx, ""));
+    fcSetProp(ctx, dest, "index", jsInt(-1));
+    fcSetProp(ctx, dest, "sameDocument", jsBool(is_same_doc_hash));
+    fcSetProp(ctx, dest, "getState", JS_NewCFunction2(ctx, qjs_form_dest_get_state, "getState", 0, JS_CFUNC_generic, 0));
+
+    const init_obj = JS_NewObject(ctx);
+    fcSetProp(ctx, init_obj, "cancelable", jsBool(true));
+    fcSetProp(ctx, init_obj, "canIntercept", jsBool(dest_same_origin));
+    fcSetProp(ctx, init_obj, "navigationType", jsNewString(ctx, if (is_replace) "replace" else "push"));
+    fcSetProp(ctx, init_obj, "hashChange", jsBool(is_hash_change));
+    fcSetProp(ctx, init_obj, "userInitiated", jsBool(false));
+    fcSetProp(ctx, init_obj, "destination", dest);
+    fcSetProp(ctx, init_obj, "formData", if (is_post && fcIsObj(form_data_obj)) JS_DupValue(ctx, form_data_obj) else jsNull());
+    fcSetProp(ctx, init_obj, "sourceElement", if (caller_same_origin) (if (fcIsObj(submitter)) JS_DupValue(ctx, submitter) else JS_DupValue(ctx, form)) else jsNull());
+
+    const nav_type_v = jsNewString(ctx, "navigate");
+    let ctor_args: [2]JSValue = [nav_type_v, init_obj];
+    const nav_ev = JS_CallConstructor(ctx, nav_ev_ctor, 2, unsafe { @ptrCast(&ctor_args[0]) });
+    JS_FreeValue(ctx, nav_type_v);
+    JS_FreeValue(ctx, init_obj);
+    if (jsIsException(nav_ev) || !fcIsObj(nav_ev)) {
+        if (jsIsException(nav_ev)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        }
+        JS_FreeValue(ctx, nav_ev);
+        return true;
+    }
+    defer JS_FreeValue(ctx, nav_ev);
+
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_trusted", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_owner", JS_DupValue(ctx, nav_inst), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    }
+
+    const disp_res = fcCall1(ctx, nav_disp, nav_inst, nav_ev);
+    if (jsIsException(disp_res)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+    } else {
+        JS_FreeValue(ctx, disp_res);
+    }
+
+    if (fcGetPropBool(ctx, nav_ev, "defaultPrevented")) {
+        return false;
+    }
+    return true;
+}
+
+fn fcApplyIframeSameDocHash(ctx: *JSContext, target_iframe: JSValue, final_url_v: JSValue): bool {
+    const raw_win = fcGetIframeTargetWindow(ctx, target_iframe);
+    defer JS_FreeValue(ctx, raw_win);
+    if (!fcIsObj(raw_win)) return false;
+    const loc = unsafe { JS_GetPropertyStr(ctx, raw_win, "location") };
+    if (jsIsException(loc) || !fcIsObj(loc)) {
+        if (jsIsException(loc)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        }
+        JS_FreeValue(ctx, loc);
+        return false;
+    }
+    defer JS_FreeValue(ctx, loc);
+    fcSetProp(ctx, loc, "_capsurf_inHistoryRestore", jsBool(true));
+    const assign_fn = unsafe { JS_GetPropertyStr(ctx, loc, "assign") };
+    if (JS_IsFunction(ctx, assign_fn)) {
+        const r = fcCall1(ctx, assign_fn, loc, final_url_v);
+        if (jsIsException(r)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        } else {
+            JS_FreeValue(ctx, r);
+        }
+    } else {
+        * = unsafe { JS_SetPropertyStr(ctx, loc, "href", JS_DupValue(ctx, final_url_v)) };
+    }
+    JS_FreeValue(ctx, assign_fn);
+    fcDeleteProp(ctx, loc, "_capsurf_inHistoryRestore");
+    return true;
 }
 
 fn fcDispatchFormNavigateEvent(
@@ -1781,6 +2096,11 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
         if (q_idx := std.mem.indexOfScalar(u8, target_url_s, '?')) base_end = q_idx;
         if (h_idx := std.mem.indexOfScalar(u8, target_url_s[0..base_end], '#')) base_end = h_idx;
 
+        let frag_slice: []const u8 = "";
+        if (fh_idx := std.mem.indexOfScalar(u8, target_url_s, '#')) {
+            frag_slice = target_url_s[fh_idx..];
+        }
+
         let final_url_buf = OwnedBytes.init(std.heap.c_allocator);
         defer final_url_buf.deinit();
         final_url_buf.appendSlice(target_url_s[0..base_end]) catch {};
@@ -1788,10 +2108,18 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
         if (encoded_buf.items.len > 0) {
             final_url_buf.appendSlice(encoded_buf.items) catch {};
         }
+        if (frag_slice.len > 0) {
+            final_url_buf.appendSlice(frag_slice) catch {};
+        }
         const final_url_v = jsNewString(ctx, final_url_buf.items);
         defer JS_FreeValue(ctx, final_url_v);
 
         if (fcIsObj(target_iframe) && has_nav_iframe) {
+            let is_same_doc_hash = false;
+            if (!fcDispatchTargetIframeNavigateEvent(ctx, g, target_iframe, form, submitter, final_url_v, false, jsNull(), &is_same_doc_hash)) return;
+            if (is_same_doc_hash) {
+                if (fcApplyIframeSameDocHash(ctx, target_iframe, final_url_v)) return;
+            }
             const res = fcCall2(ctx, nav_iframe_fn, holder, target_iframe, final_url_v);
             JS_FreeValue(ctx, res);
             return;
@@ -2005,6 +2333,8 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
     }
 
     if (fcIsObj(target_iframe) && has_nav_iframe) {
+        let is_same_doc_hash = false;
+        if (!fcDispatchTargetIframeNavigateEvent(ctx, g, target_iframe, form, submitter, post_url_v, true, form_data_obj, &is_same_doc_hash)) return;
         let ref_pol = if (fcIsObj(doc)) unsafe { JS_GetPropertyStr(ctx, doc, "_referrerPolicy") } else jsUndefined();
         if (!webidlToBoolean(ctx, ref_pol)) {
             JS_FreeValue(ctx, ref_pol);

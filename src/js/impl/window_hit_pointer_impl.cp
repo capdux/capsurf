@@ -2843,9 +2843,21 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
 
     const id_v = unsafe { JS_GetPropertyStr(ctx, ws, "id") };
     const href_v = unsafe { JS_GetPropertyStr(ctx, ws, "href") };
+    const proto_v = unsafe { JS_GetPropertyStr(ctx, ws, "protocol") };
     const wname_v = unsafe { JS_GetPropertyStr(ctx, ws, "worker_name") };
     const ua_v = unsafe { JS_GetPropertyStr(ctx, ws, "ua") };
-    const orig_v = unsafe { JS_GetPropertyStr(ctx, ws, "origin") };
+    let orig_v = unsafe { JS_GetPropertyStr(ctx, ws, "origin") };
+    {
+        let arena_p = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        const ps = whpToStr(ctx, arena_p.allocator(), proto_v);
+        const is_data = std.mem.eql(u8, ps, "data:");
+        arena_p.deinit();
+        if (is_data) {
+            JS_FreeValue(ctx, orig_v);
+            orig_v = jsNewString(ctx, "null");
+        }
+    }
+    JS_FreeValue(ctx, proto_v);
     const bc_part_key_v = unsafe { JS_GetPropertyStr(ctx, ws, "bc_part_key") };
     const is_shared_v = unsafe { JS_GetPropertyStr(ctx, ws, "is_shared") };
 

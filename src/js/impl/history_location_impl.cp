@@ -929,7 +929,53 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
                 const def_prev = hlGetPropStr(ctx, nav_ev, "defaultPrevented");
                 const is_prev = jsToBool(ctx, def_prev);
                 JS_FreeValue(ctx, def_prev);
-                if (is_prev) return jsUndefined();
+                if (is_prev) {
+                    const err_ctor = hlGetPropStr(ctx, global, "DOMException");
+                    let abort_err = jsUndefined();
+                    if (JS_IsFunction(ctx, err_ctor)) {
+                        let eargs: [2]JSValue = [jsNewString(ctx, "Navigation was aborted."), jsNewString(ctx, "AbortError")];
+                        abort_err = hlClearException(ctx, JS_CallConstructor(ctx, err_ctor, 2, unsafe { @ptrCast(&eargs[0]) }));
+                        JS_FreeValue(ctx, eargs[0]);
+                        JS_FreeValue(ctx, eargs[1]);
+                    }
+                    JS_FreeValue(ctx, err_ctor);
+                    const ac = hlGetPropStr(ctx, nav_ev, "__ne_abort_controller");
+                    if (ac.tag == JS_TAG_OBJECT) {
+                        const abort_fn = hlGetPropStr(ctx, ac, "abort");
+                        if (JS_IsFunction(ctx, abort_fn)) {
+                            let aarg = JS_DupValue(ctx, abort_err);
+                            const ar = hlClearException(ctx, JS_Call(ctx, abort_fn, ac, 1, unsafe { @ptrCast(&aarg) }));
+                            JS_FreeValue(ctx, ar);
+                            JS_FreeValue(ctx, aarg);
+                        }
+                        JS_FreeValue(ctx, abort_fn);
+                    }
+                    JS_FreeValue(ctx, ac);
+                    const ee_ctor = hlGetPropStr(ctx, global, "ErrorEvent");
+                    const nav_disp2 = hlGetPropStr(ctx, nav_inst, "dispatchEvent");
+                    if (JS_IsFunction(ctx, ee_ctor) && JS_IsFunction(ctx, nav_disp2)) {
+                        const einit = JS_NewObject(ctx);
+                        unsafe {
+                            * = JS_SetPropertyStr(ctx, einit, "error", JS_DupValue(ctx, abort_err));
+                            * = JS_SetPropertyStr(ctx, einit, "message", jsNewString(ctx, "Navigation was aborted."));
+                        }
+                        let eecargs: [2]JSValue = [jsNewString(ctx, "navigateerror"), einit];
+                        const eev = hlClearException(ctx, JS_CallConstructor(ctx, ee_ctor, 2, unsafe { @ptrCast(&eecargs[0]) }));
+                        JS_FreeValue(ctx, eecargs[0]);
+                        JS_FreeValue(ctx, eecargs[1]);
+                        if (!jsIsUndefined(eev) && !jsIsException(eev)) {
+                            let darg2 = JS_DupValue(ctx, eev);
+                            const dr2 = hlClearException(ctx, JS_Call(ctx, nav_disp2, nav_inst, 1, unsafe { @ptrCast(&darg2) }));
+                            JS_FreeValue(ctx, dr2);
+                            JS_FreeValue(ctx, darg2);
+                        }
+                        JS_FreeValue(ctx, eev);
+                    }
+                    JS_FreeValue(ctx, ee_ctor);
+                    JS_FreeValue(ctx, nav_disp2);
+                    JS_FreeValue(ctx, abort_err);
+                    return jsUndefined();
+                }
 
                 const intr_val = hlGetPropStr(ctx, nav_ev, "_intercepted");
                 const is_intr = jsToBool(ctx, intr_val);
@@ -943,6 +989,20 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
                         hlPushHistoryEntry(ctx, nav, jsNull(), nav.current_href);
                     }
                     hlPushSameDocNav(ctx, global, nav.current_href, if (eff_replace) "replaceState" else "intercept");
+
+                    const run_intr_fn = hlGetPropStr(ctx, global, "__capsurf_nav_run_intercept");
+                    if (JS_IsFunction(ctx, run_intr_fn)) {
+                        const nt_arg = jsNewString(ctx, if (eff_replace) "replace" else "push");
+                        const url_arg = jsNewString(ctx, nav.current_href);
+                        let iargs: [5]JSValue = [nav_inst, nav_ev, nt_arg, url_arg, jsNull()];
+                        const ir = hlClearException(ctx, JS_Call(ctx, run_intr_fn, global, 5, unsafe { @ptrCast(&iargs[0]) }));
+                        JS_FreeValue(ctx, ir);
+                        JS_FreeValue(ctx, nt_arg);
+                        JS_FreeValue(ctx, url_arg);
+                        JS_FreeValue(ctx, run_intr_fn);
+                        return jsUndefined();
+                    }
+                    JS_FreeValue(ctx, run_intr_fn);
 
                     const handlers = hlGetPropStr(ctx, nav_ev, "_interceptHandlers");
                     defer JS_FreeValue(ctx, handlers);

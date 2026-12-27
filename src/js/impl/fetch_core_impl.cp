@@ -2647,13 +2647,60 @@ fn fcExecuteHttpFetch(
     if (!is_navigation) {
         const ctrl_win = if (this_val.tag == JS_TAG_OBJECT) this_val else global;
         const cwid_v = unsafe { JS_GetPropertyStr(ctx, ctrl_win, "__capsurf_sw_controller_wid") };
-        if (!jsIsUndefined(cwid_v) && !jsIsNull(cwid_v)) {
+        if (!jsIsException(cwid_v) && !jsIsUndefined(cwid_v) && !jsIsNull(cwid_v)) {
             let cwid_f: f64 = 0.0;
             if (JS_ToFloat64(ctx, &cwid_f, cwid_v) == 0 && cwid_f > 0.0) {
                 sw_wid = @as(i32, @intFromFloat(cwid_f));
             }
         }
-        JS_FreeValue(ctx, cwid_v);
+        if (jsIsException(cwid_v)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        } else {
+            JS_FreeValue(ctx, cwid_v);
+        }
+        if (sw_wid <= 0) {
+            const nav_v = unsafe { JS_GetPropertyStr(ctx, ctrl_win, "navigator") };
+            if (!jsIsException(nav_v) && nav_v.tag == JS_TAG_OBJECT && !jsIsNull(nav_v)) {
+                const swc_v = unsafe { JS_GetPropertyStr(ctx, nav_v, "serviceWorker") };
+                if (!jsIsException(swc_v) && swc_v.tag == JS_TAG_OBJECT && !jsIsNull(swc_v)) {
+                    const ctrl_v = unsafe { JS_GetPropertyStr(ctx, swc_v, "controller") };
+                    if (!jsIsException(ctrl_v) && ctrl_v.tag == JS_TAG_OBJECT && !jsIsNull(ctrl_v)) {
+                        const wid_v = unsafe { JS_GetPropertyStr(ctx, ctrl_v, "_sw_worker_id") };
+                        if (!jsIsException(wid_v) && !jsIsUndefined(wid_v) && !jsIsNull(wid_v)) {
+                            let wid_f: f64 = 0.0;
+                            if (JS_ToFloat64(ctx, &wid_f, wid_v) == 0 && wid_f > 0.0) {
+                                sw_wid = @as(i32, @intFromFloat(wid_f));
+                            }
+                        }
+                        if (jsIsException(wid_v)) {
+                            const exc = JS_GetException(ctx);
+                            JS_FreeValue(ctx, exc);
+                        } else {
+                            JS_FreeValue(ctx, wid_v);
+                        }
+                    }
+                    if (jsIsException(ctrl_v)) {
+                        const exc = JS_GetException(ctx);
+                        JS_FreeValue(ctx, exc);
+                    } else {
+                        JS_FreeValue(ctx, ctrl_v);
+                    }
+                }
+                if (jsIsException(swc_v)) {
+                    const exc = JS_GetException(ctx);
+                    JS_FreeValue(ctx, exc);
+                } else {
+                    JS_FreeValue(ctx, swc_v);
+                }
+            }
+            if (jsIsException(nav_v)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            } else {
+                JS_FreeValue(ctx, nav_v);
+            }
+        }
     }
 
     return fcExecuteHttpFetch(

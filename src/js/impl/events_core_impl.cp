@@ -3841,6 +3841,156 @@ fn invokePhaseEntry(
     }
 }
 
+fn isNamedBrowsingContextTarget(target_name: []const u8): bool {
+    if (target_name.len == 0) return false;
+    if (std.ascii.eqlIgnoreCase(target_name, "_blank")) return false;
+    if (std.ascii.eqlIgnoreCase(target_name, "_self")) return false;
+    if (std.ascii.eqlIgnoreCase(target_name, "_parent")) return false;
+    if (std.ascii.eqlIgnoreCase(target_name, "_top")) return false;
+    return true;
+}
+
+fn findNamedIframeInDoc(ctx: *JSContext, doc: JSValue, target_name: []const u8, alloc: std.mem.Allocator): JSValue {
+    if (doc.tag != JS_TAG_OBJECT || target_name.len == 0) return jsNull();
+    const qsa_fn = getPropStr(ctx, doc, "querySelectorAll");
+    if (!JS_IsFunction(ctx, qsa_fn)) {
+        JS_FreeValue(ctx, qsa_fn);
+        return jsNull();
+    }
+    defer JS_FreeValue(ctx, qsa_fn);
+    const sel_s = newJsStr(ctx, "iframe");
+    let q_args: [1]JSValue = [sel_s];
+    const frames = unsafe { JS_Call(ctx, qsa_fn, doc, 1, @ptrCast(&q_args[0])) };
+    JS_FreeValue(ctx, sel_s);
+    if (jsIsException(frames) || frames.tag != JS_TAG_OBJECT) {
+        if (jsIsException(frames)) clearPendingException(ctx) else JS_FreeValue(ctx, frames);
+        return jsNull();
+    }
+    defer JS_FreeValue(ctx, frames);
+    const lv = getPropStr(ctx, frames, "length");
+    let flen: i32 = 0;
+    if (JS_ToInt32(ctx, &flen, lv) < 0) clearPendingException(ctx);
+    JS_FreeValue(ctx, lv);
+    let fi: i32 = 0;
+    while (fi < flen) : (fi += 1) {
+        const fr = JS_GetPropertyUint32(ctx, frames, @intCast(fi));
+        if (fr.tag == JS_TAG_OBJECT) {
+            let matched = false;
+            const ga_fn = getPropStr(ctx, fr, "getAttribute");
+            if (JS_IsFunction(ctx, ga_fn)) {
+                const nm_key = newJsStr(ctx, "name");
+                let ga_args: [1]JSValue = [nm_key];
+                const nm_v = unsafe { JS_Call(ctx, ga_fn, fr, 1, @ptrCast(&ga_args[0])) };
+                JS_FreeValue(ctx, nm_key);
+                if (jsIsException(nm_v)) {
+                    clearPendingException(ctx);
+                } else {
+                    if (nm_v.tag == JS_TAG_STRING) {
+                        if (ns := jsValToString(ctx, nm_v, alloc)) {
+                            matched = std.mem.eql(u8, ns, target_name);
+                            freeSlice(alloc, ns);
+                        }
+                    }
+                    JS_FreeValue(ctx, nm_v);
+                }
+            }
+            JS_FreeValue(ctx, ga_fn);
+            if (!matched) {
+                const raw_cw = getPropStr(ctx, fr, "_contentWindow");
+                if (raw_cw.tag == JS_TAG_OBJECT) {
+                    const wn_v = getPropStr(ctx, raw_cw, "name");
+                    if (jsIsException(wn_v)) {
+                        clearPendingException(ctx);
+                    } else {
+                        if (wn_v.tag == JS_TAG_STRING) {
+                            if (wns := jsValToString(ctx, wn_v, alloc)) {
+                                matched = std.mem.eql(u8, wns, target_name);
+                                freeSlice(alloc, wns);
+                            }
+                        }
+                        JS_FreeValue(ctx, wn_v);
+                    }
+                }
+                JS_FreeValue(ctx, raw_cw);
+            }
+            if (matched) return fr;
+        }
+        JS_FreeValue(ctx, fr);
+    }
+    return jsNull();
+}
+
+fn findNamedTargetWindow(ctx: *JSContext, global: JSValue, act_el: JSValue, win_ref: JSValue, target_name: []const u8, alloc: std.mem.Allocator): JSValue {
+    let target_iframe = jsNull();
+    const od = getPropStr(ctx, act_el, "ownerDocument");
+    if (od.tag == JS_TAG_OBJECT) {
+        target_iframe = findNamedIframeInDoc(ctx, od, target_name, alloc);
+    }
+    JS_FreeValue(ctx, od);
+
+    if (target_iframe.tag != JS_TAG_OBJECT && win_ref.tag == JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, target_iframe);
+        const wdoc = getPropStr(ctx, win_ref, "document");
+        target_iframe = findNamedIframeInDoc(ctx, wdoc, target_name, alloc);
+        JS_FreeValue(ctx, wdoc);
+    }
+    if (target_iframe.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, target_iframe);
+        const gdoc = getPropStr(ctx, global, "document");
+        target_iframe = findNamedIframeInDoc(ctx, gdoc, target_name, alloc);
+        JS_FreeValue(ctx, gdoc);
+    }
+
+    if (target_iframe.tag == JS_TAG_OBJECT) {
+        defer JS_FreeValue(ctx, target_iframe);
+        let raw_win = getPropStr(ctx, target_iframe, "_contentWindow");
+        if (raw_win.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, raw_win);
+            raw_win = getPropStr(ctx, target_iframe, "contentWindow");
+            if (jsIsException(raw_win)) {
+                clearPendingException(ctx);
+                raw_win = jsNull();
+            }
+        }
+        if (raw_win.tag == JS_TAG_OBJECT) return raw_win;
+        JS_FreeValue(ctx, raw_win);
+    } else {
+        JS_FreeValue(ctx, target_iframe);
+    }
+
+    const named_popups = getPropStr(ctx, global, "__capsurf_named_popups");
+    if (named_popups.tag == JS_TAG_OBJECT) {
+        const reflect_obj = getPropStr(ctx, global, "Reflect");
+        const r_get = getPropStr(ctx, reflect_obj, "get");
+        if (JS_IsFunction(ctx, r_get)) {
+            const tn_key = newJsStr(ctx, target_name);
+            let r_args: [2]JSValue = [named_popups, tn_key];
+            const existing = unsafe { JS_Call(ctx, r_get, reflect_obj, 2, @ptrCast(&r_args[0])) };
+            JS_FreeValue(ctx, tn_key);
+            if (jsIsException(existing)) {
+                clearPendingException(ctx);
+            } else {
+                if (existing.tag == JS_TAG_OBJECT) {
+                    const cl_v = getPropStr(ctx, existing, "closed");
+                    const is_closed = !jsIsException(cl_v) && jsToBool(ctx, cl_v);
+                    if (jsIsException(cl_v)) clearPendingException(ctx) else JS_FreeValue(ctx, cl_v);
+                    if (!is_closed) {
+                        JS_FreeValue(ctx, r_get);
+                        JS_FreeValue(ctx, reflect_obj);
+                        JS_FreeValue(ctx, named_popups);
+                        return existing;
+                    }
+                }
+                JS_FreeValue(ctx, existing);
+            }
+        }
+        JS_FreeValue(ctx, r_get);
+        JS_FreeValue(ctx, reflect_obj);
+    }
+    JS_FreeValue(ctx, named_popups);
+    return jsNull();
+}
+
 fn legacyEventName(event_type: []const u8): ([]const u8)? {
     if (std.mem.eql(u8, event_type, "transitionend")) return "webkittransitionend";
     if (std.mem.eql(u8, event_type, "animationend")) return "webkitanimationend";
@@ -4626,61 +4776,98 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                             tgt_val = getPropStr(ctx, act_el, "target");
                         }
                         let is_blank = false;
-                        if (tstr := jsValToLowerString(ctx, tgt_val, alloc)) {
-                            is_blank = std.mem.eql(u8, tstr, "_blank");
-                            freeSlice(alloc, tstr);
+                        let target_name_opt: ([]u8)? = null;
+                        if (tgt_val.tag == JS_TAG_STRING) {
+                            target_name_opt = jsValToString(ctx, tgt_val, alloc);
+                            if (tstr := target_name_opt) {
+                                is_blank = std.ascii.eqlIgnoreCase(tstr, "_blank");
+                            }
                         }
+                        defer if (tstr := target_name_opt) { freeSlice(alloc, tstr); }
                         JS_FreeValue(ctx, tgt_val);
 
-                        let open_this = jsUndefined();
-                        let open_fn = jsUndefined();
-                        if (is_blank) {
-                            open_this = JS_DupValue(ctx, global);
-                            const od = getPropStr(ctx, act_el, "ownerDocument");
-                            if (od.tag == JS_TAG_OBJECT) {
-                                const dv = getPropStr(ctx, od, "defaultView");
-                                if (dv.tag == JS_TAG_OBJECT) {
-                                    JS_FreeValue(ctx, open_this);
-                                    open_this = dv;
+                        let navigated_named = false;
+                        if (tstr := target_name_opt) {
+                            if (isNamedBrowsingContextTarget(tstr)) {
+                                const target_win = findNamedTargetWindow(ctx, global, act_el, win_ref, tstr, alloc);
+                                if (target_win.tag == JS_TAG_OBJECT) {
+                                    let tloc = getPropStr(ctx, target_win, "location");
+                                    if (jsIsException(tloc)) {
+                                        clearPendingException(ctx);
+                                        tloc = jsUndefined();
+                                    }
+                                    if (tloc.tag == JS_TAG_OBJECT) {
+                                        const assign_fn = getPropStr(ctx, tloc, "assign");
+                                        if (JS_IsFunction(ctx, assign_fn)) {
+                                            let a_args: [1]JSValue = [href_val];
+                                            const ar = unsafe { JS_Call(ctx, assign_fn, tloc, 1, @ptrCast(&a_args[0])) };
+                                            if (jsIsException(ar)) clearPendingException(ctx) else JS_FreeValue(ctx, ar);
+                                        } else {
+                                            const sr = unsafe { JS_SetPropertyStr(ctx, tloc, "href", JS_DupValue(ctx, href_val)) };
+                                            if (sr < 0) clearPendingException(ctx);
+                                        }
+                                        JS_FreeValue(ctx, assign_fn);
+                                        navigated_named = true;
+                                    }
+                                    JS_FreeValue(ctx, tloc);
+                                    JS_FreeValue(ctx, target_win);
                                 } else {
-                                    JS_FreeValue(ctx, dv);
+                                    JS_FreeValue(ctx, target_win);
                                 }
                             }
-                            JS_FreeValue(ctx, od);
-                            if (open_this.tag == JS_TAG_OBJECT) {
-                                open_fn = getPropStr(ctx, open_this, "open");
-                            }
-                            if (!JS_IsFunction(ctx, open_fn)) {
-                                JS_FreeValue(ctx, open_fn);
-                                open_fn = getPropStr(ctx, global, "open");
-                            }
                         }
-                        if (is_blank && JS_IsFunction(ctx, open_fn)) {
-                            const blank_js = newJsStr(ctx, "_blank");
-                            const feat_js = newJsStr(ctx, "");
-                            let oargs: [3]JSValue = [href_val, blank_js, feat_js];
-                            const r = unsafe { JS_Call(ctx, open_fn, open_this, 3, @ptrCast(&oargs[0])) };
-                            if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
-                            JS_FreeValue(ctx, blank_js);
-                            JS_FreeValue(ctx, feat_js);
-                            JS_FreeValue(ctx, open_this);
-                        } else {
-                            JS_FreeValue(ctx, open_this);
-                            let loc = getPropStr(ctx, global, "location");
-                            if (loc.tag != JS_TAG_OBJECT && win_ref.tag == JS_TAG_OBJECT) {
+
+                        if (!navigated_named) {
+                            let open_this = jsUndefined();
+                            let open_fn = jsUndefined();
+                            if (is_blank) {
+                                open_this = JS_DupValue(ctx, global);
+                                const od = getPropStr(ctx, act_el, "ownerDocument");
+                                if (od.tag == JS_TAG_OBJECT) {
+                                    const dv = getPropStr(ctx, od, "defaultView");
+                                    if (dv.tag == JS_TAG_OBJECT) {
+                                        JS_FreeValue(ctx, open_this);
+                                        open_this = dv;
+                                    } else {
+                                        JS_FreeValue(ctx, dv);
+                                    }
+                                }
+                                JS_FreeValue(ctx, od);
+                                if (open_this.tag == JS_TAG_OBJECT) {
+                                    open_fn = getPropStr(ctx, open_this, "open");
+                                }
+                                if (!JS_IsFunction(ctx, open_fn)) {
+                                    JS_FreeValue(ctx, open_fn);
+                                    open_fn = getPropStr(ctx, global, "open");
+                                }
+                            }
+                            if (is_blank && JS_IsFunction(ctx, open_fn)) {
+                                const blank_js = newJsStr(ctx, "_blank");
+                                const feat_js = newJsStr(ctx, "");
+                                let oargs: [3]JSValue = [href_val, blank_js, feat_js];
+                                const r = unsafe { JS_Call(ctx, open_fn, open_this, 3, @ptrCast(&oargs[0])) };
+                                if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+                                JS_FreeValue(ctx, blank_js);
+                                JS_FreeValue(ctx, feat_js);
+                                JS_FreeValue(ctx, open_this);
+                            } else {
+                                JS_FreeValue(ctx, open_this);
+                                let loc = getPropStr(ctx, global, "location");
+                                if (loc.tag != JS_TAG_OBJECT && win_ref.tag == JS_TAG_OBJECT) {
+                                    JS_FreeValue(ctx, loc);
+                                    loc = getPropStr(ctx, win_ref, "location");
+                                }
+                                if (loc.tag == JS_TAG_OBJECT) {
+                                    if (hstr[0] == '#') {
+                                        * = unsafe { JS_SetPropertyStr(ctx, loc, "hash", JS_DupValue(ctx, href_val)) };
+                                    } else {
+                                        * = unsafe { JS_SetPropertyStr(ctx, loc, "href", JS_DupValue(ctx, href_val)) };
+                                    }
+                                }
                                 JS_FreeValue(ctx, loc);
-                                loc = getPropStr(ctx, win_ref, "location");
                             }
-                            if (loc.tag == JS_TAG_OBJECT) {
-                                if (hstr[0] == '#') {
-                                    * = unsafe { JS_SetPropertyStr(ctx, loc, "hash", JS_DupValue(ctx, href_val)) };
-                                } else {
-                                    * = unsafe { JS_SetPropertyStr(ctx, loc, "href", JS_DupValue(ctx, href_val)) };
-                                }
-                            }
-                            JS_FreeValue(ctx, loc);
+                            JS_FreeValue(ctx, open_fn);
                         }
-                        JS_FreeValue(ctx, open_fn);
                         JS_FreeValue(ctx, tgt_attr);
                     }
                 }
