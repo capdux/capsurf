@@ -949,7 +949,9 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
             * = JS_SetPropertyStr(ctx, init_obj, "userInitiated", jsBool(false));
             * = JS_SetPropertyStr(ctx, init_obj, "destination", dest);
             const pending_dl = hlGetPropStr(ctx, global, "__capsurf_nav_download_request");
+            let has_pending_dl = false;
             if (!jsIsException(pending_dl) && pending_dl.tag == JS_TAG_STRING) {
+                has_pending_dl = true;
                 * = JS_SetPropertyStr(ctx, init_obj, "downloadRequest", pending_dl);
                 unsafe {
                     * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_nav_download_request", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
@@ -1111,6 +1113,41 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
                 }
                 unsafe {
                     * = JS_DefinePropertyValueStr(ctx, nav_inst, "__nav_ongoing_ev", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                }
+                if (has_pending_dl) {
+                    const err_ctor_dl = hlGetPropStr(ctx, global, "DOMException");
+                    let dl_err = jsUndefined();
+                    if (JS_IsFunction(ctx, err_ctor_dl)) {
+                        let eargs_dl: [2]JSValue = [jsNewString(ctx, "Download was not intercepted."), jsNewString(ctx, "AbortError")];
+                        dl_err = hlClearException(ctx, JS_CallConstructor(ctx, err_ctor_dl, 2, unsafe { @ptrCast(&eargs_dl[0]) }));
+                        JS_FreeValue(ctx, eargs_dl[0]);
+                        JS_FreeValue(ctx, eargs_dl[1]);
+                    }
+                    JS_FreeValue(ctx, err_ctor_dl);
+                    const ee_ctor_dl = hlGetPropStr(ctx, global, "ErrorEvent");
+                    const nav_disp_dl = hlGetPropStr(ctx, nav_inst, "dispatchEvent");
+                    if (JS_IsFunction(ctx, ee_ctor_dl) && JS_IsFunction(ctx, nav_disp_dl)) {
+                        const einit_dl = JS_NewObject(ctx);
+                        unsafe {
+                            * = JS_SetPropertyStr(ctx, einit_dl, "error", JS_DupValue(ctx, dl_err));
+                            * = JS_SetPropertyStr(ctx, einit_dl, "message", jsNewString(ctx, "Download was not intercepted."));
+                        }
+                        let eecargs_dl: [2]JSValue = [jsNewString(ctx, "navigateerror"), einit_dl];
+                        const eev_dl = hlClearException(ctx, JS_CallConstructor(ctx, ee_ctor_dl, 2, unsafe { @ptrCast(&eecargs_dl[0]) }));
+                        JS_FreeValue(ctx, eecargs_dl[0]);
+                        JS_FreeValue(ctx, eecargs_dl[1]);
+                        if (!jsIsUndefined(eev_dl) && !jsIsException(eev_dl)) {
+                            let darg_dl = JS_DupValue(ctx, eev_dl);
+                            const dr_dl = hlClearException(ctx, JS_Call(ctx, nav_disp_dl, nav_inst, 1, unsafe { @ptrCast(&darg_dl) }));
+                            JS_FreeValue(ctx, dr_dl);
+                            JS_FreeValue(ctx, darg_dl);
+                        }
+                        JS_FreeValue(ctx, eev_dl);
+                    }
+                    JS_FreeValue(ctx, ee_ctor_dl);
+                    JS_FreeValue(ctx, nav_disp_dl);
+                    JS_FreeValue(ctx, dl_err);
+                    return jsUndefined();
                 }
             }
         }

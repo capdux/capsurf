@@ -5096,12 +5096,67 @@ fn heIsSignedIntStr(s: []const u8): bool {
     return true;
 }
 
+fn heIsFormAssociatedCustomElement(ctx: *JSContext, el: JSValue): bool {
+    const alloc = std.heap.c_allocator;
+    const tag = heElGetTagNameFirstLower(ctx, el, alloc) orelse return false;
+    defer heFree(alloc, tag);
+    if (std.mem.indexOfScalar(u8, tag, '-') == null) return false;
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const ctor = unsafe { JS_GetPropertyStr(ctx, el, "constructor") };
+    if (isObjectOrFunction(ctor)) {
+        const get_by_ctor = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_getCustomElementByCtor") };
+        if (JS_IsFunction(ctx, get_by_ctor)) {
+            const def_by_ctor = jsCall1(ctx, get_by_ctor, global, ctor);
+            JS_FreeValue(ctx, get_by_ctor);
+            JS_FreeValue(ctx, ctor);
+            if (isObjectOrFunction(def_by_ctor)) {
+                const fa_v = unsafe { JS_GetPropertyStr(ctx, def_by_ctor, "formAssociated") };
+                const is_fa = JS_ToBool(ctx, fa_v) > 0;
+                JS_FreeValue(ctx, fa_v);
+                JS_FreeValue(ctx, def_by_ctor);
+                return is_fa;
+            }
+            if (jsIsException(def_by_ctor)) heClearExc(ctx);
+            JS_FreeValue(ctx, def_by_ctor);
+        } else {
+            JS_FreeValue(ctx, get_by_ctor);
+            JS_FreeValue(ctx, ctor);
+        }
+    } else {
+        JS_FreeValue(ctx, ctor);
+    }
+
+    const get_by_tag = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_getCustomElementDefinition") };
+    if (JS_IsFunction(ctx, get_by_tag)) {
+        const tag_js = unsafe { JS_NewStringLen(ctx, tag.ptr, tag.len) };
+        const def_by_tag = jsCall1(ctx, get_by_tag, global, tag_js);
+        JS_FreeValue(ctx, tag_js);
+        JS_FreeValue(ctx, get_by_tag);
+        if (isObjectOrFunction(def_by_tag)) {
+            const fa_v = unsafe { JS_GetPropertyStr(ctx, def_by_tag, "formAssociated") };
+            const is_fa = JS_ToBool(ctx, fa_v) > 0;
+            JS_FreeValue(ctx, fa_v);
+            JS_FreeValue(ctx, def_by_tag);
+            return is_fa;
+        }
+        if (jsIsException(def_by_tag)) heClearExc(ctx);
+        JS_FreeValue(ctx, def_by_tag);
+    } else {
+        JS_FreeValue(ctx, get_by_tag);
+    }
+    return false;
+}
+
 fn heIsFocusableElement(ctx: *JSContext, el: JSValue): bool {
     if (!isObjectOrFunction(el) || getPropIntOrNeg1(ctx, el, "nodeType") != 1) return false;
     const dis_prop = unsafe { JS_GetPropertyStr(ctx, el, "disabled") };
     const is_dis = JS_ToBool(ctx, dis_prop) > 0;
     JS_FreeValue(ctx, dis_prop);
     if (is_dis || heIsElementDisabled(ctx, el)) return false;
+    if (heIsFormAssociatedCustomElement(ctx, el) && heElHasAttr(ctx, el, "disabled")) return false;
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -5831,9 +5886,75 @@ fn heAreAncestorFramesActive(ctx: *JSContext, start_doc: JSValue): bool {
     return true;
 }
 
+fn heFindFirstFocusableInShadowTree(ctx: *JSContext, root: JSValue, depth: usize): JSValue {
+    if (!isObjectOrFunction(root) || depth > 64) return jsNull();
+    let child = unsafe { JS_GetPropertyStr(ctx, root, "firstChild") };
+    while (isObjectOrFunction(child)) {
+        if (getPropIntOrNeg1(ctx, child, "nodeType") == 1) {
+            if (heIsFocusableElement(ctx, child)) return child;
+            const nested_sr = unsafe { JS_GetPropertyStr(ctx, child, "_shadowRoot") };
+            if (isObjectOrFunction(nested_sr)) {
+                const df_v = unsafe { JS_GetPropertyStr(ctx, nested_sr, "_delegatesFocus") };
+                const nested_df = JS_ToBool(ctx, df_v) > 0;
+                JS_FreeValue(ctx, df_v);
+                if (nested_df) {
+                    const sr_found = heFindFirstFocusableInShadowTree(ctx, nested_sr, depth + 1);
+                    if (isObjectOrFunction(sr_found)) {
+                        JS_FreeValue(ctx, nested_sr);
+                        JS_FreeValue(ctx, child);
+                        return sr_found;
+                    }
+                    JS_FreeValue(ctx, sr_found);
+                }
+            }
+            JS_FreeValue(ctx, nested_sr);
+            const found = heFindFirstFocusableInShadowTree(ctx, child, depth + 1);
+            if (isObjectOrFunction(found)) {
+                JS_FreeValue(ctx, child);
+                return found;
+            }
+            JS_FreeValue(ctx, found);
+        }
+        const next = unsafe { JS_GetPropertyStr(ctx, child, "nextSibling") };
+        JS_FreeValue(ctx, child);
+        child = next;
+    }
+    JS_FreeValue(ctx, child);
+    return jsNull();
+}
+
 @c fn qjs_he_focus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!heRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (!heIsFocusableElement(ctx, this_val)) return jsUndefined();
+    if (!heIsFocusableElement(ctx, this_val)) {
+        const sr = unsafe { JS_GetPropertyStr(ctx, this_val, "_shadowRoot") };
+        if (isObjectOrFunction(sr)) {
+            const df_v = unsafe { JS_GetPropertyStr(ctx, sr, "_delegatesFocus") };
+            const delegates = JS_ToBool(ctx, df_v) > 0;
+            JS_FreeValue(ctx, df_v);
+            if (delegates) {
+                const target = heFindFirstFocusableInShadowTree(ctx, sr, 0);
+                JS_FreeValue(ctx, sr);
+                if (isObjectOrFunction(target)) {
+                    const focus_fn = unsafe { JS_GetPropertyStr(ctx, target, "focus") };
+                    if (JS_IsFunction(ctx, focus_fn)) {
+                        const options = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+                        const fres = jsCall1(ctx, focus_fn, target, options);
+                        if (jsIsException(fres)) {
+                            JS_FreeValue(ctx, focus_fn);
+                            JS_FreeValue(ctx, target);
+                            return fres;
+                        }
+                        JS_FreeValue(ctx, fres);
+                    }
+                    JS_FreeValue(ctx, focus_fn);
+                    JS_FreeValue(ctx, target);
+                }
+                return jsUndefined();
+            }
+        }
+        JS_FreeValue(ctx, sr);
+        return jsUndefined();
+    }
     const options = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
 
     const global = JS_GetGlobalObject(ctx);

@@ -4936,28 +4936,51 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                                 JS_FreeValue(ctx, open_this);
                             } else {
                                 JS_FreeValue(ctx, open_this);
-                                let loc = getPropStr(ctx, global, "location");
+                                let act_win = JS_DupValue(ctx, global);
+                                {
+                                    const od_loc = getPropStr(ctx, act_el, "ownerDocument");
+                                    if (od_loc.tag == JS_TAG_OBJECT) {
+                                        const dv_loc = getPropStr(ctx, od_loc, "defaultView");
+                                        if (dv_loc.tag == JS_TAG_OBJECT) {
+                                            JS_FreeValue(ctx, act_win);
+                                            act_win = dv_loc;
+                                        } else {
+                                            JS_FreeValue(ctx, dv_loc);
+                                        }
+                                    }
+                                    JS_FreeValue(ctx, od_loc);
+                                }
+                                let loc = getPropStr(ctx, act_win, "location");
+                                if (loc.tag != JS_TAG_OBJECT) {
+                                    JS_FreeValue(ctx, loc);
+                                    JS_FreeValue(ctx, act_win);
+                                    act_win = JS_DupValue(ctx, global);
+                                    loc = getPropStr(ctx, global, "location");
+                                }
                                 if (loc.tag != JS_TAG_OBJECT && win_ref.tag == JS_TAG_OBJECT) {
                                     JS_FreeValue(ctx, loc);
+                                    JS_FreeValue(ctx, act_win);
+                                    act_win = JS_DupValue(ctx, win_ref);
                                     loc = getPropStr(ctx, win_ref, "location");
                                 }
                                 if (loc.tag == JS_TAG_OBJECT) {
                                     unsafe {
-                                        * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_nav_source_element", JS_DupValue(ctx, act_el), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                        * = JS_DefinePropertyValueStr(ctx, act_win, "__capsurf_nav_source_element", JS_DupValue(ctx, act_el), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                                         if (dl_val.tag == JS_TAG_STRING) {
-                                            * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_nav_download_request", JS_DupValue(ctx, dl_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                            * = JS_DefinePropertyValueStr(ctx, act_win, "__capsurf_nav_download_request", JS_DupValue(ctx, dl_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                                         }
                                     }
                                     // Always navigate via location.href so fragment <a> clicks go through hlHandleLocationNavigate
                                     // (cancelable NavigateEvent, navigationType="push", preventDefault() stops hash mutation).
                                     * = unsafe { JS_SetPropertyStr(ctx, loc, "href", JS_DupValue(ctx, href_val)) };
                                     unsafe {
-                                        * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_nav_source_element", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                        * = JS_DefinePropertyValueStr(ctx, act_win, "__capsurf_nav_source_element", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                                         if (dl_val.tag == JS_TAG_STRING) {
-                                            * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_nav_download_request", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                                            * = JS_DefinePropertyValueStr(ctx, act_win, "__capsurf_nav_download_request", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                                         }
                                     }
                                 }
+                                JS_FreeValue(ctx, act_win);
                                 JS_FreeValue(ctx, loc);
                             }
                             JS_FreeValue(ctx, open_fn);

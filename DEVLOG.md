@@ -2354,3 +2354,7 @@
 - `wtg_global_checks.cp` 1 行 `nodeType === 1 &&` 守卫秒杀 4 条 `trusted-types/` `Element.remove()` `Illegal invocation`（3 PASS + `outerHTML` `2->6/7`）。
 - `session_hooks.cp` `respondWith()` Response 校验兼容 `opaqueredirect`（`resp.type`/`resp.headers`），消除 `fetch-event-redirect` `56->34/56` 回归并恢复 **56/56 PASS**。
 - `service-workers/` 单轮 **+8 PASS**（含免费收割 +2），`custom-elements/` **+3 PASS**，`content-security-policy/` **+1 PASS**。
+
+### Phase 2950 (2026-12-28) — **🎉🎉 历史性突破 `1,500`（`1,501 / 1,933 = 77.65%`），单轮 `+17 PASS / 0 回归`，总计 `13,198 / 13,734 (96.09%)`**
+- 本会话接手（`1,398`）至今已累计净增 **`+103 PASS`**！
+- **关键根因**：`html_image_iframe_impl.cp:7608` + `wtg_cache_popup.cp:1814` 的 `hasOwnProperty` 守卫秒杀全部 **4** 个 `focus-already-focused-iframe-*`；`wpt_native_runner.cp` 将 `wptNativeScriptGate` 改挂 `__capsurf_wpt_script_gate`，彻底避开覆写 `session_hooks.cp:js_capsurf_script_gate`；`html_image_iframe_impl.cp` `sameDocTraverse` 增加 `!entry.docNav` 守卫。

@@ -534,12 +534,49 @@ fn isFormListedTag(tag: []const u8): bool {
         std.mem.eql(u8, tag, "textarea");
 }
 
+fn fcIsFormAssociatedCustomElement(ctx: *JSContext, el: JSValue, tag: []const u8): bool {
+    if (std.mem.indexOfScalar(u8, tag, '-') == null) return false;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const ctor = unsafe { JS_GetPropertyStr(ctx, el, "constructor") };
+    if (fcIsObj(ctor)) {
+        const def_by_ctor = fcCallMethod1(ctx, global, "__capsurf_getCustomElementByCtor", ctor);
+        JS_FreeValue(ctx, ctor);
+        if (fcIsObj(def_by_ctor)) {
+            const fa_v = unsafe { JS_GetPropertyStr(ctx, def_by_ctor, "formAssociated") };
+            const is_fa = webidlToBoolean(ctx, fa_v);
+            JS_FreeValue(ctx, fa_v);
+            JS_FreeValue(ctx, def_by_ctor);
+            return is_fa;
+        }
+        JS_FreeValue(ctx, def_by_ctor);
+    } else {
+        JS_FreeValue(ctx, ctor);
+    }
+
+    const tag_js = jsNewString(ctx, tag);
+    const def_by_tag = fcCallMethod1(ctx, global, "__capsurf_getCustomElementDefinition", tag_js);
+    JS_FreeValue(ctx, tag_js);
+    if (fcIsObj(def_by_tag)) {
+        const fa_v = unsafe { JS_GetPropertyStr(ctx, def_by_tag, "formAssociated") };
+        const is_fa = webidlToBoolean(ctx, fa_v);
+        JS_FreeValue(ctx, fa_v);
+        JS_FreeValue(ctx, def_by_tag);
+        return is_fa;
+    }
+    JS_FreeValue(ctx, def_by_tag);
+    return false;
+}
+
 fn isFormListed(ctx: *JSContext, el: JSValue): bool {
     if (!fcIsObj(el)) return false;
     if (fcGetPropI32(ctx, el, "nodeType", 0) != 1) return false;
-    let buf: [32]u8 = [0; 32];
+    let buf: [128]u8 = [0; 128];
     const n = fcGetTagLowerLen(ctx, el, buf[0..]);
-    return isFormListedTag(buf[0..n]);
+    const tag = buf[0..n];
+    if (isFormListedTag(tag)) return true;
+    return fcIsFormAssociatedCustomElement(ctx, el, tag);
 }
 
 fn walkFindFormById(ctx: *JSContext, node: JSValue, target_id: []const u8): JSValue {

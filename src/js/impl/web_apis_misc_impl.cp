@@ -1002,6 +1002,195 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
     return csResolveValue(ctx, this_val);
 }
 
+fn swGetOrCreateRealmWorker(ctx: *JSContext, g: JSValue, owner_win: JSValue, doc_gen: i32, base_sw: JSValue): JSValue {
+    if (base_sw.tag != JS_TAG_OBJECT || jsIsNull(base_sw)) return jsNull();
+    if (owner_win.tag != JS_TAG_OBJECT || jsIsNull(owner_win)) return JS_DupValue(ctx, base_sw);
+    const base_owner = unsafe { JS_GetPropertyStr(ctx, base_sw, "_ownerWin") };
+    if (jsIsException(base_owner)) {
+        swClearExc(ctx);
+    } else {
+        const same_owner = base_owner.tag == JS_TAG_OBJECT && !jsIsNull(base_owner) && wmSameObj(owner_win, base_owner);
+        JS_FreeValue(ctx, base_owner);
+        const base_gen = swGetGenProp(ctx, base_sw, "_sw_doc_gen");
+        if (same_owner && base_gen == doc_gen) {
+            return JS_DupValue(ctx, base_sw);
+        }
+    }
+    const wid = swGetGenProp(ctx, base_sw, "_sw_worker_id");
+    let key_buf: [512]u8 = [0; 512];
+    let key_slice: []const u8 = "";
+    if (wid >= 0) {
+        key_slice = std.fmt.bufPrint(key_buf[0..], "{d}|{d}", .{ doc_gen, wid }) catch "0|0";
+    } else {
+        const su_v = unsafe { JS_GetPropertyStr(ctx, base_sw, "scriptURL") };
+        if (!jsIsException(su_v) && su_v.tag == JS_TAG_STRING) {
+            let su_len: usize = 0;
+            const su_ptr = wmToStringSlice(ctx, su_v, &su_len);
+            if (su_ptr != null) {
+                const su_s = unsafe { su_ptr.?[0..su_len] };
+                key_slice = std.fmt.bufPrint(key_buf[0..], "{d}|{s}", .{ doc_gen, su_s }) catch "0|";
+                JS_FreeCString(ctx, su_ptr);
+            }
+        }
+        if (jsIsException(su_v)) swClearExc(ctx) else JS_FreeValue(ctx, su_v);
+    }
+    const cache = swEnsureSubMap(ctx, owner_win, "_sw_worker_cache");
+    defer JS_FreeValue(ctx, cache);
+    const key_v = jsNewString(ctx, key_slice);
+    const key_atom = JS_ValueToAtom(ctx, key_v);
+    JS_FreeValue(ctx, key_v);
+    defer JS_FreeAtom(ctx, key_atom);
+    const cached = JS_GetProperty(ctx, cache, key_atom);
+    if (!jsIsException(cached) && cached.tag == JS_TAG_OBJECT && !jsIsNull(cached)) {
+        const cur_state = unsafe { JS_GetPropertyStr(ctx, base_sw, "state") };
+        if (!jsIsException(cur_state) && cur_state.tag == JS_TAG_STRING) {
+            unsafe { * = JS_SetPropertyStr(ctx, cached, "state", cur_state); }
+        } else if (jsIsException(cur_state)) {
+            swClearExc(ctx);
+        } else {
+            JS_FreeValue(ctx, cur_state);
+        }
+        return cached;
+    }
+    if (jsIsException(cached)) swClearExc(ctx) else JS_FreeValue(ctx, cached);
+
+    const sw_clone = JS_NewObjectClass(ctx, g_sw_class_id);
+    if (jsIsException(sw_clone)) return sw_clone;
+    const realm_ctor = unsafe { JS_GetPropertyStr(ctx, owner_win, "ServiceWorker") };
+    if (!jsIsException(realm_ctor) && realm_ctor.tag == JS_TAG_OBJECT && !jsIsNull(realm_ctor)) {
+        const realm_proto = unsafe { JS_GetPropertyStr(ctx, realm_ctor, "prototype") };
+        if (!jsIsException(realm_proto) && realm_proto.tag == JS_TAG_OBJECT && !jsIsNull(realm_proto)) {
+            * = JS_SetPrototype(ctx, sw_clone, realm_proto);
+        }
+        if (jsIsException(realm_proto)) swClearExc(ctx) else JS_FreeValue(ctx, realm_proto);
+    }
+    if (jsIsException(realm_ctor)) swClearExc(ctx) else JS_FreeValue(ctx, realm_ctor);
+    const et_ctor = unsafe { JS_GetPropertyStr(ctx, g, "EventTarget") };
+    if (JS_IsFunction(ctx, et_ctor)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const r = unsafe { JS_Call(ctx, et_ctor, sw_clone, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(r)) swClearExc(ctx) else JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, et_ctor);
+
+    const su_v2 = unsafe { JS_GetPropertyStr(ctx, base_sw, "scriptURL") };
+    const st_v2 = unsafe { JS_GetPropertyStr(ctx, base_sw, "state") };
+    unsafe {
+        if (!jsIsException(su_v2)) {
+            * = JS_SetPropertyStr(ctx, sw_clone, "scriptURL", su_v2);
+        } else {
+            swClearExc(ctx);
+        }
+        if (!jsIsException(st_v2)) {
+            * = JS_SetPropertyStr(ctx, sw_clone, "state", st_v2);
+        } else {
+            swClearExc(ctx);
+        }
+        * = JS_SetPropertyStr(ctx, sw_clone, "_sw_worker_id", jsInt(wid));
+        * = JS_SetPropertyStr(ctx, sw_clone, "_ownerWin", JS_DupValue(ctx, owner_win));
+        * = JS_SetPropertyStr(ctx, sw_clone, "_sw_doc_gen", jsInt(doc_gen));
+        * = JS_SetProperty(ctx, cache, key_atom, JS_DupValue(ctx, sw_clone));
+    }
+    return sw_clone;
+}
+
+fn swSyncRealmRegWorkers(ctx: *JSContext, g: JSValue, owner_win: JSValue, doc_gen: i32, base_reg: JSValue, target_reg: JSValue) {
+    const slots = [ "installing", "waiting", "active" ];
+    let i: usize = 0;
+    while (i < 3) : (i += 1) {
+        const slot = slots[i];
+        const w = unsafe { JS_GetPropertyStr(ctx, base_reg, slot.ptr) };
+        if (!jsIsException(w) && w.tag == JS_TAG_OBJECT && !jsIsNull(w)) {
+            const wrapped = swGetOrCreateRealmWorker(ctx, g, owner_win, doc_gen, w);
+            unsafe { * = JS_SetPropertyStr(ctx, target_reg, slot.ptr, wrapped); }
+        } else {
+            unsafe { * = JS_SetPropertyStr(ctx, target_reg, slot.ptr, jsNull()); }
+        }
+        if (jsIsException(w)) swClearExc(ctx) else JS_FreeValue(ctx, w);
+    }
+}
+
+fn swGetOrCreateRealmReg(ctx: *JSContext, g: JSValue, owner_win: JSValue, doc_gen: i32, base_reg: JSValue): JSValue {
+    if (base_reg.tag != JS_TAG_OBJECT || jsIsNull(base_reg)) return jsUndefined();
+    if (owner_win.tag != JS_TAG_OBJECT || jsIsNull(owner_win)) return JS_DupValue(ctx, base_reg);
+    const base_owner = unsafe { JS_GetPropertyStr(ctx, base_reg, "_ownerWin") };
+    if (jsIsException(base_owner)) {
+        swClearExc(ctx);
+    } else {
+        const same_owner = base_owner.tag == JS_TAG_OBJECT && !jsIsNull(base_owner) && wmSameObj(owner_win, base_owner);
+        JS_FreeValue(ctx, base_owner);
+        const base_gen = swGetGenProp(ctx, base_reg, "_sw_doc_gen");
+        if (same_owner && base_gen == doc_gen) {
+            return JS_DupValue(ctx, base_reg);
+        }
+    }
+    let key_buf: [640]u8 = [0; 640];
+    let key_slice: []const u8 = "";
+    const rk_v = unsafe { JS_GetPropertyStr(ctx, base_reg, "_sw_reg_key") };
+    if (!jsIsException(rk_v) && rk_v.tag == JS_TAG_STRING) {
+        let rk_len: usize = 0;
+        const rk_ptr = wmToStringSlice(ctx, rk_v, &rk_len);
+        if (rk_ptr != null) {
+            const rk_s = unsafe { rk_ptr.?[0..rk_len] };
+            key_slice = std.fmt.bufPrint(key_buf[0..], "{d}|{s}", .{ doc_gen, rk_s }) catch "0|";
+            JS_FreeCString(ctx, rk_ptr);
+        }
+    }
+    if (jsIsException(rk_v)) swClearExc(ctx) else JS_FreeValue(ctx, rk_v);
+    const cache = swEnsureSubMap(ctx, owner_win, "_sw_reg_cache");
+    defer JS_FreeValue(ctx, cache);
+    const key_v = jsNewString(ctx, key_slice);
+    const key_atom = JS_ValueToAtom(ctx, key_v);
+    JS_FreeValue(ctx, key_v);
+    defer JS_FreeAtom(ctx, key_atom);
+    const cached = JS_GetProperty(ctx, cache, key_atom);
+    if (!jsIsException(cached) && cached.tag == JS_TAG_OBJECT && !jsIsNull(cached)) {
+        swSyncRealmRegWorkers(ctx, g, owner_win, doc_gen, base_reg, cached);
+        return cached;
+    }
+    if (jsIsException(cached)) swClearExc(ctx) else JS_FreeValue(ctx, cached);
+
+    const reg_clone = JS_NewObjectClass(ctx, g_sw_reg_class_id);
+    if (jsIsException(reg_clone)) return reg_clone;
+    const realm_ctor = unsafe { JS_GetPropertyStr(ctx, owner_win, "ServiceWorkerRegistration") };
+    if (!jsIsException(realm_ctor) && realm_ctor.tag == JS_TAG_OBJECT && !jsIsNull(realm_ctor)) {
+        const realm_proto = unsafe { JS_GetPropertyStr(ctx, realm_ctor, "prototype") };
+        if (!jsIsException(realm_proto) && realm_proto.tag == JS_TAG_OBJECT && !jsIsNull(realm_proto)) {
+            * = JS_SetPrototype(ctx, reg_clone, realm_proto);
+        }
+        if (jsIsException(realm_proto)) swClearExc(ctx) else JS_FreeValue(ctx, realm_proto);
+    }
+    if (jsIsException(realm_ctor)) swClearExc(ctx) else JS_FreeValue(ctx, realm_ctor);
+    const et_ctor = unsafe { JS_GetPropertyStr(ctx, g, "EventTarget") };
+    if (JS_IsFunction(ctx, et_ctor)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const r = unsafe { JS_Call(ctx, et_ctor, reg_clone, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(r)) swClearExc(ctx) else JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, et_ctor);
+
+    const props = [ "scope", "_sw_worker_id", "_sw_unregistered", "_sw_storage_key", "_sw_reg_key", "_sw_container" ];
+    let pi: usize = 0;
+    while (pi < 6) : (pi += 1) {
+        const pname = props[pi];
+        const pv = unsafe { JS_GetPropertyStr(ctx, base_reg, pname.ptr) };
+        if (!jsIsException(pv) && !jsIsUndefined(pv)) {
+            unsafe { * = JS_SetPropertyStr(ctx, reg_clone, pname.ptr, pv); }
+        } else if (jsIsException(pv)) {
+            swClearExc(ctx);
+        } else {
+            JS_FreeValue(ctx, pv);
+        }
+    }
+    unsafe {
+        * = JS_SetPropertyStr(ctx, reg_clone, "_ownerWin", JS_DupValue(ctx, owner_win));
+        * = JS_SetPropertyStr(ctx, reg_clone, "_sw_doc_gen", jsInt(doc_gen));
+        * = JS_SetProperty(ctx, cache, key_atom, JS_DupValue(ctx, reg_clone));
+    }
+    swSyncRealmRegWorkers(ctx, g, owner_win, doc_gen, base_reg, reg_clone);
+    return reg_clone;
+}
+
 @c fn qjs_sw_container_get_registration(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag == JS_TAG_OBJECT && !jsIsNull(this_val)) {
         const g = JS_GetGlobalObject(ctx);
@@ -1036,8 +1225,11 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
             JS_FreeAtom(ctx, exact_atom);
             JS_FreeValue(ctx, exact_key_v);
             if (!jsIsException(exact_reg) && exact_reg.tag == JS_TAG_OBJECT && !jsIsNull(exact_reg)) {
-                const p = csResolveValue(ctx, exact_reg);
+                const doc_gen = swGetGenProp(ctx, owner_win, "_swDocLoadGen");
+                const realm_reg = swGetOrCreateRealmReg(ctx, g, owner_win, doc_gen, exact_reg);
                 JS_FreeValue(ctx, exact_reg);
+                const p = csResolveValue(ctx, realm_reg);
+                JS_FreeValue(ctx, realm_reg);
                 return p;
             }
             if (jsIsException(exact_reg)) swClearExc(ctx) else JS_FreeValue(ctx, exact_reg);
@@ -1109,8 +1301,11 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
                                 JS_FreeValue(ctx, k_v);
                             }
                             if (!jsIsUndefined(best_reg)) {
-                                const p = csResolveValue(ctx, best_reg);
+                                const doc_gen = swGetGenProp(ctx, owner_win, "_swDocLoadGen");
+                                const realm_reg = swGetOrCreateRealmReg(ctx, g, owner_win, doc_gen, best_reg);
                                 JS_FreeValue(ctx, best_reg);
+                                const p = csResolveValue(ctx, realm_reg);
+                                JS_FreeValue(ctx, realm_reg);
                                 return p;
                             }
                         } else if (jsIsException(keys_arr)) {
@@ -1353,7 +1548,9 @@ fn swIsOwnerWindowDetached(ctx: *JSContext, owner_win: JSValue): bool {
             const claimed = unsafe { JS_GetPropertyStr(ctx, owner_win, "__capsurf_sw_claimed_controller") };
             if (!jsIsException(claimed) && claimed.tag == JS_TAG_OBJECT && !jsIsNull(claimed)) {
                 if (!swStrPropEquals(ctx, claimed, "state", "redundant")) {
-                    return claimed;
+                    const wrapped_claimed = swGetOrCreateRealmWorker(ctx, g, owner_win, doc_gen, claimed);
+                    JS_FreeValue(ctx, claimed);
+                    return wrapped_claimed;
                 }
                 JS_FreeValue(ctx, claimed);
             } else {
@@ -1474,7 +1671,9 @@ fn swIsOwnerWindowDetached(ctx: *JSContext, owner_win: JSValue): bool {
                 }
                 if (jsIsException(obj_ctor)) swClearExc(ctx) else JS_FreeValue(ctx, obj_ctor);
                 if (best_act.tag == JS_TAG_OBJECT && !jsIsNull(best_act)) {
-                    return best_act;
+                    const wrapped_act = swGetOrCreateRealmWorker(ctx, g, owner_win, doc_gen, best_act);
+                    JS_FreeValue(ctx, best_act);
+                    return wrapped_act;
                 }
                 JS_FreeValue(ctx, best_act);
             }
@@ -1733,8 +1932,11 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
             * = JS_SetPropertyStr(ctx, reg, "_sw_container", JS_DupValue(ctx, store));
         }
         if (owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) {
+            const reg_doc_gen = swGetGenProp(ctx, owner_win, "_swDocLoadGen");
             * = JS_SetPropertyStr(ctx, reg, "_ownerWin", JS_DupValue(ctx, owner_win));
             * = JS_SetPropertyStr(ctx, sw, "_ownerWin", JS_DupValue(ctx, owner_win));
+            * = JS_SetPropertyStr(ctx, reg, "_sw_doc_gen", jsInt(reg_doc_gen));
+            * = JS_SetPropertyStr(ctx, sw, "_sw_doc_gen", jsInt(reg_doc_gen));
         }
     }
 

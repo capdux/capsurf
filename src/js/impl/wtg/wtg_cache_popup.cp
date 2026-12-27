@@ -1811,7 +1811,7 @@ fn wtgBindFn(ctx: *JSContext, fn_val: JSValue, this_arg: JSValue): JSValue {
             \\        var an = String(attrs[ai] || "").toLowerCase();
             \\        if (an === "onload" || an === "onunload" || an === "onpageshow" || an === "onpagehide" || an === "onresize" || an === "onerror" || an === "onhashchange" || an === "onmessage") {
             \\          var av = el.getAttribute(an);
-            \\          if (typeof av === "string" && av && el[an] == null) {
+            \\          if (typeof av === "string" && av && !Object.prototype.hasOwnProperty.call(el, an)) {
             \\            try {
             \\              var hFn = new Function("window", "document", "event", "with(window){\n" + av + "\n}");
             \\              (function (boundFn, evAttr) {

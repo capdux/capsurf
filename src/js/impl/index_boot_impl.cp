@@ -1832,7 +1832,10 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *OwnedBytes, val: []const 
     JS_FreeValue(ctx, nt_v);
     if (nt != 1) return webidlThrowTypeError(ctx, "Illegal invocation");
     const raw_val = ibGetArg(argc, argv, 0);
-    const val = ttRequireHtml(ctx, raw_val, "Element outerHTML");
+    // [LegacyNullToEmptyString] for Element.prototype.outerHTML
+    const norm_raw = if (jsIsNull(raw_val)) jsNewString(ctx, "") else JS_DupValue(ctx, raw_val);
+    const val = ttRequireHtml(ctx, norm_raw, "Element outerHTML");
+    JS_FreeValue(ctx, norm_raw);
     if (jsIsException(val)) return jsException();
     defer JS_FreeValue(ctx, val);
     const parent = JS_GetPropertyStr(ctx, this_val, "parentNode");

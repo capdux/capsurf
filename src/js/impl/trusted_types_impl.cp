@@ -925,8 +925,26 @@ fn ttInvokePolicyCallback(
         return webidlThrowTypeError(ctx, err_msg);
     }
 
+    // Per WebIDL, the first parameter `input` is DOMString — convert via ToString before calling cb.
+    const first_str = JS_ToString(ctx, unsafe { argv[0] });
+    if (jsIsException(first_str)) return jsException();
+    defer JS_FreeValue(ctx, first_str);
+
     // Per WebIDL callback invocation rules, TrustedTypePolicy callbacks run with `this === undefined`.
-    const res = JS_Call(ctx, cb, jsUndefined(), argc, argv);
+    let res = jsUndefined();
+    if (argc == 1) {
+        let single_arg: [1]JSValue = [first_str];
+        res = JS_Call(ctx, cb, jsUndefined(), 1, unsafe { @ptrCast(&single_arg) });
+    } else {
+        let call_args = ManagedVec<JSValue>.init(std.heap.c_allocator);
+        call_args.push(first_str) catch return jsException();
+        let i: i32 = 1;
+        while (i < argc) : (i += 1) {
+            const idx = @as(usize, @intCast(i));
+            call_args.push(unsafe { argv[idx] }) catch return jsException();
+        }
+        res = JS_Call(ctx, cb, jsUndefined(), argc, unsafe { @ptrCast(call_args.asSlice().ptr) });
+    }
     if (jsIsException(res)) return jsException();
 
     let str_val = jsUndefined();
@@ -2303,7 +2321,10 @@ pub fn ttRequireScriptForNavigation(ctx: *JSContext, code: []const u8, sink_name
                             JS_FreeValue(ctx, out_str);
                             let sample_buf: [512]u8 = [0; 512];
                             const sample = ttFormatSample(ctx, sink_name, input_str, &sample_buf);
-                            * = ttDispatchRequireScriptViolations(ctx, active_csp, sample);
+                            const blocked = ttDispatchRequireScriptViolations(ctx, active_csp, sample);
+                            if (!blocked) {
+                                return jsNewString(ctx, code);
+                            }
                             return jsNull();
                         }
                         JS_FreeValue(ctx, url_obj);

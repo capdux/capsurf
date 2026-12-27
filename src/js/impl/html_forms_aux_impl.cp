@@ -339,16 +339,51 @@ fn faRequireFieldSetBrand(ctx: *JSContext, this_val: JSValue): bool {
     return r;
 }
 
+fn faIsFormAssociatedCustomElement(ctx: *JSContext, el: JSValue, tag: []const u8): bool {
+    if (std.mem.indexOfScalar(u8, tag, '-') == null) return false;
+    const ctor = JS_GetPropertyStr(ctx, el, "constructor");
+    if (faIsObj(ctor)) {
+        const def_by_ctor = faCallGlobal1(ctx, "__capsurf_getCustomElementByCtor", ctor);
+        JS_FreeValue(ctx, ctor);
+        if (faIsObj(def_by_ctor)) {
+            const fa_v = JS_GetPropertyStr(ctx, def_by_ctor, "formAssociated");
+            const is_fa = jsToBool(ctx, fa_v);
+            JS_FreeValue(ctx, fa_v);
+            JS_FreeValue(ctx, def_by_ctor);
+            return is_fa;
+        }
+        JS_FreeValue(ctx, def_by_ctor);
+    } else {
+        JS_FreeValue(ctx, ctor);
+    }
+    const tag_js = jsNewString(ctx, tag);
+    const def_by_tag = faCallGlobal1(ctx, "__capsurf_getCustomElementDefinition", tag_js);
+    JS_FreeValue(ctx, tag_js);
+    if (faIsObj(def_by_tag)) {
+        const fa_v = JS_GetPropertyStr(ctx, def_by_tag, "formAssociated");
+        const is_fa = jsToBool(ctx, fa_v);
+        JS_FreeValue(ctx, fa_v);
+        JS_FreeValue(ctx, def_by_tag);
+        return is_fa;
+    }
+    JS_FreeValue(ctx, def_by_tag);
+    return false;
+}
+
 fn faIsFormListed(ctx: *JSContext, el: JSValue): bool {
-    let buf: [32]u8 = [0; 32];
+    let buf: [128]u8 = [0; 128];
     const tag = faGetTagLower(ctx, el, buf[0..]);
-    return std.mem.eql(u8, tag, "button") ||
+    if (std.mem.eql(u8, tag, "button") ||
         std.mem.eql(u8, tag, "fieldset") ||
         std.mem.eql(u8, tag, "input") ||
         std.mem.eql(u8, tag, "object") ||
         std.mem.eql(u8, tag, "output") ||
         std.mem.eql(u8, tag, "select") ||
-        std.mem.eql(u8, tag, "textarea");
+        std.mem.eql(u8, tag, "textarea"))
+    {
+        return true;
+    }
+    return faIsFormAssociatedCustomElement(ctx, el, tag);
 }
 
 fn walkFormListedDescendants(ctx: *JSContext, node: JSValue, out_arr: JSValue, idx: *u32) {

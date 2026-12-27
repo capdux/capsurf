@@ -1254,6 +1254,26 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
     return jsUndefined();
 }
 
+fn ndcScriptTextSink(ctx: *JSContext, node: JSValue): []const u8 {
+    let ns_v = JS_GetPropertyStr(ctx, node, "_namespaceURI");
+    if (jsIsNull(ns_v) || jsIsUndefined(ns_v)) {
+        JS_FreeValue(ctx, ns_v);
+        ns_v = JS_GetPropertyStr(ctx, node, "namespaceURI");
+    }
+    defer JS_FreeValue(ctx, ns_v);
+    if (ns_v.tag == JS_TAG_STRING) {
+        let ns_len: usize = 0;
+        const ns_ptr = JS_ToCStringLen2(ctx, &ns_len, ns_v, 0);
+        if (ns_ptr != null) {
+            const ns_s = unsafe { ns_ptr.?[0..ns_len] };
+            const is_svg = std.mem.eql(u8, ns_s, "http://www.w3.org/2000/svg");
+            JS_FreeCString(ctx, ns_ptr);
+            if (is_svg) return "SVGScriptElement text";
+        }
+    }
+    return "HTMLScriptElement text";
+}
+
 @c fn qjs_ndc_fetch_code_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val; * = magic;
     const node = unsafe { func_data[0] };
@@ -1318,7 +1338,7 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
         let tt_checked_code = JS_DupValue(ctx, code_val);
         let tt_blocked = false;
         if (!tt_is_trusted) {
-            const req_r = ttRequireScript(ctx, code_val, "HTMLScriptElement text");
+            const req_r = ttRequireScript(ctx, code_val, ndcScriptTextSink(ctx, node));
             if (jsIsException(req_r)) {
                 clearExc(ctx);
                 tt_blocked = true;
@@ -1825,7 +1845,6 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                     const has_nomodule = nodeHasAttr(ctx, node, "nomodule") || getPropBool(ctx, node, "noModule");
                     if (!is_module && has_nomodule) return;
                     const has_src_attr = nodeHasAttr(ctx, node, "src");
-                    if (is_module && !has_src_attr) return;
                     const raw_src_attr = nodeGetAttr(ctx, node, "src");
                     defer JS_FreeValue(ctx, raw_src_attr);
 
@@ -2025,7 +2044,7 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                                     let tt_checked_code2 = JS_DupValue(ctx, code_val);
                                     let tt_blocked2 = false;
                                     if (!tt_is_trusted2) {
-                                        const req_r2 = ttRequireScript(ctx, code_val, "HTMLScriptElement text");
+                                        const req_r2 = ttRequireScript(ctx, code_val, ndcScriptTextSink(ctx, node));
                                         if (jsIsException(req_r2)) {
                                             clearExc(ctx);
                                             tt_blocked2 = true;
@@ -2041,7 +2060,16 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                                         defer if (eff_need_free) unsafe { alloc.free(eff_code_str); }
                                         if (cs := ndcDupeZ(alloc, eff_code_str)) {
                                     defer unsafe { alloc.free(cs); }
-                                    const ev_r = JS_Eval(ctx, cs.ptr, eff_code_str.len, "<script>", 0);
+                                    let is_mod_eval2 = false;
+                                    const mt_v2 = nodeGetAttr(ctx, node, "type");
+                                    if (!jsIsNull(mt_v2) && !jsIsUndefined(mt_v2)) {
+                                        if (mt_s2 := jsValToAllocSlice(ctx, mt_v2, alloc)) {
+                                            is_mod_eval2 = std.ascii.eqlIgnoreCase(trimAscii(mt_s2), "module");
+                                            unsafe { alloc.free(mt_s2); }
+                                        }
+                                    }
+                                    JS_FreeValue(ctx, mt_v2);
+                                    const ev_r = JS_Eval(ctx, cs.ptr, eff_code_str.len, if (is_mod_eval2) "<module>" else "<script>", if (is_mod_eval2) 1 else 0);
                                     if (jsIsException(ev_r)) {
                                         const exc = JS_GetException(ctx);
                                         const rep_fn = JS_GetPropertyStr(ctx, g, "reportError");
@@ -2255,10 +2283,10 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
     defer if (t := tag_opt) unsafe { alloc.free(t); }
     const tag_str = tag_opt orelse "";
 
-    let is_attr = nodeGetAttr(ctx, node, "is");
+    let is_attr = JS_GetPropertyStr(ctx, node, "_isValue");
     if (jsIsNull(is_attr) || jsIsUndefined(is_attr)) {
         JS_FreeValue(ctx, is_attr);
-        is_attr = JS_GetPropertyStr(ctx, node, "_isValue");
+        is_attr = nodeGetAttr(ctx, node, "is");
     }
     defer JS_FreeValue(ctx, is_attr);
 

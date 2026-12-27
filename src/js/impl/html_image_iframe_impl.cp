@@ -2944,6 +2944,20 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\              }
             \\              return;
             \\            }
+            \\            if (navDlReq !== null) {
+            \\              if (targetNav.__nav_ongoing_ev && typeof globalThis.__capsurf_nav_abort_ongoing === "function") {
+            \\                try { globalThis.__capsurf_nav_abort_ongoing(targetNav); } catch (_eDlAb) {}
+            \\              } else {
+            \\                try {
+            \\                  var DlDOMEx = (contentWindow && contentWindow.DOMException) || globalThis.DOMException || Error;
+            \\                  var DlErrEv = (contentWindow && contentWindow.ErrorEvent) || globalThis.ErrorEvent || Event;
+            \\                  var dlErr = new DlDOMEx("Download was not intercepted.", "AbortError");
+            \\                  var dlErrEv = new DlErrEv("navigateerror", { error: dlErr, message: "Download was not intercepted." });
+            \\                  targetNav.dispatchEvent(dlErrEv);
+            \\                } catch (_eDlErr) {}
+            \\              }
+            \\              return;
+            \\            }
             \\          }
             \\        }
             \\      }
@@ -2954,6 +2968,9 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\      if (contentWindow && contentWindow.document) {
             \\        try { contentWindow.document._url = resolved; } catch (_) {}
             \\        try { contentWindow.document._documentURI = resolved; } catch (_) {}
+            \\      }
+            \\      if (oldUrl !== resolved && !loc._capsurf_inHistoryRestore && contentWindow && contentWindow.history && typeof contentWindow.history._capsurf_recordSameDocNav === "function") {
+            \\        try { contentWindow.history._capsurf_recordSameDocNav(resolved); } catch (_eRecSd) {}
             \\      }
             \\      if (oldUrl !== resolved && contentWindow && typeof contentWindow.dispatchEvent === "function") {
             \\        var parentWin = (contentWindow && contentWindow.parent) || globalThis;
@@ -4098,6 +4115,23 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\        frameHistoryIdx = nextIdx;
             \\        var entry = frameHistoryEntries[frameHistoryIdx];
             \\        frameHistoryState = entry.state;
+            \\        var curWinUrl = (win.location && win.location.href) ? String(win.location.href) : "";
+            \\        var sameDocTraverse = !!(!entry.docNav && curWinUrl && entry.url && curWinUrl.split("#")[0] === String(entry.url).split("#")[0]);
+            \\        if (sameDocTraverse) {
+            \\          if (win.navigation && typeof pageGlobal.__capsurf_nav_sync_history === "function") {
+            \\            try {
+            \\              pageGlobal.__capsurf_nav_sync_history(win.navigation, "traverse", entry.url, frameHistoryIdx, entry.state, curWinUrl !== String(entry.url));
+            \\            } catch (_eTrSync) {}
+            \\          }
+            \\          if (win.location && typeof win.location._setCurrentNoNav === "function") {
+            \\            try { win.location._setCurrentNoNav(entry.url); } catch (_eSetCur) {}
+            \\          }
+            \\          if (win.document) {
+            \\            try { win.document._url = entry.url; } catch (_) {}
+            \\            try { win.document._documentURI = entry.url; } catch (_) {}
+            \\          }
+            \\          return;
+            \\        }
             \\        if (entry.docNav && fe && typeof globalThis.__capsurf_navigate_iframe === "function") {
             \\          var bfOpts = { type: "back_forward", isHistoryNavigation: true };
             \\          if (entry.method && entry.method !== "GET") bfOpts.method = entry.method;
@@ -4108,6 +4142,14 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\        }
             \\        if (entry.url) applyFrameHistoryUrl(entry.url);
             \\        dispatchFramePopState(entry.state);
+            \\      },
+            \\      _capsurf_recordSameDocNav: function (url) {
+            \\        if (!url) return;
+            \\        var u = String(url);
+            \\        frameHistoryEntries.length = frameHistoryIdx + 1;
+            \\        frameHistoryEntries.push({ state: null, url: u, docNav: false });
+            \\        frameHistoryIdx = frameHistoryEntries.length - 1;
+            \\        frameHistoryState = null;
             \\      },
             \\      _capsurf_recordDocNav: function (url, method, body, headers) {
             \\        if (!url) return;
@@ -4596,7 +4638,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\  var docBase = String(doc.baseURI || docUrl || "about:blank");
             \\  var docOrigin = "null";
             \\  try { var uo = new URL(docUrl); if (uo.origin && uo.origin !== "null") docOrigin = uo.origin; } catch (e) {}
-            \\  var gateFn = typeof globalThis.__capsurf_script_gate === "function" ? globalThis.__capsurf_script_gate : null;
+            \\  var gateFn = typeof globalThis.__capsurf_wpt_script_gate === "function" ? globalThis.__capsurf_wpt_script_gate : (typeof globalThis.__capsurf_script_gate === "function" ? globalThis.__capsurf_script_gate : null);
             \\  var modEvalFn = typeof globalThis.__capsurf_eval_module_script === "function" ? globalThis.__capsurf_eval_module_script : null;
             \\  var nativeFetch = globalThis.__capsurf_native_fetch || (typeof fetch === "function" ? fetch : null);
             \\  function withIframeGlobals(fn) {
@@ -7297,7 +7339,27 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\            var _curNavEnt = iframeEl._contentWindow.navigation.currentEntry;
             \\            if (_navSyncMode !== "push" || !_curNavEnt || String(_curNavEnt.url || "") !== _navSyncUrl) {
             \\              iframeEl._lastNavSyncSeq = _navSyncSeq;
-            \\              globalThis.__capsurf_nav_sync_history(iframeEl._contentWindow.navigation, _navSyncMode, _navSyncUrl, 0, null, false);
+            \\              var _navObjSync = iframeEl._contentWindow.navigation;
+            \\              var _hadOwnDispSync = Object.prototype.hasOwnProperty.call(_navObjSync, "dispatchEvent");
+            \\              var _prevDispDescSync = _hadOwnDispSync ? Object.getOwnPropertyDescriptor(_navObjSync, "dispatchEvent") : null;
+            \\              var _prevDispFnSync = _navObjSync.dispatchEvent;
+            \\              Object.defineProperty(_navObjSync, "dispatchEvent", {
+            \\                value: function (ev) {
+            \\                  if (ev && ev.type === "navigate") return true;
+            \\                  return _prevDispFnSync.call(this, ev);
+            \\                },
+            \\                configurable: true,
+            \\                writable: true
+            \\              });
+            \\              try {
+            \\                globalThis.__capsurf_nav_sync_history(_navObjSync, _navSyncMode, _navSyncUrl, 0, null, false);
+            \\              } finally {
+            \\                if (_hadOwnDispSync && _prevDispDescSync) {
+            \\                  Object.defineProperty(_navObjSync, "dispatchEvent", _prevDispDescSync);
+            \\                } else {
+            \\                  delete _navObjSync.dispatchEvent;
+            \\                }
+            \\              }
             \\            }
             \\          }
             \\        } catch (_eNavSync) {}
@@ -7543,7 +7605,7 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\          var attrs = el.getAttributeNames();
             \\          for (var ai = 0; ai < attrs.length; ai++) {
             \\            var an = String(attrs[ai] || "").toLowerCase();
-            \\            if (an.length > 2 && an.startsWith("on") && el[an] == null) {
+            \\            if (an.length > 2 && an.startsWith("on") && !Object.prototype.hasOwnProperty.call(el, an)) {
             \\              var av = el.getAttribute(an);
             \\              if (typeof av === "string" && av) {
             \\                try {
