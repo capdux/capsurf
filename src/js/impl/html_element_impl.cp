@@ -1430,9 +1430,17 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
     }
     JS_FreeValue(ctx, html_el_ctor);
 
-    const prev_depth = getPropIntOrNeg1(ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth");
-    const cur_depth: i32 = if (prev_depth < 0) 0 else prev_depth;
-    unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth", jsInt(cur_depth + 1)); }
+    const owner_doc = unsafe { JS_GetPropertyStr(ctx, element, "ownerDocument") };
+    const has_owner_doc = isObjectOrFunction(owner_doc);
+    if (has_owner_doc) {
+        const d_prev = getPropIntOrNeg1(ctx, owner_doc, "_throwOnDynamicMarkupInsertionDepth");
+        const d_cur: i32 = if (d_prev < 0) 0 else d_prev;
+        unsafe { * = JS_SetPropertyStr(ctx, owner_doc, "_throwOnDynamicMarkupInsertionDepth", jsInt(d_cur + 1)); }
+    } else {
+        const prev_depth = getPropIntOrNeg1(ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth");
+        const cur_depth: i32 = if (prev_depth < 0) 0 else prev_depth;
+        unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth", jsInt(cur_depth + 1)); }
+    }
 
     let hide_attrs_in_ctor = false;
     if (isObjectOrFunction(options)) {
@@ -1487,9 +1495,16 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
     }
 
     // Restore depth & cleanup construction stack
-    const after_depth = getPropIntOrNeg1(ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth");
-    const restored_depth: i32 = if (after_depth > 1) after_depth - 1 else 0;
-    unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth", jsInt(restored_depth)); }
+    if (has_owner_doc) {
+        const d_after = getPropIntOrNeg1(ctx, owner_doc, "_throwOnDynamicMarkupInsertionDepth");
+        const d_restored: i32 = if (d_after > 1) d_after - 1 else 0;
+        unsafe { * = JS_SetPropertyStr(ctx, owner_doc, "_throwOnDynamicMarkupInsertionDepth", jsInt(d_restored)); }
+    } else {
+        const after_depth = getPropIntOrNeg1(ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth");
+        const restored_depth: i32 = if (after_depth > 1) after_depth - 1 else 0;
+        unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth", jsInt(restored_depth)); }
+    }
+    JS_FreeValue(ctx, owner_doc);
 
     if (isObjectOrFunction(stack)) {
         const pop_fn = unsafe { JS_GetPropertyStr(ctx, stack, "pop") };

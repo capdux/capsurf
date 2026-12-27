@@ -8967,7 +8967,7 @@ fn rwMatchOwnHostSel(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Alloca
     let rest = s[5..];
     let cond_opt: ([]const u8)? = null;
     if (rest.len > 0 && rest[0] == '(') {
-        if (close_p := rwIndexOf(rest, ")")) {
+        if (close_p := rwFindMatchingParen(rest, 0)) {
             cond_opt = rest[1..close_p];
             rest = rest[close_p + 1 ..];
         } else {
@@ -9004,10 +9004,10 @@ fn rwMatchSlottedSelector(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.A
     const sl_idx = rwIndexOfIgnoreCase(s, marker) ?? return false;
     const raw_prefix = s[0..sl_idx];
     const prefix_sel = rwTrim(raw_prefix);
-    const after_open = s[sl_idx + marker.len ..];
-    const close_p = rwIndexOf(after_open, ")") ?? return false;
-    const inner_sel = rwTrim(after_open[0..close_p]);
-    const tail = rwTrim(after_open[close_p + 1 ..]);
+    const open_idx = sl_idx + marker.len - 1;
+    const close_p = rwFindMatchingParen(s, open_idx) ?? return false;
+    const inner_sel = rwTrim(s[open_idx + 1 .. close_p]);
+    const tail = rwTrim(s[close_p + 1 ..]);
     if (inner_sel.len == 0) return false;
 
     if (prefix_sel.len > 0) {

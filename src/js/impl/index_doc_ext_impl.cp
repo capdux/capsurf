@@ -565,7 +565,14 @@ fn deIndirectEval(ctx: *JSContext, global: JSValue, code: JSValue) {
     }
 }
 
-fn deIsDynamicMarkupBlocked(ctx: *JSContext): bool {
+fn deIsDynamicMarkupBlocked(ctx: *JSContext, doc: JSValue): bool {
+    if (deIsObj(doc)) {
+        const dv = JS_GetPropertyStr(ctx, doc, "_throwOnDynamicMarkupInsertionDepth");
+        defer JS_FreeValue(ctx, dv);
+        let d_depth: i32 = 0;
+        if (JS_ToInt32(ctx, &d_depth, dv) == 0 && d_depth > 0) return true;
+        if (!jsIsUndefined(dv) && !jsIsNull(dv)) return false;
+    }
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
     const v = JS_GetPropertyStr(ctx, gt, "__capsurf_throwOnDynamicMarkupInsertionDepth");
@@ -2222,7 +2229,69 @@ fn deNotifyAndClearChildren(ctx: *JSContext, container: JSValue) {
 @c fn qjs_de_doc_open(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (deIsDynamicMarkupBlocked(ctx)) {
+    if (argc > 2) {
+        const dv = JS_GetPropertyStr(ctx, this_val, "defaultView");
+        defer JS_FreeValue(ctx, dv);
+        if (deIsObj(dv)) {
+            let resolved_url = JS_DupValue(ctx, unsafe { argv[0] });
+            const base_v = JS_GetPropertyStr(ctx, this_val, "baseURI");
+            defer JS_FreeValue(ctx, base_v);
+            const gt = JS_GetGlobalObject(ctx);
+            defer JS_FreeValue(ctx, gt);
+            const url_ctor = JS_GetPropertyStr(ctx, gt, "URL");
+            defer JS_FreeValue(ctx, url_ctor);
+            if (base_v.tag == JS_TAG_STRING && JS_IsFunction(ctx, url_ctor)) {
+                let u_args: [2]JSValue = [unsafe { argv[0] }, base_v];
+                const u_obj = deClearException(ctx, JS_CallConstructor(ctx, url_ctor, 2, &u_args));
+                if (deIsObj(u_obj)) {
+                    const href_v = JS_GetPropertyStr(ctx, u_obj, "href");
+                    if (href_v.tag == JS_TAG_STRING) {
+                        JS_FreeValue(ctx, resolved_url);
+                        resolved_url = href_v;
+                    } else {
+                        JS_FreeValue(ctx, href_v);
+                    }
+                }
+                JS_FreeValue(ctx, u_obj);
+            }
+            defer JS_FreeValue(ctx, resolved_url);
+
+            let is_self_target = false;
+            if (unsafe { argv[1] }.tag == JS_TAG_STRING) {
+                let tlen: usize = 0;
+                const tcs = JS_ToCStringLen2(ctx, &tlen, unsafe { argv[1] }, 0);
+                if (tcs != null) {
+                    const ts = unsafe { tcs.?[0..tlen] };
+                    is_self_target = (ts.len == 0) || std.ascii.eqlIgnoreCase(ts, "_self");
+                    JS_FreeCString(ctx, tcs);
+                }
+            }
+            if (is_self_target) {
+                const loc = JS_GetPropertyStr(ctx, dv, "location");
+                defer JS_FreeValue(ctx, loc);
+                if (deIsObj(loc)) {
+                    const assign = JS_GetPropertyStr(ctx, loc, "assign");
+                    defer JS_FreeValue(ctx, assign);
+                    if (JS_IsFunction(ctx, assign)) {
+                        let a0: [1]JSValue = [resolved_url];
+                        JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, assign, loc, 1, &a0)));
+                        return JS_DupValue(ctx, dv);
+                    }
+                    * = JS_SetPropertyStr(ctx, loc, "href", JS_DupValue(ctx, resolved_url));
+                    return JS_DupValue(ctx, dv);
+                }
+            }
+
+            const w_open = JS_GetPropertyStr(ctx, dv, "open");
+            defer JS_FreeValue(ctx, w_open);
+            if (JS_IsFunction(ctx, w_open)) {
+                let open_args: [3]JSValue = [resolved_url, unsafe { argv[1] }, unsafe { argv[2] }];
+                return JS_Call(ctx, w_open, dv, 3, &open_args);
+            }
+        }
+        return jsNull();
+    }
+    if (deIsDynamicMarkupBlocked(ctx, this_val)) {
         return deThrowDomEx(ctx, "Failed to execute 'open' on 'Document': Cannot call open() during custom element reactions.", "InvalidStateError");
     }
     if (deIsObj(this_val)) {
@@ -2314,7 +2383,7 @@ fn deSyncIframeNamedGlobals(ctx: *JSContext, doc: JSValue) {
 @c fn qjs_de_doc_close(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (deIsDynamicMarkupBlocked(ctx)) {
+    if (deIsDynamicMarkupBlocked(ctx, this_val)) {
         return deThrowDomEx(ctx, "Failed to execute 'close' on 'Document': Cannot call close() during custom element reactions.", "InvalidStateError");
     }
     if (deIsObj(this_val)) {
@@ -2343,7 +2412,7 @@ fn deSyncIframeNamedGlobals(ctx: *JSContext, doc: JSValue) {
 @c fn qjs_de_doc_write_wrap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (deIsDynamicMarkupBlocked(ctx)) {
+    if (deIsDynamicMarkupBlocked(ctx, this_val)) {
         return deThrowDomEx(ctx, "Failed to execute 'write' on 'Document': Cannot call write() during custom element reactions.", "InvalidStateError");
     }
     if (argc > 0) {
@@ -3400,7 +3469,7 @@ fn deInsertParsedNode(ctx: *JSContext, parent: JSValue, before: JSValue, node: J
 @c fn qjs_de_doc_write_impl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    if (deIsDynamicMarkupBlocked(ctx)) {
+    if (deIsDynamicMarkupBlocked(ctx, this_val)) {
         return deThrowDomEx(ctx, "Failed to execute 'write' on 'Document': Cannot call write() during custom element reactions.", "InvalidStateError");
     }
     const global = unsafe { func_data[0] };

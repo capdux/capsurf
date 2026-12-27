@@ -1061,21 +1061,7 @@ fn findOfKeywordPos(s: []const u8): usize? {
 
 fn isValidStateIdent(s: []const u8): bool {
     if (s.len == 0) return false;
-    if (s[0] == '-') {
-        let idx: usize = 1;
-        if (idx < s.len && s[idx] == '-') idx += 1;
-        if (idx >= s.len) return false;
-        while (idx < s.len) : (idx += 1) {
-            if (!isIdentCharByte(s[idx])) return false;
-        }
-        return true;
-    }
-    if (!isIdentStartByte(s[0])) return false;
-    let idx: usize = 1;
-    while (idx < s.len) : (idx += 1) {
-        if (!isIdentCharByte(s[idx])) return false;
-    }
-    return true;
+    return consumeSelectorIdent(s, 0) == @as(isize, @intCast(s.len));
 }
 
 fn isValidVtIdent(id: []const u8): bool {

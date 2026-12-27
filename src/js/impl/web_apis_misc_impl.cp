@@ -896,6 +896,18 @@ fn swNotifyWorkerUpdateFoundOnce(ctx: *JSContext, reg: JSValue, sw: JSValue) {
         }
         if (skip_pending) {
             unsafe { * = JS_SetPropertyStr(ctx, reg, "_skip_waiting_pending", jsBool(false)); }
+            if (swTryHostSkipWaiting(ctx, reg, sw)) {
+                if (swGetGenProp(ctx, reg, "_sw_activated_gen") < 0) {
+                    const act_gen = swBumpGen(ctx);
+                    unsafe { * = JS_SetPropertyStr(ctx, reg, "_sw_activated_gen", jsInt(act_gen)); }
+                }
+                if (swStrPropEquals(ctx, sw, "state", "activated")) {
+                    swResolveReady(ctx, store, storage_key_v, reg);
+                } else if (!swWaitForHostActivated(ctx, reg, sw, store, storage_key_v)) {
+                    swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 3);
+                }
+                return jsUndefined();
+            }
         } else if (swIsHostWaiting(ctx, reg, sw)) {
             return jsUndefined();
         }
@@ -923,6 +935,10 @@ fn swNotifyWorkerUpdateFoundOnce(ctx: *JSContext, reg: JSValue, sw: JSValue) {
             swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 3);
         }
     } else if (magic == 3) {
+        if (swStrPropEquals(ctx, sw, "state", "activated")) {
+            swResolveReady(ctx, store, storage_key_v, reg);
+            return jsUndefined();
+        }
         if (!swStrPropEquals(ctx, sw, "state", "activating")) return jsUndefined();
         if (swWaitForHostActivated(ctx, reg, sw, store, storage_key_v)) return jsUndefined();
         unsafe { * = JS_SetPropertyStr(ctx, sw, "state", jsNewString(ctx, "activated")); }
@@ -934,6 +950,44 @@ fn swNotifyWorkerUpdateFoundOnce(ctx: *JSContext, reg: JSValue, sw: JSValue) {
         swResolveReady(ctx, store, storage_key_v, reg);
     }
     return jsUndefined();
+}
+
+fn swTryHostSkipWaiting(ctx: *JSContext, reg: JSValue, sw: JSValue): bool {
+    const wid = swGetGenProp(ctx, sw, "_sw_worker_id");
+    if (wid <= 0) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const skip_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_host_skip_waiting") };
+    if (jsIsException(skip_fn)) {
+        swClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, skip_fn);
+    if (!JS_IsFunction(ctx, skip_fn)) return false;
+    const scope_v = unsafe { JS_GetPropertyStr(ctx, reg, "scope") };
+    if (jsIsException(scope_v)) {
+        swClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, scope_v);
+    let qargs: [2]JSValue = [jsInt(wid), scope_v];
+    const res_v = unsafe { JS_Call(ctx, skip_fn, g, 2, @ptrCast(&qargs[0])) };
+    if (jsIsException(res_v)) {
+        swClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, res_v);
+    if (res_v.tag != JS_TAG_STRING) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, res_v, 0);
+    if (ptr == null) return false;
+    defer JS_FreeCString(ctx, ptr);
+    const res_s = unsafe { ptr.?[0..len] };
+    if (std.mem.eql(u8, res_s, "PENDING")) {
+        unsafe { * = JS_SetPropertyStr(ctx, reg, "_skip_waiting_pending", jsBool(false)); }
+        return false;
+    }
+    return std.mem.eql(u8, res_s, "OK");
 }
 
 fn swIsHostWaiting(ctx: *JSContext, reg: JSValue, sw: JSValue): bool {

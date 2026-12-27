@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3038 (2026-12-28) — 🏆 **双满分！`CE` 突破 `80%`（`130/161`）！`state-pseudo-class` `8/8` + `dmic-construct` `11/11`！**
+- `src/js/impl/selector_impl.cp`：`isValidStateIdent` 复用 `consumeSelectorIdent(s, 0) == s.len`（支持 `--` 与 `\` 转义）。
+- `src/js/impl/window_css_rawmap_impl.cp`：`rwMatchOwnHostSel` / `rwMatchSlottedSelector` 复用 `rwFindMatchingParen` 支持嵌套括号；**`custom-elements/state/state-pseudo-class.html`** **`5/8 -> 8/8 PASS`**！
+- `src/js/impl/html_element_impl.cp` + `src/js/impl/index_doc_ext_impl.cp`：按 `ownerDocument` 独立维护 `_throwOnDynamicMarkupInsertionDepth`（隔离 `another_window` 文档）；`qjs_de_doc_open` 对 `argc > 2` 导航重载解析相对 URL 并在 `""`/`"_self"` 目标下直接 `dv.location.assign`；**`custom-elements/throw-on-dynamic-markup-insertion-counter-construct.html`** **`5/11 -> 11/11 PASS`**！
+- `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_state_advance_cb` 消费 `_skip_waiting_pending` 时复用宿主 `g.__capsurf_sw_host_skip_waiting` 补齐 controller 切换与 `controllerchange` 派发（`skip-waiting*` 仍受共享消息链路阻塞，待后续排查）。
+- `test/stats.db`：`wpt-tier1` **1,696 / 1,933 (87.74%)** | 子测试 **`7,179 / 9,000` (79.77%)** | `custom-elements` **130 / 161 (80.75%)**（子测试 **`3,666 / 4,307`**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3037 (2026-12-28) — **`HTMLSelectElement` `7/7 PASS` + `Document.html` `8/12 -> 10/12`**
 - `src/js/impl/html_forms_core_impl.cp`：新增 `qjs_select_proxy_set` 并挂载到 `__capsurf_selectIndexedPropsProxy` 拦截 `select[i] = opt` 索引赋值，**`custom-elements/reactions/HTMLSelectElement.html`** **`5/7 -> 7/7 PASS`**！
 - `src/js/impl/index_doc_ext_impl.cp`：新增 `deNotifyAndClearChildren` 并在 `qjs_de_parsed_doc_open` / `qjs_de_doc_write_impl`（空字符串隐式 open）中通知断开自定义元素，**`custom-elements/reactions/Document.html`** **`8/12 -> 10/12`**。

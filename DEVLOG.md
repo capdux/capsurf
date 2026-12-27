@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3038 (2026-12-28) — **`CE` 突破 `80%`（`130/161`）：`state-pseudo-class` `8/8` & `dmic-construct` `11/11`**
+- `:state()` 解析与嵌套 `:host(:state(...))` 一次修通（`5/8 -> 8/8 PASS`）；`throw-on-dynamic-markup-insertion-counter` 按文档隔离并补齐 `document.open(url, '_self', '')` 同窗导航重载（`5/11 -> 11/11 PASS`）。
+- 复测 `9/9` 核心 CE 回归全绿零回归。
+
 ### Phase 3037 (2026-12-28) — **`HTMLSelectElement` `7/7 PASS` & `Document.html` `10/12`**
 - `select` 代理 `set` 陷阱 (`qjs_select_proxy_set`) 补齐索引赋值触发 `connectedCallback`/`disconnectedCallback`；`deNotifyAndClearChildren` 补齐 `document.open()`/`write('')` 断开回调。
 - 确认 `HTMLOptionElement.html:21` 测试本身调用了主文档 `document.createElement('custom-element')` 后 `option.appendChild` 到 iframe `contentDocument`，在 `P3036` 固化创建期 registry 后按 Scoped CER 规范保留了主文档 registry。
