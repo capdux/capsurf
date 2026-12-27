@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3039 (2026-12-28) — 🏆 **`Node-cloneNode` `9/13 -> 13/13 PASS`！`10/10` 全绿零回归！`wpt-tier1` `1,697 / 1,933`！**
+- `src/eval/wpt_native_runner.cp`：iframe `contentWindow` 的 `passthrough` 列表补充 `HTMLDivElement`、`HTMLUnknownElement` 等 21 个常用 HTML 元素构造器。
+- `src/js/impl/index_boot_impl.cp` + `src/js/impl/index_doc_ext_impl.cp`：同步创建自主自定义元素构造失败（`_customElementState === "failed"`）后，在 `ibApplyRealmElementProto` 之后将原型改为 `HTMLUnknownElement.prototype`（保留升级已有元素的 `PreserveCurrent`）；**`custom-elements/upgrading/Node-cloneNode.html`** **`9/13 -> 13/13 PASS`**！
+- `test/stats.db`：`wpt-tier1` **1,697 / 1,933 (87.79%)** | 子测试 **`7,183 / 9,000` (79.81%)** | `custom-elements` **131 / 161 (81.37%)**（子测试 **`3,670 / 4,307`**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3038 (2026-12-28) — 🏆 **双满分！`CE` 突破 `80%`（`130/161`）！`state-pseudo-class` `8/8` + `dmic-construct` `11/11`！**
 - `src/js/impl/selector_impl.cp`：`isValidStateIdent` 复用 `consumeSelectorIdent(s, 0) == s.len`（支持 `--` 与 `\` 转义）。
 - `src/js/impl/window_css_rawmap_impl.cp`：`rwMatchOwnHostSel` / `rwMatchSlottedSelector` 复用 `rwFindMatchingParen` 支持嵌套括号；**`custom-elements/state/state-pseudo-class.html`** **`5/8 -> 8/8 PASS`**！

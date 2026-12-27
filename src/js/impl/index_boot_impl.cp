@@ -4473,6 +4473,30 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
 
     ibApplyRealmElementProto(ctx, gt, this_val, el, is_xml_non_html_ns);
 
+    if (is_html_doc && !is_inert_tpl && !is_xml_non_html_ns && std.mem.indexOfScalar(u8, lower_tag, '-') != null && ibIsObj(el)) {
+        const st_v = JS_GetPropertyStr(ctx, el, "_customElementState");
+        if (st_v.tag == JS_TAG_STRING) {
+            let slen: usize = 0;
+            const scs = JS_ToCStringLen2(ctx, &slen, st_v, 0);
+            if (scs != null) {
+                const failed = std.mem.eql(u8, unsafe { scs.?[0..slen] }, "failed");
+                JS_FreeCString(ctx, scs);
+                if (failed) {
+                    const unk_ctor = JS_GetPropertyStr(ctx, gt, "HTMLUnknownElement");
+                    if (ibIsObj(unk_ctor) || JS_IsFunction(ctx, unk_ctor)) {
+                        const unk_proto = JS_GetPropertyStr(ctx, unk_ctor, "prototype");
+                        if (ibIsObj(unk_proto)) {
+                            unsafe { * = JS_SetPrototype(ctx, el, unk_proto); }
+                        }
+                        JS_FreeValue(ctx, unk_proto);
+                    }
+                    JS_FreeValue(ctx, unk_ctor);
+                }
+            }
+        }
+        JS_FreeValue(ctx, st_v);
+    }
+
     if (jsToBool(ctx, el) && std.mem.eql(u8, lower_tag, "script")) {
         const mfa = JS_GetPropertyStr(ctx, gt, "__capsurf_markScriptForceAsync");
         if (JS_IsFunction(ctx, mfa)) {

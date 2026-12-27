@@ -1390,6 +1390,27 @@ fn deExtractOptCustomElementRegistry(ctx: *JSContext, global: JSValue, opts_arg:
                                 let uargs: [3]JSValue = [el, ctor, opts];
                                 JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, up_ce, jsUndefined(), 3, &uargs)));
                                 JS_FreeValue(ctx, opts);
+                                const st_v = JS_GetPropertyStr(ctx, el, "_customElementState");
+                                if (st_v.tag == JS_TAG_STRING) {
+                                    let slen: usize = 0;
+                                    const scs = JS_ToCStringLen2(ctx, &slen, st_v, 0);
+                                    if (scs != null) {
+                                        const failed = std.mem.eql(u8, unsafe { scs.?[0..slen] }, "failed");
+                                        JS_FreeCString(ctx, scs);
+                                        if (failed) {
+                                            const unk_ctor = deGetGlobalOrFallback(ctx, global, "HTMLUnknownElement");
+                                            if (deIsObj(unk_ctor) || JS_IsFunction(ctx, unk_ctor)) {
+                                                const unk_proto = JS_GetPropertyStr(ctx, unk_ctor, "prototype");
+                                                if (deIsObj(unk_proto)) {
+                                                    * = JS_SetPrototype(ctx, el, unk_proto);
+                                                }
+                                                JS_FreeValue(ctx, unk_proto);
+                                            }
+                                            JS_FreeValue(ctx, unk_ctor);
+                                        }
+                                    }
+                                }
+                                JS_FreeValue(ctx, st_v);
                             } else {
                                 if (deIsObj(cproto)) {
                                     * = JS_SetPrototype(ctx, el, cproto);

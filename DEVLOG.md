@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3039 (2026-12-28) — **`Node-cloneNode` `13/13 PASS`（`wpt-tier1` 1,697/1,933，距 1,700 仅差 3）**
+- 区分同步创建与升级已有元素的失败原型语义：前者在 `ibApplyRealmElementProto` 之后回退至 `HTMLUnknownElement.prototype`，后者保持 `PreserveCurrent`；补齐 iframe `contentWindow` 21 个 HTML 子类构造器。
+
 ### Phase 3038 (2026-12-28) — **`CE` 突破 `80%`（`130/161`）：`state-pseudo-class` `8/8` & `dmic-construct` `11/11`**
 - `:state()` 解析与嵌套 `:host(:state(...))` 一次修通（`5/8 -> 8/8 PASS`）；`throw-on-dynamic-markup-insertion-counter` 按文档隔离并补齐 `document.open(url, '_self', '')` 同窗导航重载（`5/11 -> 11/11 PASS`）。
 - 复测 `9/9` 核心 CE 回归全绿零回归。
