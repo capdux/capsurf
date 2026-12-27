@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3067 (2026-12-28) — 🏆 **`TT` 六连满贯（+38 子测试）！`should-trusted-type-policy-creation-be-blocked-by-csp-001` `24/24` & `-003` `6/6`！`TT` `190/213`（子测试 `92.11%`）！**
+- `src/js/impl/trusted_types_impl.cp`：删除 `ttDispatchViolation` 中过期的手动 `dv.dispatchEvent(ev)` 补偿块（`-45` 行！根治与 `events_core_impl.cp` 原生冒泡叠加导致的全部 `2x` 重复上报）。
+- **`trusted-types/should-trusted-type-policy-creation-be-blocked-by-csp-001.html`**：`2/24 -> 24/24 PASS`！
+- **`trusted-types/should-trusted-type-policy-creation-be-blocked-by-csp-003.html`**：`1/6 -> 6/6 PASS`！
+- **`trusted-types/should-trusted-type-policy-creation-be-blocked-by-csp-002.html`**：`13/21 -> 18/21`！
+- **`trusted-types/should-sink-type-mismatch-violation-be-blocked-by-csp-001.html`**：`0/15 -> 6/15`！
+- 4/4 回归全绿（`-005` **1/1**、`sink-003` **1/1**、`Window-function-constructor` **12/12**、`clipping-of-sample` **12/12**）。
+- `test/stats.db`：`wpt-tier1` **1,728 / 1,935 (89.30%)** | 子测试 **`7,799 / 9,085` (85.84%)** | `trusted-types` **190 / 213 (89.20%, 2,149/2,333 = 92.11%)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3066 (2026-12-28) — 🏆 **`TT` 子测试破 `90.0%`（`2,111 / 2,333`）！仅删 2 行恢复 per-iframe `trustedTypes` 隔离！**
 - `src/eval/wpt_native_runner.cp`：删除 L17842-17843 覆盖注册 `wptNativeConfigureIframeTtCsp` 的 2 行，恢复 `trusted_types_impl.cp` 原生按 `win_key` 隔离的 `qjs_tt_configure_iframe_csp`；**`should-trusted-type-policy-creation-be-blocked-by-csp-002.html`** **`1/21 -> 13/21`**、`-001.html` **`0/24 -> 2/24`**（4 个文件均从随机累加收束为精确 `2x` 重复上报，待下轮消重冲击 **+50 子测试**！）。
 - `test/stats.db`：`wpt-tier1` **1,726 / 1,935 (89.20%)** | 子测试 **`7,761 / 9,085` (85.43%)** | `trusted-types` **188 / 213 (88.26%, 2,111/2,333 = 90.48%)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。

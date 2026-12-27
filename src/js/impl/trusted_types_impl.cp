@@ -760,51 +760,6 @@ fn ttDispatchViolation(
             JS_FreeValue(ctx, dres);
         }
     }
-
-    // Iframe contentWindow.addEventListener stores listeners in a JS-side frameListeners
-    // Map rather than events_core_impl's native listener map, so native bubbling from
-    // iframe document -> contentWindow does not reach window listeners.
-    const iframe_el = unsafe { JS_GetPropertyStr(ctx, doc_obj, "_iframeElement") };
-    const is_iframe_doc = !jsIsException(iframe_el) && iframe_el.tag == JS_TAG_OBJECT;
-    if (jsIsException(iframe_el)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-    } else {
-        JS_FreeValue(ctx, iframe_el);
-    }
-    if (is_iframe_doc || active_iframe_win.tag == JS_TAG_OBJECT) {
-        let stopped = false;
-        const cb_v = unsafe { JS_GetPropertyStr(ctx, ev, "cancelBubble") };
-        if (!jsIsException(cb_v)) {
-            stopped = jsToBool(ctx, cb_v);
-            JS_FreeValue(ctx, cb_v);
-        } else {
-            JS_FreeValue(ctx, JS_GetException(ctx));
-        }
-        if (!stopped) {
-            const dv = if (active_iframe_win.tag == JS_TAG_OBJECT)
-                JS_DupValue(ctx, active_iframe_win)
-            else
-                unsafe { JS_GetPropertyStr(ctx, doc_obj, "defaultView") };
-            if (!jsIsException(dv) && dv.tag == JS_TAG_OBJECT && dv.u.uint64 != global_obj.u.uint64) {
-                const wdisp = unsafe { JS_GetPropertyStr(ctx, dv, "dispatchEvent") };
-                if (JS_IsFunction(ctx, wdisp)) {
-                    let wdargs: [1]JSValue = [ ev ];
-                    const wdres = JS_Call(ctx, wdisp, dv, 1, unsafe { @ptrCast(&wdargs) });
-                    if (jsIsException(wdres)) {
-                        JS_FreeValue(ctx, JS_GetException(ctx));
-                    } else {
-                        JS_FreeValue(ctx, wdres);
-                    }
-                }
-                JS_FreeValue(ctx, wdisp);
-            }
-            if (jsIsException(dv)) {
-                JS_FreeValue(ctx, JS_GetException(ctx));
-            } else {
-                JS_FreeValue(ctx, dv);
-            }
-        }
-    }
 }
 
 fn ttPolicyNameAllowedByPolicy(pol: *TrustedTypesCspPolicy, name: []const u8): bool {

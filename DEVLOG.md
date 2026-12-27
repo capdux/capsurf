@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3067 (2026-12-28) — **`TT` +38 子测试（`190/213`, 子测试 `92.11%`）：`-45` 行消除 `2x` 双派发**
+- 移除 `ttDispatchViolation` 中过期的手动 `dv.dispatchEvent(ev)`，一次拿下 `policy-creation-001` **`24/24`** 与 `-003` **`6/6`**（`-002` **`18/21`**、`sink-001` **`6/15`**）。
+
 ### Phase 3066 (2026-12-28) — **`TT` 子测试突破 `90.0%`（`2,111 / 2,333`）：仅删 2 行恢复 per-iframe 隔离**
 - 移除 `wpt_native_runner.cp` 对 `__capsurf_configure_iframe_tt_csp` 的错误覆盖后，`TT` 子测试破 **90.48%**，剩余 4 个 CSP-policy 文件全部收敛为精确 **`2x`** 重复派发。
 
