@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3020 (2026-12-28) — 🏆 **`resource_subframe_self_navigation` `4/4 PASS` + `initiator-url` 双 `3/4`！`wpt-tier1` `1,675 / 1,933 (86.65%)` | `RT` `57 / 77`！**
+- `src/js/impl/html_image_iframe_impl.cp`：`iiGetOrCreateIframeWindow` 为 `<object>` 回退读取 `data` 属性；`resource-timing/resource_subframe_self_navigation.html` **`3/4 -> 4/4 PASS`**！
+- `src/js/impl/node_dom_core_impl.cp`, `src/js/impl/fetch_core_impl.cp`：在 `<link>` 异步回调与 `FetchAsyncState` 发起点快照并恢复 `globalThis.__capsurf_current_initiator_url`；`external-script.html` 与 `external-script-in-posted-task.html` 双双 **`2/4 -> 3/4`**（`empty_style.css` 全绿，仅剩 `blue.png`！全部 5/5 核心回归零回归）。
+- `test/stats.db`：`wpt-tier1` **1,675 / 1,933 (86.65%)** | 子测试 **6,860 / 8,973 (76.45%)** | `resource-timing` **57 / 77 (74.0%)**（子测试 **120 / 242**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3019 (2026-12-28) — `RT` `initiatorUrl` 双破冰（`external-script` `0->2/4`, `external-script-in-posted-task` `0->2/4`）！`wpt-tier1` 子测试 **`6,857 / 8,973 (76.42%)`**
 - `src/js/impl/performance_impl.cp`：新增 `getInitiatorUrlC(ctx)`（优先读取 `globalThis.__capsurf_current_initiator_url`，其次 `document._currentScript.src`，均为空回退 `getDocLocationHrefC`）。
 - `src/js/impl/highlight_scheduler_impl.cp`：`SchedulerTask` 捕获 `initiator_url` 并在 `qjs_scheduler_drain_cb` 执行回调期间临时设置/恢复 `globalThis.__capsurf_current_initiator_url`。

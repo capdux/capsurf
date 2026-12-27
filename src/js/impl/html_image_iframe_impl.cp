@@ -6091,7 +6091,19 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
         unsafe { alloc.free(initial_url); }
         initial_url = unsafe { alloc.dupe(u8, "about:srcdoc") } catch return jsNull();
     } else if (!is_lazy_unloaded && !iiHasAttribute(ctx, iframe_el, "srcdoc")) {
-        if (raw_src := iiGetAttrSlice(ctx, iframe_el, "src", alloc)) {
+        let raw_src_opt: ([]u8)? = iiGetAttrSlice(ctx, iframe_el, "src", alloc);
+        if (raw_src_opt == null || raw_src_opt.?.len == 0) {
+            if (tname := iiGetPropStrSlice(ctx, iframe_el, "tagName", alloc)) {
+                defer unsafe { alloc.free(tname); }
+                if (std.ascii.eqlIgnoreCase(tname, "object")) {
+                    if (old_src := raw_src_opt) {
+                        unsafe { alloc.free(old_src); }
+                    }
+                    raw_src_opt = iiGetAttrSlice(ctx, iframe_el, "data", alloc);
+                }
+            }
+        }
+        if (raw_src := raw_src_opt) {
             defer unsafe { alloc.free(raw_src); }
             const trimmed = std.mem.trim(u8, raw_src, " \t\r\n");
             if (raw_src.len > 0 && !std.mem.eql(u8, raw_src, "about:blank") && !iiAsciiStartsWithIgnoreCase(trimmed, "javascript:")) {

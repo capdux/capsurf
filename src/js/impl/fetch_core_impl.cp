@@ -164,6 +164,7 @@ pub struct FetchAsyncState {
     is_reload_navigation: bool,
     is_history_navigation: bool,
     initiator_type: []u8,
+    initiator_url: JSValue,
     settled: bool,
     from_cache: bool,
     tao_allowed: bool,
@@ -187,6 +188,7 @@ pub struct FetchAsyncState {
     JS_FreeValueRT(rt, st.extra_val);
     JS_FreeValueRT(rt, st.sw_ctrl_win);
     JS_FreeValueRT(rt, st.on_network_upload);
+    JS_FreeValueRT(rt, st.initiator_url);
     const alloc = std.heap.c_allocator;
     // QuickJS opaque FetchAsyncState owned slices freed by GC finalizer
     unsafe {
@@ -224,6 +226,55 @@ pub struct FetchAsyncState {
     JS_MarkValue(rt, st.extra_val, mark_func);
     JS_MarkValue(rt, st.sw_ctrl_win, mark_func);
     JS_MarkValue(rt, st.on_network_upload, mark_func);
+    JS_MarkValue(rt, st.initiator_url, mark_func);
+}
+
+fn fcIsNonEmptyString(ctx: *JSContext, val: JSValue): bool {
+    if (val.tag != JS_TAG_STRING) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    JS_FreeCString(ctx, ptr);
+    return len > 0;
+}
+
+fn fcCaptureInitiatorUrl(ctx: *JSContext): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const cur = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_current_initiator_url") };
+    if (jsIsException(cur)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else {
+        if (fcIsNonEmptyString(ctx, cur)) return cur;
+        JS_FreeValue(ctx, cur);
+    }
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    if (jsIsException(doc)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag == JS_TAG_OBJECT && !jsIsNull(doc)) {
+        const cur_script = unsafe { JS_GetPropertyStr(ctx, doc, "_currentScript") };
+        if (jsIsException(cur_script)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            return jsUndefined();
+        }
+        defer JS_FreeValue(ctx, cur_script);
+        if (cur_script.tag == JS_TAG_OBJECT && !jsIsNull(cur_script)) {
+            const src = unsafe { JS_GetPropertyStr(ctx, cur_script, "src") };
+            if (jsIsException(src)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                return jsUndefined();
+            }
+            if (fcIsNonEmptyString(ctx, src)) return src;
+            JS_FreeValue(ctx, src);
+        }
+    }
+    return jsUndefined();
 }
 
 // ---------------------------------------------------------------------------
@@ -1441,6 +1492,17 @@ fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
         return;
     }
     st.settled = true;
+    const g_init = JS_GetGlobalObject(ctx);
+    const has_init = fcIsNonEmptyString(ctx, st.initiator_url);
+    let prev_init = jsUndefined();
+    if (has_init) {
+        prev_init = unsafe { JS_GetPropertyStr(ctx, g_init, "__capsurf_current_initiator_url") };
+        if (jsIsException(prev_init)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            prev_init = jsUndefined();
+        }
+        * = unsafe { JS_SetPropertyStr(ctx, g_init, "__capsurf_current_initiator_url", JS_DupValue(ctx, st.initiator_url)) };
+    }
     if (!st.is_navigation && !st.from_cache) {
         const init_type = if (st.initiator_type.len > 0) st.initiator_type else "fetch";
         const next_hop_proto: []const u8 = if (st.is_sw_response) "" else "http/1.1";
@@ -1450,6 +1512,10 @@ fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
             recordResourceTimingTao(ctx, st.url, "iframe", st.tao_allowed);
         }
     }
+    if (has_init) {
+        * = unsafe { JS_SetPropertyStr(ctx, g_init, "__capsurf_current_initiator_url", prev_init) };
+    }
+    JS_FreeValue(ctx, g_init);
     let args: [1]JSValue = [resp];
     const r = JS_Call(ctx, st.resolve_fn, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
     JS_FreeValue(ctx, r);
@@ -1462,6 +1528,17 @@ fn fcRejectFetchState(ctx: *JSContext, st: *FetchAsyncState, err_val: JSValue) {
         return;
     }
     st.settled = true;
+    const g_init = JS_GetGlobalObject(ctx);
+    const has_init = fcIsNonEmptyString(ctx, st.initiator_url);
+    let prev_init = jsUndefined();
+    if (has_init) {
+        prev_init = unsafe { JS_GetPropertyStr(ctx, g_init, "__capsurf_current_initiator_url") };
+        if (jsIsException(prev_init)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            prev_init = jsUndefined();
+        }
+        * = unsafe { JS_SetPropertyStr(ctx, g_init, "__capsurf_current_initiator_url", JS_DupValue(ctx, st.initiator_url)) };
+    }
     if (!st.is_navigation) {
         if (std.mem.eql(u8, st.initiator_type, "script") ||
             std.mem.eql(u8, st.initiator_type, "link") ||
@@ -1477,6 +1554,10 @@ fn fcRejectFetchState(ctx: *JSContext, st: *FetchAsyncState, err_val: JSValue) {
             recordResourceTiming(ctx, st.url, "iframe");
         }
     }
+    if (has_init) {
+        * = unsafe { JS_SetPropertyStr(ctx, g_init, "__capsurf_current_initiator_url", prev_init) };
+    }
+    JS_FreeValue(ctx, g_init);
     let args: [1]JSValue = [err_val];
     const r = JS_Call(ctx, st.reject_fn, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
     JS_FreeValue(ctx, r);
@@ -2830,6 +2911,7 @@ fn fcExecuteHttpFetch(
         is_reload_navigation: is_reload_navigation,
         is_history_navigation: is_history_navigation,
         initiator_type: fcAllocCopy(alloc, initiator_type),
+        initiator_url: fcCaptureInitiatorUrl(ctx),
         settled: false,
         from_cache: false,
         tao_allowed: false,

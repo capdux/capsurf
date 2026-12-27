@@ -189,6 +189,54 @@ fn clearExc(ctx: *JSContext) {
     JS_FreeValue(ctx, exc);
 }
 
+fn ndcIsNonEmptyString(ctx: *JSContext, val: JSValue): bool {
+    if (val.tag != JS_TAG_STRING) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) {
+        clearExc(ctx);
+        return false;
+    }
+    JS_FreeCString(ctx, ptr);
+    return len > 0;
+}
+
+fn ndcCaptureInitiatorUrl(ctx: *JSContext): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const cur = JS_GetPropertyStr(ctx, g, "__capsurf_current_initiator_url");
+    if (jsIsException(cur)) {
+        clearExc(ctx);
+    } else {
+        if (ndcIsNonEmptyString(ctx, cur)) return cur;
+        JS_FreeValue(ctx, cur);
+    }
+    const doc = JS_GetPropertyStr(ctx, g, "document");
+    if (jsIsException(doc)) {
+        clearExc(ctx);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag == JS_TAG_OBJECT && !jsIsNull(doc)) {
+        const cur_script = JS_GetPropertyStr(ctx, doc, "_currentScript");
+        if (jsIsException(cur_script)) {
+            clearExc(ctx);
+            return jsUndefined();
+        }
+        defer JS_FreeValue(ctx, cur_script);
+        if (cur_script.tag == JS_TAG_OBJECT && !jsIsNull(cur_script)) {
+            const src = JS_GetPropertyStr(ctx, cur_script, "src");
+            if (jsIsException(src)) {
+                clearExc(ctx);
+                return jsUndefined();
+            }
+            if (ndcIsNonEmptyString(ctx, src)) return src;
+            JS_FreeValue(ctx, src);
+        }
+    }
+    return jsUndefined();
+}
+
 fn jsSameObj(a: JSValue, b: JSValue): bool {
     if (a.tag != b.tag) return false;
     if (a.tag == JS_TAG_OBJECT) {
@@ -1769,11 +1817,32 @@ fn ndcScriptTextSink(ctx: *JSContext, node: JSValue): []const u8 {
                         JS_FreeValue(ctx, lf_pf);
                         JS_FreeValue(ctx, g_pf);
                     }
+                    const g_init = JS_GetGlobalObject(ctx);
+                    let node_init = JS_GetPropertyStr(ctx, node, "_capsurf_initiator_url");
+                    let has_node_init = false;
+                    let prev_init = jsUndefined();
+                    if (jsIsException(node_init)) {
+                        clearExc(ctx);
+                        node_init = jsUndefined();
+                    } else if (ndcIsNonEmptyString(ctx, node_init)) {
+                        has_node_init = true;
+                        prev_init = JS_GetPropertyStr(ctx, g_init, "__capsurf_current_initiator_url");
+                        if (jsIsException(prev_init)) {
+                            clearExc(ctx);
+                            prev_init = jsUndefined();
+                        }
+                        * = JS_SetPropertyStr(ctx, g_init, "__capsurf_current_initiator_url", JS_DupValue(ctx, node_init));
+                    }
                     if (prefetch_body_size > 0) {
                         recordResourceTimingWithSizes(ctx, timing_url, "link", is_render_blocking, prefetch_body_size);
                     } else {
                         recordResourceTimingWithBlocking(ctx, timing_url, if (is_modulepreload) "other" else "link", is_render_blocking);
                     }
+                    if (has_node_init) {
+                        * = JS_SetPropertyStr(ctx, g_init, "__capsurf_current_initiator_url", prev_init);
+                    }
+                    JS_FreeValue(ctx, node_init);
+                    JS_FreeValue(ctx, g_init);
                 }
             }
             let path_part = href_s;
@@ -2383,6 +2452,10 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
             const is_disabled = nodeHasAttr(ctx, node, "disabled") || getPropBool(ctx, node, "disabled");
             if ((has_stylesheet || has_supported_preload) && has_href && !is_disabled) {
                 * = JS_SetPropertyStr(ctx, node, "_linkLoadDispatched", jsBool(true));
+                const cap_init_url = ndcCaptureInitiatorUrl(ctx);
+                if (!jsIsUndefined(cap_init_url)) {
+                    * = JS_SetPropertyStr(ctx, node, "_capsurf_initiator_url", cap_init_url);
+                }
                 let fdata: [1]JSValue = [node];
                 const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_ndc_link_load_cb, "linkLoad", 0, 0, 1, @ptrCast(&fdata[0])) };
                 scheduleMicrotaskOrTimeout(ctx, cb, false);

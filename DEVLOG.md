@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3020 (2026-12-28) — `<object data>` 导航打通 (`4/4`) & `initiatorUrl` 双 `3/4`
+- **`iiGetOrCreateIframeWindow` 回退读 `<object data>`**：直接拿下 `resource_subframe_self_navigation.html` **4/4 PASS**，并同步惠及全仓动态 `<object data>` 场景。
+- **`<link>` & `fetch` 发起点 `initiatorUrl` 快照**：两份 `initiator-url/external-script*.html` 的 `empty_style.css` 均已转绿（双 `3/4`），仅剩 `blue.png`（可能在 `node_dom_core_impl` / `html_image_iframe_impl` 的 `__capsurf_ensureImgResourceTiming` 兜底处先记入了默认 `location.href`）。
+
 ### Phase 3019 (2026-12-28) — `initiatorUrl` 传播打通（`RT` 子测试 `113 -> 117`）
 - **`getInitiatorUrlC` + `scheduler.postTask` 传播**：同步资源（`empty.js` / `green.html`）在两份用例中全部转绿（双 `0/4 -> 2/4`）；剩余 `empty_style.css` / `blue.png` 属异步微任务/图片加载时 `_currentScript` 已清空（只需在 `<link>`/`<img>` 发起点快照 `initiatorUrl` 即可双双 `4/4 PASS`！）。
 
