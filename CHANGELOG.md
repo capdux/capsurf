@@ -3689,3 +3689,9 @@
 - [timers_raf_impl.cp](file:///data/dev/capsurf/src/js/impl/timers_raf_impl.cp#L430-L436)：`message_task_queue` 派发 hop 数 `jsInt(1)` → `jsInt(8)` 对齐 `task_queue`（`postmessage.https.html` 首个 `MessagePort` 双向往返子测试转 `PASS`）。
 - [node_dom_core_impl.cp](file:///data/dev/capsurf/src/js/impl/node_dom_core_impl.cp#L1379-L1389)：为外部 `<script src>` 补齐 `recordResourceTiming(ctx, rt_s, "script")` 调用。
 - **回归门禁（`temp/wpt_dbg_p2869`, `4.51s`）**：`domparsing/` (`33/33`)、`custom-elements/` (`17/17`)、`html/dom/idlharness.any.html` (`1/1`)、`performance-timeline/` (`21/21`)，合计 **`72/72 = 1,525/1,525` 零回归**。
+
+## Phase 2870–2871 (2026-12-27) — **`xhr_sync` ResourceTiming 与 `_resourceType` 全链路透传（`72/72` 零回归）**
+- [xhr_sse_impl.cp](file:///data/dev/capsurf/src/js/impl/xhr_sse_impl.cp)：`handleSyncXhr` 在响应解码完成且 `d.status > 0` 时记录 `recordResourceTiming(ctx, rt_url, "xmlhttprequest")`（`buffer-full-add-then-clear.html`、`buffer-full-then-increased.html` 均从 `expected 3 but got 0` 推进至 **`expected 3 but got 2`**）。
+- [fetch_core_impl.cp](file:///data/dev/capsurf/src/js/impl/fetch_core_impl.cp)：`FetchAsyncState` 新增 `initiator_type`，`qjs_fetch` 读取并透传 `init_val._resourceType`（`"xhr"` → `"xmlhttprequest"`、`"stylesheet"` → `"link"`）。
+- [node_dom_core_impl.cp](file:///data/dev/capsurf/src/js/impl/node_dom_core_impl.cp) + [wpt_native_runner.cp](file:///data/dev/capsurf/src/eval/wpt_native_runner.cp)：外部 `<script src>` 统一传入 `{ _resourceType: "script" }`、移除 `qjs_ndc_fetch_code_cb` 重复记录，并在 `qjs_ndc_fixture_script_load_cb` 补调 `recordResourceTiming(ctx, rt_s, "script")`。
+- **回归治理**：`SwWaitUntilImpl` 触发 `onactivate-script-error.https.html` 回退（`PASS -> FAIL`, `3/5`），已当轮精准回滚 `session_hooks.cp`、`window_hit_pointer_impl.cp`、`web_apis_misc_impl.cp` 保持 `SW 23/193` 零回归；`72/72 = 1,525/1,525` 零回归。

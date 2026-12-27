@@ -160,6 +160,7 @@ pub struct FetchAsyncState {
     redirected: bool,
     is_cross: bool,
     is_navigation: bool,
+    initiator_type: []u8,
     settled: bool,
 }
 
@@ -186,6 +187,7 @@ pub struct FetchAsyncState {
         if (st.cache_mode.len > 0) alloc.free(st.cache_mode);
         if (st.body_bytes.len > 0) alloc.free(st.body_bytes);
         if (st.mime_type.len > 0) alloc.free(st.mime_type);
+        if (st.initiator_type.len > 0) alloc.free(st.initiator_type);
     }
     fcFreeHeaderEntries(alloc, &st.headers_list);
     for (vu of st.visited_urls.items) {
@@ -1347,7 +1349,8 @@ fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
     }
     st.settled = true;
     if (!st.is_navigation) {
-        recordResourceTiming(ctx, st.url, "fetch");
+        const init_type = if (st.initiator_type.len > 0) st.initiator_type else "fetch";
+        recordResourceTiming(ctx, st.url, init_type);
     }
     let args: [1]JSValue = [resp];
     const r = JS_Call(ctx, st.resolve_fn, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
@@ -2177,6 +2180,7 @@ fn fcExecuteHttpFetch(
     initial_mime: []const u8,
     req_headers: *ManagedVec<FetchHeaderEntry>,
     is_navigation: bool,
+    initiator_type: []const u8,
 ): JSValue {
     const alloc = std.heap.c_allocator;
     let funcs: [2]JSValue = [jsUndefined(), jsUndefined()];
@@ -2233,6 +2237,7 @@ fn fcExecuteHttpFetch(
         redirected: false,
         is_cross: false,
         is_navigation: is_navigation,
+        initiator_type: fcAllocCopy(alloc, initiator_type),
         settled: false,
     };
     * = JS_SetOpaque(state_val, st);
@@ -2430,11 +2435,26 @@ fn fcExecuteHttpFetch(
     defer fcFreeSlice(alloc, loc_info.origin);
 
     let is_navigation = false;
+    let initiator_type_s: []u8 = g_empty_u8[0..0];
+    defer fcFreeSlice(alloc, initiator_type_s);
     if (argc >= 2 && init_val.tag == JS_TAG_OBJECT) {
         const nav_v = unsafe { JS_GetPropertyStr(ctx, init_val, "_isNavigation") };
         is_navigation = jsToBool(ctx, nav_v);
         JS_FreeValue(ctx, nav_v);
+        const rt_v = unsafe { JS_GetPropertyStr(ctx, init_val, "_resourceType") };
+        if (rt_v.tag == JS_TAG_STRING) {
+            initiator_type_s = fcJsStrDup(ctx, rt_v, alloc);
+        }
+        JS_FreeValue(ctx, rt_v);
     }
+    const initiator_type: []const u8 = if (initiator_type_s.len == 0)
+        "fetch"
+    else if (std.mem.eql(u8, initiator_type_s, "xhr"))
+        "xmlhttprequest"
+    else if (std.mem.eql(u8, initiator_type_s, "stylesheet"))
+        "link"
+    else
+        initiator_type_s;
 
     return fcExecuteHttpFetch(
         ctx,
@@ -2454,6 +2474,7 @@ fn fcExecuteHttpFetch(
         mime_s,
         &req_headers,
         is_navigation,
+        initiator_type,
     );
 }
 

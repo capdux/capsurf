@@ -1180,6 +1180,11 @@ fn ndcEvalCodeInSubframe(ctx: *JSContext, g: JSValue, win: JSValue, doc: JSValue
         JS_FreeValue(ctx, lf);
         JS_FreeValue(ctx, g);
         if (!jsIsException(body_v) && body_v.tag == JS_TAG_STRING) {
+            const rt_alloc = std.heap.c_allocator;
+            if (rt_s := jsValToAllocSlice(ctx, src_val, rt_alloc)) {
+                defer unsafe { rt_alloc.free(rt_s); }
+                if (rt_s.len > 0) recordResourceTiming(ctx, rt_s, "script");
+            }
             let cb_args: [1]JSValue = [body_v];
             let fdata: [2]JSValue = [node, src_val];
             const res = qjs_ndc_fetch_code_cb(ctx, jsUndefined(), 1, unsafe { @ptrCast(&cb_args[0]) }, 0, unsafe { @ptrCast(&fdata[0]) });
@@ -1377,17 +1382,6 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
     }
     JS_FreeValue(ctx, prev_script);
     JS_FreeValue(ctx, doc);
-
-    // Record ResourceTiming entry with initiatorType="script" for external <script src>.
-    if (!jsIsNull(src_val) && !jsIsUndefined(src_val)) {
-        const rt_alloc = std.heap.c_allocator;
-        if (rt_s := jsValToAllocSlice(ctx, src_val, rt_alloc)) {
-            defer unsafe { rt_alloc.free(rt_s); }
-            if (rt_s.len > 0) {
-                recordResourceTiming(ctx, rt_s, "script");
-            }
-        }
-    }
 
     const evt = createSimpleEvent(ctx, "load");
     dispatchEventOnNode(ctx, node, evt, "onload");
@@ -1793,17 +1787,14 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                         }
                         if (JS_IsFunction(ctx, native_fetch)) {
                             const has_cross = nodeHasAttr(ctx, node, "crossorigin");
-                            let prom = jsUndefined();
-                            if (has_cross) {
-                                let fargs: [2]JSValue = [resolved_src_val, jsUndefined()];
-                                prom = unsafe { JS_Call(ctx, native_fetch, g, 2, @ptrCast(&fargs[0])) };
-                            } else {
-                                const opts = JS_NewObject(ctx);
+                            const opts = JS_NewObject(ctx);
+                            * = JS_SetPropertyStr(ctx, opts, "_resourceType", jsNewString(ctx, "script"));
+                            if (!has_cross) {
                                 * = JS_SetPropertyStr(ctx, opts, "mode", jsNewString(ctx, "no-cors"));
-                                let fargs: [2]JSValue = [resolved_src_val, opts];
-                                prom = unsafe { JS_Call(ctx, native_fetch, g, 2, @ptrCast(&fargs[0])) };
-                                JS_FreeValue(ctx, opts);
                             }
+                            let fargs: [2]JSValue = [resolved_src_val, opts];
+                            const prom = unsafe { JS_Call(ctx, native_fetch, g, 2, @ptrCast(&fargs[0])) };
+                            JS_FreeValue(ctx, opts);
                             if (!jsIsException(prom) && prom.tag == JS_TAG_OBJECT) {
                                 let d0: [1]JSValue = [resolved_src_val];
                                 const res_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_ndc_fetch_res_cb, "fetchRes", 1, 0, 1, @ptrCast(&d0[0])) };

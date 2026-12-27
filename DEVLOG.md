@@ -2264,3 +2264,7 @@
 - `performance_impl.cp` 落地二级缓冲与 `resourcetimingbufferfull` 事件（`buffer-full-eventually.html` 转绿，`performance-timeline/` `21/21` 零回归）。
 - `timers_raf_impl.cp:432` 将 `message_task_queue` hop 数对齐为 `jsInt(8)`，彻底修复 `postmessage.https.html` 首个 `MessagePort` 往返子测试抢跑丢消息问题。
 - 实测发现 `initiator-type-for-script.html` 仍返回 `"fetch"`（`fetch_core_impl.cp:1350` 在脚本路径提前记了 `"fetch"`），下一轮在 `fetch_core_impl.cp` 按 `_resourceType` 传入真实 `initiatorType`。
+
+### Phase 2870–2871 (2026-12-27) — **`xhr_sync` ResourceTiming + `_resourceType` 透传（回退 SW `waitUntil` 1 例回退）**
+- `xhr_sse_impl.cp` 补齐同步 XHR `recordResourceTiming(..., "xmlhttprequest")`，`fetch_core_impl.cp` 打通 `_resourceType` -> `initiatorType` 透传，移除 `node_dom_core_impl.cp` 重复记录并补齐 `qjs_ndc_fixture_script_load_cb`；`buffer-full-add-then-clear` 与 `buffer-full-then-increased` 推进至 `expected 3 but got 2`。
+- `SwWaitUntilImpl` 引起 `onactivate-script-error.https.html` `PASS -> FAIL`，当轮立即 `git checkout` 回滚 3 个 SW 文件保零回归。

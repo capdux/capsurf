@@ -4085,7 +4085,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "                  }\n" ++
     "                  var fetchFn = root.__capsurf_native_fetch || root.fetch;\n" ++
     "                  if (typeof fetchFn === 'function') {\n" ++
-    "                    return Promise.resolve(fetchFn(resolvedSrc)).then(function(res) {\n" ++
+    "                    return Promise.resolve(fetchFn(resolvedSrc, { _resourceType: 'script' })).then(function(res) {\n" ++
     "                      if (!res || (!res.ok && res.status !== 200)) {\n" ++
     "                        _dispatchDynScriptEvt(sc, 'error');\n" ++
     "                        return;\n" ++
