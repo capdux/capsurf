@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3062 (2026-12-28) — **CE `parser` 同步 `Construct(C)` 上线（`7/7 PASS`, `26/26` 子测试！）**
+- 区分同步创建 `Construct(C)` 与原地 `upgradeCustomElement`，支持构造函数重入与返回不同实例并自动重映射后续 `deferred_nodes` 父节点，一次收官 **`parser-uses-constructed-element.html` `2/2 PASS`**（`wpt-tier1` **`1,725 / 1,935, 89.15%`**）。
+
 ### Phase 3060 (2026-12-28) — **`wpt-tier1` 突破 `89.0%`（`1,724 / 1,935`）：`7/7 PASS`（`49/49` 子测试！）**
 - `ttClipSampleByteLen` 对齐 UTF-16 sample 截断 + `Function` 前缀剥离 + `wptUpgradeParserCustomElement` 失败回退 `HTMLUnknownElement.prototype`，连续 3 个满分文件一次收官（`trusted-types` **`188/213, 88.26%`**、`custom-elements` **`134/161, 83.23%`**）。
 

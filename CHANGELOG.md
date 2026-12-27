@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3062 (2026-12-28) — 🏆 **七连满贯（`7/7 PASS`, `26/26` 子测试）！`CE` `parser` 同步 `Construct(C)` 全面收官！**
+- `src/eval/wpt_native_runner.cp`：`wptUpgradeParserCustomElement` 新增 `remaining_deferred` 参数并在 `construct_before_append` 场景实现独立 synchronous `Construct(C)` 分支（不压入 `_constructionStacks`、不设 `HTMLElement._upgradeTarget`、支持返回不同元素实例并重映射后续 `deferred_nodes` 父节点，失败回退 `HTMLUnknownElement.prototype`）；**`custom-elements/parser/parser-uses-constructed-element.html`** **`0/2 -> 2/2 PASS`**！
+- 6/6 核心 CE `parser` 回归全绿零回归（`parser-fallsback-to-unknown-element` **4/4**、`parser-sets-attributes-and-children` **5/5**、`parser-constructs-custom-elements` **2/2**、`parser-constructs-custom-element-synchronously` **1/1**、`parser-constructs-custom-element-in-document-write` **2/2**、`parser-uses-registry-of-owner-document` **10/10**）。
+- `test/stats.db`：`wpt-tier1` **1,725 / 1,935 (89.15%)** | 子测试 **`7,707 / 9,085` (84.83%)** | `custom-elements` **135 / 161 (83.85%, 3,680/4,307)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3060 (2026-12-28) — 🏆 **七连满贯（`7/7 PASS`, `49/49` 子测试）！`wpt-tier1` 突破 `89.0%`（`1,724 / 1,935`）！**
 - `src/js/impl/trusted_types_impl.cp`：新增 `ttClipSampleByteLen` 按 UTF-16 码元安全截断 UTF-8 sample（不劈开多字节字符）；`ttFormatSample` 对 `sink == "Function"` 剥离 `anonymous(` 前缀（保护 `default-policy-callback-arguments.html` **5/5 PASS**）；**`trusted-types-reporting-for-Window-function-constructor.html`** **`8/12 -> 12/12 PASS`**、**`trusted-types-reporting-clipping-of-sample.html`** **`6/12 -> 12/12 PASS`**！
 - `src/eval/wpt_native_runner.cp`：`wptUpgradeParserCustomElement` 扩展回退条件为 `failed_state || after_attr_len > init_attr_len`（`_customElementState === "failed"` 时回退 `HTMLUnknownElement.prototype` 并移出 `__capsurf_upgradedCustomNodeIds`）；**`custom-elements/parser/parser-fallsback-to-unknown-element.html`** **`0/4 -> 4/4 PASS`**！

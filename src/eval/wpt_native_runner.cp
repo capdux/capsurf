@@ -15410,7 +15410,14 @@ fn wptDispatchParserImgLoadEvents(
     }
 }
 
-fn wptUpgradeParserCustomElement(ctx: *JsContext, dc: *JsDomContext, doc: *Document, nid: NodeId, parent_nid: NodeId): bool {
+fn wptUpgradeParserCustomElement(
+    ctx: *JsContext,
+    dc: *JsDomContext,
+    doc: *Document,
+    nid: NodeId,
+    parent_nid: NodeId,
+    remaining_deferred: []WptDeferredNode,
+): bool {
     const ni = @as(usize, nid);
     if (ni == 0 || ni >= doc.nodes.items.len) return false;
     const node = &doc.nodes.items[ni];
@@ -15501,6 +15508,264 @@ fn wptUpgradeParserCustomElement(ctx: *JsContext, dc: *JsDomContext, doc: *Docum
     const construct_before_append = parent_nid != NULL_NODE &&
         @as(usize, parent_nid) < doc.nodes.items.len &&
         doc.nodes.items[ni].parent == NULL_NODE;
+
+    if (construct_before_append) {
+        // HTML parser synchronous Construct(C) path (does NOT push _constructionStacks or set _upgradeTarget).
+        // Perform a microtask checkpoint before constructing a custom element for a parser token.
+        ctx.drainJobs();
+
+        const owner_doc = unsafe { JS_GetPropertyStr(ctx.raw_ctx, el, "ownerDocument") };
+        const has_owner_doc = owner_doc.tag == JS_TAG_OBJECT;
+        if (has_owner_doc) {
+            let d_prev: i32 = 0;
+            const dv = unsafe { JS_GetPropertyStr(ctx.raw_ctx, owner_doc, "_throwOnDynamicMarkupInsertionDepth") };
+            if (jsIsException(dv)) {
+                ctx.freeValue(ctx.getException());
+            } else {
+                * = JS_ToInt32(ctx.raw_ctx, &d_prev, dv);
+                ctx.freeValue(dv);
+            }
+            const d_cur: i32 = if (d_prev < 0) 0 else d_prev;
+            unsafe { * = JS_SetPropertyStr(ctx.raw_ctx, owner_doc, "_throwOnDynamicMarkupInsertionDepth", jsInt(d_cur + 1)); }
+        } else {
+            let d_prev: i32 = 0;
+            const dv = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth") };
+            if (jsIsException(dv)) {
+                ctx.freeValue(ctx.getException());
+            } else {
+                * = JS_ToInt32(ctx.raw_ctx, &d_prev, dv);
+                ctx.freeValue(dv);
+            }
+            const d_cur: i32 = if (d_prev < 0) 0 else d_prev;
+            unsafe { * = JS_SetPropertyStr(ctx.raw_ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth", jsInt(d_cur + 1)); }
+        }
+
+        let dummy: [1]JSValue = [jsUndefined()];
+        const ctor_res = unsafe { JS_CallConstructor(ctx.raw_ctx, ctor, 0, @ptrCast(&dummy[0])) };
+
+        if (has_owner_doc) {
+            let d_after: i32 = 0;
+            const dv2 = unsafe { JS_GetPropertyStr(ctx.raw_ctx, owner_doc, "_throwOnDynamicMarkupInsertionDepth") };
+            if (jsIsException(dv2)) {
+                ctx.freeValue(ctx.getException());
+            } else {
+                * = JS_ToInt32(ctx.raw_ctx, &d_after, dv2);
+                ctx.freeValue(dv2);
+            }
+            const d_restored: i32 = if (d_after > 1) d_after - 1 else 0;
+            unsafe { * = JS_SetPropertyStr(ctx.raw_ctx, owner_doc, "_throwOnDynamicMarkupInsertionDepth", jsInt(d_restored)); }
+        } else {
+            let d_after: i32 = 0;
+            const dv2 = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth") };
+            if (jsIsException(dv2)) {
+                ctx.freeValue(ctx.getException());
+            } else {
+                * = JS_ToInt32(ctx.raw_ctx, &d_after, dv2);
+                ctx.freeValue(dv2);
+            }
+            const d_restored: i32 = if (d_after > 1) d_after - 1 else 0;
+            unsafe { * = JS_SetPropertyStr(ctx.raw_ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth", jsInt(d_restored)); }
+        }
+        ctx.freeValue(owner_doc);
+
+        let construct_ok = false;
+        let result_nid: NodeId = NULL_NODE;
+        let ctor_is_exc = false;
+
+        if (jsIsException(ctor_res)) {
+            ctor_is_exc = true;
+            const exc = ctx.getException();
+            const report_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "reportError") };
+            if (JS_IsFunction(ctx.raw_ctx, report_fn)) {
+                let rargs: [1]JSValue = [exc];
+                const rr = unsafe { JS_Call(ctx.raw_ctx, report_fn, g, 1, @ptrCast(&rargs[0])) };
+                if (jsIsException(rr)) ctx.freeValue(ctx.getException()) else ctx.freeValue(rr);
+            }
+            ctx.freeValue(report_fn);
+            ctx.freeValue(exc);
+        } else if (ctor_res.tag == JS_TAG_OBJECT) {
+            let nt: i32 = 0;
+            const nt_v = unsafe { JS_GetPropertyStr(ctx.raw_ctx, ctor_res, "nodeType") };
+            if (jsIsException(nt_v)) {
+                ctx.freeValue(ctx.getException());
+            } else {
+                * = JS_ToInt32(ctx.raw_ctx, &nt, nt_v);
+                ctx.freeValue(nt_v);
+            }
+            if (nt == 1) {
+                let rn_i32: i32 = 0;
+                const rn_v = unsafe { JS_GetPropertyStr(ctx.raw_ctx, ctor_res, "_nid") };
+                if (jsIsException(rn_v)) {
+                    ctx.freeValue(ctx.getException());
+                } else {
+                    * = JS_ToInt32(ctx.raw_ctx, &rn_i32, rn_v);
+                    ctx.freeValue(rn_v);
+                }
+                if (rn_i32 > 0 && @as(usize, @intCast(rn_i32)) < doc.nodes.items.len) {
+                    const cand_nid = @as(NodeId, @intCast(rn_i32));
+                    if (doc.nodes.items[@as(usize, cand_nid)].parent == NULL_NODE) {
+                        let attr_len: i32 = -1;
+                        const av = unsafe { JS_GetPropertyStr(ctx.raw_ctx, ctor_res, "attributes") };
+                        if (jsIsException(av)) {
+                            ctx.freeValue(ctx.getException());
+                        } else {
+                            if (av.tag == JS_TAG_OBJECT) {
+                                const lv = unsafe { JS_GetPropertyStr(ctx.raw_ctx, av, "length") };
+                                if (jsIsException(lv)) {
+                                    ctx.freeValue(ctx.getException());
+                                } else {
+                                    * = JS_ToInt32(ctx.raw_ctx, &attr_len, lv);
+                                    ctx.freeValue(lv);
+                                }
+                            }
+                            ctx.freeValue(av);
+                        }
+                        if (attr_len == 0) {
+                            construct_ok = true;
+                            result_nid = cand_nid;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!construct_ok) {
+            if (!ctor_is_exc) ctx.freeValue(ctor_res);
+            const failed_s = "failed";
+            unsafe { * = JS_SetPropertyStr(ctx.raw_ctx, el, "_customElementState", JS_NewStringLen(ctx.raw_ctx, failed_s.ptr, failed_s.len)); }
+            const uce_map = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "__capsurf_upgradedCustomNodeIds") };
+            if (uce_map.tag == JS_TAG_OBJECT) {
+                const del_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, uce_map, "delete") };
+                if (JS_IsFunction(ctx.raw_ctx, del_fn)) {
+                    let dargs: [1]JSValue = [jsInt(@as(i32, @intCast(nid)))];
+                    const dr = unsafe { JS_Call(ctx.raw_ctx, del_fn, uce_map, 1, @ptrCast(&dargs[0])) };
+                    if (jsIsException(dr)) ctx.freeValue(ctx.getException()) else ctx.freeValue(dr);
+                }
+                ctx.freeValue(del_fn);
+            }
+            ctx.freeValue(uce_map);
+            const unk_ctor = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "HTMLUnknownElement") };
+            if (unk_ctor.tag == JS_TAG_OBJECT) {
+                const unk_proto = unsafe { JS_GetPropertyStr(ctx.raw_ctx, unk_ctor, "prototype") };
+                if (unk_proto.tag == JS_TAG_OBJECT) {
+                    * = JS_SetPrototype(ctx.raw_ctx, el, unk_proto);
+                }
+                ctx.freeValue(unk_proto);
+            }
+            ctx.freeValue(unk_ctor);
+            return false;
+        }
+
+        defer ctx.freeValue(ctor_res);
+
+        // Sync parsed attributes from placeholder node to constructed element before appendChild
+        if (result_nid != nid && ni < doc.nodes.items.len) {
+            const snap_count = doc.nodes.items[ni].attr_count;
+            let snap_names: [16][]const u8 = [""; 16];
+            let snap_vals: [16][]const u8 = [""; 16];
+            let si: usize = 0;
+            while (si < snap_count && si < 16) : (si += 1) {
+                snap_names[si] = doc.nodes.items[ni].attrs[si].name;
+                snap_vals[si] = doc.nodes.items[ni].attrs[si].value;
+            }
+            if (snap_count > 0) {
+                const set_attr_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, ctor_res, "setAttribute") };
+                if (JS_IsFunction(ctx.raw_ctx, set_attr_fn)) {
+                    let ai: usize = 0;
+                    while (ai < snap_count && ai < 16) : (ai += 1) {
+                        const an_v = unsafe { JS_NewStringLen(ctx.raw_ctx, snap_names[ai].ptr, snap_names[ai].len) };
+                        const av_v = unsafe { JS_NewStringLen(ctx.raw_ctx, snap_vals[ai].ptr, snap_vals[ai].len) };
+                        let sargs: [2]JSValue = [an_v, av_v];
+                        const sr = unsafe { JS_Call(ctx.raw_ctx, set_attr_fn, ctor_res, 2, @ptrCast(&sargs[0])) };
+                        if (jsIsException(sr)) ctx.freeValue(ctx.getException()) else ctx.freeValue(sr);
+                        ctx.freeValue(an_v);
+                        ctx.freeValue(av_v);
+                    }
+                }
+                ctx.freeValue(set_attr_fn);
+            }
+        }
+
+        // Hide parser-inserted non-empty nonce on the constructed element
+        const get_attr_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, ctor_res, "getAttribute") };
+        if (JS_IsFunction(ctx.raw_ctx, get_attr_fn)) {
+            const nonce_name_s = "nonce";
+            const nonce_name_v = unsafe { JS_NewStringLen(ctx.raw_ctx, nonce_name_s.ptr, nonce_name_s.len) };
+            let ngargs: [1]JSValue = [nonce_name_v];
+            const cur_nonce_v = unsafe { JS_Call(ctx.raw_ctx, get_attr_fn, ctor_res, 1, @ptrCast(&ngargs[0])) };
+            if (jsIsException(cur_nonce_v)) {
+                ctx.freeValue(ctx.getException());
+            } else {
+                if (cur_nonce_v.tag == JS_TAG_STRING) {
+                    let nlen: usize = 0;
+                    const nptr = JS_ToCStringLen2(ctx.raw_ctx, &nlen, cur_nonce_v, 0);
+                    if (nptr != null) {
+                        JS_FreeCString(ctx.raw_ctx, nptr);
+                    }
+                    if (nlen > 0) {
+                        const set_attr_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, ctor_res, "setAttribute") };
+                        if (JS_IsFunction(ctx.raw_ctx, set_attr_fn)) {
+                            const empty_s = "";
+                            const empty_v = unsafe { JS_NewStringLen(ctx.raw_ctx, empty_s.ptr, 0) };
+                            let nsargs: [2]JSValue = [nonce_name_v, empty_v];
+                            const sr = unsafe { JS_Call(ctx.raw_ctx, set_attr_fn, ctor_res, 2, @ptrCast(&nsargs[0])) };
+                            if (jsIsException(sr)) ctx.freeValue(ctx.getException()) else ctx.freeValue(sr);
+                            ctx.freeValue(empty_v);
+                        }
+                        ctx.freeValue(set_attr_fn);
+                        unsafe {
+                            * = JS_DefinePropertyValueStr(ctx.raw_ctx, ctor_res, "_cryptographicNonce", JS_DupValue(ctx.raw_ctx, cur_nonce_v), 3);
+                        }
+                    }
+                }
+                ctx.freeValue(cur_nonce_v);
+            }
+            ctx.freeValue(nonce_name_v);
+        }
+        ctx.freeValue(get_attr_fn);
+
+        // Register constructed node in __capsurf_upgradedCustomNodeIds
+        const uce_map = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "__capsurf_upgradedCustomNodeIds") };
+        if (uce_map.tag == JS_TAG_OBJECT) {
+            const set_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, uce_map, "set") };
+            if (JS_IsFunction(ctx.raw_ctx, set_fn)) {
+                let sargs: [2]JSValue = [jsInt(@as(i32, @intCast(result_nid))), ctor];
+                const sr = unsafe { JS_Call(ctx.raw_ctx, set_fn, uce_map, 2, @ptrCast(&sargs[0])) };
+                if (jsIsException(sr)) ctx.freeValue(ctx.getException()) else ctx.freeValue(sr);
+            }
+            ctx.freeValue(set_fn);
+        }
+        ctx.freeValue(uce_map);
+
+        doc.appendChild(parent_nid, result_nid);
+        wptInvalidateChildrenCache(ctx, dc, parent_nid);
+
+        // Rewrite remaining deferred children that pointed to the placeholder nid
+        if (result_nid != nid) {
+            let rdi: usize = 0;
+            while (rdi < remaining_deferred.len) : (rdi += 1) {
+                if (remaining_deferred[rdi].parent == nid) {
+                    remaining_deferred[rdi].parent = result_nid;
+                }
+            }
+        }
+
+        const is_conn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, ctor_res, "isConnected") };
+        const conn_bool = !jsIsException(is_conn) && jsToBool(ctx.raw_ctx, is_conn);
+        if (jsIsException(is_conn)) ctx.freeValue(ctx.getException()) else ctx.freeValue(is_conn);
+        if (conn_bool) {
+            const conn_cb = unsafe { JS_GetPropertyStr(ctx.raw_ctx, ctor_res, "connectedCallback") };
+            if (JS_IsFunction(ctx.raw_ctx, conn_cb)) {
+                let cargs: [1]JSValue = [jsUndefined()];
+                const cr = unsafe { JS_Call(ctx.raw_ctx, conn_cb, ctor_res, 0, @ptrCast(&cargs[0])) };
+                if (jsIsException(cr)) ctx.freeValue(ctx.getException()) else ctx.freeValue(cr);
+            }
+            ctx.freeValue(conn_cb);
+        }
+
+        ctx.drainJobs();
+        return true;
+    }
 
     const opts = JS_NewObject(ctx.raw_ctx);
     unsafe {
@@ -18627,7 +18892,7 @@ pub struct WptNativeRunner {
                         if (doc.nodes.items[@as(usize, dn.nid)].parent == NULL_NODE) {
                             let appended = false;
                             if (dc := dom_ctx) {
-                                appended = wptUpgradeParserCustomElement(&ctx, dc, &doc, dn.nid, dn.parent);
+                                appended = wptUpgradeParserCustomElement(&ctx, dc, &doc, dn.nid, dn.parent, deferred_nodes.items[deferred_cursor + 1 ..]);
                             }
                             if (!appended && doc.nodes.items[@as(usize, dn.nid)].parent == NULL_NODE) {
                                 doc.appendChild(dn.parent, dn.nid);
@@ -19072,7 +19337,7 @@ pub struct WptNativeRunner {
                     if (doc.nodes.items[@as(usize, dn.nid)].parent == NULL_NODE) {
                         let appended = false;
                         if (dc := dom_ctx) {
-                            appended = wptUpgradeParserCustomElement(&ctx, dc, &doc, dn.nid, dn.parent);
+                            appended = wptUpgradeParserCustomElement(&ctx, dc, &doc, dn.nid, dn.parent, deferred_nodes.items[deferred_cursor + 1 ..]);
                         }
                         if (!appended && doc.nodes.items[@as(usize, dn.nid)].parent == NULL_NODE) {
                             doc.appendChild(dn.parent, dn.nid);
