@@ -170,6 +170,8 @@ pub struct FetchAsyncState {
     sw_wid: i32,
     sw_ctrl_win: JSValue,
     sw_url: []u8,
+    on_network_upload: JSValue,
+    upload_notified: bool,
 }
 
 @c fn qjs_fetch_state_finalizer(rt: *JSRuntime, val: JSValue) {
@@ -181,6 +183,7 @@ pub struct FetchAsyncState {
     JS_FreeValueRT(rt, st.reject_fn);
     JS_FreeValueRT(rt, st.extra_val);
     JS_FreeValueRT(rt, st.sw_ctrl_win);
+    JS_FreeValueRT(rt, st.on_network_upload);
     const alloc = std.heap.c_allocator;
     // QuickJS opaque FetchAsyncState owned slices freed by GC finalizer
     unsafe {
@@ -217,6 +220,7 @@ pub struct FetchAsyncState {
     JS_MarkValue(rt, st.reject_fn, mark_func);
     JS_MarkValue(rt, st.extra_val, mark_func);
     JS_MarkValue(rt, st.sw_ctrl_win, mark_func);
+    JS_MarkValue(rt, st.on_network_upload, mark_func);
 }
 
 // ---------------------------------------------------------------------------
@@ -2609,6 +2613,20 @@ fn fcDriveFetchStep(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncState, a
         if (hdrs_opt == null) break;
         const hdrs_json = hdrs_opt.?;
 
+        if (!st.upload_notified && st.body_bytes.len > 0 && JS_IsFunction(ctx, st.on_network_upload)) {
+            st.upload_notified = true;
+            const global_up = JS_GetGlobalObject(ctx);
+            let up_args: [1]JSValue = [jsInt(@as(i32, @intCast(st.body_bytes.len)))];
+            const up_res = JS_Call(ctx, st.on_network_upload, global_up, 1, unsafe { @ptrCast(&up_args[0]) });
+            if (jsIsException(up_res)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            } else {
+                JS_FreeValue(ctx, up_res);
+            }
+            JS_FreeValue(ctx, global_up);
+        }
+
         const async_prom = fcCallHostHttpAsync(ctx, st.url, st.method, hdrs_json, st.body_bytes);
         if (!jsIsNull(async_prom)) {
             fcFreeSlice(alloc, hdrs_json);
@@ -2656,6 +2674,7 @@ fn fcExecuteHttpFetch(
     initiator_type: []const u8,
     sw_wid: i32,
     ctrl_win: JSValue,
+    on_network_upload: JSValue,
 ): JSValue {
     const alloc = std.heap.c_allocator;
     let funcs: [2]JSValue = [jsUndefined(), jsUndefined()];
@@ -2721,6 +2740,8 @@ fn fcExecuteHttpFetch(
         sw_wid: sw_wid,
         sw_ctrl_win: JS_DupValue(ctx, ctrl_win),
         sw_url: if (sw_wid > 0) fcAllocCopy(alloc, initial_url) else g_empty_u8[0..0],
+        on_network_upload: JS_DupValue(ctx, on_network_upload),
+        upload_notified: false,
     };
     * = JS_SetOpaque(state_val, st);
 
@@ -2957,6 +2978,8 @@ fn fcExecuteHttpFetch(
     let is_history_navigation = false;
     let initiator_type_s: []u8 = g_empty_u8[0..0];
     defer fcFreeSlice(alloc, initiator_type_s);
+    let on_network_upload_v = jsUndefined();
+    defer JS_FreeValue(ctx, on_network_upload_v);
     if (argc >= 2 && init_val.tag == JS_TAG_OBJECT) {
         const nav_v = unsafe { JS_GetPropertyStr(ctx, init_val, "_isNavigation") };
         is_navigation = jsToBool(ctx, nav_v);
@@ -2972,6 +2995,17 @@ fn fcExecuteHttpFetch(
             initiator_type_s = fcJsStrDup(ctx, rt_v, alloc);
         }
         JS_FreeValue(ctx, rt_v);
+        const nu_v = unsafe { JS_GetPropertyStr(ctx, init_val, "_onNetworkUpload") };
+        if (JS_IsFunction(ctx, nu_v)) {
+            on_network_upload_v = nu_v;
+        } else {
+            if (jsIsException(nu_v)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            } else {
+                JS_FreeValue(ctx, nu_v);
+            }
+        }
     }
     const initiator_type: []const u8 = if (initiator_type_s.len == 0)
         "fetch"
@@ -3087,6 +3121,7 @@ fn fcExecuteHttpFetch(
         initiator_type,
         sw_wid,
         ctrl_win,
+        on_network_upload_v,
     );
 }
 

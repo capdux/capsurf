@@ -729,6 +729,64 @@ fn xhrEmit(ctx: *JSContext, xhr_obj: JSValue, data: *XhrData, evt_type: []const 
     dispatchTargetEvent(ctx, xhr_obj, evt, data.handlers[handler_idx]);
 }
 
+fn createProgressEventObj(ctx: *JSContext, evt_type: []const u8, loaded: usize, total: usize): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const ctor = unsafe { JS_GetPropertyStr(ctx, global, "ProgressEvent") };
+    defer JS_FreeValue(ctx, ctor);
+    if (!jsIsUndefined(ctor) && !jsIsException(ctor)) {
+        const type_val = newJsStr(ctx, evt_type);
+        const init_obj = JS_NewObject(ctx);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, init_obj, "lengthComputable", jsBool(total > 0));
+            * = JS_SetPropertyStr(ctx, init_obj, "loaded", jsInt(@as(i32, @intCast(loaded))));
+            * = JS_SetPropertyStr(ctx, init_obj, "total", jsInt(@as(i32, @intCast(total))));
+        }
+        let args: [2]JSValue = [type_val, init_obj];
+        const evt = unsafe { JS_CallConstructor(ctx, ctor, 2, @ptrCast(&args)) };
+        JS_FreeValue(ctx, type_val);
+        JS_FreeValue(ctx, init_obj);
+        if (!jsIsException(evt)) {
+            return evt;
+        }
+        clearPendingException(ctx);
+    } else if (jsIsException(ctor)) {
+        clearPendingException(ctx);
+    }
+    return createEventObj(ctx, evt_type);
+}
+
+fn xhrEmitUpload(ctx: *JSContext, data: *XhrData, evt_type: []const u8, handler_idx: usize, loaded: usize, total: usize) {
+    if (jsIsUndefined(data.upload_obj) || jsIsNull(data.upload_obj)) return;
+    const up_ptr = JS_GetOpaque(data.upload_obj, g_xhr_upload_class_id);
+    if (up_ptr == null) return;
+    const up_d = unsafe { @as(*XhrUploadData, @ptrCast(up_ptr.?)) };
+    const evt = createProgressEventObj(ctx, evt_type, loaded, total);
+    defer JS_FreeValue(ctx, evt);
+    dispatchTargetEvent(ctx, data.upload_obj, evt, up_d.handlers[handler_idx]);
+}
+
+@c fn qjs_xhr_on_network_upload(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    const xhr_obj = unsafe { func_data[0] };
+    const ptr = JS_GetOpaque(xhr_obj, g_xhr_class_id);
+    if (ptr == null) return jsUndefined();
+    const d = unsafe { @as(*XhrData, @ptrCast(ptr.?)) };
+    if (d.aborted || (magic != 0 && @as(u32, @intCast(magic)) != d.send_gen)) return jsUndefined();
+    let total: usize = 0;
+    if (argc >= 1) {
+        let len_i32: i32 = 0;
+        if (JS_ToInt32(ctx, &len_i32, unsafe { argv[0] }) == 0 && len_i32 > 0) {
+            total = @as(usize, @intCast(len_i32));
+        }
+    }
+    xhrEmitUpload(ctx, d, "progress", 1, total, total);
+    xhrEmitUpload(ctx, d, "load", 4, total, total);
+    xhrEmitUpload(ctx, d, "loadend", 6, total, total);
+    return jsUndefined();
+}
+
 @c fn qjs_xhr_get_ready_state(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_xhr_class_id);
@@ -2098,7 +2156,22 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
         }
     }
 
-    const fetch_fn = unsafe { JS_GetPropertyStr(ctx, global, "fetch") };
+    const send_owner_win = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerWindow") };
+    defer JS_FreeValue(ctx, send_owner_win);
+    let fetch_fn = jsUndefined();
+    let fetch_this = global;
+    if (send_owner_win.tag == JS_TAG_OBJECT) {
+        const native_fetch = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_native_fetch") };
+        if (JS_IsFunction(ctx, native_fetch)) {
+            fetch_fn = native_fetch;
+            fetch_this = send_owner_win;
+        } else {
+            if (jsIsException(native_fetch)) clearPendingException(ctx) else JS_FreeValue(ctx, native_fetch);
+            fetch_fn = unsafe { JS_GetPropertyStr(ctx, global, "fetch") };
+        }
+    } else {
+        fetch_fn = unsafe { JS_GetPropertyStr(ctx, global, "fetch") };
+    }
     defer JS_FreeValue(ctx, fetch_fn);
     if (!JS_IsFunction(ctx, fetch_fn)) {
         d.ready_state = 4;
@@ -2149,11 +2222,11 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
         } else {
             unsafe { * = JS_SetPropertyStr(ctx, init_obj, "body", JS_DupValue(ctx, body_arg)); }
         }
+        let up_fdata: [1]JSValue = [this_val];
+        const up_gen_i32 = @as(i32, @intCast(d.send_gen));
+        const on_net_up = unsafe { JS_NewCFunctionData2(ctx, qjs_xhr_on_network_upload, "xhrNetUpload", 1, up_gen_i32, 1, @ptrCast(&up_fdata)) };
+        unsafe { * = JS_SetPropertyStr(ctx, init_obj, "_onNetworkUpload", on_net_up); }
     }
-
-    const send_owner_win = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerWindow") };
-    defer JS_FreeValue(ctx, send_owner_win);
-    const fetch_this = if (send_owner_win.tag == JS_TAG_OBJECT) send_owner_win else global;
 
     const url_js = newJsStr(ctx, d.url);
     let f_args: [2]JSValue = [url_js, init_obj];

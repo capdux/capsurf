@@ -3768,6 +3768,18 @@ const WPT_SHIM_P6: []const u8 =
     "            try { root.__capsurf_on_iframe_connected(pop); } catch (_eConn) {}\n" ++
     "          }\n" ++
     "          if (isNoopener) return null;\n" ++
+    "          try {\n" ++
+    "            var popBase = (callerDoc && callerDoc.baseURI && callerDoc.baseURI !== 'about:blank') ? callerDoc.baseURI : ((typeof location !== 'undefined' && location.href) || 'http://localhost/');\n" ++
+    "            var popParsed = new URL(u, popBase);\n" ++
+    "            var popSbParam = popParsed.searchParams ? popParsed.searchParams.get('sandbox') : null;\n" ++
+    "            if (popSbParam !== null) {\n" ++
+    "              var popSbToks = String(popSbParam).trim().toLowerCase().split(/\\s+/).filter(Boolean);\n" ++
+    "              if (popSbToks.indexOf('allow-same-origin') === -1) {\n" ++
+    "                pop._opaqueSandbox = true;\n" ++
+    "                return { closed: false, opener: callerWin || root, close: function() {}, focus: function() {}, blur: function() {}, postMessage: function(m, t) { var cw = pop._contentWindow || pop.contentWindow; if (cw && typeof cw.postMessage === 'function') cw.postMessage(m, t); } };\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "          } catch (_ePopSb) {}\n" ++
     "          return pop._contentWindow || pop.contentWindow || null;\n" ++
     "        }\n" ++
     "      } catch (_ePop) {}\n" ++
@@ -3818,6 +3830,99 @@ const WPT_SHIM_P7: []const u8 =
     "            if (typeof root.__capsurf_open_popup === 'function') {\n" ++
     "              root.__capsurf_open_popup(resolved2, hasNoopener, view);\n" ++
     "              return;\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "          if (rawHrefTrim && rawHrefTrim.charAt(0) === '#' && rawHrefTrim.toLowerCase().indexOf('javascript:') !== 0 && (!tgt || tgtLow === '_self')) {\n" ++
+    "            var oDocFrag = this.ownerDocument || document;\n" ++
+    "            var oWinFrag = (oDocFrag && oDocFrag.defaultView) || root;\n" ++
+    "            var baseFrag = (oDocFrag && oDocFrag.baseURI && oDocFrag.baseURI !== 'about:blank') ? oDocFrag.baseURI : ((oWinFrag.location && oWinFrag.location.href) || (typeof location !== 'undefined' && location.href) || 'http://localhost/');\n" ++
+    "            var resolvedFrag = new URL(rawHrefTrim, baseFrag).href;\n" ++
+    "            var clkFragCtor = oWinFrag.MouseEvent || root.MouseEvent || root.Event;\n" ++
+    "            if (typeof clkFragCtor === 'function' && typeof this.dispatchEvent === 'function') {\n" ++
+    "              var clkEvtFrag = new clkFragCtor('click', { bubbles: true, cancelable: true, composed: true });\n" ++
+    "              if (!this.dispatchEvent(clkEvtFrag) || clkEvtFrag.defaultPrevented) return;\n" ++
+    "            }\n" ++
+    "            var prevSrcElFrag = root.__capsurf_nav_source_element;\n" ++
+    "            try {\n" ++
+    "              root.__capsurf_nav_source_element = this;\n" ++
+    "              if (oWinFrag.location && typeof oWinFrag.location.assign === 'function') {\n" ++
+    "                oWinFrag.location.assign(resolvedFrag);\n" ++
+    "              } else if (oWinFrag.location) {\n" ++
+    "                oWinFrag.location.href = resolvedFrag;\n" ++
+    "              }\n" ++
+    "            } finally {\n" ++
+    "              root.__capsurf_nav_source_element = (prevSrcElFrag === undefined) ? null : prevSrcElFrag;\n" ++
+    "            }\n" ++
+    "            return;\n" ++
+    "          }\n" ++
+    "          if (rawHref && rawHrefTrim.toLowerCase().indexOf('javascript:') !== 0 && tgt && tgtLow !== '_blank' && tgtLow !== '_self' && tgtLow !== '_parent' && tgtLow !== '_top') {\n" ++
+    "            var tgtWin = null;\n" ++
+    "            if (root.frames && root.frames[tgt] && typeof root.frames[tgt] === 'object') {\n" ++
+    "              tgtWin = root.frames[tgt];\n" ++
+    "            } else if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {\n" ++
+    "              var frs = document.querySelectorAll('iframe, frame');\n" ++
+    "              for (var tfi = 0; tfi < frs.length; tfi++) {\n" ++
+    "                var fnm = (typeof frs[tfi].getAttribute === 'function' ? frs[tfi].getAttribute('name') : '') || frs[tfi].name || '';\n" ++
+    "                if (fnm === tgt && frs[tfi].contentWindow) { tgtWin = frs[tfi].contentWindow; break; }\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "            if (tgtWin && tgtWin !== root) {\n" ++
+    "              var oDocTgt = this.ownerDocument || document;\n" ++
+    "              var baseTgt = (oDocTgt && oDocTgt.baseURI && oDocTgt.baseURI !== 'about:blank') ? oDocTgt.baseURI : ((typeof location !== 'undefined' && location.href) || 'http://localhost/');\n" ++
+    "              var resolvedTgt = new URL(rawHref, baseTgt).href;\n" ++
+    "              var clkTgtCtor = root.MouseEvent || root.Event;\n" ++
+    "              if (typeof clkTgtCtor === 'function' && typeof this.dispatchEvent === 'function') {\n" ++
+    "                var clkEvtTgt = new clkTgtCtor('click', { bubbles: true, cancelable: true, composed: true });\n" ++
+    "                if (!this.dispatchEvent(clkEvtTgt) || clkEvtTgt.defaultPrevented) return;\n" ++
+    "              }\n" ++
+    "              var tgtNav = tgtWin.navigation;\n" ++
+    "              var NavEvCtorT = (tgtWin && tgtWin.NavigateEvent) || root.NavigateEvent;\n" ++
+    "              if (tgtNav && typeof tgtNav.dispatchEvent === 'function' && typeof NavEvCtorT === 'function') {\n" ++
+    "                var tgtCur = (tgtWin.location && tgtWin.location.href) || 'about:blank';\n" ++
+    "                var tgtCurNoHash = String(tgtCur).split('#')[0];\n" ++
+    "                var resTgtNoHash = String(resolvedTgt).split('#')[0];\n" ++
+    "                var sameDocTgt = !!(tgtCurNoHash && resTgtNoHash === tgtCurNoHash && (resolvedTgt.indexOf('#') !== -1 || tgtCur.indexOf('#') !== -1));\n" ++
+    "                var hashChgTgt = !!(sameDocTgt && tgtCur !== resolvedTgt);\n" ++
+    "                var canIntTgt = sameDocTgt;\n" ++
+    "                try {\n" ++
+    "                  var tOrig = new URL(tgtCur).origin;\n" ++
+    "                  var rOrig = new URL(resolvedTgt).origin;\n" ++
+    "                  if (tOrig && tOrig !== 'null' && tOrig === rOrig) canIntTgt = true;\n" ++
+    "                } catch (_eOrgT) {}\n" ++
+    "                var nevTgt = new NavEvCtorT('navigate', {\n" ++
+    "                  cancelable: true,\n" ++
+    "                  canIntercept: canIntTgt,\n" ++
+    "                  navigationType: 'push',\n" ++
+    "                  hashChange: hashChgTgt,\n" ++
+    "                  userInitiated: false,\n" ++
+    "                  sourceElement: this,\n" ++
+    "                  destination: {\n" ++
+    "                    url: resolvedTgt,\n" ++
+    "                    sameDocument: sameDocTgt,\n" ++
+    "                    key: '',\n" ++
+    "                    id: '',\n" ++
+    "                    index: -1,\n" ++
+    "                    getState: function() { return undefined; }\n" ++
+    "                  }\n" ++
+    "                });\n" ++
+    "                try { Object.defineProperty(nevTgt, '__nav_trusted', { value: true, configurable: true, writable: true }); } catch (_eNt1) {}\n" ++
+    "                try { Object.defineProperty(nevTgt, '__nav_owner', { value: tgtNav, configurable: true, writable: true }); } catch (_eNt2) {}\n" ++
+    "                try { Object.defineProperty(nevTgt, '__nav_dispatching', { value: true, configurable: true, writable: true }); } catch (_eNt3) {}\n" ++
+    "                try {\n" ++
+    "                  tgtNav.dispatchEvent(nevTgt);\n" ++
+    "                } finally {\n" ++
+    "                  try { Object.defineProperty(nevTgt, '__nav_dispatching', { value: false, configurable: true, writable: true }); } catch (_eNt4) {}\n" ++
+    "                }\n" ++
+    "                if (nevTgt.defaultPrevented) return;\n" ++
+    "                if (tgtWin.frameElement && typeof root.__capsurf_navigate_iframe === 'function') {\n" ++
+    "                  root.__capsurf_navigate_iframe(tgtWin.frameElement, resolvedTgt);\n" ++
+    "                  return;\n" ++
+    "                }\n" ++
+    "              }\n" ++
+    "              if (tgtWin.location && typeof tgtWin.location.assign === 'function') {\n" ++
+    "                tgtWin.location.assign(resolvedTgt);\n" ++
+    "                return;\n" ++
+    "              }\n" ++
     "            }\n" ++
     "          }\n" ++
     "        } catch (_eAc) {}\n" ++
@@ -15589,6 +15694,41 @@ pub struct WptNativeRunner {
         if (dc := dom_ctx) {
             dc.external_css = link_css_buf.items;
             dc.cookie_jar = &wpt_jar;
+        }
+        if (csp_hdr_pool.items.len > 0 && g_wpt_doc_base_url_len > 0) {
+            const doc_base_slice = g_wpt_doc_base_url[0..g_wpt_doc_base_url_len];
+            let uuid_val_buf: [64]u8 = undefined;
+            let uuid_val: []const u8 = "";
+            let sc_it = std.mem.splitScalar(u8, csp_hdr_pool.items, '\n');
+            while (sc_line_raw := sc_it.next()) {
+                const sc_line = std.mem.trim(u8, sc_line_raw, " \t\r");
+                if (sc_line.len >= 11 && std.ascii.startsWithIgnoreCase(sc_line, "set-cookie:")) {
+                    const sc_raw = std.mem.trim(u8, sc_line[11..], " \t\r\n");
+                    if (sc_raw.len == 0) continue;
+                    let sc_sub = OwnedBytes.init(allocator);
+                    defer sc_sub.deinit();
+                    let si: usize = 0;
+                    while (si < sc_raw.len) {
+                        if (std.mem.startsWith(u8, sc_raw[si..], "{{$id:uuid()}}")) {
+                            if (uuid_val.len == 0) {
+                                g_wpt_uuid_seq += 1;
+                                uuid_val = std.fmt.bufPrint(uuid_val_buf[0..], "00000000-0000-4000-8000-{x:0>12}", .{g_wpt_uuid_seq}) catch "00000000-0000-4000-8000-000000000001";
+                            }
+                            sc_sub.appendSlice(uuid_val) catch {};
+                            si += 14;
+                            continue;
+                        }
+                        if (std.mem.startsWith(u8, sc_raw[si..], "{{$id}}") && uuid_val.len > 0) {
+                            sc_sub.appendSlice(uuid_val) catch {};
+                            si += 7;
+                            continue;
+                        }
+                        sc_sub.appendByte(sc_raw[si]) catch {};
+                        si += 1;
+                    }
+                    * = wpt_jar.setFromHeader(doc_base_slice, sc_sub.items, null);
+                }
+            }
         }
         if (g_wpt_doc_charset.len > 0) {
             const g_cs = ctx.getGlobal();

@@ -2341,3 +2341,7 @@
 ### Phase 2946 (2026-12-28) — **`fetch-event.https.html` `30 -> 39/43`，`+6 PASS / 0 回归`，`wpt-tier1` 达 `1,458 / 1,933 (75.43%)`，总计 `13,155 / 13,734 (95.78%)`**
 - `frameHistory.go` 修复 `iframeEl` 越界 + 持久化 `method`/`body`/`headers` 一举连下 **9 个** `fetch-event.https.html` 子测，仅剩 `XHR upload progress` x2 与 `421` 不重试。
 - `serializing-html-fragments-customized-builtins.html` **3/3**、`intercept-detach-multiple.html` **1/1**、`navigate-destination-*` **+4 PASS**。
+
+### Phase 2947 (2026-12-28) — **`fetch-event.https.html` `39 -> 42/43`，`+4 PASS / 0 回归`，`wpt-tier1` 达 `1,462 / 1,933 (75.63%)`，总计 `13,159 / 13,734 (95.81%)`**
+- `xhr_sse_impl.cp` + `fetch_core_impl.cp` 修复 iframe XHR `send()` 改用 `global.__capsurf_native_fetch` 与网络回退 `xhr.upload` 事件，`fetch-event.https.html` 距满绿仅差 **1** 条（`421` POST body）。
+- `navigate-from-initial-about-blank-same-doc-popup` 1/1、`navigate-destination-getState-reload` 1/1、`window-reuse-sandboxed` 1/1、`dedicatedworker-report-only` PASS。

@@ -3402,7 +3402,7 @@ fn navIsInitialAboutBlank(ctx: *JSContext, cur_entry: JSValue): bool {
     if (u_ptr == null) return false;
     defer JS_FreeCString(ctx, u_ptr);
     const us = unsafe { u_ptr.?[0..u_len] };
-    return us.len == 0 || std.mem.eql(u8, us, "about:blank");
+    return us.len == 0 || std.mem.eql(u8, us, "about:blank") || std.mem.startsWith(u8, us, "about:blank#");
 }
 
 fn navMakeRealmObject(ctx: *JSContext, realm_g: JSValue): JSValue {
@@ -5342,7 +5342,13 @@ fn navMaybeNavigateIframe(
             return;
         }
         defer JS_FreeValue(ctx, opts);
-        unsafe { * = JS_SetPropertyStr(ctx, opts, "type", jsNewString(ctx, opts_type)); }
+        unsafe {
+            * = JS_SetPropertyStr(ctx, opts, "type", jsNewString(ctx, opts_type));
+            if (std.mem.eql(u8, opts_type, "reload")) {
+                * = JS_SetPropertyStr(ctx, opts, "cache", jsNewString(ctx, "no-cache"));
+                * = JS_SetPropertyStr(ctx, opts, "isReloadNavigation", jsBool(true));
+            }
+        }
         let nargs: [3]JSValue = [iframe_el, target_url_val, opts];
         const nr = unsafe { JS_Call(ctx, nav_iframe_fn, top_g, 3, @ptrCast(&nargs[0])) };
         if (jsIsException(nr)) JS_FreeValue(ctx, JS_GetException(ctx));
@@ -7473,7 +7479,9 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
         if (disposed_sync_count > 0) {
             navDispatchDisposeList(ctx, disposed_sync);
         }
-        navDispatchCurrentEntryChange(ctx, nav_obj, effective_nt_val, prev_entry);
+        if (!prev_is_initial_blank) {
+            navDispatchCurrentEntryChange(ctx, nav_obj, effective_nt_val, prev_entry);
+        }
     }
     return jsUndefined();
 }

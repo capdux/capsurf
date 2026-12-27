@@ -1553,6 +1553,14 @@ fn hlMaybeReloadIframe(ctx: *JSContext, global: JSValue, target_url: []const u8)
     return true;
 }
 
+@c fn qjs_hl_noop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsUndefined();
+}
+
 @c fn qjs_location_reload(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -1561,6 +1569,45 @@ fn hlMaybeReloadIframe(ctx: *JSContext, global: JSValue, target_url: []const u8)
     const nav = nav_opt.?;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+    const nav_inst = hlGetPropStr(ctx, global, "navigation");
+    defer JS_FreeValue(ctx, nav_inst);
+    if (nav_inst.tag == JS_TAG_OBJECT) {
+        const reload_fn = hlGetPropStr(ctx, nav_inst, "reload");
+        if (JS_IsFunction(ctx, reload_fn)) {
+            let dummy = jsUndefined();
+            const rr = hlClearException(ctx, JS_Call(ctx, reload_fn, nav_inst, 0, unsafe { @ptrCast(&dummy) }));
+            if (rr.tag == JS_TAG_OBJECT) {
+                const noop = unsafe { JS_NewCFunction2(ctx, qjs_hl_noop, "noop", 0, JS_CFUNC_generic, 0) };
+                defer JS_FreeValue(ctx, noop);
+                const com = hlGetPropStr(ctx, rr, "committed");
+                if (com.tag == JS_TAG_OBJECT) {
+                    const catch_fn = hlGetPropStr(ctx, com, "catch");
+                    if (JS_IsFunction(ctx, catch_fn)) {
+                        let carg: [1]JSValue = [noop];
+                        const cr = hlClearException(ctx, JS_Call(ctx, catch_fn, com, 1, unsafe { @ptrCast(&carg[0]) }));
+                        JS_FreeValue(ctx, cr);
+                    }
+                    JS_FreeValue(ctx, catch_fn);
+                }
+                JS_FreeValue(ctx, com);
+                const fin = hlGetPropStr(ctx, rr, "finished");
+                if (fin.tag == JS_TAG_OBJECT) {
+                    const catch_fn = hlGetPropStr(ctx, fin, "catch");
+                    if (JS_IsFunction(ctx, catch_fn)) {
+                        let carg: [1]JSValue = [noop];
+                        const cr = hlClearException(ctx, JS_Call(ctx, catch_fn, fin, 1, unsafe { @ptrCast(&carg[0]) }));
+                        JS_FreeValue(ctx, cr);
+                    }
+                    JS_FreeValue(ctx, catch_fn);
+                }
+                JS_FreeValue(ctx, fin);
+            }
+            JS_FreeValue(ctx, rr);
+            JS_FreeValue(ctx, reload_fn);
+            return jsUndefined();
+        }
+        JS_FreeValue(ctx, reload_fn);
+    }
     if (!hlMaybeReloadIframe(ctx, global, nav.current_href)) {
         hlTriggerOnLocationNavigate(ctx, global, nav.current_href);
     }

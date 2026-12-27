@@ -2877,6 +2877,39 @@ fn wtgResetFocusedWindow(ctx: *JSContext, global: JSValue, target_win: JSValue) 
     }
 
     if (wtgIsObj(op_ret)) {
+        const fu_alloc = std.heap.c_allocator;
+        const fu_s_ret = wtgToSlice(ctx, fu_alloc, full_url);
+        const is_blank_hash = std.mem.startsWith(u8, fu_s_ret, "about:blank#");
+        unsafe { fu_alloc.free(fu_s_ret); }
+        if (is_blank_hash) {
+            const ploc = unsafe { JS_GetPropertyStr(ctx, op_ret, "location") };
+            if (wtgIsObj(ploc)) {
+                const ph = unsafe { JS_GetPropertyStr(ctx, ploc, "href") };
+                let need_sync = false;
+                if (jsToBool(ctx, ph)) {
+                    const ph_s = wtgToSlice(ctx, fu_alloc, ph);
+                    need_sync = std.mem.eql(u8, ph_s, "about:blank");
+                    unsafe { fu_alloc.free(ph_s); }
+                } else {
+                    need_sync = true;
+                }
+                JS_FreeValue(ctx, ph);
+                if (need_sync) {
+                    const rep_fn = unsafe { JS_GetPropertyStr(ctx, ploc, "replace") };
+                    if (JS_IsFunction(ctx, rep_fn)) {
+                        const r_args: [1]JSValue = [ full_url ];
+                        const rr = unsafe { JS_Call(ctx, rep_fn, ploc, 1, @ptrCast(&r_args[0])) };
+                        if (jsIsException(rr)) wtgClearExc(ctx);
+                        JS_FreeValue(ctx, rr);
+                    } else {
+                        const sr = unsafe { JS_SetPropertyStr(ctx, ploc, "href", JS_DupValue(ctx, full_url)) };
+                        if (sr < 0) wtgClearExc(ctx);
+                    }
+                    JS_FreeValue(ctx, rep_fn);
+                }
+            }
+            JS_FreeValue(ctx, ploc);
+        }
         // Reset tracked focused window when a fresh popup outer window is opened
         // via __capsurf_open_popup (e.g. WPT runner popup iframe), unless it
         // already closed synchronously while loading.
