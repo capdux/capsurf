@@ -4318,7 +4318,26 @@ fn navPerformNavigationWithCaps(
         JS_FreeValue(ctx, nt_val);
         const realm_g = navGetRealmGlobal(ctx, nav_obj);
         defer JS_FreeValue(ctx, realm_g);
-        const exc = navMakeDOMExceptionInRealm(ctx, realm_g, "Navigation was aborted.", "AbortError");
+        let exc = jsUndefined();
+        const sig = unsafe { JS_GetPropertyStr(ctx, ev, "signal") };
+        if (jsIsException(sig)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            if (sig.tag == JS_TAG_OBJECT) {
+                const reason = unsafe { JS_GetPropertyStr(ctx, sig, "reason") };
+                if (jsIsException(reason)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else if (!jsIsUndefined(reason)) {
+                    exc = reason;
+                } else {
+                    JS_FreeValue(ctx, reason);
+                }
+            }
+            JS_FreeValue(ctx, sig);
+        }
+        if (jsIsUndefined(exc)) {
+            exc = navMakeDOMExceptionInRealm(ctx, realm_g, "Navigation was aborted.", "AbortError");
+        }
         if (has_outer) {
             let a1: [1]JSValue = [exc];
             const r1 = unsafe { JS_Call(ctx, outer_rej_c, jsUndefined(), 1, @ptrCast(&a1[0])) };
