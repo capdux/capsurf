@@ -2346,6 +2346,29 @@ fn setEventHandlerSlotNative(ctx: *JSContext, target: JSValue, ev_type_lower: []
     return jsUndefined();
 }
 
+fn checkScriptAttrCspAllowed(ctx: *JSContext, body_str: []const u8, target: JSValue): bool {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const csp_fn = getPropStr(ctx, global, "__capsurf_native_check_script_attr_csp");
+    if (jsIsException(csp_fn)) {
+        clearPendingException(ctx);
+        return true;
+    }
+    defer JS_FreeValue(ctx, csp_fn);
+    if (!JS_IsFunction(ctx, csp_fn)) return true;
+
+    const body_js = newJsStr(ctx, body_str);
+    defer JS_FreeValue(ctx, body_js);
+    let args: [2]JSValue = [body_js, target];
+    const res = unsafe { JS_Call(ctx, csp_fn, global, 2, @ptrCast(&args[0])) };
+    if (jsIsException(res)) {
+        clearPendingException(ctx);
+        return true;
+    }
+    defer JS_FreeValue(ctx, res);
+    return jsToBool(ctx, res);
+}
+
 fn compileContentHandlerFn(ctx: *JSContext, prop_name: []const u8, body_str: []const u8): JSValue {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -2439,6 +2462,7 @@ fn hydrateContentAttrHandler(ctx: *JSContext, core: *EventsCoreState, target: JS
     if (attr_val.tag == JS_TAG_STRING) {
         if (body_str := jsValToString(ctx, attr_val, alloc)) {
             defer freeSlice(alloc, body_str);
+            if (!checkScriptAttrCspAllowed(ctx, body_str, target)) return;
             const fn_val = compileContentHandlerFn(ctx, prop_buf, body_str);
             if (jsIsException(fn_val)) {
                 const exc = JS_GetException(ctx);
@@ -3669,11 +3693,13 @@ fn invokePhaseEntry(
                     if (cur_nullish) {
                         if (body_str := jsValToString(ctx, av, alloc)) {
                             if (body_str.len > 0) {
-                                const fn_val = compileContentHandlerFn(ctx, prop_buf, body_str);
-                                if (!jsIsException(fn_val)) {
-                                    * = unsafe { JS_SetPropertyStr(ctx, entry, prop_cptr, fn_val) };
-                                } else {
-                                    clearPendingException(ctx);
+                                if (checkScriptAttrCspAllowed(ctx, body_str, entry)) {
+                                    const fn_val = compileContentHandlerFn(ctx, prop_buf, body_str);
+                                    if (!jsIsException(fn_val)) {
+                                        * = unsafe { JS_SetPropertyStr(ctx, entry, prop_cptr, fn_val) };
+                                    } else {
+                                        clearPendingException(ctx);
+                                    }
                                 }
                             }
                             freeSlice(alloc, body_str);

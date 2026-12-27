@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3082 (2026-12-28) — 🏆 **`CE reactions/Document.html` `11/12 -> 12/12 PASS`！`wpt-tier1` 达 `1,750 / 1,936 (90.39%)`！**
+- `src/js/impl/index_boot_impl.cp`：新增 `ibShouldSkipGlobalUceProtoRestore`，在 `qjs_ib_upgrade_element` 快/慢路径恢复全局 `__capsurf_upgradedCustomNodeIds` 原型前跳过 `_hasCustomElementRegistry` 或 `_customElementState` 已为 `"custom"`/`"failed"` 的元素，根除同 `_nid` 旧原型覆写。
+- `src/js/impl/html_image_iframe_impl.cp`：`fetchExternalScript` 调用 `nativeFetch` 时绑定 `this = fetchThis` 并传入 `{ _resourceType: "script" }`。
+- `src/js/impl/events_core_impl.cp`：新增 `checkScriptAttrCspAllowed`，在 `hydrateContentAttrHandler` 与 `dispatchEvent` 编译内联事件处理器前接入 `__capsurf_native_check_script_attr_csp`。
+- **`custom-elements/reactions/Document.html`**：`11/12 -> 12/12 PASS`！
+- 4/4 核心回归全绿（`connected-callbacks` **40/40**、`adopted-callback` **71/71**、`scoped-registry-define-upgrade-order` **7/7**、`nested-context-navigations-iframe` **9/9**）。
+- `test/stats.db`：`wpt-tier1` **`1,750 / 1,936 (90.39%)`** | 子测试 **`7,867 / 9,091` (86.54%)** | `custom-elements` **141 / 161 (87.58%, 3,728/4,307)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3080 (2026-12-28) — 🏆 **2/2 满贯！`resource-timing` 达 `69 / 77 (89.61%)`！`wpt-tier1` `1,749 / 1,936 (90.34%)`！**
 - `src/cdp/session_hooks.cp`：`WORKER_BOOTSTRAP_JS` 补齐轻量 `PerformanceObserver`（微任务批量派发，`observe({ type, buffered })` / `entryTypes` / `disconnect` / `takeRecords`）、为 `_recordWorkerResourceEntry` 新增 `initiatorUrl`（默认回退 worker 脚本 URL），并在 Worker `g.fetch` 三条返回路径上报资源条目。
 - **`resource-timing/tentative/initiator-url/post-message-worker.html`**：`0/1 -> 1/1 PASS`！

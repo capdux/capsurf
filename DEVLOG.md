@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3082 (2026-12-28) — **`custom-elements` `141 / 161 (87.58%)`，`wpt-tier1` `1,750 / 1,936 (90.39%)`**
+- `ibShouldSkipGlobalUceProtoRestore` 根除 `qjs_ib_upgrade_element` 同 `_nid` 旧原型覆写，收官 `reactions/Document.html` **`12/12 PASS`**。
+
 ### Phase 3080 (2026-12-28) — **`resource-timing` `69 / 77 (89.61%)`，`wpt-tier1` `1,749 / 1,936 (90.34%)`**
 - `WORKER_BOOTSTRAP_JS` 补齐 `PerformanceObserver` + `initiatorUrl` + `g.fetch` 上报，一次收官 `post-message-worker.html` 与 `post-message-shared-worker.html` 双满分（距 `resource-timing` `90%` 仅差 1 文件）。
 

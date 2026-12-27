@@ -2999,6 +2999,27 @@ fn ibAsciiLowerBuf(src: []const u8, dst: []u8): []const u8 {
     return dst[0..src.len];
 }
 
+fn ibShouldSkipGlobalUceProtoRestore(ctx: *JSContext, el: JSValue): bool {
+    const has_reg_v = JS_GetPropertyStr(ctx, el, "_hasCustomElementRegistry");
+    const has_reg = jsToBool(ctx, has_reg_v);
+    JS_FreeValue(ctx, has_reg_v);
+    if (has_reg) return true;
+
+    const st_v = JS_GetPropertyStr(ctx, el, "_customElementState");
+    defer JS_FreeValue(ctx, st_v);
+    if (st_v.tag == JS_TAG_STRING) {
+        let slen: usize = 0;
+        const scs = JS_ToCStringLen2(ctx, &slen, st_v, 0);
+        if (scs != null) {
+            const state = unsafe { scs.?[0..slen] };
+            const skip = std.mem.eql(u8, state, "custom") || std.mem.eql(u8, state, "failed");
+            JS_FreeCString(ctx, scs);
+            if (skip) return true;
+        }
+    }
+    return false;
+}
+
 @c fn qjs_ib_upgrade_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = magic;
@@ -3048,7 +3069,7 @@ fn ibAsciiLowerBuf(src: []const u8, dst: []u8): []const u8 {
                         JS_FreeValue(ctx, get_fn);
                         if (ibIsObj(ce_ctor) || JS_IsFunction(ctx, ce_ctor)) {
                             const ce_proto = JS_GetPropertyStr(ctx, ce_ctor, "prototype");
-                            if (ibIsObj(ce_proto) && !ibIsInstanceOf(ctx, ce_proto, el)) {
+                            if (ibIsObj(ce_proto) && !ibIsInstanceOf(ctx, ce_proto, el) && !ibShouldSkipGlobalUceProtoRestore(ctx, el)) {
                                 unsafe { * = JS_SetPrototype(ctx, el, ce_proto); }
                             }
                             JS_FreeValue(ctx, ce_proto);
@@ -3162,7 +3183,7 @@ fn ibAsciiLowerBuf(src: []const u8, dst: []u8): []const u8 {
                 JS_FreeValue(ctx, get_fn);
                 if (ibIsObj(ce_ctor) || JS_IsFunction(ctx, ce_ctor)) {
                     const ce_proto = JS_GetPropertyStr(ctx, ce_ctor, "prototype");
-                    if (ibIsObj(ce_proto) && !ibIsInstanceOf(ctx, ce_proto, el)) {
+                    if (ibIsObj(ce_proto) && !ibIsInstanceOf(ctx, ce_proto, el) && !ibShouldSkipGlobalUceProtoRestore(ctx, el)) {
                         unsafe { * = JS_SetPrototype(ctx, el, ce_proto); }
                     }
                     JS_FreeValue(ctx, ce_proto);

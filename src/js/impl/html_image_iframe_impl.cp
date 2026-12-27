@@ -5844,7 +5844,8 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\      if (fx !== null && fx !== undefined) return Promise.resolve(String(fx));
             \\    }
             \\    if (typeof nativeFetch === "function") {
-            \\      return nativeFetch(resolvedSrc).then(function (res) {
+            \\      var fetchThis = (nativeFetch === globalThis.__capsurf_native_fetch) ? win : globalThis;
+            \\      return nativeFetch.call(fetchThis, resolvedSrc, { _resourceType: "script" }).then(function (res) {
             \\        if (!res || !res.ok) return "";
             \\        return res.text();
             \\      }).catch(function () { return ""; });
