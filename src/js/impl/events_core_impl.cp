@@ -2349,7 +2349,11 @@ fn setEventHandlerSlotNative(ctx: *JSContext, target: JSValue, ev_type_lower: []
 fn compileContentHandlerFn(ctx: *JSContext, prop_name: []const u8, body_str: []const u8): JSValue {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const fn_ctor = getPropStr(ctx, global, "Function");
+    let fn_ctor = getPropStr(ctx, global, "__capsurf_orig_Function");
+    if (!JS_IsFunction(ctx, fn_ctor)) {
+        JS_FreeValue(ctx, fn_ctor);
+        fn_ctor = getPropStr(ctx, global, "Function");
+    }
     defer JS_FreeValue(ctx, fn_ctor);
     if (!JS_IsFunction(ctx, fn_ctor)) return jsUndefined();
 

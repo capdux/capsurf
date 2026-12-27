@@ -5420,6 +5420,13 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
         }
 
         unsafe { * = JS_SetPropertyStr(ctx, doc, "_activeElement", JS_DupValue(ctx, this_val)); }
+        {
+            const seq_v = unsafe { JS_GetPropertyStr(ctx, doc, "_focusChangeSeq") };
+            let seq: i32 = 0;
+            if (seq_v.tag == JS_TAG_INT) * = unsafe { JS_ToInt32(ctx, &seq, seq_v) };
+            JS_FreeValue(ctx, seq_v);
+            unsafe { * = JS_SetPropertyStr(ctx, doc, "_focusChangeSeq", jsInt(seq +% 1)); }
+        }
         heSyncFocusedNode(ctx, global, this_val);
 
         const alloc = std.heap.c_allocator;
@@ -5664,6 +5671,13 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
         JS_FreeValue(ctx, ae);
         if (is_ae) {
             unsafe { * = JS_SetPropertyStr(ctx, doc, "_activeElement", jsNull()); }
+            {
+                const seq_v = unsafe { JS_GetPropertyStr(ctx, doc, "_focusChangeSeq") };
+                let seq: i32 = 0;
+                if (seq_v.tag == JS_TAG_INT) * = unsafe { JS_ToInt32(ctx, &seq, seq_v) };
+                JS_FreeValue(ctx, seq_v);
+                unsafe { * = JS_SetPropertyStr(ctx, doc, "_focusChangeSeq", jsInt(seq +% 1)); }
+            }
             heSyncFocusedNode(ctx, global, jsNull());
         }
     }

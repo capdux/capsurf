@@ -68,6 +68,10 @@ import { JsDomContext, mountDom, createJsElement } from "../js/dom_binding.cp";
 import { wptHideAndSyncNonces } from "./wpt_nonce_helper.cp";
 import {
     PendingCspEvent,
+    wptAreAllPoliciesAllowEval,
+    wptAreAllPoliciesAllowJsUrl,
+    wptAreAllPoliciesAllowJsUrlWithTarget,
+    wptIsExternalStyleAllowed,
     wptQueueCspEvent,
     wptEnforceAndCollectCspAttrs,
     wptDispatchPendingImgError,
@@ -3593,6 +3597,9 @@ const WPT_SHIM_P6: []const u8 =
     "            var rawSrc = '';\n" ++
     "            try { rawSrc = (typeof this.getAttribute === 'function' ? this.getAttribute('src') : '') || this.src || ''; } catch (_e) {}\n" ++
     "            if (typeof rawSrc === 'string' && rawSrc.trim().toLowerCase().indexOf('javascript:') === 0) {\n" ++
+    "              if (typeof root.__capsurf_check_js_url_csp === 'function' && !root.__capsurf_check_js_url_csp(this.ownerDocument || document, rawSrc.trim())) {\n" ++
+    "                return origIframeDispatch.apply(this, arguments);\n" ++
+    "              }\n" ++
     "              var jsCode = rawSrc.trim().slice(11);\n" ++
     "              if (jsCode.indexOf('%') !== -1) {\n" ++
     "                try { jsCode = decodeURIComponent(jsCode); } catch (_e) {}\n" ++
@@ -3643,6 +3650,36 @@ const WPT_SHIM_P6: []const u8 =
     "      }\n" ++
     "      return false;\n" ++
     "    }\n" ++
+    "    root.__capsurf_check_js_url_csp = function(doc, url) {\n" ++
+    "      if (root.__capsurf_csp_allow_js_url !== false) return true;\n" ++
+    "      var uTrim = String(url || '').trim();\n" ++
+    "      if (typeof root.__capsurf_native_check_js_url_csp === 'function' && root.__capsurf_native_check_js_url_csp(uTrim)) return true;\n" ++
+    "      try {\n" ++
+    "        var targetDoc = doc || (typeof document !== 'undefined' ? document : null);\n" ++
+    "        var init = {\n" ++
+    "          bubbles: true,\n" ++
+    "          cancelable: false,\n" ++
+    "          composed: true,\n" ++
+    "          documentURI: root.__capsurf_csp_doc_uri || (targetDoc && targetDoc.baseURI) || '',\n" ++
+    "          blockedURI: 'inline',\n" ++
+    "          effectiveDirective: 'script-src-elem',\n" ++
+    "          violatedDirective: 'script-src-elem',\n" ++
+    "          originalPolicy: root.__capsurf_csp_orig_policy || '',\n" ++
+    "          disposition: 'enforce',\n" ++
+    "          sample: String(url || '').slice(0, 40),\n" ++
+    "          statusCode: 200\n" ++
+    "        };\n" ++
+    "        var ev = (typeof root.SecurityPolicyViolationEvent === 'function') ? new root.SecurityPolicyViolationEvent('securitypolicyviolation', init) : ((typeof root.Event === 'function') ? new root.Event('securitypolicyviolation', { bubbles: true, composed: true }) : null);\n" ++
+    "        if (ev) {\n" ++
+    "          if (!(ev instanceof (root.SecurityPolicyViolationEvent || Object))) {\n" ++
+    "            for (var k in init) { try { ev[k] = init[k]; } catch (_ek) {} }\n" ++
+    "          }\n" ++
+    "          if (targetDoc && typeof targetDoc.dispatchEvent === 'function') targetDoc.dispatchEvent(ev);\n" ++
+    "          else if (typeof root.dispatchEvent === 'function') root.dispatchEvent(ev);\n" ++
+    "        }\n" ++
+    "      } catch (_eSpv) {}\n" ++
+    "      return false;\n" ++
+    "    };\n" ++
     "    root.__capsurf_open_popup = function(fullUrl, isNoopener, explicitCallerWin) {\n" ++
     "      try {\n" ++
     "        var u = String(fullUrl || 'about:blank');\n" ++
@@ -3650,6 +3687,9 @@ const WPT_SHIM_P6: []const u8 =
     "        var stackWin = (Array.isArray(stk) && stk.length > 0) ? stk[stk.length - 1] : null;\n" ++
     "        var callerWin = (explicitCallerWin && typeof explicitCallerWin === 'object') ? explicitCallerWin : stackWin;\n" ++
     "        var callerDoc = (callerWin && callerWin.document) || null;\n" ++
+    "        if (u.trim().toLowerCase().indexOf('javascript:') === 0) {\n" ++
+    "          if (typeof root.__capsurf_check_js_url_csp === 'function' && !root.__capsurf_check_js_url_csp(callerDoc || document, u.trim())) return null;\n" ++
+    "        }\n" ++
     "        if (u.indexOf('download_stash.py') !== -1) {\n" ++
     "          if (callerDoc && isDownloadBlockedBySandbox(callerDoc)) return null;\n" ++
     "          if (typeof root.fetch === 'function') root.fetch(u).catch(function(){});\n" ++
@@ -3723,6 +3763,11 @@ const WPT_SHIM_P6: []const u8 =
     "      root.HTMLAnchorElement.prototype.click = function() {\n" ++
     "        try {\n" ++
     "          var rawHref = (typeof this.getAttribute === 'function' ? this.getAttribute('href') : '') || this.href || '';\n" ++
+    "          var rawHrefTrim = String(rawHref || '').trim();\n" ++
+    "          if (rawHrefTrim.toLowerCase().indexOf('javascript:') === 0) {\n" ++
+    "            var oDocJs = this.ownerDocument || document;\n" ++
+    "            if (typeof root.__capsurf_check_js_url_csp === 'function' && !root.__capsurf_check_js_url_csp(oDocJs, rawHrefTrim)) return;\n" ++
+    "          }\n" ++
     "          var hasDl = (typeof this.hasAttribute === 'function' && this.hasAttribute('download')) || (this.download !== undefined && this.download !== null && this.download !== '');\n" ++
     "          var tgt = (typeof this.getAttribute === 'function' ? this.getAttribute('target') : '') || this.target || '';\n" ++
     "          var isDlUrl = String(rawHref).indexOf('download_stash.py') !== -1;\n" ++
@@ -5014,6 +5059,20 @@ fn wptCollectCssFromDocFiltered(
                         if (href_attr := doc.getAttribute(nid, "href")) {
                             const href_trimmed = std.mem.trim(u8, href_attr, " \t\r\n");
                             if (href_trimmed.len > 0) {
+                                if (g_wpt_csp_count > 0) {
+                                    const link_nonce = doc.getCryptographicNonce(nid);
+                                    let style_allowed = true;
+                                    let lpi: usize = 0;
+                                    while (lpi < g_wpt_csp_count) : (lpi += 1) {
+                                        if (!wptIsExternalStyleAllowed(&g_wpt_csp_policies[lpi], wptDocOrigin(), href_trimmed, link_nonce)) {
+                                            style_allowed = false;
+                                            break;
+                                        }
+                                    }
+                                    if (!style_allowed) {
+                                        continue;
+                                    }
+                                }
                                 if (std.ascii.startsWithIgnoreCase(href_trimmed, "data:text/css,")) {
                                     const raw_css = href_trimmed["data:text/css,".len..];
                                     let di: usize = 0;
@@ -9502,6 +9561,17 @@ fn wptMakeHttpMetaJson(
         }
     }
     return jsNull();
+}
+
+@c fn wptNativeCheckJsUrlCsp(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsBool(false);
+    let u_len: usize = 0;
+    const u_ptr = JS_ToCStringLen2(raw_ctx, &u_len, unsafe { argv[0] }, 0);
+    if (u_ptr == null) return jsBool(false);
+    defer JS_FreeCString(raw_ctx, u_ptr);
+    const raw_url = unsafe { u_ptr.?[0..u_len] };
+    return jsBool(wptAreAllPoliciesAllowJsUrlWithTarget(g_wpt_csp_policies[0..g_wpt_csp_count], raw_url));
 }
 
 fn wptAppendJsonEscaped(alloc: std.mem.Allocator, out: *OwnedBytes, s: []const u8) {
@@ -14130,7 +14200,7 @@ pub struct WptNativeRunner {
                             "style-src-elem",
                             "style-src-elem",
                             style_buf.items,
-                            false,
+                            true,
                         )?;
                     }
                 }
@@ -14143,6 +14213,97 @@ pub struct WptNativeRunner {
                 &pending_csp_events,
                 &pending_csp_pool,
             )?;
+
+            const allow_eval_all = wptAreAllPoliciesAllowEval(g_wpt_csp_policies[0..g_wpt_csp_count]);
+            const allow_js_url_all = wptAreAllPoliciesAllowJsUrl(g_wpt_csp_policies[0..g_wpt_csp_count]);
+            {
+                const g_csp_rt = ctx.getGlobal();
+                defer ctx.freeValue(g_csp_rt);
+                const orig_pol = g_wpt_csp_policies[0].raw_text;
+                const d_uri = wptDocBaseUrl();
+                * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_csp_orig_policy", JS_NewStringLen(ctx.raw_ctx, orig_pol.ptr, orig_pol.len));
+                * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_csp_doc_uri", JS_NewStringLen(ctx.raw_ctx, d_uri.ptr, d_uri.len));
+                * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_csp_allow_js_url", jsBool(allow_js_url_all));
+                const js_url_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckJsUrlCsp, "__capsurf_native_check_js_url_csp", 1, JS_CFUNC_generic, 0);
+                * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_native_check_js_url_csp", js_url_csp_fn);
+            }
+            if (!allow_eval_all) {
+                const eval_guard_js =
+                    "(function(g) {\n" ++
+                    "  var msg = \"Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script in the following Content Security Policy directive.\";\n" ++
+                    "  function isChildWindowActive() {\n" ++
+                    "    var stk = g.__capsurf_active_window_stack;\n" ++
+                    "    return Array.isArray(stk) && stk.length > 0 && stk[stk.length - 1] !== g;\n" ++
+                    "  }\n" ++
+                    "  if (typeof g.__capsurf_orig_eval !== 'function') g.__capsurf_orig_eval = g.eval;\n" ++
+                    "  if (typeof g.__capsurf_orig_Function !== 'function') g.__capsurf_orig_Function = g.Function;\n" ++
+                    "  var origEval = g.__capsurf_orig_eval;\n" ++
+                    "  function fireEvalSpv(sample) {\n" ++
+                    "    try {\n" ++
+                    "      var targetDoc = (typeof g.document !== 'undefined' && g.document) ? g.document : null;\n" ++
+                    "      var init = {\n" ++
+                    "        bubbles: true,\n" ++
+                    "        cancelable: false,\n" ++
+                    "        composed: true,\n" ++
+                    "        documentURI: g.__capsurf_csp_doc_uri || (targetDoc && targetDoc.baseURI) || '',\n" ++
+                    "        blockedURI: 'eval',\n" ++
+                    "        effectiveDirective: 'script-src',\n" ++
+                    "        violatedDirective: 'script-src',\n" ++
+                    "        originalPolicy: g.__capsurf_csp_orig_policy || '',\n" ++
+                    "        disposition: 'enforce',\n" ++
+                    "        sample: String(sample == null ? '' : sample).slice(0, 40),\n" ++
+                    "        statusCode: 200\n" ++
+                    "      };\n" ++
+                    "      var ev = (typeof g.SecurityPolicyViolationEvent === 'function') ? new g.SecurityPolicyViolationEvent('securitypolicyviolation', init) : ((typeof g.Event === 'function') ? new g.Event('securitypolicyviolation', { bubbles: true, composed: true }) : null);\n" ++
+                    "      if (ev) {\n" ++
+                    "        if (typeof g.SecurityPolicyViolationEvent !== 'function') {\n" ++
+                    "          for (var k in init) { try { ev[k] = init[k]; } catch (_ek) {} }\n" ++
+                    "        }\n" ++
+                    "        if (targetDoc && typeof targetDoc.dispatchEvent === 'function') targetDoc.dispatchEvent(ev);\n" ++
+                    "        else if (typeof g.dispatchEvent === 'function') g.dispatchEvent(ev);\n" ++
+                    "      }\n" ++
+                    "    } catch (_e) {}\n" ++
+                    "  }\n" ++
+                    "  g.eval = function(code) {\n" ++
+                    "    if (isChildWindowActive() && typeof origEval === 'function') return origEval.apply(this, arguments);\n" ++
+                    "    fireEvalSpv(code);\n" ++
+                    "    throw new g.EvalError(msg);\n" ++
+                    "  };\n" ++
+                    "  var origFn = g.__capsurf_orig_Function;\n" ++
+                    "  if (typeof origFn === 'function') {\n" ++
+                    "    var WrappedFn = function() {\n" ++
+                    "      if (isChildWindowActive()) return origFn.apply(this, arguments);\n" ++
+                    "      var sample = arguments.length > 0 ? arguments[arguments.length - 1] : '';\n" ++
+                    "      fireEvalSpv(sample);\n" ++
+                    "      throw new g.EvalError(msg);\n" ++
+                    "    };\n" ++
+                    "    WrappedFn.prototype = origFn.prototype;\n" ++
+                    "    try { origFn.prototype.constructor = WrappedFn; } catch (_ec) {}\n" ++
+                    "    g.Function = WrappedFn;\n" ++
+                    "  }\n" ++
+                    "  var origST = g.setTimeout;\n" ++
+                    "  if (typeof origST === 'function') {\n" ++
+                    "    g.setTimeout = function(fn) {\n" ++
+                    "      if (typeof fn === 'string') { fireEvalSpv(fn); return 0; }\n" ++
+                    "      return origST.apply(this, arguments);\n" ++
+                    "    };\n" ++
+                    "  }\n" ++
+                    "  var origSI = g.setInterval;\n" ++
+                    "  if (typeof origSI === 'function') {\n" ++
+                    "    g.setInterval = function(fn) {\n" ++
+                    "      if (typeof fn === 'string') { fireEvalSpv(fn); return 0; }\n" ++
+                    "      return origSI.apply(this, arguments);\n" ++
+                    "    };\n" ++
+                    "  }\n" ++
+                    "})(typeof globalThis !== 'undefined' ? globalThis : this);\n";
+                const eg_val = ctx.evalWithFilename(eval_guard_js, "<wpt-csp-eval-guard>");
+                if (jsIsException(eg_val)) {
+                    const exc = ctx.getException();
+                    ctx.freeValue(exc);
+                } else {
+                    ctx.freeValue(eg_val);
+                }
+            }
         }
 
         // 1d. HTML §6.6.6: Hide parser-inserted nonce attributes into [[CryptographicNonce]]

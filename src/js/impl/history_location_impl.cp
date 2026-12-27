@@ -792,6 +792,20 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
     const target_url = target_url_buf.items;
 
     if (hlAsciiStartsWithIgnoreCase(target_url, "javascript:")) {
+        const csp_chk = hlGetPropStr(ctx, global, "__capsurf_check_js_url_csp");
+        defer JS_FreeValue(ctx, csp_chk);
+        if (JS_IsFunction(ctx, csp_chk)) {
+            const doc_val = hlGetPropStr(ctx, global, "document");
+            defer JS_FreeValue(ctx, doc_val);
+            const url_val = jsNewString(ctx, target_url);
+            defer JS_FreeValue(ctx, url_val);
+            let chk_args: [2]JSValue = [doc_val, url_val];
+            const chk_res = hlClearException(ctx, JS_Call(ctx, csp_chk, global, 2, unsafe { @ptrCast(&chk_args[0]) }));
+            defer JS_FreeValue(ctx, chk_res);
+            if (!jsToBool(ctx, chk_res)) {
+                return jsUndefined();
+            }
+        }
         let raw_code = target_url[11..];
         if (hash_idx := std.mem.indexOfScalar(u8, raw_code, '#')) {
             raw_code = raw_code[0..hash_idx];

@@ -2405,6 +2405,19 @@ fn navMaybeResetFocus(ctx: *JSContext, nav_obj: JSValue, state_obj: JSValue) {
     }
     defer JS_FreeValue(ctx, doc);
 
+    // HTML Navigation API: skip focus reset if focus changed during the ongoing transition.
+    {
+        const start_v = unsafe { JS_GetPropertyStr(ctx, state_obj, "focusSeq") };
+        const cur_v = unsafe { JS_GetPropertyStr(ctx, doc, "_focusChangeSeq") };
+        let start_seq: i32 = 0;
+        let cur_seq: i32 = 0;
+        if (!jsIsUndefined(start_v) && !jsIsNull(start_v)) * = unsafe { JS_ToInt32(ctx, &start_seq, start_v) };
+        if (!jsIsUndefined(cur_v) && !jsIsNull(cur_v)) * = unsafe { JS_ToInt32(ctx, &cur_seq, cur_v) };
+        JS_FreeValue(ctx, start_v);
+        JS_FreeValue(ctx, cur_v);
+        if (cur_seq != start_seq) return;
+    }
+
     let focused_autofocus = false;
     const qsa = unsafe { JS_GetPropertyStr(ctx, doc, "querySelectorAll") };
     if (JS_IsFunction(ctx, qsa)) {
@@ -2757,9 +2770,20 @@ fn navPerformNavigation(
     const finished_p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf[0])) };
     const state_obj = JS_NewObject(ctx);
     const ev_fr = unsafe { JS_GetPropertyStr(ctx, ev, "_focusReset") };
+    let start_focus_seq: i32 = 0;
+    {
+        const doc_s = unsafe { JS_GetPropertyStr(ctx, realm_g, "document") };
+        if (doc_s.tag == JS_TAG_OBJECT) {
+            const sv = unsafe { JS_GetPropertyStr(ctx, doc_s, "_focusChangeSeq") };
+            if (!jsIsUndefined(sv) && !jsIsNull(sv)) * = unsafe { JS_ToInt32(ctx, &start_focus_seq, sv) };
+            JS_FreeValue(ctx, sv);
+        }
+        JS_FreeValue(ctx, doc_s);
+    }
     unsafe {
         * = JS_SetPropertyStr(ctx, state_obj, "pending", jsInt(0));
         * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(false));
+        * = JS_SetPropertyStr(ctx, state_obj, "focusSeq", jsInt(start_focus_seq));
         if (ev_fr.tag == JS_TAG_STRING) {
             * = JS_SetPropertyStr(ctx, state_obj, "focusReset", ev_fr);
         } else {

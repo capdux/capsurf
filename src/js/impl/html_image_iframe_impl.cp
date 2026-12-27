@@ -4235,7 +4235,8 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\    var ndScripts = globalThis.__capsurf_new_doc_scripts;
             \\    for (var ndi = 0; ndi < ndScripts.length; ndi++) {
             \\      try {
-            \\        new Function("window", "self", "globalThis", "location", "document", ndScripts[ndi]).call(win, win, win, win, win.location, doc);
+            \\        var _ndFn = (typeof globalThis.__capsurf_orig_Function === "function") ? globalThis.__capsurf_orig_Function : Function;
+            \\        new _ndFn("window", "self", "globalThis", "location", "document", ndScripts[ndi]).call(win, win, win, win, win.location, doc);
             \\      } catch (e) {}
             \\    }
             \\  }
@@ -4849,7 +4850,8 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\                "localStorage", "sessionStorage", "__capsurf_export_fn",
             \\                "__capsurf_scope", "__capsurf_wrap_eval"
             \\              ].concat(localKeys).concat(["with(__capsurf_scope){\n" + body + "\n}"]);
-            \\              return Function.apply(null, args);
+            \\              var _evalFnCtor = (typeof globalThis.__capsurf_orig_Function === "function") ? globalThis.__capsurf_orig_Function : Function;
+            \\              return _evalFnCtor.apply(null, args);
             \\            };
             \\            var trimmed = s.replace(/[\s;]+$/, "");
             \\            var efn = null;
@@ -4883,11 +4885,12 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\          };
             \\          var wrappedCode = "with(__capsurf_scope){\n" + rewritten.code + exportTail + "\n}";
             \\          var fn;
+            \\          var _iframeFnCtor = (typeof globalThis.__capsurf_orig_Function === "function") ? globalThis.__capsurf_orig_Function : Function;
             \\          try {
-            \\            fn = new Function("window", "document", "location", "fetch", "self", "globalThis", "addEventListener", "removeEventListener", "postMessage", "parent", "top", "frames", "frameElement", "origin", "localStorage", "sessionStorage", "__capsurf_export_fn", "__capsurf_scope", "__capsurf_wrap_eval", wrappedCode);
+            \\            fn = new _iframeFnCtor("window", "document", "location", "fetch", "self", "globalThis", "addEventListener", "removeEventListener", "postMessage", "parent", "top", "frames", "frameElement", "origin", "localStorage", "sessionStorage", "__capsurf_export_fn", "__capsurf_scope", "__capsurf_wrap_eval", wrappedCode);
             \\          } catch (_synErr) {
             \\            var fallbackCode = "with(__capsurf_scope){\n" + code + exportTail + "\n}";
-            \\            fn = new Function("window", "document", "location", "fetch", "self", "globalThis", "addEventListener", "removeEventListener", "postMessage", "parent", "top", "frames", "frameElement", "origin", "localStorage", "sessionStorage", "__capsurf_export_fn", "__capsurf_scope", "__capsurf_wrap_eval", fallbackCode);
+            \\            fn = new _iframeFnCtor("window", "document", "location", "fetch", "self", "globalThis", "addEventListener", "removeEventListener", "postMessage", "parent", "top", "frames", "frameElement", "origin", "localStorage", "sessionStorage", "__capsurf_export_fn", "__capsurf_scope", "__capsurf_wrap_eval", fallbackCode);
             \\          }
             \\          fn.call(win, win, doc, win.location, win.fetch, win, win, win.addEventListener.bind(win), win.removeEventListener.bind(win), win.postMessage.bind(win), win.parent, win.top, win.frames, win.frameElement, win.origin, lsVal, ssVal, globalThis.__capsurf_export_iframe_fn, scopeWin, wrapEval);
             \\          for (var vi2 = 0; vi2 < allTopVars.length; vi2++) {

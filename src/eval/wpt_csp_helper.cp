@@ -8,10 +8,13 @@
 import { Document, NodeId, NodeType, NULL_NODE } from "../dom/dom.cp";
 import {
     CspPolicy,
+    computeHashBase64,
+    isInlineScriptAllowed,
     isInlineEventHandlerAllowed,
     isStyleAttrAllowed,
     isImageAllowed,
     isEvalAllowed,
+    isSourceAllowed,
 } from "../net/csp.cp";
 import {
     JSContext,
@@ -43,6 +46,143 @@ pub fn wptAreAllPoliciesAllowEval(policies: []const CspPolicy): bool {
         if (!isEvalAllowed(&policies[i])) return false;
     }
     return true;
+}
+
+pub fn wptAreAllPoliciesAllowJsUrl(policies: []const CspPolicy): bool {
+    let i: usize = 0;
+    while (i < policies.len) : (i += 1) {
+        if (!isInlineScriptAllowed(&policies[i], "", "")) return false;
+    }
+    return true;
+}
+
+fn wptPolicyAllowsJsUrl(policy: *const CspPolicy, js_url: []const u8): bool {
+    if (js_url.len == 0) return isInlineScriptAllowed(policy, "", "");
+
+    let primary_idx: usize? = null;
+    let fallback1_idx: usize? = null;
+    let fallback2_idx: usize? = null;
+    let di: usize = 0;
+    while (di < policy.directive_count) : (di += 1) {
+        const dname = policy.directives[di].name;
+        if (std.ascii.eqlIgnoreCase(dname, "script-src-elem")) {
+            primary_idx = di;
+            break;
+        } else if (std.ascii.eqlIgnoreCase(dname, "script-src")) {
+            fallback1_idx = di;
+        } else if (std.ascii.eqlIgnoreCase(dname, "default-src")) {
+            fallback2_idx = di;
+        }
+    }
+    const dir_idx_opt: usize? = primary_idx ?? fallback1_idx ?? fallback2_idx;
+    if (dir_idx_opt == null) return true;
+    const dir = &policy.directives[dir_idx_opt.?];
+    if (dir.count == 0) return false;
+
+    let has_unsafe_inline = false;
+    let has_unsafe_hashes = false;
+    let has_nonce_or_hash = false;
+    let matched_hash = false;
+    let b64_buf: [128]u8 = [0; 128];
+
+    let i: usize = 0;
+    while (i < dir.count) : (i += 1) {
+        const src = dir.values[i];
+        if (std.ascii.eqlIgnoreCase(src, "'unsafe-inline'")) {
+            has_unsafe_inline = true;
+        } else if (std.ascii.eqlIgnoreCase(src, "'unsafe-hashes'")) {
+            has_unsafe_hashes = true;
+        } else {
+            const inner = if (src.len >= 2 && src[0] == '\'' && src[src.len - 1] == '\'')
+                src[1 .. src.len - 1]
+            else
+                src;
+            if (inner.len > 6 && std.ascii.eqlIgnoreCase(inner[0..6], "nonce-")) {
+                has_nonce_or_hash = true;
+            } else if ((inner.len > 7 && std.ascii.eqlIgnoreCase(inner[0..7], "sha256-")) ||
+                (inner.len > 7 && std.ascii.eqlIgnoreCase(inner[0..7], "sha384-")) ||
+                (inner.len > 7 && std.ascii.eqlIgnoreCase(inner[0..7], "sha512-")))
+            {
+                has_nonce_or_hash = true;
+                if (!matched_hash) {
+                    if (dash := std.mem.indexOfScalar(u8, inner, '-')) {
+                        const algo = inner[0..dash];
+                        const expected = inner[dash + 1 ..];
+                        if (actual := computeHashBase64(algo, js_url, &b64_buf)) {
+                            if (std.mem.eql(u8, actual, expected)) {
+                                matched_hash = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (has_unsafe_hashes && matched_hash) return true;
+    return has_unsafe_inline && !has_nonce_or_hash;
+}
+
+pub fn wptAreAllPoliciesAllowJsUrlWithTarget(policies: []const CspPolicy, js_url: []const u8): bool {
+    let i: usize = 0;
+    while (i < policies.len) : (i += 1) {
+        if (!wptPolicyAllowsJsUrl(&policies[i], js_url)) return false;
+    }
+    return true;
+}
+
+fn wptMatchesOrigin(doc_origin: []const u8, target_url: []const u8): bool {
+    if (doc_origin.len == 0) return false;
+    if (target_url.len < doc_origin.len) return false;
+    if (!std.ascii.startsWithIgnoreCase(target_url, doc_origin)) return false;
+    if (target_url.len == doc_origin.len) return true;
+    const ch = target_url[doc_origin.len];
+    return ch == '/' || ch == '?' || ch == '#';
+}
+
+pub fn wptIsExternalStyleAllowed(
+    policy: *const CspPolicy,
+    doc_origin: []const u8,
+    target_url: []const u8,
+    nonce: []const u8,
+): bool {
+    let primary_idx: usize? = null;
+    let fallback1_idx: usize? = null;
+    let fallback2_idx: usize? = null;
+    let di: usize = 0;
+    while (di < policy.directive_count) : (di += 1) {
+        const dname = policy.directives[di].name;
+        if (std.ascii.eqlIgnoreCase(dname, "style-src-elem")) {
+            primary_idx = di;
+            break;
+        } else if (std.ascii.eqlIgnoreCase(dname, "style-src")) {
+            fallback1_idx = di;
+        } else if (std.ascii.eqlIgnoreCase(dname, "default-src")) {
+            fallback2_idx = di;
+        }
+    }
+    const dir_idx_opt: usize? = primary_idx ?? fallback1_idx ?? fallback2_idx;
+    if (dir_idx_opt == null) return true;
+    const dir_idx = dir_idx_opt.?;
+    const dir = &policy.directives[dir_idx];
+    if (dir.count == 0) return false;
+
+    let vi: usize = 0;
+    while (vi < dir.count) : (vi += 1) {
+        const src = dir.values[vi];
+        if (std.ascii.eqlIgnoreCase(src, "'none'")) continue;
+        if (std.ascii.eqlIgnoreCase(src, "'self'")) {
+            if (wptMatchesOrigin(doc_origin, target_url)) return true;
+            continue;
+        }
+        if (nonce.len > 0 && src.len > 8 && std.ascii.startsWithIgnoreCase(src, "'nonce-") && src[src.len - 1] == '\'') {
+            const expected = src[7 .. src.len - 1];
+            if (std.mem.eql(u8, expected, nonce)) return true;
+            continue;
+        }
+    }
+
+    return isSourceAllowed(policy, dir.name, target_url);
 }
 
 pub fn wptQueueCspEvent(
@@ -305,6 +445,59 @@ pub fn wptEnforceAndCollectCspAttrs(
                             "",
                             true,
                         )?;
+                    }
+                }
+            }
+        }
+
+        // 4. style-src-elem: <link rel="stylesheet" href="..."> elements
+        if (std.ascii.eqlIgnoreCase(doc.nodes.items[ni].tag_name, "link")) {
+            if (rel_attr := doc.getAttribute(nid, "rel")) {
+                let has_stylesheet = false;
+                let has_alternate = false;
+                let rit = std.mem.tokenizeAny(u8, rel_attr, " \t\r\n");
+                while (rtok := rit.next()) {
+                    if (std.ascii.eqlIgnoreCase(rtok, "stylesheet")) {
+                        has_stylesheet = true;
+                    } else if (std.ascii.eqlIgnoreCase(rtok, "alternate")) {
+                        has_alternate = true;
+                    }
+                }
+                const is_alt_enabled = has_alternate && (doc.getAttribute(nid, "data-capsurf-alt-enabled") != null);
+                if (has_stylesheet && (!has_alternate || is_alt_enabled)) {
+                    if (raw_href := doc.getAttribute(nid, "href")) {
+                        const trimmed = std.mem.trim(u8, raw_href, " \t\r\n");
+                        if (trimmed.len > 0) {
+                            const resolved = wptCspResolveUrl(doc_base, trimmed, &resolved_buf);
+                            const link_nonce = doc.getCryptographicNonce(nid);
+                            let style_allowed = true;
+                            let lpi: usize = 0;
+                            while (lpi < policies.len) : (lpi += 1) {
+                                if (!wptIsExternalStyleAllowed(&policies[lpi], doc_origin, resolved, link_nonce)) {
+                                    style_allowed = false;
+                                    break;
+                                }
+                            }
+                            if (!style_allowed) {
+                                doc.setAttribute(nid, "data-capsurf-style-disabled", "1");
+                                const report_uri: []const u8 = if (std.ascii.startsWithIgnoreCase(resolved, "data:"))
+                                    "data"
+                                else if (std.ascii.startsWithIgnoreCase(resolved, "blob:"))
+                                    "blob"
+                                else
+                                    resolved;
+                                wptQueueCspEvent(
+                                    events,
+                                    pool,
+                                    nid,
+                                    report_uri,
+                                    "style-src-elem",
+                                    "style-src-elem",
+                                    "",
+                                    true,
+                                )?;
+                            }
+                        }
                     }
                 }
             }
