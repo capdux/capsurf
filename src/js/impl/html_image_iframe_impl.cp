@@ -3849,6 +3849,8 @@ fn iiCreateIframePlaceholderDoc(ctx: *JSContext, doc_url: []const u8, iframe_el:
     unsafe { * = JS_SetPropertyStr(ctx, doc, "_url", JS_DupValue(ctx, url_v)); }
     unsafe { * = JS_SetPropertyStr(ctx, doc, "_documentURI", JS_DupValue(ctx, url_v)); }
     unsafe { * = JS_SetPropertyStr(ctx, doc, "baseURI", JS_DupValue(ctx, url_v)); }
+    * = JS_DefinePropertyValueStr(ctx, doc, "URL", JS_DupValue(ctx, url_v), JS_PROP_C_W_E);
+    * = JS_DefinePropertyValueStr(ctx, doc, "documentURI", JS_DupValue(ctx, url_v), JS_PROP_C_W_E);
     const base_atom = unsafe { JS_NewAtom(ctx, "_baseUrl") };
     * = JS_DefinePropertyValueStr(ctx, doc, "_baseUrl", url_v, JS_PROP_C_W_E);
     JS_FreeAtom(ctx, base_atom);
@@ -8691,7 +8693,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  var isJsUrlEarly = typeof resolvedUrl === "string" && resolvedUrl.trim().toLowerCase().startsWith("javascript:");
             \\  if (isJsUrlEarly) {
             \\    var jsCspDoc = (iframeEl._contentWindow && iframeEl._contentWindow.document) || iframeEl._contentDocument || iframeEl.ownerDocument || globalThis.document;
-            \\    if (typeof globalThis.__capsurf_check_js_url_csp === "function" && !globalThis.__capsurf_check_js_url_csp(jsCspDoc, resolvedUrl.trim())) {
+            \\    if (typeof globalThis.__capsurf_check_js_url_csp === "function" && !globalThis.__capsurf_check_js_url_csp(jsCspDoc, resolvedUrl.trim(), iframeEl)) {
             \\      return;
             \\    }
             \\    var ttNavCheck = globalThis.__capsurf_native_check_js_url_tt;

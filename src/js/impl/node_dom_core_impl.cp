@@ -2332,8 +2332,8 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                                         n_val = nodeGetAttr(ctx, node, "nonce");
                                     }
                                     const empty_int = jsNewString(ctx, "");
-                                    let cargs: [5]JSValue = [jsBool(true), code_val, n_val, empty_int, jsBool(false)];
-                                    const cr = unsafe { JS_Call(ctx, csp_inl_fn, g, 5, @ptrCast(&cargs[0])) };
+                                    let cargs: [6]JSValue = [jsBool(true), code_val, n_val, empty_int, jsBool(false), node];
+                                    const cr = unsafe { JS_Call(ctx, csp_inl_fn, g, 6, @ptrCast(&cargs[0])) };
                                     JS_FreeValue(ctx, n_val);
                                     JS_FreeValue(ctx, empty_int);
                                     if (jsIsException(cr)) {

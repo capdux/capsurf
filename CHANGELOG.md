@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3052 (2026-12-28) — 🏆 **`CSP` 三线齐升（+5 子测试）！`script-sample` `5/6`、`script-sample-no-opt-in` `3/4`、`auxiliary-blank-document` `2/3`！**
+- `src/eval/wpt_native_runner.cp` + `src/js/impl/node_dom_core_impl.cp`：新增 `wptDispatchCspViolationWithTarget`，`__capsurf_native_check_script_csp` 透传第 6 参数 `<script>` 元素作为 SPV 派发目标（保持 `bubbles: true`）。
+- `src/js/impl/html_image_iframe_impl.cp`：`__capsurf_check_js_url_csp` 补传第 3 参数 `iframeEl`；`iiCreateIframePlaceholderDoc` 同步覆盖自有 `"URL"` 与 `"documentURI"` 为占位文档 `eff_url`（`"about:blank"`）。
+- **`content-security-policy/securitypolicyviolation/script-sample.html`** **`3/6 -> 5/6`**、**`script-sample-no-opt-in.html`** **`1/4 -> 3/4`**、**`inheritance/auxiliary-blank-document.html`** **`1/3 -> 2/3`**（4/4 回归全绿零回归）。
+- `test/stats.db`：`wpt-tier1` **1,707 / 1,935 (88.22%)** | 子测试 **`7,271 / 9,059` (80.26%)** | `content-security-policy` **219 / 245 (89.39%, 468/567)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3051 (2026-12-28) — **`CSP` `script-sample` `3/6` + `script-sample-no-opt-in` `0/4 -> 1/4`！`wpt-tier1` `7,266 / 9,059 (80.21%)`！**
 - `src/eval/wpt_native_runner.cp`：`__capsurf_check_js_url_csp` 新增 `cspHasReportSample` 与可选 `targetEl` 参数；`fireEvalSpv` 仅在违反策略含 `'report-sample'` 时填 `sample`；**`content-security-policy/securitypolicyviolation/script-sample-no-opt-in.html`** **`0/4 -> 1/4`**、`script-sample.html` **`3/6`**、`source-file.html` 保持 **`17/17 PASS`**。
 - `test/stats.db`：`wpt-tier1` **1,707 / 1,935 (88.22%)** | 子测试 **`7,266 / 9,059` (80.21%)** | `content-security-policy` **219 / 245 (89.39%, 463/567)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。

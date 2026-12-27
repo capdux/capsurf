@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3052 (2026-12-28) — **`CSP` 三线齐升（+5 子测试，`CSP` `468/567`）**
+- 打通 `<script>` 与 `<iframe>` `javascript:` URL 的 `targetEl` SPV 事件派发（`script-sample` `5/6`、`script-sample-no-opt-in` `3/4`，各仅剩运行期 `onclick` 事件处理器 1 项）；修复 `iiCreateIframePlaceholderDoc` 遗留自有 `"URL"` / `"documentURI"` 遮蔽问题（`auxiliary-blank-document` `2/3`）。
+
 ### Phase 3051 (2026-12-28) — **`CSP` `report-sample` 校验上线（`CSP` 子测试 `463/567`）**
 - `fireEvalSpv` 与 `__capsurf_check_js_url_csp` 接入 `cspHasReportSample` 并支持 `targetEl` 派发目标，收复 `script-sample-no-opt-in` 的 `eval()-alikes` 子测试。
 

@@ -6736,7 +6736,7 @@ fn wptCspStripUrlForReport(url: []const u8, buf: []u8): []const u8 {
     return no_frag;
 }
 
-fn wptDispatchCspViolationWithLoc(
+fn wptDispatchCspViolationWithTarget(
     raw_ctx: *JSContext,
     blocked_uri: []const u8,
     effective_dir: []const u8,
@@ -6746,6 +6746,7 @@ fn wptDispatchCspViolationWithLoc(
     is_report_only: bool,
     line_number: u32,
     col_number: u32,
+    target_el: JSValue,
 ) {
     if (g_wpt_csp_count == 0 && g_wpt_csp_ro_count == 0) return;
     const g_obj = JS_GetGlobalObject(raw_ctx);
@@ -6774,6 +6775,11 @@ fn wptDispatchCspViolationWithLoc(
     * = JS_SetPropertyStr(raw_ctx, g_obj, "__capsurf_spv_disp", v_disp);
     * = JS_SetPropertyStr(raw_ctx, g_obj, "__capsurf_spv_line", jsInt(@as(i32, @intCast(line_number))));
     * = JS_SetPropertyStr(raw_ctx, g_obj, "__capsurf_spv_col", jsInt(@as(i32, @intCast(col_number))));
+    if (target_el.tag == JS_TAG_OBJECT) {
+        * = JS_SetPropertyStr(raw_ctx, g_obj, "__capsurf_spv_target", JS_DupValue(raw_ctx, target_el));
+    } else {
+        * = JS_SetPropertyStr(raw_ctx, g_obj, "__capsurf_spv_target", jsUndefined());
+    }
 
     const dispatch_js =
         "(function(g) {\n" ++
@@ -6811,7 +6817,9 @@ fn wptDispatchCspViolationWithLoc(
         "    } else {\n" ++
         "      return;\n" ++
         "    }\n" ++
-        "    var tgt = (typeof g.document !== 'undefined' && g.document && typeof g.document.dispatchEvent === 'function') ? g.document : g;\n" ++
+        "    var tgt = (g.__capsurf_spv_target && typeof g.__capsurf_spv_target === 'object' && typeof g.__capsurf_spv_target.dispatchEvent === 'function')\n" ++
+        "      ? g.__capsurf_spv_target\n" ++
+        "      : ((typeof g.document !== 'undefined' && g.document && typeof g.document.dispatchEvent === 'function') ? g.document : g);\n" ++
         "    if (tgt && typeof tgt.dispatchEvent === 'function') tgt.dispatchEvent(ev);\n" ++
         "  } catch (_e) {} finally {\n" ++
         "    delete g.__capsurf_spv_blocked;\n" ++
@@ -6823,10 +6831,25 @@ fn wptDispatchCspViolationWithLoc(
         "    delete g.__capsurf_spv_disp;\n" ++
         "    delete g.__capsurf_spv_line;\n" ++
         "    delete g.__capsurf_spv_col;\n" ++
+        "    delete g.__capsurf_spv_target;\n" ++
         "  }\n" ++
         "})(globalThis);\n";
     const rv = JS_Eval(raw_ctx, dispatch_js.ptr, dispatch_js.len, "<wpt-csp-violation>", 0);
     JS_FreeValue(raw_ctx, rv);
+}
+
+fn wptDispatchCspViolationWithLoc(
+    raw_ctx: *JSContext,
+    blocked_uri: []const u8,
+    effective_dir: []const u8,
+    violated_dir: []const u8,
+    sample: []const u8,
+    orig_policy: []const u8,
+    is_report_only: bool,
+    line_number: u32,
+    col_number: u32,
+) {
+    wptDispatchCspViolationWithTarget(raw_ctx, blocked_uri, effective_dir, violated_dir, sample, orig_policy, is_report_only, line_number, col_number, jsUndefined());
 }
 
 fn wptDispatchCspViolationEx(
@@ -10818,6 +10841,7 @@ fn wptMakeHttpMetaJson(
     defer if (i_ptr != null) JS_FreeCString(raw_ctx, i_ptr);
 
     const is_parser_inserted = argc >= 5 && unsafe { jsToBool(raw_ctx, argv[4]) };
+    const target_el: JSValue = if (argc >= 6) unsafe { argv[5] } else jsUndefined();
 
     let allowed = true;
     let pi: usize = 0;
@@ -10831,7 +10855,7 @@ fn wptMakeHttpMetaJson(
             allowed = false;
             const b_uri: []const u8 = if (is_inline) "inline" else target_or_code;
             const samp: []const u8 = if (is_inline && std.mem.indexOf(u8, g_wpt_csp_policies[pi].raw_text, "report-sample") != null) target_or_code else "";
-            wptDispatchCspViolationEx(raw_ctx, b_uri, "script-src-elem", "script-src-elem", samp, g_wpt_csp_policies[pi].raw_text, false);
+            wptDispatchCspViolationWithTarget(raw_ctx, b_uri, "script-src-elem", "script-src-elem", samp, g_wpt_csp_policies[pi].raw_text, false, 0, 0, target_el);
         }
     }
 
@@ -10845,7 +10869,7 @@ fn wptMakeHttpMetaJson(
         if (!ro_ok) {
             const b_uri: []const u8 = if (is_inline) "inline" else target_or_code;
             const samp: []const u8 = if (is_inline && std.mem.indexOf(u8, g_wpt_csp_ro_policies[rpi].raw_text, "report-sample") != null) target_or_code else "";
-            wptDispatchCspViolationEx(raw_ctx, b_uri, "script-src-elem", "script-src-elem", samp, g_wpt_csp_ro_policies[rpi].raw_text, true);
+            wptDispatchCspViolationWithTarget(raw_ctx, b_uri, "script-src-elem", "script-src-elem", samp, g_wpt_csp_ro_policies[rpi].raw_text, true, 0, 0, target_el);
         }
     }
     return jsBool(allowed);
