@@ -1124,8 +1124,26 @@ fn deExtractOptCustomElementRegistry(ctx: *JSContext, global: JSValue, opts_arg:
     const is_svg_ns = has_ns && std.mem.eql(u8, ns_slice, DE_SVG_NS);
     const is_mathml_ns = has_ns && std.mem.eql(u8, ns_slice, "http://www.w3.org/1998/Math/MathML");
 
+    let has_is_opt = false;
+    let is_opt_val = jsNull();
+    defer if (has_is_opt) JS_FreeValue(ctx, is_opt_val);
+    if (deIsObj(opts_arg)) {
+        const is_v = JS_GetPropertyStr(ctx, opts_arg, "is");
+        if (jsIsException(is_v)) return is_v;
+        if (!jsIsUndefined(is_v) && !jsIsNull(is_v)) {
+            const is_s = deToOwnedSlice(ctx, arena, is_v) catch {
+                JS_FreeValue(ctx, is_v);
+                return jsException();
+            };
+            has_is_opt = true;
+            is_opt_val = jsNewString(ctx, is_s);
+            unsafe { arena.free(is_s); }
+        }
+        JS_FreeValue(ctx, is_v);
+    }
+
     let el = jsUndefined();
-    if (argc >= 3) {
+    if (argc >= 3 && is_html_ns && !has_is_opt) {
         let ns_args3: [3]JSValue = [ns_arg, tag_arg, opts_arg];
         el = JS_Call(ctx, orig_ns, this_val, 3, &ns_args3);
     } else {
@@ -1139,7 +1157,7 @@ fn deExtractOptCustomElementRegistry(ctx: *JSContext, global: JSValue, opts_arg:
     if (!jsToBool(ctx, el) && deIsObj(this_val)) {
         if (deIsObj(gdoc) && !deSameObj(this_val, gdoc)) {
             JS_FreeValue(ctx, el);
-            if (argc >= 3) {
+            if (argc >= 3 && is_html_ns && !has_is_opt) {
                 let ns_args3: [3]JSValue = [ns_arg, tag_arg, opts_arg];
                 el = JS_Call(ctx, orig_ns, gdoc, 3, &ns_args3);
             } else {
@@ -1158,20 +1176,25 @@ fn deExtractOptCustomElementRegistry(ctx: *JSContext, global: JSValue, opts_arg:
             * = JS_DefinePropertyValueStr(ctx, el, "_hasCustomElementRegistry", jsBool(true), DE_PROP_C_W);
             * = JS_DefinePropertyValueStr(ctx, el, "_customElementRegistry", JS_DupValue(ctx, opt_cer.cer), DE_PROP_C_W);
         }
+        const local_lower = deAsciiLowerAlloc(arena, local_slice) catch return jsException();
+        defer unsafe { arena.free(local_lower); }
+        const local_is_lower = std.mem.eql(u8, local_slice, local_lower);
+        const defer_html_prefix = is_html_ns && local_is_lower && has_prefix;
+
         * = JS_SetPropertyStr(ctx, el, "_namespaceURI", JS_DupValue(ctx, ns_val));
-        if (has_prefix) {
+        if (has_prefix && !defer_html_prefix) {
             * = JS_SetPropertyStr(ctx, el, "_prefix", jsNewString(ctx, prefix_slice));
         } else {
             * = JS_SetPropertyStr(ctx, el, "_prefix", jsNull());
         }
-        * = JS_SetPropertyStr(ctx, el, "_qname", jsNewString(ctx, qname));
+        if (defer_html_prefix) {
+            * = JS_SetPropertyStr(ctx, el, "_qname", jsNewString(ctx, local_slice));
+        } else {
+            * = JS_SetPropertyStr(ctx, el, "_qname", jsNewString(ctx, qname));
+        }
         * = JS_SetPropertyStr(ctx, el, "_viaNS", jsBool(true));
         * = JS_SetPropertyStr(ctx, el, "_localNameOverride", jsNewString(ctx, local_slice));
         deDefineValuePropSafe(ctx, global, el, "namespaceURI", ns_val, true, true, true);
-
-        const local_lower = deAsciiLowerAlloc(arena, local_slice) catch return jsException();
-        defer unsafe { arena.free(local_lower); }
-        const local_is_lower = std.mem.eql(u8, local_slice, local_lower);
 
         if (!is_html_ns || has_prefix || !local_is_lower) {
             deWeakSetDelete(ctx, up_set, el);
@@ -1275,7 +1298,74 @@ fn deExtractOptCustomElementRegistry(ctx: *JSContext, global: JSValue, opts_arg:
                 }
             }
             let upgraded_ce = false;
-            if (!skip_ce_lookup && deIsObj(registry)) {
+            if (has_is_opt) {
+                * = JS_DefinePropertyValueStr(ctx, el, "_isValue", JS_DupValue(ctx, is_opt_val), DE_PROP_C_W);
+            }
+            if (!skip_ce_lookup && has_is_opt) {
+                const get_def = deGetGlobalOrFallback(ctx, global, "__capsurf_getCustomElementDefinition");
+                if (JS_IsFunction(ctx, get_def)) {
+                    let ed = jsNull();
+                    if (deIsObj(registry)) {
+                        let d_args: [2]JSValue = [is_opt_val, registry];
+                        ed = deClearException(ctx, JS_Call(ctx, get_def, jsUndefined(), 2, &d_args));
+                    } else {
+                        let d_args: [1]JSValue = [is_opt_val];
+                        ed = deClearException(ctx, JS_Call(ctx, get_def, jsUndefined(), 1, &d_args));
+                    }
+                    if (deIsObj(ed)) {
+                        const ext_v = JS_GetPropertyStr(ctx, ed, "extendsTag");
+                        let ext_matches = false;
+                        if (deIsStr(ext_v)) {
+                            const es = deToOwnedSlice(ctx, arena, ext_v) catch "";
+                            if (es.len > 0) {
+                                ext_matches = std.mem.eql(u8, es, local_slice);
+                                unsafe { arena.free(es); }
+                            }
+                        }
+                        JS_FreeValue(ctx, ext_v);
+                        if (ext_matches) {
+                            const ctor = JS_GetPropertyStr(ctx, ed, "constructor");
+                            if (JS_IsFunction(ctx, ctor)) {
+                                const cproto = JS_GetPropertyStr(ctx, ctor, "prototype");
+                                const already = deIsObj(cproto) && deIsInstanceOf(ctx, cproto, el);
+                                if (!already) {
+                                    deWeakSetAdd(ctx, up_set, el);
+                                    const up_ce = deGetGlobalOrFallback(ctx, global, "upgradeCustomElement");
+                                    if (JS_IsFunction(ctx, up_ce)) {
+                                        const opts = JS_NewObject(ctx);
+                                        * = JS_SetPropertyStr(ctx, opts, "tagName", JS_GetPropertyStr(ctx, ed, "name"));
+                                        * = JS_SetPropertyStr(ctx, opts, "is", JS_DupValue(ctx, is_opt_val));
+                                        let uargs: [3]JSValue = [el, ctor, opts];
+                                        JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, up_ce, jsUndefined(), 3, &uargs)));
+                                        JS_FreeValue(ctx, opts);
+                                    } else {
+                                        if (deIsObj(cproto)) {
+                                            * = JS_SetPrototype(ctx, el, cproto);
+                                        }
+                                        const hel = deGetGlobalOrFallback(ctx, global, "HTMLElement");
+                                        if (deIsObj(hel) || JS_IsFunction(ctx, hel)) {
+                                            * = JS_SetPropertyStr(ctx, hel, "_upgradeTarget", JS_DupValue(ctx, el));
+                                        }
+                                        let empty: [0]JSValue = [];
+                                        JS_FreeValue(ctx, deClearException(ctx, JS_CallConstructor(ctx, ctor, 0, &empty)));
+                                        if (deIsObj(hel) || JS_IsFunction(ctx, hel)) {
+                                            * = JS_SetPropertyStr(ctx, hel, "_upgradeTarget", jsNull());
+                                        }
+                                        JS_FreeValue(ctx, hel);
+                                    }
+                                    JS_FreeValue(ctx, up_ce);
+                                }
+                                upgraded_ce = true;
+                                is_custom_el_ns = true;
+                                JS_FreeValue(ctx, cproto);
+                            }
+                            JS_FreeValue(ctx, ctor);
+                        }
+                    }
+                    JS_FreeValue(ctx, ed);
+                }
+                JS_FreeValue(ctx, get_def);
+            } else if (!skip_ce_lookup && deIsObj(registry)) {
                 const get_fn = JS_GetPropertyStr(ctx, registry, "get");
                 if (JS_IsFunction(ctx, get_fn)) {
                     const tag_js = jsNewString(ctx, local_slice);
@@ -1326,6 +1416,11 @@ fn deExtractOptCustomElementRegistry(ctx: *JSContext, global: JSValue, opts_arg:
                 JS_FreeValue(ctx, el);
                 el = up_el;
             }
+        }
+
+        if (defer_html_prefix) {
+            * = JS_SetPropertyStr(ctx, el, "_prefix", jsNewString(ctx, prefix_slice));
+            * = JS_SetPropertyStr(ctx, el, "_qname", jsNewString(ctx, qname));
         }
 
         if (is_html_ns && std.mem.eql(u8, local_slice, "script")) {

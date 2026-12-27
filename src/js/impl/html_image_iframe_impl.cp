@@ -7159,6 +7159,54 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\          } catch (e) {}
             \\        }
             \\        try {
+            \\          var _swCw = iframeEl._contentWindow;
+            \\          if (_swCw && typeof _swCw === "object") {
+            \\            var _nextSwGen = (Number(globalThis.__capsurf_sw_gen) || 0) + 1;
+            \\            globalThis.__capsurf_sw_gen = _nextSwGen;
+            \\            try { _swCw._swDocLoadGen = _nextSwGen; } catch (_eSwGen) {}
+            \\            var _isDataNav = Boolean(resolvedUrl && String(resolvedUrl).toLowerCase().startsWith("data:"));
+            \\            if (_isDataNav) {
+            \\              var _rawNav = _swCw._unmaskedNav || _swCw.navigator;
+            \\              if (_rawNav && typeof _rawNav === "object") {
+            \\                try { _swCw._unmaskedNav = _rawNav; } catch (_eUnm) {}
+            \\                try { delete _rawNav.serviceWorker; } catch (_eDelSw) {}
+            \\                if (typeof Proxy === "function" && "serviceWorker" in _rawNav) {
+            \\                  var _maskedNav = new Proxy(_rawNav, {
+            \\                    has: function (t, prop) {
+            \\                      if (prop === "serviceWorker") return false;
+            \\                      return prop in t;
+            \\                    },
+            \\                    get: function (t, prop) {
+            \\                      if (prop === "serviceWorker") return undefined;
+            \\                      var v = Reflect.get(t, prop, t);
+            \\                      return typeof v === "function" ? v.bind(t) : v;
+            \\                    },
+            \\                    getOwnPropertyDescriptor: function (t, prop) {
+            \\                      if (prop === "serviceWorker") return undefined;
+            \\                      return Reflect.getOwnPropertyDescriptor(t, prop);
+            \\                    },
+            \\                    ownKeys: function (t) {
+            \\                      return Reflect.ownKeys(t).filter(function (k) { return k !== "serviceWorker"; });
+            \\                    }
+            \\                  });
+            \\                  try {
+            \\                    Object.defineProperty(_swCw, "navigator", { value: _maskedNav, writable: true, enumerable: true, configurable: true });
+            \\                  } catch (_eDefMn) {
+            \\                    _swCw.navigator = _maskedNav;
+            \\                  }
+            \\                }
+            \\              }
+            \\            } else if (_swCw._unmaskedNav) {
+            \\              try {
+            \\                Object.defineProperty(_swCw, "navigator", { value: _swCw._unmaskedNav, writable: true, enumerable: true, configurable: true });
+            \\              } catch (_eResNav) {
+            \\                _swCw.navigator = _swCw._unmaskedNav;
+            \\              }
+            \\              try { delete _swCw._unmaskedNav; } catch (_eDelUnm) {}
+            \\            }
+            \\          }
+            \\        } catch (_eSwNav) {}
+            \\        try {
             \\          var parentDoc = iframeEl.ownerDocument;
             \\          var parentFsAllowed = !(parentDoc && parentDoc.fullscreenEnabled === false);
             \\          var isCrossOriginForFs = Boolean(iframeEl._opaqueSandbox);

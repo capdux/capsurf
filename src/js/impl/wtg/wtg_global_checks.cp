@@ -1221,7 +1221,7 @@ pub fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\    var origElRemove = g.Element.prototype.remove;
         \\    Object.defineProperty(g.Element.prototype, "remove", {
         \\      value: function remove() {
-        \\        var cw = (this && this.tagName === "IFRAME") ? this._contentWindow : null;
+        \\        var cw = (this && this.nodeType === 1 && this.tagName === "IFRAME") ? this._contentWindow : null;
         \\        var r = origElRemove.apply(this, arguments);
         \\        if (cw) cleanupIframeObjProto(cw);
         \\        return r;
@@ -1234,7 +1234,7 @@ pub fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\    Object.defineProperty(g.Node.prototype, "appendChild", {
         \\      value: function appendChild(child) {
         \\        var r = origAppendChild.apply(this, arguments);
-        \\        if (child && child.tagName === "IFRAME" && child._contentWindow) fixIframeWindow(child._contentWindow);
+        \\        if (child && child.nodeType === 1 && child.tagName === "IFRAME" && child._contentWindow) fixIframeWindow(child._contentWindow);
         \\        return r;
         \\      },
         \\      writable: true, enumerable: true, configurable: true
@@ -1247,7 +1247,7 @@ pub fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\        var r = origElAppend.apply(this, arguments);
         \\        for (var ai = 0; ai < arguments.length; ai++) {
         \\          var a = arguments[ai];
-        \\          if (a && a.tagName === "IFRAME" && a._contentWindow) fixIframeWindow(a._contentWindow);
+        \\          if (a && a.nodeType === 1 && a.tagName === "IFRAME" && a._contentWindow) fixIframeWindow(a._contentWindow);
         \\        }
         \\        return r;
         \\      },

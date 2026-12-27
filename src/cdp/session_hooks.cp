@@ -2793,13 +2793,14 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.bubbles = Boolean(init && init.bubbles);\n" ++
     "    this.cancelable = Boolean(init && init.cancelable);\n" ++
     "    this.defaultPrevented = false;\n" ++
+    "    this._stopImmediatePropagation = false;\n" ++
     "    this._trusted = Boolean(init && init._trusted);\n" ++
     "    this.target = null; this.currentTarget = null; this.srcElement = null;\n" ++
     "  }\n" ++
     "  Object.defineProperty(Event.prototype, 'isTrusted', { get: function() { return Boolean(this._trusted); }, configurable: false, enumerable: true });\n" ++
     "  Event.prototype.preventDefault = function() { if (this.cancelable) this.defaultPrevented = true; };\n" ++
     "  Event.prototype.stopPropagation = function() {};\n" ++
-    "  Event.prototype.stopImmediatePropagation = function() {};\n" ++
+    "  Event.prototype.stopImmediatePropagation = function() { this._stopImmediatePropagation = true; };\n" ++
     "  g.Event = Event;\n" ++
     "  function MessageEvent(type, init) {\n" ++
     "    Event.call(this, type, init);\n" ++
@@ -3045,6 +3046,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  FetchEvent.prototype.respondWith = function(r) {\n" ++
     "    if (this._dispatchDone || this._respondWithCalled) throw new DOMException(\"Failed to execute 'respondWith' on 'FetchEvent': The fetch event has already been responded to.\", 'InvalidStateError');\n" ++
     "    this._respondWithCalled = true;\n" ++
+    "    this.stopImmediatePropagation();\n" ++
     "    var pr = Promise.resolve(r);\n" ++
     "    this._responsePromise = pr;\n" ++
     "    this.waitUntil(pr);\n" ++
@@ -3426,9 +3428,12 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        else h.call(g, ev);\n" ++
     "      } catch (e) { if (t !== 'error') reportException(e); }\n" ++
     "    }\n" ++
-    "    for (var i = 0; i < list.length; i++) {\n" ++
-    "      var r = list[i]; if (r.once) remL(t, r.src);\n" ++
-    "      try { r.fn.call(g, ev); } catch (e) { if (t !== 'error') reportException(e); }\n" ++
+    "    if (!ev._stopImmediatePropagation) {\n" ++
+    "      for (var i = 0; i < list.length; i++) {\n" ++
+    "        var r = list[i]; if (r.once) remL(t, r.src);\n" ++
+    "        try { r.fn.call(g, ev); } catch (e) { if (t !== 'error') reportException(e); }\n" ++
+    "        if (ev._stopImmediatePropagation) break;\n" ++
+    "      }\n" ++
     "    }\n" ++
     "    return handled || ev.defaultPrevented;\n" ++
     "  }\n" ++
@@ -4580,6 +4585,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    }\n" ++
     "    var fe = new FetchEvent('fetch', {\n" ++
     "      request: req,\n" ++
+    "      cancelable: true,\n" ++
     "      clientId: clientId,\n" ++
     "      resultingClientId: resultingClientId,\n" ++
     "      _trusted: true\n" ++
@@ -4587,9 +4593,19 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    dispatchOnScope('fetch', fe);\n" ++
     "    Promise.resolve().then(function() { fe._dispatchDone = true; });\n" ++
     "    if (!fe._respondWithCalled || !fe._responsePromise) {\n" ++
+    "      if (fe.defaultPrevented) {\n" ++
+    "        return Promise.resolve({ responded: true, error: 'FetchEvent defaultPrevented' });\n" ++
+    "      }\n" ++
     "      return Promise.resolve({ responded: false, response: null });\n" ++
     "    }\n" ++
     "    return fe._responsePromise.then(function(resp) {\n" ++
+    "      var isRespObj = Boolean(resp && typeof resp === 'object' && ((typeof g.Response === 'function' && (resp instanceof g.Response)) || (typeof resp.status === 'number' && typeof resp.text === 'function' && (('bodyUsed' in resp) || typeof resp.type === 'string' || typeof resp.headers === 'object'))));\n" ++
+    "      if (!isRespObj) {\n" ++
+    "        return { responded: true, error: 'TypeError: Response expected' };\n" ++
+    "      }\n" ++
+    "      if (resp.bodyUsed === true) {\n" ++
+    "        return { responded: true, error: 'TypeError: Response body is already used' };\n" ++
+    "      }\n" ++
     "      return { responded: true, response: resp };\n" ++
     "    }, function(err) {\n" ++
     "      return { responded: true, error: String(err && err.message ? err.message : err) };\n" ++

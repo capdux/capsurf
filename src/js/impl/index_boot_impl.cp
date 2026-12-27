@@ -1247,12 +1247,55 @@ fn ibUpgradeCustomTree(ctx: *JSContext, node: JSValue, deep: bool, get_def: JSVa
 
     if (!skip_upgrade) {
         let def = jsNull();
-        if (ibIsObj(ce_reg)) {
-            let gd_args: [2]JSValue = [ln_val, ce_reg];
-            def = JS_Call(ctx, get_def, jsUndefined(), 2, &gd_args);
-        } else {
-            let gd_args: [1]JSValue = [ln_val];
-            def = JS_Call(ctx, get_def, jsUndefined(), 1, &gd_args);
+        let used_is_val = false;
+        let is_val_js = JS_GetPropertyStr(ctx, node, "_isValue");
+        if (jsIsException(is_val_js)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            is_val_js = jsNull();
+        }
+        defer JS_FreeValue(ctx, is_val_js);
+        if (ibIsStr(is_val_js)) {
+            let ed = jsNull();
+            if (ibIsObj(ce_reg)) {
+                let gd_args: [2]JSValue = [is_val_js, ce_reg];
+                ed = JS_Call(ctx, get_def, jsUndefined(), 2, &gd_args);
+            } else {
+                let gd_args: [1]JSValue = [is_val_js];
+                ed = JS_Call(ctx, get_def, jsUndefined(), 1, &gd_args);
+            }
+            if (!jsIsException(ed) && ibIsObj(ed)) {
+                const ext_v = JS_GetPropertyStr(ctx, ed, "extendsTag");
+                if (ibIsStr(ext_v)) {
+                    if (es := ibToOwnedSlice(ctx, alloc, ext_v) catch null) {
+                        if (std.mem.eql(u8, es, ln)) {
+                            JS_FreeValue(ctx, def);
+                            def = JS_DupValue(ctx, ed);
+                            used_is_val = true;
+                        }
+                        unsafe { alloc.free(es); }
+                    }
+                }
+                JS_FreeValue(ctx, ext_v);
+            }
+            JS_FreeValue(ctx, ed);
+        }
+        if (!ibIsObj(def)) {
+            if (ibIsObj(ce_reg)) {
+                let gd_args: [2]JSValue = [ln_val, ce_reg];
+                def = JS_Call(ctx, get_def, jsUndefined(), 2, &gd_args);
+            } else {
+                let gd_args: [1]JSValue = [ln_val];
+                def = JS_Call(ctx, get_def, jsUndefined(), 1, &gd_args);
+            }
+            if (!jsIsException(def) && ibIsObj(def)) {
+                const ext_v = JS_GetPropertyStr(ctx, def, "extendsTag");
+                const has_ext = jsToBool(ctx, ext_v);
+                JS_FreeValue(ctx, ext_v);
+                if (has_ext) {
+                    JS_FreeValue(ctx, def);
+                    def = jsNull();
+                }
+            }
         }
         if (!jsIsException(def) && ibIsObj(def)) {
             const ce_ctor = JS_GetPropertyStr(ctx, def, "constructor");
@@ -1263,6 +1306,9 @@ fn ibUpgradeCustomTree(ctx: *JSContext, node: JSValue, deep: bool, get_def: JSVa
                     unsafe {
                         * = JS_SetPropertyStr(ctx, opts, "tagName", JS_GetPropertyStr(ctx, def, "name"));
                         * = JS_SetPropertyStr(ctx, opts, "fireConnectedCallback", jsBool(false));
+                        if (used_is_val) {
+                            * = JS_SetPropertyStr(ctx, opts, "is", JS_DupValue(ctx, is_val_js));
+                        }
                     }
                     let uc_args: [3]JSValue = [node, ce_ctor, opts];
                     const ur = JS_Call(ctx, up_ce, jsUndefined(), 3, &uc_args);
@@ -1398,6 +1444,18 @@ fn ibUpgradeCustomTree(ctx: *JSContext, node: JSValue, deep: bool, get_def: JSVa
 
     // Propagate scoped/null customElementRegistry before upgrading cloned custom elements.
     ibCopyCloneCustomElementRegistry(ctx, this_val, upgraded, deep);
+
+    if (ibIsObj(this_val) && ibIsObj(upgraded)) {
+        const src_is_v = JS_GetPropertyStr(ctx, this_val, "_isValue");
+        if (jsIsException(src_is_v)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            if (ibIsStr(src_is_v)) {
+                unsafe { * = JS_DefinePropertyValueStr(ctx, upgraded, "_isValue", JS_DupValue(ctx, src_is_v), IB_PROP_C_W); }
+            }
+            JS_FreeValue(ctx, src_is_v);
+        }
+    }
 
     const get_def = JS_GetPropertyStr(ctx, gt, "__capsurf_getCustomElementDefinition");
     const up_ce = JS_GetPropertyStr(ctx, gt, "upgradeCustomElement");

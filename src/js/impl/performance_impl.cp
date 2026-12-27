@@ -1021,6 +1021,9 @@ fn recordResourceTimingIntoPerf(
         data.domain_lookup_end = start_ms;
         data.connect_start = start_ms;
         data.connect_end = start_ms;
+        if (std.mem.startsWith(u8, name, "https://")) {
+            data.secure_connection_start = start_ms;
+        }
         data.request_start = start_ms;
         data.response_start = now_ms;
         if (body_size > 0) {

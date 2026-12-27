@@ -3666,11 +3666,54 @@ const WPT_SHIM_P6: []const u8 =
     "      return false;\n" ++
     "    }\n" ++
     "    root.__capsurf_check_js_url_csp = function(doc, url) {\n" ++
-    "      if (root.__capsurf_csp_allow_js_url !== false) return true;\n" ++
     "      var uTrim = String(url || '').trim();\n" ++
+    "      var targetDoc = doc || (typeof document !== 'undefined' ? document : null);\n" ++
+    "      if (targetDoc && targetDoc !== root.document && typeof root.__capsurf_native_check_js_url_csp === 'function') {\n" ++
+    "        var docPols = [];\n" ++
+    "        try {\n" ++
+    "          if (targetDoc._cspHeader) docPols.push(String(targetDoc._cspHeader));\n" ++
+    "          if (typeof targetDoc.querySelectorAll === 'function') {\n" ++
+    "            var metas = targetDoc.querySelectorAll('meta[http-equiv]');\n" ++
+    "            for (var mi = 0; mi < metas.length; mi++) {\n" ++
+    "              var he = String((metas[mi].getAttribute && metas[mi].getAttribute('http-equiv')) || metas[mi].httpEquiv || '').trim().toLowerCase();\n" ++
+    "              if (he === 'content-security-policy') {\n" ++
+    "                var mc = (metas[mi].getAttribute && metas[mi].getAttribute('content')) || metas[mi].content || '';\n" ++
+    "                if (mc) docPols.push(String(mc));\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "        } catch (_em) {}\n" ++
+    "        for (var dpi = 0; dpi < docPols.length; dpi++) {\n" ++
+    "          if (!root.__capsurf_native_check_js_url_csp(uTrim, docPols[dpi])) {\n" ++
+    "            try {\n" ++
+    "              var initD = {\n" ++
+    "                bubbles: true,\n" ++
+    "                cancelable: false,\n" ++
+    "                composed: true,\n" ++
+    "                documentURI: targetDoc.baseURI || (targetDoc.location && targetDoc.location.href) || '',\n" ++
+    "                blockedURI: 'inline',\n" ++
+    "                effectiveDirective: 'script-src-elem',\n" ++
+    "                violatedDirective: 'script-src-elem',\n" ++
+    "                originalPolicy: docPols[dpi],\n" ++
+    "                disposition: 'enforce',\n" ++
+    "                sample: String(url || '').slice(0, 40),\n" ++
+    "                statusCode: 200\n" ++
+    "              };\n" ++
+    "              var evD = (typeof root.SecurityPolicyViolationEvent === 'function') ? new root.SecurityPolicyViolationEvent('securitypolicyviolation', initD) : ((typeof root.Event === 'function') ? new root.Event('securitypolicyviolation', { bubbles: true, composed: true }) : null);\n" ++
+    "              if (evD) {\n" ++
+    "                if (!(evD instanceof (root.SecurityPolicyViolationEvent || Object))) {\n" ++
+    "                  for (var kd in initD) { try { evD[kd] = initD[kd]; } catch (_ekd) {} }\n" ++
+    "                }\n" ++
+    "                if (typeof targetDoc.dispatchEvent === 'function') targetDoc.dispatchEvent(evD);\n" ++
+    "              }\n" ++
+    "            } catch (_eSpvD) {}\n" ++
+    "            return false;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      if (root.__capsurf_csp_allow_js_url !== false) return true;\n" ++
     "      if (typeof root.__capsurf_native_check_js_url_csp === 'function' && root.__capsurf_native_check_js_url_csp(uTrim)) return true;\n" ++
     "      try {\n" ++
-    "        var targetDoc = doc || (typeof document !== 'undefined' ? document : null);\n" ++
     "        var init = {\n" ++
     "          bubbles: true,\n" ++
     "          cancelable: false,\n" ++
@@ -10111,6 +10154,27 @@ fn wptMakeHttpMetaJson(
     if (u_ptr == null) return jsBool(false);
     defer JS_FreeCString(raw_ctx, u_ptr);
     const raw_url = unsafe { u_ptr.?[0..u_len] };
+    if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] }) && !jsIsNull(unsafe { argv[1] })) {
+        let p_len: usize = 0;
+        const p_ptr = JS_ToCStringLen2(raw_ctx, &p_len, unsafe { argv[1] }, 0);
+        if (p_ptr != null) {
+            defer JS_FreeCString(raw_ctx, p_ptr);
+            const raw_pol = unsafe { p_ptr.?[0..p_len] };
+            let local_pols: [8]CspPolicy = [CspPolicy{}; 8];
+            let local_cnt: usize = 0;
+            let it = std.mem.splitScalar(u8, raw_pol, ',');
+            while (seg := it.next()) {
+                if (local_cnt >= 8) break;
+                const trimmed = std.mem.trim(u8, seg, " \t\r\n");
+                if (trimmed.len == 0) continue;
+                local_pols[local_cnt] = parseCsp(trimmed);
+                local_cnt += 1;
+            }
+            if (local_cnt > 0) {
+                return jsBool(wptAreAllPoliciesAllowJsUrlWithTarget(local_pols[0..local_cnt], raw_url));
+            }
+        }
+    }
     return jsBool(wptAreAllPoliciesAllowJsUrlWithTarget(g_wpt_csp_policies[0..g_wpt_csp_count], raw_url));
 }
 
@@ -16090,6 +16154,8 @@ pub struct WptNativeRunner {
             * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_native_check_connect_src", connect_src_csp_fn);
             const cfg_iframe_tt_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeConfigureIframeTtCsp, "__capsurf_configure_iframe_tt_csp", 2, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_configure_iframe_tt_csp", cfg_iframe_tt_csp_fn);
+            const js_url_csp_uncond_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckJsUrlCsp, "__capsurf_native_check_js_url_csp", 2, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_native_check_js_url_csp", js_url_csp_uncond_fn);
         }
         if (g_wpt_csp_count > 0 || g_wpt_csp_ro_count > 0) {
             const g_csp_hooks = ctx.getGlobal();
@@ -16154,7 +16220,7 @@ pub struct WptNativeRunner {
                 * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_csp_orig_policy", JS_NewStringLen(ctx.raw_ctx, orig_pol.ptr, orig_pol.len));
                 * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_csp_doc_uri", JS_NewStringLen(ctx.raw_ctx, d_uri.ptr, d_uri.len));
                 * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_csp_allow_js_url", jsBool(allow_js_url_all));
-                const js_url_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckJsUrlCsp, "__capsurf_native_check_js_url_csp", 1, JS_CFUNC_generic, 0);
+                const js_url_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckJsUrlCsp, "__capsurf_native_check_js_url_csp", 2, JS_CFUNC_generic, 0);
                 * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_native_check_js_url_csp", js_url_csp_fn);
                 const tt_eval_check_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeTtCheckScriptEval, "__capsurf_native_tt_check_eval", 2, JS_CFUNC_generic, 0);
                 * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_native_tt_check_eval", tt_eval_check_fn);
@@ -16218,7 +16284,7 @@ pub struct WptNativeRunner {
                     "          }\n" ++
                     "        }\n" ++
                     "      } catch (_eSt) {}\n" ++
-                    "      var targetDoc = (typeof g.document !== 'undefined' && g.document) ? g.document : null;\n" ++
+                    "      var targetDoc = curWriteDoc || ((typeof g.document !== 'undefined' && g.document) ? g.document : null);\n" ++
                     "      var init = {\n" ++
                     "        bubbles: true,\n" ++
                     "        cancelable: false,\n" ++
@@ -16246,12 +16312,16 @@ pub struct WptNativeRunner {
                     "    } catch (_e) {}\n" ++
                     "  }\n" ++
                     "  var docWriteDepth = 0;\n" ++
+                    "  var inWrittenScript = 0;\n" ++
+                    "  var curWriteDoc = null;\n" ++
                     "  function wrapWriteMethod(obj, name) {\n" ++
                     "    if (!obj || typeof obj[name] !== 'function' || obj[name].__capsurf_csp_write_wrapped) return;\n" ++
                     "    var orig = obj[name];\n" ++
                     "    var w = function() {\n" ++
+                    "      var prevWriteDoc = curWriteDoc;\n" ++
+                    "      curWriteDoc = this;\n" ++
                     "      docWriteDepth++;\n" ++
-                    "      try { return orig.apply(this, arguments); } finally { docWriteDepth--; }\n" ++
+                    "      try { return orig.apply(this, arguments); } finally { docWriteDepth--; curWriteDoc = prevWriteDoc; }\n" ++
                     "    };\n" ++
                     "    w.__capsurf_csp_write_wrapped = true;\n" ++
                     "    try { obj[name] = w; } catch (_ew) {}\n" ++
@@ -16265,7 +16335,11 @@ pub struct WptNativeRunner {
                     "    if (Object.prototype.hasOwnProperty.call(g.document, 'writeln')) wrapWriteMethod(g.document, 'writeln');\n" ++
                     "  }\n" ++
                     "  g.eval = function(code) {\n" ++
-                    "    if ((isChildWindowActive() || docWriteDepth > 0) && typeof evalFallback === 'function') return evalFallback.apply(this, arguments);\n" ++
+                    "    if (docWriteDepth > 0 && inWrittenScript === 0 && typeof evalFallback === 'function') {\n" ++
+                    "      inWrittenScript++;\n" ++
+                    "      try { return evalFallback.apply(this, arguments); } finally { inWrittenScript--; }\n" ++
+                    "    }\n" ++
+                    "    if (inWrittenScript === 0 && isChildWindowActive() && typeof evalFallback === 'function') return evalFallback.apply(this, arguments);\n" ++
                     "    if (typeof code !== 'string' && !(ttObj && ttObj.isScript && ttObj.isScript(code))) return code;\n" ++
                     "    if (typeof code === 'string' && !(ttObj && ttObj.isScript && ttObj.isScript(code))) {\n" ++
                     "      checkTtEval(code, 'eval');\n" ++

@@ -2453,9 +2453,10 @@ fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncStat
 
     const opts_obj = JS_NewObject(ctx);
     const eff_sw_mode: []const u8 = if (st.is_navigation) "navigate" else st.mode;
+    const eff_sw_redirect: []const u8 = if (st.is_navigation) "manual" else st.redirect_mode;
     * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "mode", jsNewString(ctx, eff_sw_mode)) };
     * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "credentials", jsNewString(ctx, st.credentials)) };
-    * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "redirect", jsNewString(ctx, st.redirect_mode)) };
+    * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "redirect", jsNewString(ctx, eff_sw_redirect)) };
     if (st.cache_mode.len > 0) {
         * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "cache", jsNewString(ctx, st.cache_mode)) };
     }

@@ -2349,3 +2349,8 @@
 ### Phase 2948 (2026-12-28) — **🏆 `fetch-event.https.html` `43/43` 满绿！`7/7` 全扫（`+7 PASS / 0 回归`），`wpt-tier1` 达 `1,469 / 1,933 (76.00%)`，总计 `13,166 / 13,734 (95.86%)`**
 - `service-workers/service-worker/fetch-event.https.html` 历经 `P2938 -> P2948` 从 `25/43` 推进至 **`43/43` 满绿**（最终补丁：`session_hooks.cp` Worker `g.fetch` 读取 `resource._body`）。
 - 同步收官 `shared-worker-sandbox` 1/1、`dedicatedworker-worker-src` 1/1 与全部 4 个 `navigation-api/` anchor 用例（含 `navigate-anchor-download` 4/4）。
+
+### Phase 2949 (2026-12-28) — **🚀 单轮 `+15 PASS / 0 回归`，`wpt-tier1` 达 `1,484 / 1,933 (76.77%)`，总计 `13,181 / 13,734 (95.97%)`**
+- `wtg_global_checks.cp` 1 行 `nodeType === 1 &&` 守卫秒杀 4 条 `trusted-types/` `Element.remove()` `Illegal invocation`（3 PASS + `outerHTML` `2->6/7`）。
+- `session_hooks.cp` `respondWith()` Response 校验兼容 `opaqueredirect`（`resp.type`/`resp.headers`），消除 `fetch-event-redirect` `56->34/56` 回归并恢复 **56/56 PASS**。
+- `service-workers/` 单轮 **+8 PASS**（含免费收割 +2），`custom-elements/` **+3 PASS**，`content-security-policy/` **+1 PASS**。
