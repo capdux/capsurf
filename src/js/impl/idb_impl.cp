@@ -3305,7 +3305,7 @@ fn idbIsOpaqueOrigin(ctx: *JSContext): bool {
 
 pub fn registerIndexedDBClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     // 1. IDBKeyRange
-    * = JS_NewClassID(rt, &g_idb_key_range_class_id);
+    if (g_idb_key_range_class_id == 0) * = JS_NewClassID(rt, &g_idb_key_range_class_id);
     let kr_def = JSClassDef { class_name: "IDBKeyRange", finalizer: qjs_idb_key_range_finalizer, gc_mark: null, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_idb_key_range_class_id, &kr_def);
     webidlRegisterDescriptor(g_idb_key_range_class_id, 0, "IDBKeyRange");
@@ -3327,7 +3327,7 @@ pub fn registerIndexedDBClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     JS_FreeValue(ctx, kr_proto);
 
     // 2. IDBVersionChangeEvent
-    * = JS_NewClassID(rt, &g_idb_version_change_event_class_id);
+    if (g_idb_version_change_event_class_id == 0) * = JS_NewClassID(rt, &g_idb_version_change_event_class_id);
     let vce_def = JSClassDef { class_name: "IDBVersionChangeEvent", finalizer: qjs_idb_vce_finalizer, gc_mark: qjs_idb_vce_gc_mark, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_idb_version_change_event_class_id, &vce_def);
     webidlRegisterDescriptor(g_idb_version_change_event_class_id, 0, "IDBVersionChangeEvent");
@@ -3345,7 +3345,7 @@ pub fn registerIndexedDBClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     JS_FreeValue(ctx, vce_proto);
 
     // 3. IDBRequest & IDBOpenDBRequest
-    * = JS_NewClassID(rt, &g_idb_request_class_id);
+    if (g_idb_request_class_id == 0) * = JS_NewClassID(rt, &g_idb_request_class_id);
     let req_def = JSClassDef { class_name: "IDBRequest", finalizer: qjs_idb_request_finalizer, gc_mark: qjs_idb_request_gc_mark, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_idb_request_class_id, &req_def);
     webidlRegisterDescriptor(g_idb_request_class_id, 0, "IDBRequest");
@@ -3364,7 +3364,7 @@ pub fn registerIndexedDBClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     * = JS_SetConstructor(ctx, req_ctor, req_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "IDBRequest", req_ctor, JS_PROP_C_W_E); }
 
-    * = JS_NewClassID(rt, &g_idb_open_db_request_class_id);
+    if (g_idb_open_db_request_class_id == 0) * = JS_NewClassID(rt, &g_idb_open_db_request_class_id);
     let open_req_def = JSClassDef { class_name: "IDBOpenDBRequest", finalizer: qjs_idb_request_finalizer, gc_mark: qjs_idb_request_gc_mark, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_idb_open_db_request_class_id, &open_req_def);
     webidlRegisterDescriptor(g_idb_open_db_request_class_id, g_idb_request_class_id, "IDBOpenDBRequest");
@@ -3379,7 +3379,7 @@ pub fn registerIndexedDBClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     JS_FreeValue(ctx, req_proto);
 
     // 4. IDBTransaction
-    * = JS_NewClassID(rt, &g_idb_transaction_class_id);
+    if (g_idb_transaction_class_id == 0) * = JS_NewClassID(rt, &g_idb_transaction_class_id);
     let tx_def = JSClassDef { class_name: "IDBTransaction", finalizer: qjs_idb_tx_finalizer, gc_mark: qjs_idb_tx_gc_mark, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_idb_transaction_class_id, &tx_def);
     webidlRegisterDescriptor(g_idb_transaction_class_id, 0, "IDBTransaction");
@@ -3402,7 +3402,7 @@ pub fn registerIndexedDBClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     JS_FreeValue(ctx, tx_proto);
 
     // 5. IDBObjectStore
-    * = JS_NewClassID(rt, &g_idb_object_store_class_id);
+    if (g_idb_object_store_class_id == 0) * = JS_NewClassID(rt, &g_idb_object_store_class_id);
     let st_def = JSClassDef { class_name: "IDBObjectStore", finalizer: qjs_idb_store_finalizer, gc_mark: qjs_idb_store_gc_mark, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_idb_object_store_class_id, &st_def);
     webidlRegisterDescriptor(g_idb_object_store_class_id, 0, "IDBObjectStore");
@@ -3434,7 +3434,7 @@ pub fn registerIndexedDBClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     JS_FreeValue(ctx, st_proto);
 
     // 6. IDBIndex
-    * = JS_NewClassID(rt, &g_idb_index_class_id);
+    if (g_idb_index_class_id == 0) * = JS_NewClassID(rt, &g_idb_index_class_id);
     let idx_def = JSClassDef { class_name: "IDBIndex", finalizer: qjs_idb_index_finalizer, gc_mark: qjs_idb_index_gc_mark, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_idb_index_class_id, &idx_def);
     webidlRegisterDescriptor(g_idb_index_class_id, 0, "IDBIndex");
@@ -3459,7 +3459,7 @@ pub fn registerIndexedDBClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     JS_FreeValue(ctx, idx_proto);
 
     // 7. IDBCursor & IDBCursorWithValue
-    * = JS_NewClassID(rt, &g_idb_cursor_class_id);
+    if (g_idb_cursor_class_id == 0) * = JS_NewClassID(rt, &g_idb_cursor_class_id);
     let cur_def = JSClassDef { class_name: "IDBCursor", finalizer: qjs_idb_cursor_finalizer, gc_mark: qjs_idb_cursor_gc_mark, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_idb_cursor_class_id, &cur_def);
     webidlRegisterDescriptor(g_idb_cursor_class_id, 0, "IDBCursor");
@@ -3480,7 +3480,7 @@ pub fn registerIndexedDBClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     * = JS_SetConstructor(ctx, cur_ctor, cur_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "IDBCursor", cur_ctor, JS_PROP_C_W_E); }
 
-    * = JS_NewClassID(rt, &g_idb_cursor_with_value_class_id);
+    if (g_idb_cursor_with_value_class_id == 0) * = JS_NewClassID(rt, &g_idb_cursor_with_value_class_id);
     let cwv_def = JSClassDef { class_name: "IDBCursorWithValue", finalizer: qjs_idb_cursor_finalizer, gc_mark: qjs_idb_cursor_gc_mark, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_idb_cursor_with_value_class_id, &cwv_def);
     webidlRegisterDescriptor(g_idb_cursor_with_value_class_id, g_idb_cursor_class_id, "IDBCursorWithValue");
@@ -3496,7 +3496,7 @@ pub fn registerIndexedDBClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     JS_FreeValue(ctx, cur_proto);
 
     // 8. IDBDatabase
-    * = JS_NewClassID(rt, &g_idb_database_class_id);
+    if (g_idb_database_class_id == 0) * = JS_NewClassID(rt, &g_idb_database_class_id);
     let db_def = JSClassDef { class_name: "IDBDatabase", finalizer: qjs_idb_db_finalizer, gc_mark: qjs_idb_db_gc_mark, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_idb_database_class_id, &db_def);
     webidlRegisterDescriptor(g_idb_database_class_id, 0, "IDBDatabase");
@@ -3519,7 +3519,7 @@ pub fn registerIndexedDBClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     JS_FreeValue(ctx, db_proto);
 
     // 9. IDBFactory & global.indexedDB
-    * = JS_NewClassID(rt, &g_idb_factory_class_id);
+    if (g_idb_factory_class_id == 0) * = JS_NewClassID(rt, &g_idb_factory_class_id);
     let fac_def = JSClassDef { class_name: "IDBFactory", finalizer: qjs_idb_factory_finalizer, gc_mark: null, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_idb_factory_class_id, &fac_def);
     webidlRegisterDescriptor(g_idb_factory_class_id, 0, "IDBFactory");

@@ -3607,3 +3607,9 @@
 - **`navigation-timing/` `18 -> 24/39`（`61.5%`, `+6`）**：[performance_impl.cp](file:///data/dev/capsurf/src/js/impl/performance_impl.cp)（`initiatorType = "navigation"` 与 `OBS_TYPE_NAVIGATION` buffered 投递）。
 - **`IndexedDB/` `431 -> 432/442`（`97.7%`, `+1`）**：[idb_impl.cp](file:///data/dev/capsurf/src/js/impl/idb_impl.cp)（opaque origin `SecurityError` 校验）+ [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)（`contentWindow` 透传 `indexedDB` 与 10 个 `IDB*` 构造器）。
 - **回归门禁**：`performance-timeline/` (`21/21 = 101/101`)、`user-timing/` (`36/36 = 629/629`)、`custom-elements/` (`17/17 = 148/148`)，合计 **`74/74 = 878/878` 零回归**；全部 5 个修改文件通过 `cpc brief --strict-raii`（`raw_alloc: 0, zig_unmanaged: 0`）。
+
+## Phase 2845 (2026-12-27) — **`IndexedDB/` 突破 `433/442 = 98.0%`（`idb_webworkers.htm` 转绿，领先 Moli `+6`）+ `modulepreload` 解锁 + `trusted-types` CSP 校验基础设施**
+- [src/js/impl/idb_impl.cp](file:///data/dev/capsurf/src/js/impl/idb_impl.cp) + [src/cdp/session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp)：11 处 `JS_NewClassID` 补齐 `== 0` 守卫并在 Worker 上下文安全挂载 `registerIndexedDBClasses`（`IndexedDB/` **`432 -> 433/442 = 98.0%`**）。
+- [src/js/impl/node_dom_core_impl.cp](file:///data/dev/capsurf/src/js/impl/node_dom_core_impl.cp)：补充 `rel="modulepreload"` 调度（7 个 `modulepreload-*.html` 挂起全部解除，整批复测 `2.0s` 完结）。
+- [src/js/impl/trusted_types_impl.cp](file:///data/dev/capsurf/src/js/impl/trusted_types_impl.cp)：新增每 realm `TrustedTypesCspState`、`createPolicy` allowlist/`allow-duplicates` 校验及 `ttConfigureCspFromHeader`/`ttRequireHtml` 导出函数。
+- 回归门禁（`WPT_THREADS=4`, `1.8s`）：**`19/19 = 957/957` 零回归**；`wpt-tier1` 达 **`847 / 1,933`（`43.82%`）**。

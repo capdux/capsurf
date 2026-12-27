@@ -2213,3 +2213,6 @@
 
 ### Phase 2844 (2026-12-27) — **`preload/` +8、`navigation-timing/` +6、`IndexedDB/` +1（`wpt-tier1` `846 / 1,933 = 43.77%`）**
 - 3 路正交并行 + `WPT_THREADS=4` 动态队列，`49` 个目标用例复测仅耗时 `9.2s` 净增 `+15 PASS`，`74/74 = 878/878` 回归全绿（`10.3s`）。
+
+### Phase 2845 (2026-12-27) — **`IndexedDB/` `433/442 (98.0%)` + `modulepreload` 解挂起 + `trusted-types` CSP 底座**
+- 共享 `JSRuntime` 下 Worker 挂载 `IDB*` 类前必须加 `if (g_idb_*_class_id == 0)` 守卫防覆盖主窗口 class ID；挂载后 `idb_webworkers.htm` 立即转绿（`433/442`，超 Moli `427/442`）。
