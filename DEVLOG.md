@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3022 (2026-12-28) — `.asis` `Timing-Allow-Origin` 规范解析（`RT` **60/77**）
+- **严守 TAO 规范不变量**：未盲目放宽 `if (same_origin || tao_allowed)`，改为精准解析 `.asis` 响应头 `Timing-Allow-Origin` 并调 `recordResourceTimingTao`，拿下 `secure-iframe-in-insecure-context.html` **2/2 PASS**（`RT` 连续 7 轮累计 **`+6 PASS / +36 subtests`**！）。
+
 ### Phase 3021 (2026-12-28) — `initiator-url` 双 `4/4 PASS`（`RT` 59/77, 76.6%）
 - **异步 `<img>` `initiatorUrl` 闭环**：`qjs_ii_trigger_image_load` 通过 `setTimeout` 异步派发导致 `_currentScript` 已清；在 `cb_data[3]` 快照并在 `__capsurf_fetchImageLoad` 全路径透传后，`external-script.html` 与 `external-script-in-posted-task.html` 双双达成 **4/4 PASS**（`P3016-P3021` 六轮累计 `RT` **`+5 PASS / +34 subtests`**！）。
 

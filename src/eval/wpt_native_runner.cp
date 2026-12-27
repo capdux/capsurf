@@ -105,7 +105,7 @@ import {
     clearPreflightCache,
 } from "../net/cors.cp";
 import { registerWorkerHooksOnly, registerWorkerImportScriptHook, terminateAllWorkers } from "../cdp/session_hooks.cp";
-import { recordResourceTiming, recordResourceTimingWithBlocking, setNavigationTimingSizes } from "../js/impl/performance_impl.cp";
+import { recordResourceTiming, recordResourceTimingTao, recordResourceTimingWithBlocking, setNavigationTimingSizes } from "../js/impl/performance_impl.cp";
 import { ttConfigureCspFromHeader, ttConfigureCspFromHeaderWithMode, ttRequireScript, ttRequireScriptForNavigation } from "../js/impl/trusted_types_impl.cp";
 import { OwnedBytes, ManagedVec } from "cap:col";
 
@@ -15601,10 +15601,63 @@ fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document, initial
             if (data_trimmed.len == 0 || wptIsSlowPyUrl(data_trimmed)) continue;
             const target_url = wptResolveUrlWithDots(base_url, data_trimmed, &url_buf);
             if (!wptIsSkippableRtUrl(target_url)) {
-                recordResourceTiming(ctx, target_url, "object");
+                const tao_allowed = wptCheckAsisTaoAllowed(target_url);
+                recordResourceTimingTao(ctx, target_url, "object", tao_allowed);
             }
         }
     }
+}
+
+fn wptCheckAsisTaoAllowed(raw_url: []const u8): bool {
+    if (g_wpt_fixture_root.len == 0) return false;
+    const path_no_q = wptStripQueryAndHash(raw_url);
+    if (!wptEndsWithIgnoreCase(path_no_q, ".asis")) return false;
+    const path_opt = wptStripWptOriginPrefix(path_no_q);
+    if (path_opt == null) return false;
+    let rel = path_opt.?;
+    while (rel.len > 0 && rel[0] == '/') rel = rel[1..];
+    if (rel.len == 0) return false;
+
+    const alloc = std.heap.c_allocator;
+    const full_path = wptJoinPath(alloc, g_wpt_fixture_root, rel) catch return false;
+    defer unsafe { alloc.free(full_path); }
+    const content = wptReadFileAlloc(alloc, full_path) catch return false;
+    defer unsafe { alloc.free(content); }
+    if (content.len == 0) return false;
+
+    const doc_origin = wptDocOrigin();
+    let pos: usize = 0;
+    const first_nl = std.mem.indexOfScalar(u8, content, '\n') orelse content.len;
+    const first_line = std.mem.trimEnd(u8, content[0..first_nl], "\r");
+    if (std.mem.startsWith(u8, first_line, "HTTP/")) {
+        pos = if (first_nl < content.len) first_nl + 1 else content.len;
+    }
+
+    while (pos < content.len) {
+        const nl_rel = std.mem.indexOfScalar(u8, content[pos..], '\n');
+        const line_end = if (nl_rel != null) pos + nl_rel.? else content.len;
+        const line = std.mem.trimEnd(u8, content[pos..line_end], "\r");
+        pos = if (nl_rel != null) line_end + 1 else content.len;
+        if (line.len == 0) break;
+        if (colon := std.mem.indexOfScalar(u8, line, ':')) {
+            const h_name = std.mem.trim(u8, line[0..colon], " \t");
+            if (!std.ascii.eqlIgnoreCase(h_name, "timing-allow-origin")) continue;
+            const h_val = std.mem.trim(u8, line[colon + 1 ..], " \t");
+            let start: usize = 0;
+            while (start <= h_val.len) {
+                let end = start;
+                while (end < h_val.len && h_val[end] != ',') : (end += 1) {}
+                const token = std.mem.trim(u8, h_val[start..end], " \t");
+                if (std.mem.eql(u8, token, "*")) return true;
+                if (doc_origin.len > 0 && !std.mem.eql(u8, doc_origin, "null") && std.ascii.eqlIgnoreCase(token, doc_origin)) {
+                    return true;
+                }
+                if (end >= h_val.len) break;
+                start = end + 1;
+            }
+        }
+    }
+    return false;
 }
 
 fn wptRecordParserIframeTimings(ctx: *JSContext, doc: *const Document) {

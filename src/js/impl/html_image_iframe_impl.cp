@@ -83,7 +83,7 @@ import {
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
-import { recordResourceTiming } from "./performance_impl.cp";
+import { recordResourceTiming, recordResourceTimingTao } from "./performance_impl.cp";
 import {
     htmlReflectGetStr,
     htmlReflectSetStr,
@@ -2151,6 +2151,94 @@ fn iiSnapshotInitiatorUrlVal(ctx: *JSContext): JSValue {
     return jsUndefined();
 }
 
+fn iiIsAsisPath(url: []const u8): bool {
+    let end = url.len;
+    if (q := std.mem.indexOfScalar(u8, url, '?')) {
+        if (q < end) end = q;
+    }
+    if (h := std.mem.indexOfScalar(u8, url, '#')) {
+        if (h < end) end = h;
+    }
+    const path = url[0..end];
+    if (path.len < 5) return false;
+    return std.ascii.eqlIgnoreCase(path[path.len - 5 ..], ".asis");
+}
+
+fn iiCheckAsisTaoAllowed(ctx: *JSContext, url: []const u8, url_val: JSValue, alloc: std.mem.Allocator): bool {
+    if (!iiIsAsisPath(url)) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const nat_fix = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_load_fixture") };
+    defer JS_FreeValue(ctx, nat_fix);
+    if (!JS_IsFunction(ctx, nat_fix)) return false;
+    let fargs: [1]JSValue = [url_val];
+    const fv = JS_Call(ctx, nat_fix, g, 1, unsafe { @ptrCast(&fargs[0]) });
+    defer JS_FreeValue(ctx, fv);
+    if (jsIsException(fv)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    if (jsIsNull(fv) || jsIsUndefined(fv)) return false;
+    const content = iiToSliceAlloc(ctx, fv, alloc) orelse return false;
+    defer unsafe { alloc.free(content); }
+    if (content.len == 0) return false;
+
+    let doc_origin_loaded = false;
+    let doc_origin: []const u8 = "";
+    let doc_origin_buf: []u8 = [];
+    defer if (doc_origin_buf.len > 0) unsafe { alloc.free(doc_origin_buf); }
+
+    let pos: usize = 0;
+    const first_nl = std.mem.indexOfScalar(u8, content, '\n') orelse content.len;
+    const first_line = std.mem.trimEnd(u8, content[0..first_nl], "\r");
+    if (std.mem.startsWith(u8, first_line, "HTTP/")) {
+        pos = if (first_nl < content.len) first_nl + 1 else content.len;
+    }
+
+    while (pos < content.len) {
+        const nl_rel = std.mem.indexOfScalar(u8, content[pos..], '\n');
+        const line_end = if (nl_rel != null) pos + nl_rel.? else content.len;
+        const line = std.mem.trimEnd(u8, content[pos..line_end], "\r");
+        pos = if (nl_rel != null) line_end + 1 else content.len;
+        if (line.len == 0) break;
+        if (colon := std.mem.indexOfScalar(u8, line, ':')) {
+            const h_name = std.mem.trim(u8, line[0..colon], " \t");
+            if (!std.ascii.eqlIgnoreCase(h_name, "timing-allow-origin")) continue;
+            const h_val = std.mem.trim(u8, line[colon + 1 ..], " \t");
+            let start: usize = 0;
+            while (start <= h_val.len) {
+                let end = start;
+                while (end < h_val.len && h_val[end] != ',') : (end += 1) {}
+                const token = std.mem.trim(u8, h_val[start..end], " \t");
+                if (std.mem.eql(u8, token, "*")) return true;
+                if (token.len > 0) {
+                    if (!doc_origin_loaded) {
+                        doc_origin_loaded = true;
+                        const loc = unsafe { JS_GetPropertyStr(ctx, g, "location") };
+                        defer JS_FreeValue(ctx, loc);
+                        if (iiIsObjectOrFunction(loc)) {
+                            const orig_v = unsafe { JS_GetPropertyStr(ctx, loc, "origin") };
+                            defer JS_FreeValue(ctx, orig_v);
+                            if (orig_v.tag == JS_TAG_STRING) {
+                                if (ob := iiToSliceAlloc(ctx, orig_v, alloc)) {
+                                    doc_origin_buf = ob;
+                                    doc_origin = ob;
+                                }
+                            }
+                        }
+                    }
+                    if (doc_origin.len > 0 && !std.mem.eql(u8, doc_origin, "null") && std.ascii.eqlIgnoreCase(token, doc_origin)) {
+                        return true;
+                    }
+                }
+                if (end >= h_val.len) break;
+                start = end + 1;
+            }
+        }
+    }
+    return false;
+}
+
 @c fn qjs_ii_record_iframe_resource_timing(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsUndefined();
@@ -2160,7 +2248,8 @@ fn iiSnapshotInitiatorUrlVal(ctx: *JSContext): JSValue {
     if (url.len == 0 || iiAsciiStartsWithIgnoreCase(url, "data:") || iiAsciiStartsWithIgnoreCase(url, "about:")) {
         return jsUndefined();
     }
-    recordResourceTiming(ctx, url, "iframe");
+    const tao_allowed = iiCheckAsisTaoAllowed(ctx, url, unsafe { argv[0] }, alloc);
+    recordResourceTimingTao(ctx, url, "iframe", tao_allowed);
     return jsUndefined();
 }
 

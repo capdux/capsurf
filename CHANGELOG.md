@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3022 (2026-12-28) — 🏆 **`RT` 突破 `60 / 77 (77.9%)`！`secure-iframe-in-insecure-context` `2/2 PASS`！`wpt-tier1` `1,678 / 1,933 (86.81%)`！**
+- `src/eval/wpt_native_runner.cp`, `src/js/impl/html_image_iframe_impl.cp`：新增 `wptCheckAsisTaoAllowed` 与 `iiCheckAsisTaoAllowed`，对 `.asis` 响应头解析 `Timing-Allow-Origin`（`*` 或匹配当前 `origin`）后改调 `recordResourceTimingTao(..., tao_allowed)`（严守跨源无 TAO 零暴露规范！）。
+- 实测：`resource-timing/secure-iframe-in-insecure-context.html` **`0/2 -> 2/2 PASS`**（全部 6/6 核心 RT/SW 回归零回归）。
+- `test/stats.db`：`wpt-tier1` **1,678 / 1,933 (86.81%)** | 子测试 **6,864 / 8,973 (76.50%)** | `resource-timing` **60 / 77 (77.9%)**（子测试 **124 / 242**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3021 (2026-12-28) — 🏆 **`RT` `initiator-url` 双 `4/4 PASS` 全满贯！`wpt-tier1` `1,677 / 1,933 (86.76%)` | `RT` `59 / 77 (76.6%)`！**
 - `src/js/impl/html_image_iframe_impl.cp`：新增 `iiSnapshotInitiatorUrlVal`，将发起点 `initiatorUrl` 传入 `qjs_ii_trigger_image_load_cb` 第 4 槽位并在 `__capsurf_fetchImageLoad` 与 `qjs_ii_ensure_img_resource_timing` 全路径临时设置/恢复 `globalThis.__capsurf_current_initiator_url`；**`resource-timing/tentative/initiator-url/external-script.html`** 与 **`external-script-in-posted-task.html`** 双双 **`3/4 -> 4/4 PASS`**！
 - `src/js/impl/index_doc_ext_impl.cp`：`deMarkParserInsertedLinks` 同步写入 `doc._capsurf_parser_blocking_links`（全部 6/6 核心回归零回归）。
