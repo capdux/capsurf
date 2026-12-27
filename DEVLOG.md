@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3064 (2026-12-28) — **`innerHTML` `script-src-attr` 上线 & 定位多 iframe `trustedTypes` 隔离需求**
+- 确认 `should-trusted-type-policy-creation-be-blocked-by-csp-00{1,2,3}` 与 `sink-001` 全部由多 iframe 共享全局 `trustedTypes` 与策略表导致跨 iframe 策略累加。
+
 ### Phase 3063 (2026-12-28) — **`strict_dynamic_parser_inserted` `8/10` & 4 个 `TT` CSP-policy 全线解封（`CSP` `478/567`）**
 - 补齐 `document.write`/`writeln` 外链与内联 `<script>` CSP 检查及 `document._currentScript`（`0/10 -> 8/10`）；`pipe=header(...)` 退出 fixture 快路径彻底打通 66 子测试的 CSP 响应头透传。
 

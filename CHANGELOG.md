@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3064 (2026-12-28) — **`innerHTML` 接入 `script-src-attr` CSP + iframe `passthrough` 暴露 `trustedTypes`**
+- `src/js/impl/node_dom_core_impl.cp`：新增 `enforceScriptAttrCspOnSubtree` 并在 `qjs_ndc_inner_html_set` 调用 `__capsurf_native_check_script_attr_csp` 校验与剥离动态 `on*` 属性。
+- `src/eval/wpt_native_runner.cp`：iframe `contentWindow` 的 `passthrough` 补充 `'trustedTypes'`；`should-trusted-type-policy-creation-be-blocked-by-csp-002` **`0/21 -> 1/21`**、`-003` **`0/6 -> 1/6`**（同时暴露多 iframe 共享全局 `trustedTypes`/策略表污染，后续需按 iframe 隔离 `trustedTypes` 状态）。
+- `test/stats.db`：`wpt-tier1` **1,725 / 1,935 (89.15%)** | 子测试 **`7,717 / 9,085` (84.94%)** | `trusted-types` **188 / 213 (88.26%, 2,097/2,333)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3063 (2026-12-28) — 🏆 **`CSP strict_dynamic_parser_inserted` `0/10 -> 8/10` + 全部 4 个 `TT` CSP-policy（66 子测试）解除 `promise did not settle`！**
 - `src/js/impl/index_doc_ext_impl.cp`：`deEnqueueWrittenScripts` 提取 `nonce`/`integrity`/`id` 并在 `native_fetch` 前调用 `__capsurf_native_check_script_csp`（`is_parser_inserted = true`），`deFlushWrittenQueue` 维护 `document._currentScript`；**`content-security-policy/script-src/script-src-strict_dynamic_parser_inserted.html`** **`0/10 -> 8/10`**！
 - `src/js/impl/html_image_iframe_impl.cp`：`__capsurf_native_load_fixture` 快路径排除 `pipe=header(...)`，彻底解除 `should-trusted-type-policy-creation-be-blocked-by-csp-00{1,2,3}.html` 与 `should-sink-type-mismatch-violation-be-blocked-by-csp-001.html`（共 **66 子测试**）的 `promise did not settle` 阻塞！

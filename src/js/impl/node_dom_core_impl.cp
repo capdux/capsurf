@@ -4046,6 +4046,79 @@ fn stampNullCerAttrSubtree(ctx: *JSContext, node: JSValue, inherited_null: bool)
     }
 }
 
+fn enforceScriptAttrCspOnSubtree(ctx: *JSContext, node: JSValue, csp_fn: JSValue, g: JSValue) {
+    if (node.tag != JS_TAG_OBJECT) return;
+    if (getNodeType(ctx, node) == 1) {
+        const attrs = JS_GetPropertyStr(ctx, node, "attributes");
+        if (!jsIsException(attrs) && attrs.tag == JS_TAG_OBJECT) {
+            const alen = getArrayLen(ctx, attrs);
+            let removed_names = jsUndefined();
+            let removed_count: i32 = 0;
+            let ai: i32 = 0;
+            while (ai < alen) : (ai += 1) {
+                const a = JS_GetPropertyUint32(ctx, attrs, @as(u32, @intCast(ai)));
+                if (a.tag == JS_TAG_OBJECT) {
+                    const an = JS_GetPropertyStr(ctx, a, "name");
+                    let is_on_attr = false;
+                    let n_len: usize = 0;
+                    const n_ptr = JS_ToCStringLen2(ctx, &n_len, an, 0);
+                    if (n_ptr != null) {
+                        const n_slice = unsafe { n_ptr.?[0..n_len] };
+                        if (n_len > 2 && std.ascii.startsWithIgnoreCase(n_slice, "on")) {
+                            is_on_attr = true;
+                        }
+                        JS_FreeCString(ctx, n_ptr);
+                    } else {
+                        clearExc(ctx);
+                    }
+                    if (is_on_attr) {
+                        const av = JS_GetPropertyStr(ctx, a, "value");
+                        let cargs: [2]JSValue = [av, node];
+                        const cr = unsafe { JS_Call(ctx, csp_fn, g, 2, @ptrCast(&cargs[0])) };
+                        let allowed = true;
+                        if (jsIsException(cr)) {
+                            clearExc(ctx);
+                        } else {
+                            allowed = jsToBool(ctx, cr);
+                            JS_FreeValue(ctx, cr);
+                        }
+                        JS_FreeValue(ctx, av);
+                        if (!allowed) {
+                            if (removed_count == 0) {
+                                removed_names = JS_NewArray(ctx);
+                            }
+                            * = JS_SetPropertyUint32(ctx, removed_names, @as(u32, @intCast(removed_count)), JS_DupValue(ctx, an));
+                            removed_count += 1;
+                        }
+                    }
+                    JS_FreeValue(ctx, an);
+                }
+                JS_FreeValue(ctx, a);
+            }
+            if (removed_count > 0) {
+                let ri: i32 = 0;
+                while (ri < removed_count) : (ri += 1) {
+                    const rname = JS_GetPropertyUint32(ctx, removed_names, @as(u32, @intCast(ri)));
+                    const rr = callMethod1(ctx, node, "removeAttribute", rname);
+                    if (jsIsException(rr)) clearExc(ctx) else JS_FreeValue(ctx, rr);
+                    JS_FreeValue(ctx, rname);
+                }
+                JS_FreeValue(ctx, removed_names);
+            }
+        }
+        if (jsIsException(attrs)) clearExc(ctx) else JS_FreeValue(ctx, attrs);
+    }
+    const kids = snapshotChildNodes(ctx, node);
+    defer JS_FreeValue(ctx, kids);
+    const klen = getArrayLen(ctx, kids);
+    let i: i32 = 0;
+    while (i < klen) : (i += 1) {
+        const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
+        enforceScriptAttrCspOnSubtree(ctx, k, csp_fn, g);
+        JS_FreeValue(ctx, k);
+    }
+}
+
 @c fn qjs_ndc_inner_html_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const raw_v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const v = ttRequireHtml(ctx, raw_v, "Element innerHTML");
@@ -4215,6 +4288,16 @@ fn stampNullCerAttrSubtree(ctx: *JSContext, node: JSValue, inherited_null: bool)
         }
     }
     if (!is_inert_tpl) {
+        const csp_attr_fn = JS_GetPropertyStr(ctx, g, "__capsurf_native_check_script_attr_csp");
+        if (JS_IsFunction(ctx, csp_attr_fn)) {
+            let ci: i32 = 0;
+            while (ci < new_len) : (ci += 1) {
+                const nk = JS_GetPropertyUint32(ctx, new_kids, @as(u32, @intCast(ci)));
+                enforceScriptAttrCspOnSubtree(ctx, nk, csp_attr_fn, g);
+                JS_FreeValue(ctx, nk);
+            }
+        }
+        JS_FreeValue(ctx, csp_attr_fn);
         const upgrade_fn = JS_GetPropertyStr(ctx, g, "upgradeCustomElement");
         const get_def = JS_GetPropertyStr(ctx, g, "__capsurf_getCustomElementDefinition");
         const has_cer_v = JS_GetPropertyStr(ctx, this_val, "_hasCustomElementRegistry");
