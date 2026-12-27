@@ -8368,28 +8368,52 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
         navSnapshotDocNoReferrer(ctx, nav_obj, entries, prev_doc_id);
     }
     if (std.mem.eql(u8, effective_nt, "push")) {
-        const new_arr = JS_NewArray(ctx);
-        let i: i32 = 0;
-        while (i <= cur_idx) : (i += 1) {
-            const existing_e = unsafe { JS_GetPropertyUint32(ctx, entries, @intCast(i)) };
-            * = unsafe { JS_SetPropertyUint32(ctx, new_arr, @intCast(i), existing_e) };
+        let reset_cross_origin = false;
+        if (!is_same_doc_sync) {
+            let prev_url_co = unsafe { JS_GetPropertyStr(ctx, prev_entry, "__nhe_url") };
+            if (jsIsException(prev_url_co)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                prev_url_co = jsNewString(ctx, "");
+            }
+            reset_cross_origin = !navIsSameOriginUrl(ctx, prev_url_co, url_val);
+            JS_FreeValue(ctx, prev_url_co);
         }
-        let di: u32 = @intCast(cur_idx + 1);
-        while (di < entries_len) : (di += 1) {
-            const old_e = unsafe { JS_GetPropertyUint32(ctx, entries, di) };
-            if (old_e.tag == JS_TAG_OBJECT) {
-                unsafe { * = JS_DefinePropertyValueStr(ctx, old_e, "__nhe_index", jsInt(-1), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
-                if (is_same_doc_sync) {
-                    * = unsafe { JS_SetPropertyUint32(ctx, disposed_sync, disposed_sync_count, old_e) };
-                    disposed_sync_count += 1;
+        const new_arr = JS_NewArray(ctx);
+        if (reset_cross_origin) {
+            let di: u32 = 0;
+            while (di < entries_len) : (di += 1) {
+                const old_e = unsafe { JS_GetPropertyUint32(ctx, entries, di) };
+                if (old_e.tag == JS_TAG_OBJECT) {
+                    unsafe { * = JS_DefinePropertyValueStr(ctx, old_e, "__nhe_index", jsInt(-1), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+                }
+                JS_FreeValue(ctx, old_e);
+            }
+        } else {
+            let i: i32 = 0;
+            while (i <= cur_idx) : (i += 1) {
+                const existing_e = unsafe { JS_GetPropertyUint32(ctx, entries, @intCast(i)) };
+                * = unsafe { JS_SetPropertyUint32(ctx, new_arr, @intCast(i), existing_e) };
+            }
+            let di: u32 = @intCast(cur_idx + 1);
+            while (di < entries_len) : (di += 1) {
+                const old_e = unsafe { JS_GetPropertyUint32(ctx, entries, di) };
+                if (old_e.tag == JS_TAG_OBJECT) {
+                    unsafe { * = JS_DefinePropertyValueStr(ctx, old_e, "__nhe_index", jsInt(-1), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+                    if (is_same_doc_sync) {
+                        * = unsafe { JS_SetPropertyUint32(ctx, disposed_sync, disposed_sync_count, old_e) };
+                        disposed_sync_count += 1;
+                    } else {
+                        JS_FreeValue(ctx, old_e);
+                    }
                 } else {
                     JS_FreeValue(ctx, old_e);
                 }
-            } else {
-                JS_FreeValue(ctx, old_e);
             }
         }
-        const new_idx = cur_idx + 1;
+        let new_idx: i32 = cur_idx + 1;
+        if (reset_cross_origin) {
+            new_idx = 0;
+        }
         const new_entry = navCreateEntry(ctx, nav_obj, url_val, dest_key, dest_id, new_idx, is_same_doc_sync, entry_state_val);
         if (!jsIsException(new_entry)) {
             const new_doc_id = navGetDocId(ctx, new_entry);
@@ -8406,6 +8430,11 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
                 }
                 navUpdateSameDocumentFlags(ctx, new_arr, new_doc_id);
             }
+            const g_bump = JS_GetGlobalObject(ctx);
+            const realm_g_bump = navGetRealmGlobal(ctx, nav_obj);
+            navBumpJointHistoryExtra(ctx, g_bump, realm_g_bump);
+            JS_FreeValue(ctx, realm_g_bump);
+            JS_FreeValue(ctx, g_bump);
         } else {
             JS_FreeValue(ctx, JS_GetException(ctx));
             JS_FreeValue(ctx, new_arr);

@@ -2486,3 +2486,6 @@
 
 ### Phase 2996 (2026-12-28) — **🎉🎉 `wpt-tier1` 功能点突破 `75.01%` (`6,713/8,950`)！文件达 `1,653 / 1,933 (85.51%)`**
 - 打通 DedicatedWorker `clients.matchAll`/`clients.get` 与 `js_capsurf_sw_worker_fetch` 桥接（**`clients-get-client-types.https.html` 1/1 PASS**，`clients-matchall-blob-url-worker` `0/2 -> 1/2`，`service-workers/` **`91/193 = 47.2%`**）；**5/5 核心回归全绿**。
+
+### Phase 2997 (2026-12-28) — **🎉🎉 `7/7` 满分全扫，`navigation-api/` 达 `408/443 (92.10%)`，`wpt-tier1` 达 `1,655 / 1,933 (85.62%)`！**
+- `qjs_capsurf_nav_sync_history` 跨源 `"push"` 重置 `__nav_entries`/`__nav_index` + 补调 `navBumpJointHistoryExtra`（`entries-across-origins` **1/1**、`traverseTo-after-data-url` **1/1**）；**5/5 核心回归全绿**。
