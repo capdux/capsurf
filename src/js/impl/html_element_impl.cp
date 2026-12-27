@@ -2151,16 +2151,10 @@ fn initRegistryVisitSubtree(ctx: *JSContext, registry_val: JSValue, node: JSValu
     if (!isObjectOrFunction(node)) return;
     const nt = getPropIntOrNeg1(ctx, node, "nodeType");
     if (nt == 1 || nt == 9 || nt == 11) {
-        const has_cer = unsafe { JS_GetPropertyStr(ctx, node, "_hasCustomElementRegistry") };
-        let has_explicit = false;
-        if (jsIsException(has_cer)) {
-            const exc = JS_GetException(ctx);
-            JS_FreeValue(ctx, exc);
-        } else {
-            has_explicit = JS_ToBool(ctx, has_cer) > 0;
-            JS_FreeValue(ctx, has_cer);
-        }
-        if (!has_explicit) {
+        const existing_reg = getNodeCustomElementRegistry(ctx, node);
+        const is_null_reg = jsIsNull(existing_reg);
+        JS_FreeValue(ctx, existing_reg);
+        if (is_null_reg) {
             unsafe {
                 * = JS_SetPropertyStr(ctx, node, "_hasCustomElementRegistry", jsBool(true));
                 * = JS_SetPropertyStr(ctx, node, "_customElementRegistry", JS_DupValue(ctx, registry_val));

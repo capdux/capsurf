@@ -3790,10 +3790,13 @@ const WPT_SHIM_P6: []const u8 =
     "            if (isDownloadBlockedBySandbox(oDoc)) return;\n";
 
 const WPT_SHIM_P7: []const u8 =
-    "            var base = (oDoc && oDoc.baseURI && oDoc.baseURI !== 'about:blank') ? oDoc.baseURI : ((typeof location !== 'undefined' && location.href) || 'http://localhost/');\n" ++
-    "            var resolved = new URL(rawHref, base).href;\n" ++
-    "            if (typeof root.fetch === 'function') root.fetch(resolved).catch(function(){});\n" ++
-    "            return;\n" ++
+    "            if (isDlUrl) {\n" ++
+    "              var base = (oDoc && oDoc.baseURI && oDoc.baseURI !== 'about:blank') ? oDoc.baseURI : ((typeof location !== 'undefined' && location.href) || 'http://localhost/');\n" ++
+    "              var resolved = new URL(rawHref, base).href;\n" ++
+    "              if (typeof root.fetch === 'function') root.fetch(resolved).catch(function(){});\n" ++
+    "              return;\n" ++
+    "            }\n" ++
+    "            if (typeof origAnchorClick === 'function') return origAnchorClick.apply(this, arguments);\n" ++
     "          }\n" ++
     "          if (rawHref && tgtLow === '_blank') {\n" ++
     "            var oDoc2 = this.ownerDocument || document;\n" ++

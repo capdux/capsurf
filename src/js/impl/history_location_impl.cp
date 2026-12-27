@@ -922,6 +922,17 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
                     * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_owner", JS_DupValue(ctx, nav_inst), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                     * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_dispatching", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                 }
+                const abort_ongoing_fn = hlGetPropStr(ctx, global, "__capsurf_nav_abort_ongoing");
+                if (JS_IsFunction(ctx, abort_ongoing_fn)) {
+                    let ao_arg = JS_DupValue(ctx, nav_inst);
+                    const ao_res = hlClearException(ctx, JS_Call(ctx, abort_ongoing_fn, global, 1, unsafe { @ptrCast(&ao_arg) }));
+                    JS_FreeValue(ctx, ao_res);
+                    JS_FreeValue(ctx, ao_arg);
+                }
+                JS_FreeValue(ctx, abort_ongoing_fn);
+                unsafe {
+                    * = JS_DefinePropertyValueStr(ctx, nav_inst, "__nav_ongoing_ev", JS_DupValue(ctx, nav_ev), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                }
                 let d_arg = JS_DupValue(ctx, nav_ev);
                 defer JS_FreeValue(ctx, d_arg);
                 const d_res = hlClearException(ctx, JS_Call(ctx, nav_disp, nav_inst, 1, unsafe { @ptrCast(&d_arg) }));
@@ -930,10 +941,25 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
                     * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_dispatching", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                 }
 
+                const nav_sig = hlGetPropStr(ctx, nav_ev, "signal");
+                let nav_aborted = false;
+                if (nav_sig.tag == JS_TAG_OBJECT) {
+                    const ab_v = hlGetPropStr(ctx, nav_sig, "aborted");
+                    nav_aborted = jsToBool(ctx, ab_v);
+                    JS_FreeValue(ctx, ab_v);
+                }
+                JS_FreeValue(ctx, nav_sig);
+                if (nav_aborted) {
+                    return jsUndefined();
+                }
+
                 const def_prev = hlGetPropStr(ctx, nav_ev, "defaultPrevented");
                 const is_prev = jsToBool(ctx, def_prev);
                 JS_FreeValue(ctx, def_prev);
                 if (is_prev) {
+                    unsafe {
+                        * = JS_DefinePropertyValueStr(ctx, nav_inst, "__nav_ongoing_ev", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                    }
                     const err_ctor = hlGetPropStr(ctx, global, "DOMException");
                     let abort_err = jsUndefined();
                     if (JS_IsFunction(ctx, err_ctor)) {
@@ -985,6 +1011,9 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
                 const is_intr = jsToBool(ctx, intr_val);
                 JS_FreeValue(ctx, intr_val);
                 if (is_intr) {
+                    unsafe {
+                        * = JS_DefinePropertyValueStr(ctx, nav_inst, "__nav_ongoing_ev", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                    }
                     freeBytes(nav.current_href);
                     nav.current_href = dupBytes(target_url);
                     if (eff_replace) {
@@ -1027,6 +1056,9 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
                         }
                     }
                     return jsUndefined();
+                }
+                unsafe {
+                    * = JS_DefinePropertyValueStr(ctx, nav_inst, "__nav_ongoing_ev", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                 }
             }
         }

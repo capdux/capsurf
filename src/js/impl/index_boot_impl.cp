@@ -4014,6 +4014,8 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
         }
 
         let is_opt = jsNull();
+        let has_opt_cer = false;
+        let opt_cer = jsNull();
         if (ibIsObj(options)) {
             const ov = JS_GetPropertyStr(ctx, options, "is");
             if (!jsIsUndefined(ov) && !jsIsNull(ov)) {
@@ -4024,6 +4026,45 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
                 }
             }
             JS_FreeValue(ctx, ov);
+
+            const cer_v = JS_GetPropertyStr(ctx, options, "customElementRegistry");
+            if (jsIsException(cer_v)) {
+                JS_FreeValue(ctx, is_opt);
+                JS_FreeValue(ctx, el);
+                return cer_v;
+            }
+            if (!jsIsUndefined(cer_v)) {
+                if (jsIsNull(cer_v)) {
+                    has_opt_cer = true;
+                    opt_cer = jsNull();
+                } else if (!ibIsObj(cer_v)) {
+                    JS_FreeValue(ctx, cer_v);
+                    JS_FreeValue(ctx, is_opt);
+                    JS_FreeValue(ctx, el);
+                    return webidlThrowTypeError(ctx, "Failed to execute 'createElement' on 'Document': Failed to read the 'customElementRegistry' property from 'ElementCreationOptions': Failed to convert value to 'CustomElementRegistry'.");
+                } else {
+                    const cer_ctor = JS_GetPropertyStr(ctx, gt, "CustomElementRegistry");
+                    const cer_proto = JS_GetPropertyStr(ctx, cer_ctor, "prototype");
+                    const is_cer_inst = ibIsInstanceOf(ctx, cer_proto, cer_v);
+                    JS_FreeValue(ctx, cer_proto);
+                    JS_FreeValue(ctx, cer_ctor);
+                    if (!is_cer_inst) {
+                        JS_FreeValue(ctx, cer_v);
+                        JS_FreeValue(ctx, is_opt);
+                        JS_FreeValue(ctx, el);
+                        return webidlThrowTypeError(ctx, "Failed to execute 'createElement' on 'Document': Failed to read the 'customElementRegistry' property from 'ElementCreationOptions': Failed to convert value to 'CustomElementRegistry'.");
+                    }
+                    has_opt_cer = true;
+                    opt_cer = JS_DupValue(ctx, cer_v);
+                }
+            }
+            JS_FreeValue(ctx, cer_v);
+        }
+        if (has_opt_cer) {
+            unsafe {
+                * = JS_DefinePropertyValueStr(ctx, el, "_hasCustomElementRegistry", jsBool(true), IB_PROP_C_W);
+                * = JS_DefinePropertyValueStr(ctx, el, "_customElementRegistry", JS_DupValue(ctx, opt_cer), IB_PROP_C_W);
+            }
         }
         unsafe { * = JS_DefinePropertyValueStr(ctx, el, "_isValue", JS_DupValue(ctx, is_opt), IB_PROP_C_W); }
         if (!jsIsNull(is_opt)) {
@@ -4039,9 +4080,10 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
         }
 
         const get_def = JS_GetPropertyStr(ctx, gt, "__capsurf_getCustomElementDefinition");
-        const ce_reg = ibResolveDocCeRegistry(ctx, this_val);
+        const ce_reg = if (has_opt_cer) opt_cer else ibResolveDocCeRegistry(ctx, this_val);
+        const skip_ce_lookup = has_opt_cer && jsIsNull(ce_reg);
         let def = jsNull();
-        if (is_html_doc && !is_inert_tpl && JS_IsFunction(ctx, get_def)) {
+        if (is_html_doc && !is_inert_tpl && !skip_ce_lookup && JS_IsFunction(ctx, get_def)) {
             if (!jsIsNull(is_opt)) {
                 let ed = jsNull();
                 if (ibIsObj(ce_reg)) {

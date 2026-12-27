@@ -3911,6 +3911,25 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
                     * = JS_SetPropertyStr(ctx, init_obj, "delegatesFocus", jsBool(jsToBool(ctx, sr_df)));
                     * = JS_SetPropertyStr(ctx, init_obj, "serializable", jsBool(jsToBool(ctx, sr_ser)));
                     * = JS_SetPropertyStr(ctx, init_obj, "slotAssignment", sr_sa);
+                    const sr_has_cer = JS_GetPropertyStr(ctx, src_sr, "_hasCustomElementRegistry");
+                    let has_cer = false;
+                    if (jsIsException(sr_has_cer)) {
+                        clearPendingException(ctx);
+                    } else {
+                        has_cer = jsToBool(ctx, sr_has_cer);
+                        JS_FreeValue(ctx, sr_has_cer);
+                    }
+                    if (has_cer) {
+                        let sr_cer = JS_GetPropertyStr(ctx, src_sr, "_customElementRegistry");
+                        if (jsIsException(sr_cer)) {
+                            clearPendingException(ctx);
+                            sr_cer = jsNull();
+                        } else if (jsIsUndefined(sr_cer)) {
+                            JS_FreeValue(ctx, sr_cer);
+                            sr_cer = jsNull();
+                        }
+                        * = JS_SetPropertyStr(ctx, init_obj, "customElementRegistry", sr_cer);
+                    }
                     JS_FreeValue(ctx, sr_df);
                     JS_FreeValue(ctx, sr_ser);
                     let a_args: [1]JSValue = [init_obj];
