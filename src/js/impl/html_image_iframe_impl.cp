@@ -4270,6 +4270,9 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\      }
             \\    };
             \\  }
+            \\  if (win.stop === undefined && typeof pageGlobal.stop === "function") {
+            \\    win.stop = pageGlobal.stop;
+            \\  }
             \\  if (pageGlobal.fetch) {
             \\    win.fetch = function (resource, init) {
             \\      var resolvedRes = resource;

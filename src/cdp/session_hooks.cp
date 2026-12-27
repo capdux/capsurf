@@ -2878,18 +2878,20 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.href = s;\n" ++
     "    this.protocol = m[1].toLowerCase() + ':';\n" ++
     "    var rest = m[2];\n" ++
-    "    this.host = ''; this.hostname = ''; this.port = ''; this.pathname = rest; this.search = ''; this.hash = ''; this.origin = 'null';\n" ++
+    "    this.host = ''; this.hostname = ''; this.port = ''; this.username = ''; this.password = ''; this.pathname = rest; this.search = ''; this.hash = ''; this.origin = 'null';\n" ++
     "    var hi = rest.indexOf('#'); if (hi !== -1) { var h = rest.slice(hi); this.hash = h.length > 1 ? h : ''; rest = rest.slice(0, hi); }\n" ++
     "    var si = rest.indexOf('?'); if (si !== -1) { var q = rest.slice(si); this.search = q.length > 1 ? q : ''; rest = rest.slice(0, si); }\n" ++
     "    if (this.protocol === 'http:' || this.protocol === 'https:') {\n" ++
     "      if (rest.startsWith('//')) {\n" ++
     "        var r2 = rest.slice(2); var sl = r2.indexOf('/');\n" ++
     "        this.host = sl !== -1 ? r2.slice(0, sl) : r2;\n" ++
+    "        var ui = ''; var ai = this.host.lastIndexOf('@');\n" ++
+    "        if (ai !== -1) { ui = this.host.slice(0, ai); var uc = ui.indexOf(':'); this.username = uc !== -1 ? ui.slice(0, uc) : ui; this.password = uc !== -1 ? ui.slice(uc + 1) : ''; this.host = this.host.slice(ai + 1); }\n" ++
     "        this.pathname = _normalizePath(sl !== -1 ? r2.slice(sl) : '/');\n" ++
     "        var ci = this.host.lastIndexOf(':');\n" ++
     "        if (ci !== -1) { this.hostname = this.host.slice(0, ci); this.port = this.host.slice(ci + 1); } else { this.hostname = this.host; }\n" ++
     "        this.origin = this.protocol + '//' + this.host;\n" ++
-    "        this.href = this.origin + this.pathname + this.search + this.hash;\n" ++
+    "        this.href = this.protocol + '//' + (ui ? ui + '@' : '') + this.host + this.pathname + this.search + this.hash;\n" ++
     "      }\n" ++
     "    } else if (this.protocol === 'blob:') {\n" ++
     "      var bm2 = rest.match(/^(https?:\\/\\/[^\\/]+)/i);\n" ++
@@ -3854,7 +3856,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        if (parsedNext.protocol !== 'http:' && parsedNext.protocol !== 'https:') {\n" ++
     "          return Promise.reject(new TypeError('Failed to fetch: unsupported redirect protocol'));\n" ++
     "        }\n" ++
-    "        if (reqMode === 'cors' && (parsedNext.username || parsedNext.password)) {\n" ++
+    "        if (reqMode === 'cors' && parsedNext.origin !== _creatorOrigin && (parsedNext.username || parsedNext.password)) {\n" ++
     "          return Promise.reject(new TypeError('Failed to fetch: redirect URL contains credentials in cors mode'));\n" ++
     "        }\n" ++
     "        var nextUrl = parsedNext.href;\n" ++

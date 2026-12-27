@@ -11022,6 +11022,18 @@ fn wptDispatchRawHttpRequest(
         return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "\"content-type\":\"text/plain\"", "Missing Redirect");
     }
 
+    if (std.mem.endsWith(u8, path_no_q, "/service-workers/service-worker/resources/success.py")) {
+        let hdr_buf: [640]u8 = undefined;
+        let hdr_json: []const u8 = "";
+        const ao_opt = wptQueryParamAlloc(alloc, query, "ACAOrigin");
+        if (ao := ao_opt) {
+            defer unsafe { alloc.free(ao); }
+            let eb: [512]u8 = undefined;
+            hdr_json = std.fmt.bufPrint(&hdr_buf, "\"access-control-allow-origin\":\"{s}\"", .{wptEscapeJsonString(ao, &eb)}) catch "";
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_json, "{ \"result\": \"success\" }");
+    }
+
     if (std.mem.endsWith(u8, path_no_q, "/common/slow.py")) {
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\"", "");
     }
@@ -12449,6 +12461,10 @@ fn wptApplyPipeHeaderQuery(
 ) {
     if (pipe_val := wptQueryParamAlloc(alloc, query, "pipe")) {
         defer unsafe { alloc.free(pipe_val); }
+        let csp_buf = OwnedBytes.init(alloc);
+        defer csp_buf.deinit();
+        let csp_ro_buf = OwnedBytes.init(alloc);
+        defer csp_ro_buf.deinit();
         let pit = std.mem.splitScalar(u8, pipe_val, '|');
         while (seg_raw := pit.next()) {
             const seg = std.mem.trim(u8, seg_raw, " \t");
@@ -12476,12 +12492,26 @@ fn wptApplyPipeHeaderQuery(
                     }
                     if (std.ascii.eqlIgnoreCase(hk, "content-type")) has_pipe_ct.* = true;
                     if (std.ascii.eqlIgnoreCase(hk, "access-control-allow-origin")) has_pipe_acao.* = true;
-                    wptAppendJsonHdr(alloc, static_hdr_buf, hk, hv_buf.items);
+                    if (std.ascii.eqlIgnoreCase(hk, "content-security-policy")) {
+                        if (csp_buf.items.len > 0) csp_buf.appendSlice(", ") catch {};
+                        csp_buf.appendSlice(hv_buf.items) catch {};
+                    } else if (std.ascii.eqlIgnoreCase(hk, "content-security-policy-report-only")) {
+                        if (csp_ro_buf.items.len > 0) csp_ro_buf.appendSlice(", ") catch {};
+                        csp_ro_buf.appendSlice(hv_buf.items) catch {};
+                    } else {
+                        wptAppendJsonHdr(alloc, static_hdr_buf, hk, hv_buf.items);
+                    }
                 }
             } else if (std.mem.startsWith(u8, seg, "status(") && std.mem.endsWith(u8, seg, ")")) {
                 const inner = std.mem.trim(u8, seg[7 .. seg.len - 1], " \t");
                 pipe_status.* = std.fmt.parseInt(u16, inner, 10) catch pipe_status.*;
             }
+        }
+        if (csp_buf.items.len > 0) {
+            wptAppendJsonHdr(alloc, static_hdr_buf, "content-security-policy", csp_buf.items);
+        }
+        if (csp_ro_buf.items.len > 0) {
+            wptAppendJsonHdr(alloc, static_hdr_buf, "content-security-policy-report-only", csp_ro_buf.items);
         }
     }
 }
