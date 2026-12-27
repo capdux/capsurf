@@ -1611,12 +1611,31 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *OwnedBytes, val: []const 
     if (jsIsException(temp)) return temp;
     if (!ibIsObj(temp)) return jsUndefined();
 
+    let html_val = jsNull();
     if (jsIsNull(val)) {
-        unsafe { * = JS_SetPropertyStr(ctx, temp, "innerHTML", jsNewString(ctx, "")); }
+        html_val = jsNewString(ctx, "");
     } else {
         const s = ibToOwnedSlice(ctx, alloc, val) catch return jsException();
-        unsafe { * = JS_SetPropertyStr(ctx, temp, "innerHTML", jsNewString(ctx, s)); }
+        html_val = jsNewString(ctx, s);
         unsafe { alloc.free(s); }
+    }
+    defer JS_FreeValue(ctx, html_val);
+    const raw_set = JS_GetPropertyStr(ctx, gt, "__capsurf_raw_setInnerHTML");
+    defer JS_FreeValue(ctx, raw_set);
+    if (JS_IsFunction(ctx, raw_set)) {
+        let rargs: [1]JSValue = [html_val];
+        const raw_res = JS_Call(ctx, raw_set, temp, 1, &rargs);
+        if (jsIsException(raw_res)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        } else {
+            JS_FreeValue(ctx, raw_res);
+        }
+    } else {
+        if (unsafe { JS_SetPropertyStr(ctx, temp, "innerHTML", JS_DupValue(ctx, html_val)) } < 0) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        }
     }
 
     const cdf = JS_GetPropertyStr(ctx, doc, "createDocumentFragment");

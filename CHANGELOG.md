@@ -3640,3 +3640,8 @@
 - [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp)：`ServiceWorkerContainer.register` 接入 `ttRequireScriptUrl`（按 WebIDL Promise 语义返回 rejected Promise）。
 - [index_boot_impl.cp](file:///data/dev/capsurf/src/js/impl/index_boot_impl.cp)：`Element.prototype.outerHTML` setter 接入 `ttRequireHtml`。
 - 实测验收：`trusted-types/` **`91 -> 96/213`（`45.1%`）**，**`wpt-tier1` 达 `869 / 1,933`（`44.96%`，较首扫 `+95 PASS`）**；回归门禁 **`52/52 = 1,425/1,425`（`2.1s`）零回归**。
+
+## Phase 2851–2852 (2026-12-27) — 🚀 **`wpt-tier1` 突破 `871 / 1,933 = 45.06%`（较首扫 `+97 PASS`），`51/51 = 1,424/1,424` 零回归**
+- **`trusted-types/` `96 -> 97/213`（`45.5%`, `+1`）**：[window_lifecycle_doc_impl.cp](file:///data/dev/capsurf/src/js/impl/window_lifecycle_doc_impl.cp)、[fragment_shadow_impl.cp](file:///data/dev/capsurf/src/js/impl/fragment_shadow_impl.cp)、[index_boot_impl.cp](file:///data/dev/capsurf/src/js/impl/index_boot_impl.cp) 修复 `parseHTMLUnsafe`、`ShadowRoot.innerHTML`、`outerHTML` 的 Trusted Types 二次校验陷阱（改走 `__capsurf_raw_setInnerHTML`）；`element_core_impl.cp` 触发 `domparsing/insert_adjacent_html*` 2 例回归，当轮单文件回滚后恢复 **`33/33 (468/468)`**。
+- **`focus/` `6 -> 7/36`（`19.4%`, `+1`）**：[html_element_impl.cp](file:///data/dev/capsurf/src/js/impl/html_element_impl.cp) 在 `qjs_he_focus`/`qjs_he_blur` 新增 `heScheduleIframeBodyFocusEvent` 异步向同源 `contentDocument.body` 派发 `focus`/`blur` 事件（`activeelement-after-focusing-same-site-iframe.html` 转绿）。
+- **回归门禁（`WPT_THREADS=4`, `2.03s`）**：`domparsing/` (`33/33 = 468/468`)、`custom-elements/` (`17/17 = 148/148`)、`html/dom/idlharness.any.html` (`1/1 = 808/808`)，合计 **`51/51 = 1,424/1,424` 零回归**。

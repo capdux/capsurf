@@ -119,6 +119,8 @@ import {
     webidlThrowTypeError,
 } from "../webidl_runtime.cp";
 
+import { ttRequireHtml, ttIsHtml } from "./trusted_types_impl.cp";
+
 @c {
     "quickjs.h",
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
@@ -3318,8 +3320,59 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'parseHTMLUnsafe' on 'Document': 1 argument required, but only 0 present.");
     }
+    const raw_val = unsafe { argv[0] };
+    const is_tt_html = ttIsHtml(ctx, raw_val);
+    const html_val = ttRequireHtml(ctx, raw_val, "Document parseHTMLUnsafe");
+    if (jsIsException(html_val)) return jsException();
+    defer JS_FreeValue(ctx, html_val);
+
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
+
+    // When a non-TrustedHTML value was already validated/transformed by the
+    // Trusted Types default policy above, avoid calling DOMParser.parseFromString
+    // which would re-invoke the default policy with sink "DOMParser parseFromString".
+    if (!is_tt_html) {
+        let has_default_policy = false;
+        const tt_obj = unsafe { JS_GetPropertyStr(ctx, g, "trustedTypes") };
+        if (tt_obj.tag == JS_TAG_OBJECT) {
+            const dp_val = unsafe { JS_GetPropertyStr(ctx, tt_obj, "defaultPolicy") };
+            has_default_policy = dp_val.tag == JS_TAG_OBJECT;
+            JS_FreeValue(ctx, dp_val);
+        }
+        JS_FreeValue(ctx, tt_obj);
+
+        if (has_default_policy) {
+            const g_doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+            defer JS_FreeValue(ctx, g_doc);
+            const impl_obj = if (g_doc.tag == JS_TAG_OBJECT) unsafe { JS_GetPropertyStr(ctx, g_doc, "implementation") } else jsUndefined();
+            defer JS_FreeValue(ctx, impl_obj);
+            const chd_fn = if (impl_obj.tag == JS_TAG_OBJECT) unsafe { JS_GetPropertyStr(ctx, impl_obj, "createHTMLDocument") } else jsUndefined();
+            defer JS_FreeValue(ctx, chd_fn);
+            const raw_set = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_raw_setInnerHTML") };
+            defer JS_FreeValue(ctx, raw_set);
+            if (JS_IsFunction(ctx, chd_fn) && JS_IsFunction(ctx, raw_set)) {
+                const empty_s = jsNewString(ctx, "");
+                defer JS_FreeValue(ctx, empty_s);
+                let chd_args: [1]JSValue = [empty_s];
+                const new_doc = unsafe { JS_Call(ctx, chd_fn, impl_obj, 1, @ptrCast(&chd_args[0])) };
+                if (jsIsException(new_doc)) return new_doc;
+                const body = unsafe { JS_GetPropertyStr(ctx, new_doc, "body") };
+                if (body.tag == JS_TAG_OBJECT) {
+                    let sargs: [1]JSValue = [html_val];
+                    const sr = unsafe { JS_Call(ctx, raw_set, body, 1, @ptrCast(&sargs[0])) };
+                    if (jsIsException(sr)) {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    } else {
+                        JS_FreeValue(ctx, sr);
+                    }
+                }
+                JS_FreeValue(ctx, body);
+                return new_doc;
+            }
+        }
+    }
+
     const parser_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DOMParser") };
     defer JS_FreeValue(ctx, parser_ctor);
     if (!JS_IsFunction(ctx, parser_ctor)) {
@@ -3336,7 +3389,7 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
     }
     const mime_val = jsNewString(ctx, "text/html");
     defer JS_FreeValue(ctx, mime_val);
-    let pargs: [2]JSValue = [unsafe { argv[0] }, mime_val];
+    let pargs: [2]JSValue = [if (is_tt_html) raw_val else html_val, mime_val];
     return unsafe { JS_Call(ctx, parse_fn, parser, 2, @ptrCast(&pargs[0])) };
 }
 

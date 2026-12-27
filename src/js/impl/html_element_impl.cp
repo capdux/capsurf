@@ -4833,6 +4833,74 @@ fn heIsFocusableElement(ctx: *JSContext, el: JSValue): bool {
     return false;
 }
 
+@c fn heIframeBodyFocusTaskFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const body = unsafe { func_data[0] };
+    const ev_val = unsafe { func_data[1] };
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, ev_val, 0);
+    if (ptr != null) {
+        defer JS_FreeCString(ctx, ptr);
+        const ev_name = unsafe { ptr.?[0..len] };
+        heDispatchFocusEvent(ctx, body, ev_name, false, jsNull());
+    }
+    return jsUndefined();
+}
+
+fn heScheduleIframeBodyFocusEvent(ctx: *JSContext, global: JSValue, target: JSValue, ev_name: string) {
+    const tag_val = unsafe { JS_GetPropertyStr(ctx, target, "tagName") };
+    if (jsIsException(tag_val)) {
+        heClearExc(ctx);
+        return;
+    }
+    defer JS_FreeValue(ctx, tag_val);
+    if (jsIsUndefined(tag_val) || jsIsNull(tag_val)) return;
+
+    let tag_len: usize = 0;
+    const tag_ptr = JS_ToCStringLen2(ctx, &tag_len, tag_val, 0);
+    if (tag_ptr == null) return;
+    const tag_is_iframe = std.mem.eql(u8, unsafe { tag_ptr.?[0..tag_len] }, "IFRAME");
+    JS_FreeCString(ctx, tag_ptr);
+    if (!tag_is_iframe) return;
+
+    const cdoc = unsafe { JS_GetPropertyStr(ctx, target, "contentDocument") };
+    if (jsIsException(cdoc)) {
+        heClearExc(ctx);
+        return;
+    }
+    defer JS_FreeValue(ctx, cdoc);
+    if (!isObjectOrFunction(cdoc)) return;
+
+    const body = unsafe { JS_GetPropertyStr(ctx, cdoc, "body") };
+    if (jsIsException(body)) {
+        heClearExc(ctx);
+        return;
+    }
+    defer JS_FreeValue(ctx, body);
+    if (!isObjectOrFunction(body)) return;
+
+    const set_timeout = unsafe { JS_GetPropertyStr(ctx, global, "setTimeout") };
+    defer JS_FreeValue(ctx, set_timeout);
+    if (!JS_IsFunction(ctx, set_timeout)) return;
+
+    const ev_js = jsNewString(ctx, ev_name);
+    defer JS_FreeValue(ctx, ev_js);
+    let fdata: [2]JSValue = [body, ev_js];
+    const cb = unsafe { JS_NewCFunctionData2(ctx, heIframeBodyFocusTaskFn, "iframeBodyFocusTask", 0, 0, 2, @ptrCast(&fdata[0])) };
+    if (jsIsException(cb)) {
+        heClearExc(ctx);
+        return;
+    }
+    defer JS_FreeValue(ctx, cb);
+
+    const res = jsCall2(ctx, set_timeout, global, cb, jsInt(0));
+    if (jsIsException(res)) heClearExc(ctx);
+    JS_FreeValue(ctx, res);
+}
+
 fn heDispatchFocusEvent(ctx: *JSContext, target: JSValue, ev_name: string, bubbles: bool, related: JSValue) {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -5458,6 +5526,7 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
     heDispatchFocusEvent(ctx, this_val, "focus", false, related);
     heDispatchFocusEvent(ctx, this_val, "focusin", true, related);
     heMaybeOpenInputDatalistPopover(ctx, global, this_val);
+    heScheduleIframeBodyFocusEvent(ctx, global, this_val, "focus");
     return jsUndefined();
 }
 
@@ -5493,6 +5562,7 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
 
     heDispatchFocusEvent(ctx, this_val, "blur", false, next_target);
     heDispatchFocusEvent(ctx, this_val, "focusout", true, next_target);
+    heScheduleIframeBodyFocusEvent(ctx, global, this_val, "blur");
     return jsUndefined();
 }
 

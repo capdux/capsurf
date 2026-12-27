@@ -2231,3 +2231,6 @@
 
 ### Phase 2850 (2026-12-27) — **`trusted-types/` `96/213 (45.1%)`（`+5` 全绿，`52/52 = 1,425/1,425` 零回归）**
 - 导出 `ttRequireScriptUrl` 接入 `ServiceWorkerContainer.register`，包装 `globalThis.eval` 执行 `TrustedScript`，`outerHTML` 接入 `ttRequireHtml`；同时确认 `ShadowRoot.innerHTML` / `parseHTMLUnsafe` 存在二次校验陷阱（已由 `P2851` 修复）。
+
+### Phase 2851–2852 (2026-12-27) — **`trusted-types/` `97/213`、`focus/` `7/36`（`wpt-tier1` `871 / 1,933 = 45.06%`）**
+- 消除 `parseHTMLUnsafe`/`ShadowRoot.innerHTML`/`outerHTML` 的 TT 二次校验陷阱（`element_core_impl.cp` 单文件回滚保 `domparsing/ 33/33`），并实现 `iframe.focus()`/`blur()` 异步派发同源 `contentDocument.body` 事件。

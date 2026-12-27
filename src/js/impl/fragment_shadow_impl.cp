@@ -2741,7 +2741,17 @@ fn fsCollectAncestorXmlns(ctx: *JSContext, host: JSValue, alloc: std.mem.Allocat
     defer JS_FreeValue(ctx, temp);
 
     if (temp.tag == JS_TAG_OBJECT) {
-        * = JS_SetPropertyStr(ctx, temp, "innerHTML", JS_DupValue(ctx, val));
+        const raw_set = JS_GetPropertyStr(ctx, global, "__capsurf_raw_setInnerHTML");
+        if (JS_IsFunction(ctx, raw_set)) {
+            let sargs: [1]JSValue = [val];
+            const sr = unsafe { JS_Call(ctx, raw_set, temp, 1, @ptrCast(&sargs[0])) };
+            if (jsIsException(sr)) fsClearException(ctx) else JS_FreeValue(ctx, sr);
+        } else {
+            if (JS_SetPropertyStr(ctx, temp, "innerHTML", JS_DupValue(ctx, val)) < 0) {
+                fsClearException(ctx);
+            }
+        }
+        JS_FreeValue(ctx, raw_set);
         const text_ctor = JS_GetPropertyStr(ctx, global, "Text");
         defer JS_FreeValue(ctx, text_ctor);
         const text_proto = JS_GetPropertyStr(ctx, text_ctor, "prototype");
