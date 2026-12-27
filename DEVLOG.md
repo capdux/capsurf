@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3018 (2026-12-28) — `iframe-sequence-of-events` `19/19` & `parser-sets-attributes-and-children` `4/5`
+- **Iframe `timeOrigin` 对齐**：微任务阶段记录 RT 时同步推进 `framePerf.timeOrigin` / `__capsurf_startPerfNow`，消除 13ms `domContentLoadedEventStart` 倒挂，`iframe-sequence-of-events` 达成 **19/19 PASS**。
+- **Parser CE 构造期隐藏属性**：仅在 `hideAttributesInConstructor: true` 标志下以 `JS_DefinePropertyValueStr` 临时遮蔽 `attributes` 并零副作用恢复，`parser-sets-attributes-and-children` 升至 **`4/5`**（仅剩 `firstChild instanceof Text`）。
+
 ### Phase 3017 (2026-12-28) — `selfNav` 隔离 & `innerHTML` ScopedRegistry 守卫
 - **Self-navigation RT 过滤**：区分内部自导航（`selfNav: true`）与父窗口发起的 iframe 加载，立即收复 `resource_subframe_self_navigation` 的 `<iframe>`/`<frame>`/`<embed>` 三项（`0/4 -> 3/4`）。
 - **`iframe-sequence-of-events` 第 1 条**：`delay=500` 已生效，仅差 `domContentLoadedEventAbsoluteTime` 早于 `frameResponseEndAbsoluteTime` 13ms（下一批把 `DCL` 锚定到 `responseEnd` 后即可 **19/19 PASS**！）。

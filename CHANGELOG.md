@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3018 (2026-12-28) — 🏆 **`resource-timing/iframe-sequence-of-events.html` `19/19 PASS`！`parser-sets-attributes-and-children` `3/5 -> 4/5`！**
+- `src/js/impl/html_image_iframe_impl.cp`：在 `__capsurf_recordIframeResourceTiming` 后同步推进未初始化 `framePerf.timeOrigin` / `__capsurf_startPerfNow`，并让 `framePerf.now()` 动态读取 `__capsurf_startPerfNow`；`resource-timing/iframe-sequence-of-events.html` **`18/19 -> 19/19 PASS`**！
+- `src/eval/wpt_native_runner.cp`, `src/js/impl/html_element_impl.cp`：HTML parser 同步创建路径传 `hideAttributesInConstructor: true`，构造器期间临时遮蔽 `element.attributes` 并在返回后立即删除恢复；`custom-elements/parser/parser-sets-attributes-and-children.html` **`3/5 -> 4/5`**（全部 5/5 核心回归零回归）。
+- `test/stats.db`：`wpt-tier1` **1,674 / 1,933 (86.60%)** | 子测试 **6,853 / 8,973 (76.37%)** | `resource-timing` **56 / 77 (72.7%)**（子测试 **113 / 242**）| `custom-elements` **115 / 161**（子测试 **3,355 / 4,280**）。
+
 ### Phase 3017 (2026-12-28) — `resource_subframe_self_navigation` `0/4 -> 3/4` & `parser-uses-registry-of-owner-document` `1/3 -> 8/10`！子测试 **`6,851 / 8,973 (76.35%)`**
 - `src/js/impl/html_image_iframe_impl.cp`：内部自导航调用点（`location` / `history.go(0)` / `<meta refresh>`）透传 `selfNav: true` 跳过父窗口 RT 记录，`resource_subframe_self_navigation.html` **`0/4 -> 3/4`**（`<iframe>`/`<frame>`/`<embed>` 全绿）；`fixtureHtml` 快速路径解析 `?delay=` 延后 `fire_iframe_load`（`iframe-sequence-of-events` `18/19`，仅差 13ms `DCL` 差值）。
 - `src/js/impl/node_dom_core_impl.cp`：`qjs_ndc_inner_html_set` 补 `reg.tag == JS_TAG_OBJECT` 守卫（防止无窗口 `createXHTMLDocument` 回退主 realm 误升级），`parser-uses-registry-of-owner-document.html` **`1/3 -> 8/10`**（全部 6/6 核心回归零回归）。

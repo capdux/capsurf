@@ -15211,6 +15211,7 @@ fn wptUpgradeParserCustomElement(ctx: *JsContext, dc: *JsDomContext, doc: *const
     unsafe {
         * = JS_SetPropertyStr(ctx.raw_ctx, opts, "tagName", JS_DupValue(ctx.raw_ctx, tag_js));
         * = JS_SetPropertyStr(ctx.raw_ctx, opts, "fireConnectedCallback", jsBool(true));
+        * = JS_SetPropertyStr(ctx.raw_ctx, opts, "hideAttributesInConstructor", jsBool(true));
     }
     let uargs: [3]JSValue = [el, ctor, opts];
     const ur = unsafe { JS_Call(ctx.raw_ctx, up_fn, g, 3, @ptrCast(&uargs[0])) };

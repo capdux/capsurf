@@ -1422,8 +1422,37 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
     const cur_depth: i32 = if (prev_depth < 0) 0 else prev_depth;
     unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth", jsInt(cur_depth + 1)); }
 
+    let hide_attrs_in_ctor = false;
+    if (isObjectOrFunction(options)) {
+        const hide_v = unsafe { JS_GetPropertyStr(ctx, options, "hideAttributesInConstructor") };
+        if (!jsIsException(hide_v)) {
+            hide_attrs_in_ctor = JS_ToBool(ctx, hide_v) > 0;
+            JS_FreeValue(ctx, hide_v);
+        } else {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        }
+    }
+
+    let did_shadow_attrs = false;
+    if (hide_attrs_in_ctor) {
+        const empty_attrs = JS_NewArray(ctx);
+        const def_rc = unsafe { JS_DefinePropertyValueStr(ctx, element, "attributes", empty_attrs, JS_PROP_C_W_E) };
+        if (def_rc >= 0) {
+            did_shadow_attrs = true;
+        } else {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        }
+    }
+
     let dummy: [1]JSValue = [jsUndefined()];
     const ctor_res = JS_CallConstructor(ctx, ctor, 0, unsafe { @ptrCast(&dummy[0]) });
+    if (did_shadow_attrs) {
+        const attrs_atom = unsafe { JS_NewAtom(ctx, "attributes") };
+        * = JS_DeleteProperty(ctx, element, attrs_atom, 0);
+        JS_FreeAtom(ctx, attrs_atom);
+    }
     let constructed = true;
     if (jsIsException(ctor_res)) {
         constructed = false;

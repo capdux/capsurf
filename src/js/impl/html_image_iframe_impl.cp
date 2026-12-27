@@ -4597,7 +4597,8 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\      Object.defineProperty(framePerf, "__capsurf_ownerWindow", { value: win, enumerable: false, configurable: true });
             \\      framePerf.now = function now() {
             \\        var cur = (basePerf && typeof basePerf.now === "function") ? basePerf.now() : 0;
-            \\        var diff = cur - startPerfNow;
+            \\        var origin = (typeof framePerf.__capsurf_startPerfNow === "number") ? framePerf.__capsurf_startPerfNow : startPerfNow;
+            \\        var diff = cur - origin;
             \\        return diff > 0 ? diff : 0;
             \\      };
             \\      win.performance = framePerf;
@@ -8827,6 +8828,22 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\        if (iframeEl._navSeq !== seq) return;
             \\        if (!isSelfNav && typeof globalThis.__capsurf_recordIframeResourceTiming === "function") {
             \\          globalThis.__capsurf_recordIframeResourceTiming(resolvedUrl);
+            \\          try {
+            \\            var _rtWin = iframeEl._contentWindow;
+            \\            var _rtFp = _rtWin && _rtWin.performance;
+            \\            var _rtBase = globalThis.performance;
+            \\            if (_rtFp && _rtBase &&
+            \\                typeof _rtBase.now === "function" &&
+            \\                typeof _rtBase.timeOrigin === "number" &&
+            \\                typeof _rtFp.__capsurf_startPerfNow === "number" &&
+            \\                !Object.prototype.hasOwnProperty.call(_rtFp, "__capsurf_perf_delegate")) {
+            \\              var _rtNow = _rtBase.now();
+            \\              if (_rtNow > _rtFp.__capsurf_startPerfNow) {
+            \\                Object.defineProperty(_rtFp, "timeOrigin", { value: _rtBase.timeOrigin + _rtNow, enumerable: true, configurable: true });
+            \\                Object.defineProperty(_rtFp, "__capsurf_startPerfNow", { value: _rtNow, enumerable: false, configurable: true });
+            \\              }
+            \\            }
+            \\          } catch (_eRtTo) {}
             \\        }
             \\        return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, fixtureHtml, fixtureMime ? { mimeType: fixtureMime, navType: navType, targetIdx: navTargetIdx } : ((navType || navTargetIdx >= 0) ? { navType: navType, targetIdx: navTargetIdx } : undefined))).then(function () {
             \\          if (iframeEl._navSeq !== seq) return;
