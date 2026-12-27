@@ -1155,6 +1155,68 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
     return p;
 }
 
+@c fn qjs_sw_container_get_oncontrollerchange(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return swGetEventHandler(ctx, this_val, "_oncontrollerchange");
+}
+
+@c fn qjs_sw_container_set_oncontrollerchange(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return swSetEventHandler(ctx, this_val, "_oncontrollerchange", "controllerchange", argc, argv);
+}
+
+@c fn qjs_sw_container_get_onmessage(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return swGetEventHandler(ctx, this_val, "_onmessage");
+}
+
+@c fn qjs_sw_container_set_onmessage(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return swSetEventHandler(ctx, this_val, "_onmessage", "message", argc, argv);
+}
+
+fn swGetEventHandler(ctx: *JSContext, this_val: JSValue, slot_name: [*:0]const u8): JSValue {
+    if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, slot_name) };
+    if (jsIsUndefined(v) || jsIsException(v)) {
+        if (jsIsException(v)) swClearExc(ctx);
+        JS_FreeValue(ctx, v);
+        return jsNull();
+    }
+    return v;
+}
+
+fn swSetEventHandler(ctx: *JSContext, this_val: JSValue, slot_name: [*:0]const u8, ev_type: []const u8, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const prev = unsafe { JS_GetPropertyStr(ctx, this_val, slot_name) };
+    if (JS_IsFunction(ctx, prev)) {
+        const rem = unsafe { JS_GetPropertyStr(ctx, this_val, "removeEventListener") };
+        if (JS_IsFunction(ctx, rem)) {
+            const ev_name = jsNewString(ctx, ev_type);
+            let rargs: [2]JSValue = [ev_name, prev];
+            const r = unsafe { JS_Call(ctx, rem, this_val, 2, @ptrCast(&rargs[0])) };
+            if (jsIsException(r)) swClearExc(ctx) else JS_FreeValue(ctx, r);
+            JS_FreeValue(ctx, ev_name);
+        }
+        JS_FreeValue(ctx, rem);
+    }
+    if (jsIsException(prev)) swClearExc(ctx) else JS_FreeValue(ctx, prev);
+    const val = wmGetArg(argc, argv, 0);
+    if (JS_IsFunction(ctx, val)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, slot_name, JS_DupValue(ctx, val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+        const add = unsafe { JS_GetPropertyStr(ctx, this_val, "addEventListener") };
+        if (JS_IsFunction(ctx, add)) {
+            const ev_name = jsNewString(ctx, ev_type);
+            let aargs: [2]JSValue = [ev_name, val];
+            const r = unsafe { JS_Call(ctx, add, this_val, 2, @ptrCast(&aargs[0])) };
+            if (jsIsException(r)) swClearExc(ctx) else JS_FreeValue(ctx, r);
+            JS_FreeValue(ctx, ev_name);
+        }
+        if (jsIsException(add)) swClearExc(ctx) else JS_FreeValue(ctx, add);
+    } else {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, slot_name, jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    }
+    return jsUndefined();
+}
+
 @c fn qjs_sw_container_get_controller(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (this_val.tag == JS_TAG_OBJECT && !jsIsNull(this_val)) {
@@ -1162,6 +1224,17 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
         defer JS_FreeValue(ctx, g);
         const owner_win = swGetOwnerWindow(ctx, this_val, g);
         defer JS_FreeValue(ctx, owner_win);
+        if (owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) {
+            const claimed = unsafe { JS_GetPropertyStr(ctx, owner_win, "__capsurf_sw_claimed_controller") };
+            if (!jsIsException(claimed) && claimed.tag == JS_TAG_OBJECT && !jsIsNull(claimed)) {
+                if (!swStrPropEquals(ctx, claimed, "state", "redundant")) {
+                    return claimed;
+                }
+                JS_FreeValue(ctx, claimed);
+            } else {
+                if (jsIsException(claimed)) swClearExc(ctx) else JS_FreeValue(ctx, claimed);
+            }
+        }
         const store = swGetBackingContainer(ctx, this_val);
         defer JS_FreeValue(ctx, store);
         let key_buf: [512]u8 = [0; 512];
@@ -4356,6 +4429,8 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     if (et_proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, swc_proto, et_proto);
     webidlDefineGetterSetter(ctx, swc_proto, "ready", qjs_sw_container_get_ready, null);
     webidlDefineGetterSetter(ctx, swc_proto, "controller", qjs_sw_container_get_controller, null);
+    webidlDefineGetterSetter(ctx, swc_proto, "oncontrollerchange", qjs_sw_container_get_oncontrollerchange, qjs_sw_container_set_oncontrollerchange);
+    webidlDefineGetterSetter(ctx, swc_proto, "onmessage", qjs_sw_container_get_onmessage, qjs_sw_container_set_onmessage);
     webidlDefineMethod(ctx, swc_proto, "getRegistration", qjs_sw_container_get_registration, 0);
     webidlDefineMethod(ctx, swc_proto, "register", qjs_sw_container_register, 1);
     webidlDefineToStringTag(ctx, swc_proto, "ServiceWorkerContainer");

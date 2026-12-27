@@ -1263,6 +1263,180 @@ fn scheduleMicrotask(ctx: *JSContext, cb: JSValue) {
     }
 }
 
+@c fn qjs_form_nav_dispatch_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    const nav_inst = unsafe { func_data[0] };
+    const ev = unsafe { func_data[1] };
+    const res = fcCallMethod1(ctx, nav_inst, "dispatchEvent", ev);
+    JS_FreeValue(ctx, res);
+    return jsUndefined();
+}
+
+fn fcStripTrailingEmptyQuery(s: []const u8): []const u8 {
+    if (s.len > 0 && s[s.len - 1] == '?') return s[0 .. s.len - 1];
+    return s;
+}
+
+fn fcDispatchFormNavigateEvent(
+    ctx: *JSContext,
+    g: JSValue,
+    form: JSValue,
+    submitter: JSValue,
+    target_url_v: JSValue,
+    is_post: bool,
+    form_data_obj: JSValue,
+): bool {
+    const nav_inst = unsafe { JS_GetPropertyStr(ctx, g, "navigation") };
+    defer JS_FreeValue(ctx, nav_inst);
+    if (!fcIsObj(nav_inst)) return true;
+
+    const nav_disp = unsafe { JS_GetPropertyStr(ctx, nav_inst, "dispatchEvent") };
+    const nav_ev_ctor = unsafe { JS_GetPropertyStr(ctx, g, "NavigateEvent") };
+    defer {
+        JS_FreeValue(ctx, nav_disp);
+        JS_FreeValue(ctx, nav_ev_ctor);
+    }
+    if (!JS_IsFunction(ctx, nav_disp) || !JS_IsFunction(ctx, nav_ev_ctor)) return true;
+
+    let is_replace = false;
+    const loc_obj = unsafe { JS_GetPropertyStr(ctx, g, "location") };
+    if (fcIsObj(loc_obj)) {
+        const href_v = unsafe { JS_GetPropertyStr(ctx, loc_obj, "href") };
+        if (cur_s := fcJsValToAlloc(ctx, href_v)) {
+            if (tgt_s := fcJsValToAlloc(ctx, target_url_v)) {
+                is_replace = std.mem.eql(u8, fcStripTrailingEmptyQuery(tgt_s), fcStripTrailingEmptyQuery(cur_s));
+                hfCFree(tgt_s);
+            }
+            hfCFree(cur_s);
+        }
+        JS_FreeValue(ctx, href_v);
+    }
+    JS_FreeValue(ctx, loc_obj);
+
+    const dest = JS_NewObject(ctx);
+    fcSetProp(ctx, dest, "url", JS_DupValue(ctx, target_url_v));
+    fcSetProp(ctx, dest, "key", jsNewString(ctx, ""));
+    fcSetProp(ctx, dest, "id", jsNewString(ctx, ""));
+    fcSetProp(ctx, dest, "index", jsInt(-1));
+    fcSetProp(ctx, dest, "sameDocument", jsBool(false));
+
+    const init_obj = JS_NewObject(ctx);
+    fcSetProp(ctx, init_obj, "cancelable", jsBool(true));
+    fcSetProp(ctx, init_obj, "canIntercept", jsBool(true));
+    fcSetProp(ctx, init_obj, "navigationType", jsNewString(ctx, if (is_replace) "replace" else "push"));
+    fcSetProp(ctx, init_obj, "hashChange", jsBool(false));
+    fcSetProp(ctx, init_obj, "userInitiated", jsBool(false));
+    fcSetProp(ctx, init_obj, "destination", dest);
+    fcSetProp(ctx, init_obj, "formData", if (is_post && fcIsObj(form_data_obj)) JS_DupValue(ctx, form_data_obj) else jsNull());
+    fcSetProp(ctx, init_obj, "sourceElement", if (fcIsObj(submitter)) JS_DupValue(ctx, submitter) else JS_DupValue(ctx, form));
+
+    const nav_type_v = jsNewString(ctx, "navigate");
+    const nav_ev = fcNewGlobal2(ctx, "NavigateEvent", nav_type_v, init_obj);
+    JS_FreeValue(ctx, nav_type_v);
+    JS_FreeValue(ctx, init_obj);
+    if (jsIsException(nav_ev) || !fcIsObj(nav_ev)) {
+        if (jsIsException(nav_ev)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        }
+        JS_FreeValue(ctx, nav_ev);
+        return true;
+    }
+    defer JS_FreeValue(ctx, nav_ev);
+
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_trusted", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_owner", JS_DupValue(ctx, nav_inst), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    }
+
+    const disp_res = fcCall1(ctx, nav_disp, nav_inst, nav_ev);
+    if (jsIsException(disp_res)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+    } else {
+        JS_FreeValue(ctx, disp_res);
+    }
+
+    if (fcGetPropBool(ctx, nav_ev, "defaultPrevented")) {
+        const err_type = jsNewString(ctx, "navigateerror");
+        const err_init = JS_NewObject(ctx);
+        const msg_v = jsNewString(ctx, "Navigation was aborted");
+        fcSetProp(ctx, err_init, "message", msg_v);
+        const abort_msg_v = jsNewString(ctx, "Navigation was aborted");
+        const abort_name_v = jsNewString(ctx, "AbortError");
+        const dom_ex = fcNewGlobal2(ctx, "DOMException", abort_msg_v, abort_name_v);
+        JS_FreeValue(ctx, abort_msg_v);
+        JS_FreeValue(ctx, abort_name_v);
+        if (!jsIsException(dom_ex) && fcIsObj(dom_ex)) {
+            fcSetProp(ctx, err_init, "error", dom_ex);
+        } else {
+            if (jsIsException(dom_ex)) {
+                const ex = JS_GetException(ctx);
+                JS_FreeValue(ctx, ex);
+            }
+            JS_FreeValue(ctx, dom_ex);
+            fcSetProp(ctx, err_init, "error", jsUndefined());
+        }
+        let err_ev = fcNewGlobal2(ctx, "ErrorEvent", err_type, err_init);
+        if (jsIsException(err_ev) || !fcIsObj(err_ev)) {
+            if (jsIsException(err_ev)) {
+                const ex = JS_GetException(ctx);
+                JS_FreeValue(ctx, ex);
+            }
+            JS_FreeValue(ctx, err_ev);
+            err_ev = fcNewGlobal2(ctx, "Event", err_type, jsUndefined());
+        }
+        JS_FreeValue(ctx, err_type);
+        JS_FreeValue(ctx, err_init);
+        if (fcIsObj(err_ev)) {
+            let cb_data: [2]JSValue = [nav_inst, err_ev];
+            const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_form_nav_dispatch_cb, "navErr", 0, 0, 2, @ptrCast(&cb_data[0])) };
+            scheduleMicrotask(ctx, cb);
+            JS_FreeValue(ctx, cb);
+        }
+        JS_FreeValue(ctx, err_ev);
+        return false;
+    }
+
+    if (fcGetPropBool(ctx, nav_ev, "_intercepted")) {
+        const handlers = unsafe { JS_GetPropertyStr(ctx, nav_ev, "_interceptHandlers") };
+        if (JS_IsArray(handlers)) {
+            const hlen = fcGetPropU32(ctx, handlers, "length");
+            let hi: u32 = 0;
+            while (hi < hlen) : (hi += 1) {
+                const h = JS_GetPropertyUint32(ctx, handlers, hi);
+                if (JS_IsFunction(ctx, h)) {
+                    const hres = fcCall0(ctx, h, jsUndefined());
+                    if (jsIsException(hres)) {
+                        const ex = JS_GetException(ctx);
+                        JS_FreeValue(ctx, ex);
+                    } else {
+                        JS_FreeValue(ctx, hres);
+                    }
+                }
+                JS_FreeValue(ctx, h);
+            }
+        }
+        JS_FreeValue(ctx, handlers);
+        const ok_type = jsNewString(ctx, "navigatesuccess");
+        const ok_ev = fcNewGlobal2(ctx, "Event", ok_type, jsUndefined());
+        JS_FreeValue(ctx, ok_type);
+        if (!jsIsException(ok_ev) && fcIsObj(ok_ev)) {
+            let cb_data: [2]JSValue = [nav_inst, ok_ev];
+            const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_form_nav_dispatch_cb, "navOk", 0, 0, 2, @ptrCast(&cb_data[0])) };
+            scheduleMicrotask(ctx, cb);
+            JS_FreeValue(ctx, cb);
+        } else if (jsIsException(ok_ev)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        }
+        JS_FreeValue(ctx, ok_ev);
+        return false;
+    }
+
+    return true;
+}
+
 fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
     if (!fcIsObj(form)) return;
 
@@ -1456,6 +1630,8 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
     // 5. Collect FormData entries
     const entries = JS_NewArray(ctx);
     defer JS_FreeValue(ctx, entries);
+    let form_data_obj = jsNull();
+    defer JS_FreeValue(ctx, form_data_obj);
     const fd_ctor = unsafe { JS_GetPropertyStr(ctx, g, "FormData") };
     defer JS_FreeValue(ctx, fd_ctor);
     if (JS_IsFunction(ctx, fd_ctor)) {
@@ -1469,8 +1645,10 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
             const res = fcCallMethod1(ctx, fd, "forEach", cb);
             JS_FreeValue(ctx, res);
             JS_FreeValue(ctx, cb);
+            form_data_obj = fd;
+        } else {
+            JS_FreeValue(ctx, fd);
         }
-        JS_FreeValue(ctx, fd);
     }
 
     // 6. Encode query params
@@ -1619,6 +1797,7 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
             return;
         }
         fcDeleteProp(ctx, holder, "__capsurf_pending_navigation_post");
+        if (!fcDispatchFormNavigateEvent(ctx, g, form, submitter, final_url_v, false, jsNull())) return;
         navigateTo(ctx, final_url_v);
         return;
     }
@@ -1871,6 +2050,7 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
         return;
     }
 
+    if (!fcDispatchFormNavigateEvent(ctx, g, form, submitter, post_url_v, true, form_data_obj)) return;
     const pending = JS_NewObject(ctx);
     fcSetProp(ctx, pending, "url", JS_DupValue(ctx, post_url_v));
     fcSetProp(ctx, pending, "method", jsNewString(ctx, "POST"));

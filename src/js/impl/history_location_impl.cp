@@ -827,6 +827,8 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
     }
 
     const same_doc = std.mem.eql(u8, hlSplitBeforeHash(target_url), hlSplitBeforeHash(nav.current_href));
+    const is_same_url = std.mem.eql(u8, target_url, nav.current_href);
+    const eff_replace = is_replace || is_same_url;
 
     let cur_origin_buf = OwnedBytes.init(alloc);
     let cur_proto_buf = OwnedBytes.init(alloc);
@@ -902,7 +904,7 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
             const init_obj = JS_NewObject(ctx);
             * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(true));
             * = JS_SetPropertyStr(ctx, init_obj, "canIntercept", jsBool(can_intercept));
-            * = JS_SetPropertyStr(ctx, init_obj, "navigationType", jsNewString(ctx, if (is_replace) "replace" else "push"));
+            * = JS_SetPropertyStr(ctx, init_obj, "navigationType", jsNewString(ctx, if (eff_replace) "replace" else "push"));
             * = JS_SetPropertyStr(ctx, init_obj, "hashChange", jsBool(same_doc && hlHasHash(target_url)));
             * = JS_SetPropertyStr(ctx, init_obj, "userInitiated", jsBool(true));
             * = JS_SetPropertyStr(ctx, init_obj, "destination", dest);
@@ -935,12 +937,12 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
                 if (is_intr) {
                     freeBytes(nav.current_href);
                     nav.current_href = dupBytes(target_url);
-                    if (is_replace) {
+                    if (eff_replace) {
                         hlReplaceHistoryEntry(ctx, nav, nav.history_idx, jsNull(), nav.current_href);
                     } else {
                         hlPushHistoryEntry(ctx, nav, jsNull(), nav.current_href);
                     }
-                    hlPushSameDocNav(ctx, global, nav.current_href, if (is_replace) "replaceState" else "intercept");
+                    hlPushSameDocNav(ctx, global, nav.current_href, if (eff_replace) "replaceState" else "intercept");
 
                     const handlers = hlGetPropStr(ctx, nav_ev, "_interceptHandlers");
                     defer JS_FreeValue(ctx, handlers);
@@ -971,16 +973,16 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
         defer freeBytes(prev_href);
         freeBytes(nav.current_href);
         nav.current_href = dupBytes(target_url);
-        if (is_replace) {
+        if (eff_replace) {
             hlReplaceHistoryEntry(ctx, nav, nav.history_idx, jsNull(), nav.current_href);
         } else {
             hlPushHistoryEntry(ctx, nav, jsNull(), nav.current_href);
         }
-        hlPushSameDocNav(ctx, global, nav.current_href, if (is_replace) "replaceState" else "fragment");
+        hlPushSameDocNav(ctx, global, nav.current_href, if (eff_replace) "replaceState" else "fragment");
         hlSyncNavigationApi(
             ctx,
             global,
-            if (is_replace) "replace" else "push",
+            if (eff_replace) "replace" else "push",
             nav.current_href,
             nav.history_idx,
             jsNull(),

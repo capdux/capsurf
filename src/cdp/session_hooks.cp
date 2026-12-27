@@ -3799,11 +3799,68 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    if (_isServiceWorker) {\n" ++
     "      g._swClose = g.close;\n" ++
     "      delete g.close;\n" ++
+    "      function Client() { throw new TypeError('Illegal constructor'); }\n" ++
+    "      function WindowClient() { throw new TypeError('Illegal constructor'); }\n" ++
+    "      Object.setPrototypeOf(WindowClient.prototype, Client.prototype);\n" ++
+    "      g.Client = Client;\n" ++
+    "      g.WindowClient = WindowClient;\n" ++
+    "      function _wrapClient(info) {\n" ++
+    "        if (!info || typeof info !== 'object') return undefined;\n" ++
+    "        var c = Object.create(WindowClient.prototype);\n" ++
+    "        c.id = String(info.id || '');\n" ++
+    "        c.url = String(info.url || '');\n" ++
+    "        c.type = info.type || 'window';\n" ++
+    "        c.frameType = info.frameType || 'top-level';\n" ++
+    "        c.visibilityState = info.visibilityState || 'visible';\n" ++
+    "        c.focused = Boolean(info.focused);\n" ++
+    "        c.lifecycleState = info.lifecycleState || 'active';\n" ++
+    "        c.postMessage = function(msg, transferOrOpts) {\n" ++
+    "          if (arguments.length === 0) throw new TypeError(\"Failed to execute 'postMessage' on 'Client': 1 argument required, but only 0 present.\");\n" ++
+    "          var pay;\n" ++
+    "          if (msg === undefined) pay = '{\"__capsurf_undef\":true}';\n" ++
+    "          else { try { pay = JSON.stringify(msg); } catch (e) { pay = JSON.stringify(String(msg)); } }\n" ++
+    "          if (typeof g.__capsurf_sw_client_post_message === 'function') {\n" ++
+    "            g.__capsurf_sw_client_post_message(_workerId, c.id, pay);\n" ++
+    "          }\n" ++
+    "        };\n" ++
+    "        c.focus = function() { return Promise.resolve(c); };\n" ++
+    "        c.navigate = function() { return Promise.reject(new TypeError('Not supported')); };\n" ++
+    "        return c;\n" ++
+    "      }\n" ++
     "      g.skipWaiting = function() { return Promise.resolve(); };\n" ++
     "      g.clients = {\n" ++
-    "        claim: function() { return Promise.resolve(); },\n" ++
-    "        matchAll: function() { return Promise.resolve([]); },\n" ++
-    "        get: function() { return Promise.resolve(undefined); },\n" ++
+    "        claim: function() {\n" ++
+    "          if (typeof g.__capsurf_sw_clients_claim === 'function') {\n" ++
+    "            g.__capsurf_sw_clients_claim(_workerId, _swScope);\n" ++
+    "          }\n" ++
+    "          return Promise.resolve(undefined);\n" ++
+    "        },\n" ++
+    "        matchAll: function(opts) {\n" ++
+    "          var inc = Boolean(opts && opts.includeUncontrolled);\n" ++
+    "          var tp = (opts && opts.type !== undefined) ? String(opts.type) : 'window';\n" ++
+    "          if (tp !== 'window' && tp !== 'all') return Promise.resolve([]);\n" ++
+    "          if (typeof g.__capsurf_sw_clients_match_all !== 'function') return Promise.resolve([]);\n" ++
+    "          var raw = g.__capsurf_sw_clients_match_all(_workerId, _swScope, inc ? 1 : 0, tp);\n" ++
+    "          if (!raw || typeof raw !== 'string') return Promise.resolve([]);\n" ++
+    "          var arr;\n" ++
+    "          try { arr = JSON.parse(raw); } catch (e) { return Promise.resolve([]); }\n" ++
+    "          if (!Array.isArray(arr)) return Promise.resolve([]);\n" ++
+    "          var out = [];\n" ++
+    "          for (var ci = 0; ci < arr.length; ci++) {\n" ++
+    "            var wc = _wrapClient(arr[ci]);\n" ++
+    "            if (wc) out.push(wc);\n" ++
+    "          }\n" ++
+    "          return Promise.resolve(out);\n" ++
+    "        },\n" ++
+    "        get: function(id) {\n" ++
+    "          if (id === undefined || id === null || id === '') return Promise.resolve(undefined);\n" ++
+    "          if (typeof g.__capsurf_sw_clients_get !== 'function') return Promise.resolve(undefined);\n" ++
+    "          var raw = g.__capsurf_sw_clients_get(_workerId, String(id));\n" ++
+    "          if (!raw || typeof raw !== 'string') return Promise.resolve(undefined);\n" ++
+    "          var info;\n" ++
+    "          try { info = JSON.parse(raw); } catch (e) { return Promise.resolve(undefined); }\n" ++
+    "          return Promise.resolve(_wrapClient(info));\n" ++
+    "        },\n" ++
     "        openWindow: function() { return Promise.resolve(null); }\n" ++
     "      };\n" ++
     "      var regObj = {\n" ++
@@ -3878,6 +3935,341 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     return JS_GetPropertyStr(ctx, g, name);
+}
+
+const SW_CLIENT_HOST_JS: []const u8 =
+    "(function(g){\n" ++
+    "  if (typeof g.__capsurf_sw_host_match_all === 'function') return;\n" ++
+    "  var _nextCid = 1;\n" ++
+    "  var _focusSeq = 0;\n" ++
+    "  function _originOf(urlStr) {\n" ++
+    "    if (!urlStr) return 'null';\n" ++
+    "    try { return new URL(urlStr).origin || 'null'; } catch (e) { return 'null'; }\n" ++
+    "  }\n" ++
+    "  function _ensureClient(win) {\n" ++
+    "    if (!win.__capsurf_sw_client_id) {\n" ++
+    "      try { Object.defineProperty(win, '__capsurf_sw_client_id', { value: 'sw-client-' + (_nextCid++), configurable: true, writable: true, enumerable: false }); } catch (e) { win.__capsurf_sw_client_id = 'sw-client-' + (_nextCid++); }\n" ++
+    "    }\n" ++
+    "    if (!win.__capsurf_sw_focus_hooked && typeof win.addEventListener === 'function') {\n" ++
+    "      try {\n" ++
+    "        Object.defineProperty(win, '__capsurf_sw_focus_hooked', { value: true, configurable: true, writable: true, enumerable: false });\n" ++
+    "        win.addEventListener('focus', function() {\n" ++
+    "          g.__capsurf_sw_last_focused_win = win;\n" ++
+    "          win.__capsurf_sw_focus_seq = ++_focusSeq;\n" ++
+    "        });\n" ++
+    "      } catch (e) {}\n" ++
+    "    }\n" ++
+    "    return win.__capsurf_sw_client_id;\n" ++
+    "  }\n" ++
+    "  function _collectWindows(rootWin) {\n" ++
+    "    var list = [];\n" ++
+    "    var seen = [];\n" ++
+    "    function visit(w, frameType) {\n" ++
+    "      if (!w || typeof w !== 'object') return;\n" ++
+    "      for (var si = 0; si < seen.length; si++) if (seen[si] === w) return;\n" ++
+    "      seen.push(w);\n" ++
+    "      _ensureClient(w);\n" ++
+    "      list.push({ win: w, frameType: frameType, order: list.length });\n" ++
+    "      try {\n" ++
+    "        var doc = w.document;\n" ++
+    "        if (doc && typeof doc.querySelectorAll === 'function') {\n" ++
+    "          var frames = doc.querySelectorAll('iframe');\n" ++
+    "          for (var fi = 0; fi < frames.length; fi++) {\n" ++
+    "            var cw = null;\n" ++
+    "            try { cw = frames[fi].contentWindow; } catch (e) {}\n" ++
+    "            if (cw) visit(cw, 'nested');\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      } catch (e) {}\n" ++
+    "    }\n" ++
+    "    visit(rootWin, rootWin.opener ? 'auxiliary' : 'top-level');\n" ++
+    "    return list;\n" ++
+    "  }\n" ++
+    "  function _findSwReg(wid) {\n" ++
+    "    var stores = [];\n" ++
+    "    if (g.__capsurf_service_worker_instance) stores.push(g.__capsurf_service_worker_instance);\n" ++
+    "    if (g.navigator && g.navigator.serviceWorker && g.navigator.serviceWorker !== g.__capsurf_service_worker_instance) stores.push(g.navigator.serviceWorker);\n" ++
+    "    for (var s = 0; s < stores.length; s++) {\n" ++
+    "      var regs = stores[s]._sw_regs;\n" ++
+    "      if (!regs || typeof regs !== 'object') continue;\n" ++
+    "      var ks = Object.keys(regs);\n" ++
+    "      for (var k = 0; k < ks.length; k++) {\n" ++
+    "        var reg = regs[ks[k]];\n" ++
+    "        if (!reg || reg._sw_unregistered) continue;\n" ++
+    "        var sw = (reg.active && reg.active._sw_worker_id === wid) ? reg.active : ((reg.waiting && reg.waiting._sw_worker_id === wid) ? reg.waiting : ((reg.installing && reg.installing._sw_worker_id === wid) ? reg.installing : null));\n" ++
+    "        if (sw || reg._sw_worker_id === wid) return { reg: reg, sw: sw || reg.active || reg.waiting || reg.installing, scope: reg.scope || '' };\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    return null;\n" ++
+    "  }\n" ++
+    "  function _winInfo(entry) {\n" ++
+    "    var w = entry.win;\n" ++
+    "    var url = '';\n" ++
+    "    try { url = (w.location && w.location.href) ? String(w.location.href) : ''; } catch (e) {}\n" ++
+    "    var vis = 'visible';\n" ++
+    "    var focused = false;\n" ++
+    "    try {\n" ++
+    "      if (w.document && w.document.visibilityState) vis = String(w.document.visibilityState);\n" ++
+    "      if (g.__capsurf_sw_last_focused_win) focused = (g.__capsurf_sw_last_focused_win === w);\n" ++
+    "      else if (w.document && typeof w.document.hasFocus === 'function') focused = Boolean(w.document.hasFocus());\n" ++
+    "    } catch (e) {}\n" ++
+    "    return { id: String(w.__capsurf_sw_client_id || ''), url: url, frameType: entry.frameType, type: 'window', visibilityState: vis, focused: focused, lifecycleState: 'active' };\n" ++
+    "  }\n" ++
+    "  function _swOrigin(wid, swScope) {\n" ++
+    "    if (swScope) return _originOf(swScope);\n" ++
+    "    var found = _findSwReg(wid);\n" ++
+    "    if (found && found.scope) return _originOf(found.scope);\n" ++
+    "    return (g.location && g.location.origin) ? String(g.location.origin) : 'null';\n" ++
+    "  }\n" ++
+    "  g.__capsurf_sw_host_match_all = function(wid, swScope, includeUncontrolled, typeFilter) {\n" ++
+    "    if (typeFilter && typeFilter !== 'window' && typeFilter !== 'all') return '[]';\n" ++
+    "    var swOrig = _swOrigin(wid, swScope);\n" ++
+    "    var found = _findSwReg(wid);\n" ++
+    "    var effScope = swScope || (found ? found.scope : '');\n" ++
+    "    var wins = _collectWindows(g);\n" ++
+    "    var matched = [];\n" ++
+    "    for (var i = 0; i < wins.length; i++) {\n" ++
+    "      var entry = wins[i];\n" ++
+    "      var w = entry.win;\n" ++
+    "      var url = '';\n" ++
+    "      try { url = (w.location && w.location.href) ? String(w.location.href) : ''; } catch (e) {}\n" ++
+    "      if (swOrig !== 'null' && _originOf(url) !== swOrig) continue;\n" ++
+    "      if (!includeUncontrolled) {\n" ++
+    "        var cwid = w.__capsurf_sw_controller_wid || 0;\n" ++
+    "        var isCtrl = (cwid === wid) || (cwid === 0 && effScope && url.indexOf(effScope) === 0);\n" ++
+    "        if (!isCtrl) continue;\n" ++
+    "      }\n" ++
+    "      matched.push(entry);\n" ++
+    "    }\n" ++
+    "    matched.sort(function(a, b) {\n" ++
+    "      var fa = a.win.__capsurf_sw_focus_seq || 0;\n" ++
+    "      var fb = b.win.__capsurf_sw_focus_seq || 0;\n" ++
+    "      if (fa !== fb) return fb - fa;\n" ++
+    "      return a.order - b.order;\n" ++
+    "    });\n" ++
+    "    var out = [];\n" ++
+    "    for (var j = 0; j < matched.length; j++) out.push(_winInfo(matched[j]));\n" ++
+    "    return JSON.stringify(out);\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_host_get = function(wid, swScope, clientId) {\n" ++
+    "    if (!clientId) return '';\n" ++
+    "    var swOrig = _swOrigin(wid, swScope);\n" ++
+    "    var wins = _collectWindows(g);\n" ++
+    "    for (var i = 0; i < wins.length; i++) {\n" ++
+    "      var entry = wins[i];\n" ++
+    "      if (String(entry.win.__capsurf_sw_client_id || '') !== clientId) continue;\n" ++
+    "      var info = _winInfo(entry);\n" ++
+    "      if (swOrig !== 'null' && _originOf(info.url) !== swOrig) return '';\n" ++
+    "      return JSON.stringify(info);\n" ++
+    "    }\n" ++
+    "    return '';\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_host_claim = function(wid, swScope) {\n" ++
+    "    var found = _findSwReg(wid);\n" ++
+    "    var effScope = swScope || (found ? found.scope : '');\n" ++
+    "    var swOrig = _swOrigin(wid, effScope);\n" ++
+    "    var sw = found ? found.sw : null;\n" ++
+    "    var wins = _collectWindows(g);\n" ++
+    "    for (var i = 0; i < wins.length; i++) {\n" ++
+    "      var w = wins[i].win;\n" ++
+    "      var url = '';\n" ++
+    "      try { url = (w.location && w.location.href) ? String(w.location.href) : ''; } catch (e) {}\n" ++
+    "      if (swOrig !== 'null' && _originOf(url) !== swOrig) continue;\n" ++
+    "      if (effScope && url.indexOf(effScope) !== 0) continue;\n" ++
+    "      var prevWid = w.__capsurf_sw_controller_wid || 0;\n" ++
+    "      try {\n" ++
+    "        Object.defineProperty(w, '__capsurf_sw_controller_wid', { value: wid, configurable: true, writable: true, enumerable: false });\n" ++
+    "        if (sw) Object.defineProperty(w, '__capsurf_sw_claimed_controller', { value: sw, configurable: true, writable: true, enumerable: false });\n" ++
+    "      } catch (e) {\n" ++
+    "        w.__capsurf_sw_controller_wid = wid;\n" ++
+    "        if (sw) w.__capsurf_sw_claimed_controller = sw;\n" ++
+    "      }\n" ++
+    "      var navSw = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : null;\n" ++
+    "      if (prevWid !== wid && navSw) {\n" ++
+    "        var ev = (typeof g.Event === 'function') ? new g.Event('controllerchange') : { type: 'controllerchange' };\n" ++
+    "        if (typeof navSw.dispatchEvent === 'function') {\n" ++
+    "          try { navSw.dispatchEvent(ev); } catch (e) {}\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    return 'OK';\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_host_client_post_message = function(wid, clientId, payload) {\n" ++
+    "    var wins = _collectWindows(g);\n" ++
+    "    for (var i = 0; i < wins.length; i++) {\n" ++
+    "      var w = wins[i].win;\n" ++
+    "      if (String(w.__capsurf_sw_client_id || '') !== clientId) continue;\n" ++
+    "      var navSw = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : null;\n" ++
+    "      if (!navSw) return;\n" ++
+    "      var data = undefined;\n" ++
+    "      try {\n" ++
+    "        var parsed = JSON.parse(payload);\n" ++
+    "        data = (parsed && typeof parsed === 'object' && parsed.__capsurf_undef === true) ? undefined : parsed;\n" ++
+    "      } catch (e) { data = payload; }\n" ++
+    "      var found = _findSwReg(wid);\n" ++
+    "      var orig = _swOrigin(wid, found ? found.scope : '');\n" ++
+    "      var ev = (typeof g.MessageEvent === 'function') ? new g.MessageEvent('message', { data: data, origin: orig, source: found ? found.sw : null }) : { type: 'message', data: data, origin: orig, source: found ? found.sw : null };\n" ++
+    "      if (typeof navSw.dispatchEvent === 'function') {\n" ++
+    "        try { navSw.dispatchEvent(ev); } catch (e) {}\n" ++
+    "      }\n" ++
+    "      return;\n" ++
+    "    }\n" ++
+    "  };\n" ++
+    "})(globalThis);\n";
+
+fn ensureSwClientHost(creator_ctx: *JSContext) {
+    const check_fn = getGlobalProp(creator_ctx, "__capsurf_sw_host_match_all");
+    const ready = JS_IsFunction(creator_ctx, check_fn);
+    JS_FreeValue(creator_ctx, check_fn);
+    if (ready) return;
+    const res = JS_Eval(creator_ctx, SW_CLIENT_HOST_JS.ptr, SW_CLIENT_HOST_JS.len, "<sw-client-host>", 0);
+    if (jsIsException(res)) {
+        const exc = JS_GetException(creator_ctx);
+        JS_FreeValue(creator_ctx, exc);
+    }
+    JS_FreeValue(creator_ctx, res);
+}
+
+@c fn js_capsurf_sw_clients_match_all(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 4) return jsNewString(ctx, "[]");
+    const creator_ctx = findCreatorCtxForWorker(ctx) orelse return jsNewString(ctx, "[]");
+    ensureSwClientHost(creator_ctx);
+
+    let wid: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+    let scope_len: usize = 0;
+    const scope_ptr = JS_ToCStringLen2(ctx, &scope_len, unsafe { argv[1] }, 0);
+    defer if (scope_ptr != null) JS_FreeCString(ctx, scope_ptr);
+    const scope_s = if (scope_ptr != null) unsafe { scope_ptr.?[0..scope_len] } else "";
+    let inc_i: i32 = 0;
+    * = JS_ToInt32(ctx, &inc_i, unsafe { argv[2] });
+    let tp_len: usize = 0;
+    const tp_ptr = JS_ToCStringLen2(ctx, &tp_len, unsafe { argv[3] }, 0);
+    defer if (tp_ptr != null) JS_FreeCString(ctx, tp_ptr);
+    const tp_s = if (tp_ptr != null) unsafe { tp_ptr.?[0..tp_len] } else "window";
+
+    const host_fn = getGlobalProp(creator_ctx, "__capsurf_sw_host_match_all");
+    defer JS_FreeValue(creator_ctx, host_fn);
+    if (!JS_IsFunction(creator_ctx, host_fn)) return jsNewString(ctx, "[]");
+    const pg = JS_GetGlobalObject(creator_ctx);
+    defer JS_FreeValue(creator_ctx, pg);
+    let hargs: [4]JSValue = [jsInt(wid), jsNewString(creator_ctx, scope_s), jsInt(inc_i), jsNewString(creator_ctx, tp_s)];
+    const r = JS_Call(creator_ctx, host_fn, pg, 4, &hargs);
+    JS_FreeValue(creator_ctx, hargs[1]);
+    JS_FreeValue(creator_ctx, hargs[3]);
+    if (jsIsException(r)) {
+        const exc = JS_GetException(creator_ctx);
+        JS_FreeValue(creator_ctx, exc);
+        JS_FreeValue(creator_ctx, r);
+        return jsNewString(ctx, "[]");
+    }
+    defer JS_FreeValue(creator_ctx, r);
+    let rlen: usize = 0;
+    const rptr = JS_ToCStringLen2(creator_ctx, &rlen, r, 0);
+    if (rptr == null) return jsNewString(ctx, "[]");
+    defer JS_FreeCString(creator_ctx, rptr);
+    return jsNewString(ctx, unsafe { rptr.?[0..rlen] });
+}
+
+@c fn js_capsurf_sw_clients_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsNewString(ctx, "");
+    const creator_ctx = findCreatorCtxForWorker(ctx) orelse return jsNewString(ctx, "");
+    ensureSwClientHost(creator_ctx);
+
+    let wid: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+    let cid_len: usize = 0;
+    const cid_ptr = JS_ToCStringLen2(ctx, &cid_len, unsafe { argv[1] }, 0);
+    defer if (cid_ptr != null) JS_FreeCString(ctx, cid_ptr);
+    const cid_s = if (cid_ptr != null) unsafe { cid_ptr.?[0..cid_len] } else "";
+
+    const host_fn = getGlobalProp(creator_ctx, "__capsurf_sw_host_get");
+    defer JS_FreeValue(creator_ctx, host_fn);
+    if (!JS_IsFunction(creator_ctx, host_fn)) return jsNewString(ctx, "");
+    const pg = JS_GetGlobalObject(creator_ctx);
+    defer JS_FreeValue(creator_ctx, pg);
+    const empty_scope = jsNewString(creator_ctx, "");
+    let hargs: [3]JSValue = [jsInt(wid), empty_scope, jsNewString(creator_ctx, cid_s)];
+    const r = JS_Call(creator_ctx, host_fn, pg, 3, &hargs);
+    JS_FreeValue(creator_ctx, hargs[1]);
+    JS_FreeValue(creator_ctx, hargs[2]);
+    if (jsIsException(r)) {
+        const exc = JS_GetException(creator_ctx);
+        JS_FreeValue(creator_ctx, exc);
+        JS_FreeValue(creator_ctx, r);
+        return jsNewString(ctx, "");
+    }
+    defer JS_FreeValue(creator_ctx, r);
+    let rlen: usize = 0;
+    const rptr = JS_ToCStringLen2(creator_ctx, &rlen, r, 0);
+    if (rptr == null) return jsNewString(ctx, "");
+    defer JS_FreeCString(creator_ctx, rptr);
+    return jsNewString(ctx, unsafe { rptr.?[0..rlen] });
+}
+
+@c fn js_capsurf_sw_clients_claim(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    const creator_ctx = findCreatorCtxForWorker(ctx) orelse return jsUndefined();
+    ensureSwClientHost(creator_ctx);
+
+    let wid: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+    let scope_len: usize = 0;
+    const scope_ptr = JS_ToCStringLen2(ctx, &scope_len, unsafe { argv[1] }, 0);
+    defer if (scope_ptr != null) JS_FreeCString(ctx, scope_ptr);
+    const scope_s = if (scope_ptr != null) unsafe { scope_ptr.?[0..scope_len] } else "";
+
+    const host_fn = getGlobalProp(creator_ctx, "__capsurf_sw_host_claim");
+    defer JS_FreeValue(creator_ctx, host_fn);
+    if (!JS_IsFunction(creator_ctx, host_fn)) return jsUndefined();
+    const pg = JS_GetGlobalObject(creator_ctx);
+    defer JS_FreeValue(creator_ctx, pg);
+    let hargs: [2]JSValue = [jsInt(wid), jsNewString(creator_ctx, scope_s)];
+    const r = JS_Call(creator_ctx, host_fn, pg, 2, &hargs);
+    JS_FreeValue(creator_ctx, hargs[1]);
+    if (jsIsException(r)) {
+        const exc = JS_GetException(creator_ctx);
+        JS_FreeValue(creator_ctx, exc);
+    }
+    JS_FreeValue(creator_ctx, r);
+    return jsUndefined();
+}
+
+@c fn js_capsurf_sw_client_post_message(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsUndefined();
+    const creator_ctx = findCreatorCtxForWorker(ctx) orelse return jsUndefined();
+    ensureSwClientHost(creator_ctx);
+
+    let wid: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+    let cid_len: usize = 0;
+    const cid_ptr = JS_ToCStringLen2(ctx, &cid_len, unsafe { argv[1] }, 0);
+    defer if (cid_ptr != null) JS_FreeCString(ctx, cid_ptr);
+    const cid_s = if (cid_ptr != null) unsafe { cid_ptr.?[0..cid_len] } else "";
+    let pay_len: usize = 0;
+    const pay_ptr = JS_ToCStringLen2(ctx, &pay_len, unsafe { argv[2] }, 0);
+    defer if (pay_ptr != null) JS_FreeCString(ctx, pay_ptr);
+    const pay_s = if (pay_ptr != null) unsafe { pay_ptr.?[0..pay_len] } else "";
+
+    const host_fn = getGlobalProp(creator_ctx, "__capsurf_sw_host_client_post_message");
+    defer JS_FreeValue(creator_ctx, host_fn);
+    if (!JS_IsFunction(creator_ctx, host_fn)) return jsUndefined();
+    const pg = JS_GetGlobalObject(creator_ctx);
+    defer JS_FreeValue(creator_ctx, pg);
+    let hargs: [3]JSValue = [jsInt(wid), jsNewString(creator_ctx, cid_s), jsNewString(creator_ctx, pay_s)];
+    const r = JS_Call(creator_ctx, host_fn, pg, 3, &hargs);
+    JS_FreeValue(creator_ctx, hargs[1]);
+    JS_FreeValue(creator_ctx, hargs[2]);
+    if (jsIsException(r)) {
+        const exc = JS_GetException(creator_ctx);
+        JS_FreeValue(creator_ctx, exc);
+    }
+    JS_FreeValue(creator_ctx, r);
+    return jsUndefined();
 }
 
 @c fn js_capsurf_wasm_mod_encode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4012,6 +4404,10 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     defineMethod(w_ctx, wg, "__capsurf_hr_now", js_capsurf_hr_now, 0);
     defineMethod(w_ctx, wg, "__capsurf_should_intercept_fetch", js_capsurf_should_intercept_fetch, 2);
     defineMethod(w_ctx, wg, "__capsurf_fetch_pause", js_capsurf_fetch_pause, 5);
+    defineMethod(w_ctx, wg, "__capsurf_sw_clients_match_all", js_capsurf_sw_clients_match_all, 4);
+    defineMethod(w_ctx, wg, "__capsurf_sw_clients_get", js_capsurf_sw_clients_get, 2);
+    defineMethod(w_ctx, wg, "__capsurf_sw_clients_claim", js_capsurf_sw_clients_claim, 2);
+    defineMethod(w_ctx, wg, "__capsurf_sw_client_post_message", js_capsurf_sw_client_post_message, 3);
     registerCryptoClasses(w_ctx, JS_GetRuntime(w_ctx), wg);
     registerIndexedDBClasses(w_ctx, JS_GetRuntime(w_ctx), wg);
     installWebAssemblyFallback(w_ctx, wg);

@@ -136,6 +136,7 @@ struct KeyRangeData {
 }
 
 struct DbEntry {
+    origin: []u8,
     name: []u8,
     db: IDBDatabase,
     closed: bool,
@@ -2967,11 +2968,11 @@ fn wrapDatabase(ctx: *JSContext, entry: *DbEntry): JSValue {
 // Database Registry & IDBFactory
 // ---------------------------------------------------------------------------
 
-fn findDbEntry(name: []const u8): (*DbEntry)? {
+fn findDbEntry(origin: []const u8, name: []const u8): (*DbEntry)? {
     let it_node = g_db_registry_head;
     while (it_node != null) {
         const node = it_node.?;
-        if (std.mem.eql(u8, node.entry.name, name)) {
+        if (std.mem.eql(u8, node.entry.origin, origin) && std.mem.eql(u8, node.entry.name, name)) {
             return node.entry;
         }
         it_node = node.next;
@@ -2990,18 +2991,19 @@ fn registerDbEntry(alloc: std.mem.Allocator, entry: *DbEntry): bool {
     return true;
 }
 
-fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
+fn removeDbEntry(alloc: std.mem.Allocator, origin: []const u8, name: []const u8) {
     let prev: (*DbListNode)? = null;
     let it_node = g_db_registry_head;
     while (it_node != null) {
         const node = it_node.?;
-        if (std.mem.eql(u8, node.entry.name, name)) {
+        if (std.mem.eql(u8, node.entry.origin, origin) && std.mem.eql(u8, node.entry.name, name)) {
             if (p := prev) {
                 p.next = node.next;
             } else {
                 g_db_registry_head = node.next;
             }
             node.entry.db.close();
+            if (node.entry.origin.len > 0) unsafe { alloc.free(node.entry.origin); }
             if (node.entry.name.len > 0) unsafe { alloc.free(node.entry.name); }
             unsafe { alloc.destroy(node.entry); }
             unsafe { alloc.destroy(node); }
@@ -3026,7 +3028,7 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
     return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
-// Microtask job for IDBFactory.open: argv = [req_obj, name_str, version_num]
+// Microtask job for IDBFactory.open: argv = [req_obj, name_str, version_num, origin_str?]
 @c fn qjs_idb_factory_open_job(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 3) return jsUndefined();
     const req_obj = unsafe { argv[0] };
@@ -3034,6 +3036,10 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
 
     const db_name = jsValToSlice(ctx, unsafe { argv[1] }) ?? return jsUndefined();
     defer unsafe { JS_FreeCString(ctx, @ptrCast(db_name.ptr)); }
+
+    const origin_opt = if (argc >= 4) jsValToSlice(ctx, unsafe { argv[3] }) else null;
+    defer if (o := origin_opt) unsafe { JS_FreeCString(ctx, @ptrCast(o.ptr)); }
+    const db_origin = origin_opt ?? "";
 
     let req_ver: u64 = 0;
     if (!jsIsUndefined(unsafe { argv[2] })) {
@@ -3043,7 +3049,7 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
     }
 
     const alloc = std.heap.c_allocator;
-    let entry_opt = findDbEntry(db_name);
+    let entry_opt = findDbEntry(db_origin, db_name);
     let is_new = false;
     let is_upgrade = false;
     let old_ver: u64 = 0;
@@ -3062,9 +3068,18 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
             return jsUndefined();
         };
         const name_copy = dupSlice(alloc, db_name) ?? return jsUndefined();
+        const origin_copy = dupSlice(alloc, db_origin) ?? {
+            if (name_copy.len > 0) unsafe { alloc.free(name_copy); }
+            return jsUndefined();
+        };
         // Global DB registry entry freed by removeDbEntry
-        let new_entry = unsafe { alloc.create(DbEntry) } catch return jsUndefined();
+        let new_entry = unsafe { alloc.create(DbEntry) } catch {
+            if (origin_copy.len > 0) unsafe { alloc.free(origin_copy); }
+            if (name_copy.len > 0) unsafe { alloc.free(name_copy); }
+            return jsUndefined();
+        };
         new_entry.* = DbEntry {
+            origin: origin_copy,
             name: name_copy,
             db: move db,
             closed: false,
@@ -3145,7 +3160,7 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
     return jsUndefined();
 }
 
-// Microtask job for IDBFactory.deleteDatabase: argv = [req_obj, name_str]
+// Microtask job for IDBFactory.deleteDatabase: argv = [req_obj, name_str, origin_str?]
 @c fn qjs_idb_factory_delete_job(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 2) return jsUndefined();
     const req_obj = unsafe { argv[0] };
@@ -3154,7 +3169,11 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
     const db_name = jsValToSlice(ctx, unsafe { argv[1] }) ?? return jsUndefined();
     defer unsafe { JS_FreeCString(ctx, @ptrCast(db_name.ptr)); }
 
-    removeDbEntry(std.heap.c_allocator, db_name);
+    const origin_opt = if (argc >= 3) jsValToSlice(ctx, unsafe { argv[2] }) else null;
+    defer if (o := origin_opt) unsafe { JS_FreeCString(ctx, @ptrCast(o.ptr)); }
+    const db_origin = origin_opt ?? "";
+
+    removeDbEntry(std.heap.c_allocator, db_origin, db_name);
     req_data.ready_state = 1;
     JS_FreeValue(ctx, req_data.result);
     req_data.result = jsUndefined();
@@ -3252,6 +3271,97 @@ fn idbIsOpaqueOrigin(ctx: *JSContext): bool {
     return false;
 }
 
+fn idbExtractOriginFromHref(href: []const u8): []const u8 {
+    const scheme_pos = std.mem.indexOf(u8, href, "://") ?? return "";
+    const after_scheme = scheme_pos + 3;
+    let i: usize = after_scheme;
+    while (i < href.len) : (i += 1) {
+        const ch = href[i];
+        if (ch == '/' || ch == '?' || ch == '#') {
+            return href[0..i];
+        }
+    }
+    return href;
+}
+
+fn idbReadObjOriginJs(ctx: *JSContext, obj: JSValue): JSValue {
+    if (obj.tag != JS_TAG_OBJECT) return jsNull();
+    const loc = unsafe { JS_GetPropertyStr(ctx, obj, "location") };
+    if (jsIsException(loc)) {
+        idbClearExc(ctx);
+        return jsNull();
+    }
+    defer JS_FreeValue(ctx, loc);
+    if (loc.tag != JS_TAG_OBJECT) return jsNull();
+
+    const origin_v = unsafe { JS_GetPropertyStr(ctx, loc, "origin") };
+    if (jsIsException(origin_v)) {
+        idbClearExc(ctx);
+    } else if (origin_v.tag == JS_TAG_STRING) {
+        if (os := jsValToSlice(ctx, origin_v)) {
+            const valid = os.len > 0 && !std.mem.eql(u8, os, "null");
+            unsafe { JS_FreeCString(ctx, @ptrCast(os.ptr)); }
+            if (valid) return origin_v;
+        }
+        JS_FreeValue(ctx, origin_v);
+    } else {
+        JS_FreeValue(ctx, origin_v);
+    }
+
+    const href_v = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
+    if (jsIsException(href_v)) {
+        idbClearExc(ctx);
+        return jsNull();
+    }
+    defer JS_FreeValue(ctx, href_v);
+    if (href_v.tag == JS_TAG_STRING) {
+        if (hs := jsValToSlice(ctx, href_v)) {
+            defer unsafe { JS_FreeCString(ctx, @ptrCast(hs.ptr)); }
+            const extracted = idbExtractOriginFromHref(hs);
+            if (extracted.len > 0) return makeJsString(ctx, extracted);
+        }
+    }
+    return jsNull();
+}
+
+fn idbGetOriginJsValue(ctx: *JSContext): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const stk = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_active_window_stack") };
+    if (jsIsException(stk)) {
+        idbClearExc(ctx);
+    } else {
+        defer JS_FreeValue(ctx, stk);
+        if (JS_IsArray(stk)) {
+            const len_v = unsafe { JS_GetPropertyStr(ctx, stk, "length") };
+            if (jsIsException(len_v)) {
+                idbClearExc(ctx);
+            } else {
+                let len_i: i32 = 0;
+                * = JS_ToInt32(ctx, &len_i, len_v);
+                JS_FreeValue(ctx, len_v);
+                if (len_i > 0) {
+                    const top_win = JS_GetPropertyUint32(ctx, stk, @intCast(len_i - 1));
+                    if (jsIsException(top_win)) {
+                        idbClearExc(ctx);
+                    } else {
+                        defer JS_FreeValue(ctx, top_win);
+                        const o = idbReadObjOriginJs(ctx, top_win);
+                        if (o.tag == JS_TAG_STRING) return o;
+                        JS_FreeValue(ctx, o);
+                    }
+                }
+            }
+        }
+    }
+
+    const go = idbReadObjOriginJs(ctx, global);
+    if (go.tag == JS_TAG_STRING) return go;
+    JS_FreeValue(ctx, go);
+    return makeJsString(ctx, "");
+}
+
 @c fn qjs_idb_factory_open(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (!webidlRequireArgc(ctx, argc, 1, "IDBFactory", "open")) return jsException();
@@ -3268,9 +3378,11 @@ fn idbIsOpaqueOrigin(ctx: *JSContext): bool {
     const req = createRequestObject(ctx, true, jsNull(), jsNull());
     if (jsIsException(req)) return jsException();
 
+    const origin_val = idbGetOriginJsValue(ctx);
     const ver_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
-    let job_args: [3]JSValue = [req, unsafe { argv[0] }, ver_arg];
-    * = unsafe { JS_EnqueueJob(ctx, qjs_idb_factory_open_job, 3, @ptrCast(&job_args)) };
+    let job_args: [4]JSValue = [req, unsafe { argv[0] }, ver_arg, origin_val];
+    * = unsafe { JS_EnqueueJob(ctx, qjs_idb_factory_open_job, 4, @ptrCast(&job_args)) };
+    JS_FreeValue(ctx, origin_val);
     return req;
 }
 
@@ -3283,8 +3395,10 @@ fn idbIsOpaqueOrigin(ctx: *JSContext): bool {
     const req = createRequestObject(ctx, true, jsNull(), jsNull());
     if (jsIsException(req)) return jsException();
 
-    let job_args: [2]JSValue = [req, unsafe { argv[0] }];
-    * = unsafe { JS_EnqueueJob(ctx, qjs_idb_factory_delete_job, 2, @ptrCast(&job_args)) };
+    const origin_val = idbGetOriginJsValue(ctx);
+    let job_args: [3]JSValue = [req, unsafe { argv[0] }, origin_val];
+    * = unsafe { JS_EnqueueJob(ctx, qjs_idb_factory_delete_job, 3, @ptrCast(&job_args)) };
+    JS_FreeValue(ctx, origin_val);
     return req;
 }
 
@@ -3342,16 +3456,24 @@ fn settlePromiseAsyncOrSync(ctx: *JSContext, settle_fn: JSValue, settle_val: JSV
         return promise;
     }
 
+    const origin_val = idbGetOriginJsValue(ctx);
+    defer JS_FreeValue(ctx, origin_val);
+    const origin_opt = jsValToSlice(ctx, origin_val);
+    defer if (o := origin_opt) unsafe { JS_FreeCString(ctx, @ptrCast(o.ptr)); }
+    const db_origin = origin_opt ?? "";
+
     const arr = JS_NewArray(ctx);
     let idx: u32 = 0;
     let it_node = g_db_registry_head;
     while (it_node != null) {
         const node = it_node.?;
-        const info = JS_NewObject(ctx);
-        * = unsafe { JS_SetPropertyStr(ctx, info, "name", makeJsString(ctx, node.entry.name)) };
-        * = unsafe { JS_SetPropertyStr(ctx, info, "version", jsFloat(@floatFromInt(node.entry.db.getVersion()))) };
-        * = JS_SetPropertyUint32(ctx, arr, idx, info);
-        idx += 1;
+        if (std.mem.eql(u8, node.entry.origin, db_origin)) {
+            const info = JS_NewObject(ctx);
+            * = unsafe { JS_SetPropertyStr(ctx, info, "name", makeJsString(ctx, node.entry.name)) };
+            * = unsafe { JS_SetPropertyStr(ctx, info, "version", jsFloat(@floatFromInt(node.entry.db.getVersion()))) };
+            * = JS_SetPropertyUint32(ctx, arr, idx, info);
+            idx += 1;
+        }
         it_node = node.next;
     }
 
