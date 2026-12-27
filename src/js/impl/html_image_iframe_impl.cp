@@ -5694,6 +5694,14 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
             q = JS_NewArray(ctx);
             unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_deferred_iframe_loads", JS_DupValue(ctx, q)); }
         }
+        const idx_v = iiCallMethod1(ctx, q, "indexOf", iframe_el);
+        let idx: i32 = -1;
+        * = unsafe { JS_ToInt32(ctx, &idx, idx_v) };
+        JS_FreeValue(ctx, idx_v);
+        if (idx >= 0) {
+            JS_FreeValue(ctx, q);
+            return;
+        }
         const pr = iiCallMethod1(ctx, q, "push", iframe_el);
         JS_FreeValue(ctx, pr);
         JS_FreeValue(ctx, q);

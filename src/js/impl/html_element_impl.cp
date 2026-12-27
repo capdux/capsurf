@@ -5476,6 +5476,43 @@ fn heScheduleIframeBodyFocusEvent(ctx: *JSContext, global: JSValue, target: JSVa
     JS_FreeCString(ctx, tag_ptr);
     if (!tag_is_iframe) return;
 
+    // Do not schedule a synthetic focus/blur task onto an inner iframe body
+    // while the outer document is still loading.
+    const owner_doc = unsafe { JS_GetPropertyStr(ctx, target, "ownerDocument") };
+    if (jsIsException(owner_doc)) {
+        heClearExc(ctx);
+    } else {
+        defer JS_FreeValue(ctx, owner_doc);
+        if (isObjectOrFunction(owner_doc)) {
+            let rs = unsafe { JS_GetPropertyStr(ctx, owner_doc, "_readyState") };
+            if (jsIsException(rs)) {
+                heClearExc(ctx);
+                rs = jsUndefined();
+            }
+            if (rs.tag != JS_TAG_STRING) {
+                JS_FreeValue(ctx, rs);
+                rs = unsafe { JS_GetPropertyStr(ctx, owner_doc, "readyState") };
+                if (jsIsException(rs)) {
+                    heClearExc(ctx);
+                    rs = jsUndefined();
+                }
+            }
+            if (rs.tag == JS_TAG_STRING) {
+                let rs_len: usize = 0;
+                const rs_ptr = JS_ToCStringLen2(ctx, &rs_len, rs, 0);
+                if (rs_ptr != null) {
+                    const is_loading = std.mem.eql(u8, unsafe { rs_ptr.?[0..rs_len] }, "loading");
+                    JS_FreeCString(ctx, rs_ptr);
+                    if (is_loading) {
+                        JS_FreeValue(ctx, rs);
+                        return;
+                    }
+                }
+            }
+            JS_FreeValue(ctx, rs);
+        }
+    }
+
     let cdoc = unsafe { JS_GetPropertyStr(ctx, target, "contentDocument") };
     if (jsIsException(cdoc)) {
         heClearExc(ctx);

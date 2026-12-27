@@ -2451,3 +2451,6 @@
 - `custom-elements/reactions/Node.html` **14/14 PASS**（`set_class_name`/`set_id` 补调 `extNotifyCeAttrChanged`）+ `upgrading/Document-importNode.html` **2/2 PASS**（目标文档 `customElementRegistry` 隔离导入升级）。
 - `service-workers/service-worker/clients-matchall-include-uncontrolled.https.html` **2/2 PASS**（SharedWorker 全链路 `clients.matchAll` 打通）；`update.https.html` 突破 `promise did not settle`；新增 `fetch-access-control.py` 原生 mock handler。
 - **5/5 核心回归全绿**。
+
+### Phase 2982 (2026-12-28) — **🚀 `+1 PASS / 0 回归`，`navigation-api/` 达 `398/443 (89.8%)`，`wpt-tier1` 达 `1,632 / 1,933 (84.43%)`**
+- `iiFireIframeLoadEvent` 对 `__capsurf_deferred_iframe_loads` 去重（**`document-open-after-replaceState.html` 1/1 PASS**！）；**7/7 兄弟回归全绿**（含 4/4 `focus/` 用例）。

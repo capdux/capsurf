@@ -788,15 +788,6 @@ fn swBuildRegKey(ctx: *JSContext, storage_key: []const u8, scope_v: JSValue): JS
 }
 
 fn swNotifyWorkerUpdateFound(ctx: *JSContext, reg: JSValue) {
-    const act = unsafe { JS_GetPropertyStr(ctx, reg, "active") };
-    if (jsIsException(act)) {
-        swClearExc(ctx);
-        return;
-    }
-    defer JS_FreeValue(ctx, act);
-    if (act.tag != JS_TAG_OBJECT || jsIsNull(act)) return;
-    const act_wid = swGetGenProp(ctx, act, "_sw_worker_id");
-    if (act_wid <= 0) return;
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const fn_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_host_dispatch_updatefound") };
@@ -806,12 +797,43 @@ fn swNotifyWorkerUpdateFound(ctx: *JSContext, reg: JSValue) {
     }
     defer JS_FreeValue(ctx, fn_v);
     if (!JS_IsFunction(ctx, fn_v)) return;
-    let uargs: [1]JSValue = [jsInt(act_wid)];
-    const r = unsafe { JS_Call(ctx, fn_v, g, 1, @ptrCast(&uargs[0])) };
-    if (jsIsException(r)) {
-        swClearExc(ctx);
-    } else {
-        JS_FreeValue(ctx, r);
+
+    let sent_wids: [3]i32 = [0, 0, 0];
+    let sent_count: usize = 0;
+    let slot_idx: usize = 0;
+    while (slot_idx < 3) : (slot_idx += 1) {
+        const w = if (slot_idx == 0)
+            unsafe { JS_GetPropertyStr(ctx, reg, "active") }
+        else if (slot_idx == 1)
+            unsafe { JS_GetPropertyStr(ctx, reg, "waiting") }
+        else
+            unsafe { JS_GetPropertyStr(ctx, reg, "installing") };
+        if (jsIsException(w)) {
+            swClearExc(ctx);
+            continue;
+        }
+        defer JS_FreeValue(ctx, w);
+        if (w.tag != JS_TAG_OBJECT || jsIsNull(w)) continue;
+        const wid = swGetGenProp(ctx, w, "_sw_worker_id");
+        if (wid <= 0) continue;
+        let dup = false;
+        let j: usize = 0;
+        while (j < sent_count) : (j += 1) {
+            if (sent_wids[j] == wid) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) continue;
+        sent_wids[sent_count] = wid;
+        sent_count += 1;
+        let uargs: [1]JSValue = [jsInt(wid)];
+        const r = unsafe { JS_Call(ctx, fn_v, g, 1, @ptrCast(&uargs[0])) };
+        if (jsIsException(r)) {
+            swClearExc(ctx);
+        } else {
+            JS_FreeValue(ctx, r);
+        }
     }
 }
 
@@ -6488,6 +6510,14 @@ fn navPerformNavigationWithCaps(
         const realm_g = navGetRealmGlobal(ctx, nav_obj);
         defer JS_FreeValue(ctx, realm_g);
         const abort_exc = navMakeDOMExceptionInRealm(ctx, realm_g, "Navigation was aborted.", "AbortError");
+        const pd_fn = unsafe { JS_GetPropertyStr(ctx, ev, "preventDefault") };
+        if (JS_IsFunction(ctx, pd_fn)) {
+            let empty_pd: [1]JSValue = [jsUndefined()];
+            const pdr = unsafe { JS_Call(ctx, pd_fn, ev, 0, @ptrCast(&empty_pd[0])) };
+            if (jsIsException(pdr)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, pdr);
+        }
+        JS_FreeValue(ctx, pd_fn);
         navAbortEventSignal(ctx, ev, abort_exc);
         if (has_outer) {
             let a1: [1]JSValue = [abort_exc];

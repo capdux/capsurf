@@ -3986,3 +3986,8 @@
   - `qjs_sw_reg_update` 改为异步 `swScheduleStateAdvance(..., 0)` 并增加 `js_capsurf_sw_host_dispatch_updatefound` 转发（`update.https.html` 突破 `promise did not settle` 推进至仅缺 `events_seen` 中 `updatefound`）；
   - 新增 `/service-workers/service-worker/resources/fetch-access-control.py` 原生 mock handler。
 - **兄弟回归（5/5 全绿）**：`fetch-event` **43/43**、`postmessage` **5/5**、`unregister-controller` **3/3**、`state-css-selector` **10/10**、`navigate-meta-refresh` **1/1**。
+
+## Phase 2982 (2026-12-28) — **🚀 `+1 PASS / 0 回归`！`navigation-api/` 达 `398/443 (89.8%)`（距 `400/90%` 仅差 2 个！），`wpt-tier1` 达 `1,632 / 1,933 (84.43%)`！**
+- [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)：`iiFireIframeLoadEvent` 在 `__capsurf_deferred_iframe_loads` push 前按 `indexOf` 去重，消除 `DOMContentLoaded` 双触发导致的 `"donedone"`（**`navigation-api/navigate-event/document-open-after-replaceState.html` 1/1 PASS**！）。
+- [html_element_impl.cp](file:///data/dev/capsurf/src/js/impl/html_element_impl.cp) + [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp)：`heScheduleIframeBodyFocusEvent` 跳过 `ownerDocument._readyState === "loading"`；`navPerformNavigationWithCaps` detached 分支补 `ev.preventDefault()`；`swNotifyWorkerUpdateFound` 遍历 `active`/`waiting`/`installing`。
+- **兄弟回归（7/7 全绿）**：`focus/activeelement-after-focusing-{same,different}-site-iframe{,-contentwindow}.html` **4/4**、`replaceState-inside-back-handler` **1/1**、`navigate-meta-refresh` **1/1**、`clients-matchall-include-uncontrolled` **2/2**。
