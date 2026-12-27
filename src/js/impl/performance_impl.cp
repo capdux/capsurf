@@ -38,6 +38,7 @@ import {
     JS_NewCFunctionData2,
     JS_CFUNC_constructor,
     JS_Call,
+    JS_CallConstructor,
     JS_IsArray,
     JS_IsFunction,
     JS_ToCStringLen2,
@@ -188,6 +189,10 @@ struct PerfData {
     origin_mono_ns: u64,
     entries: []JSValue,
     entries_cap: usize,
+    secondary_entries: []JSValue,
+    secondary_cap: usize,
+    buffer_full_task_queued: bool,
+    on_buffer_full: JSValue,
     observers: []JSValue,
     observers_cap: usize,
     timing: JSValue,
@@ -747,6 +752,124 @@ fn initResourceDataFromOpts(ctx: *JSContext, data: *PerfEntryData, name_val: JSV
     return obj;
 }
 
+fn countPrimaryResourceEntries(ctx: *JSContext, pdata: *PerfData): f64 {
+    let res_count: f64 = 0.0;
+    for (entry_item of pdata.entries) {
+        const et_prop = unsafe { JS_GetPropertyStr(ctx, entry_item, "entryType") };
+        const et_s = jsValToCAllocString(ctx, et_prop);
+        JS_FreeValue(ctx, et_prop);
+        if (std.mem.eql(u8, et_s, "resource")) res_count += 1.0;
+        freeBytesC(et_s);
+    }
+    return res_count;
+}
+
+fn canAddResourceTimingEntry(ctx: *JSContext, pdata: *PerfData): bool {
+    if (pdata.resource_timing_buffer_size < 0.0) return true;
+    return countPrimaryResourceEntries(ctx, pdata) < pdata.resource_timing_buffer_size;
+}
+
+fn copySecondaryResourceBuffer(ctx: *JSContext, pdata: *PerfData) {
+    let moved: usize = 0;
+    let res_count = countPrimaryResourceEntries(ctx, pdata);
+    while (moved < pdata.secondary_entries.len) {
+        if (pdata.resource_timing_buffer_size >= 0.0 && res_count >= pdata.resource_timing_buffer_size) {
+            break;
+        }
+        const entry = pdata.secondary_entries[moved];
+        pdata.entries = pushJsValList(pdata.entries, &pdata.entries_cap, entry);
+        res_count += 1.0;
+        moved += 1;
+    }
+    if (moved > 0) {
+        const remain = pdata.secondary_entries.len - moved;
+        let i: usize = 0;
+        while (i < remain) : (i += 1) {
+            pdata.secondary_entries[i] = pdata.secondary_entries[moved + i];
+        }
+        pdata.secondary_entries = unsafe { pdata.secondary_entries.ptr[0..remain] };
+    }
+}
+
+fn dispatchBufferFullEvent(ctx: *JSContext, perf_val: JSValue, pdata: *PerfData) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const ev_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Event") };
+    defer JS_FreeValue(ctx, ev_ctor);
+    let ev = jsUndefined();
+    if (!jsIsUndefined(ev_ctor) && !jsIsException(ev_ctor)) {
+        const type_str = jsNewString(ctx, "resourcetimingbufferfull");
+        let c_args: [1]JSValue = [type_str];
+        ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 1, @ptrCast(&c_args)) };
+        JS_FreeValue(ctx, type_str);
+        if (jsIsException(ev)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            ev = jsUndefined();
+        }
+    } else if (jsIsException(ev_ctor)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    if (jsIsUndefined(ev)) {
+        ev = JS_NewObject(ctx);
+        if (!jsIsException(ev)) {
+            unsafe {
+                * = JS_SetPropertyStr(ctx, ev, "type", jsNewString(ctx, "resourcetimingbufferfull"));
+            }
+        }
+    }
+    defer JS_FreeValue(ctx, ev);
+
+    const disp_fn = unsafe { JS_GetPropertyStr(ctx, perf_val, "dispatchEvent") };
+    defer JS_FreeValue(ctx, disp_fn);
+    if (JS_IsFunction(ctx, disp_fn)) {
+        let d_args: [1]JSValue = [ev];
+        const dr = unsafe { JS_Call(ctx, disp_fn, perf_val, 1, @ptrCast(&d_args)) };
+        if (jsIsException(dr)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            JS_FreeValue(ctx, dr);
+        }
+    } else {
+        if (jsIsException(disp_fn)) JS_FreeValue(ctx, JS_GetException(ctx));
+        if (JS_IsFunction(ctx, pdata.on_buffer_full)) {
+            let h_args: [1]JSValue = [ev];
+            const hr = unsafe { JS_Call(ctx, pdata.on_buffer_full, perf_val, 1, @ptrCast(&h_args)) };
+            if (jsIsException(hr)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else {
+                JS_FreeValue(ctx, hr);
+            }
+        }
+    }
+}
+
+@c fn qjs_perf_buffer_full_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    const perf_val = unsafe { func_data[0] };
+    const ptr = JS_GetOpaque(perf_val, g_perf_class_id) ?? return jsUndefined();
+    const pdata = unsafe { @as(*PerfData, @ptrCast(ptr)) };
+
+    while (pdata.secondary_entries.len > 0) {
+        const before = pdata.secondary_entries.len;
+        if (!canAddResourceTimingEntry(ctx, pdata)) {
+            dispatchBufferFullEvent(ctx, perf_val, pdata);
+        }
+        copySecondaryResourceBuffer(ctx, pdata);
+        const after = pdata.secondary_entries.len;
+        if (before <= after) {
+            pdata.dropped_resource_count += @as(u64, @intCast(after));
+            let i: usize = 0;
+            while (i < after) : (i += 1) {
+                JS_FreeValue(ctx, pdata.secondary_entries[i]);
+            }
+            pdata.secondary_entries = unsafe { pdata.secondary_entries.ptr[0..0] };
+            break;
+        }
+    }
+    pdata.buffer_full_task_queued = false;
+    return jsUndefined();
+}
+
 pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: []const u8) {
     if (name.len == 0) return;
     const pdata = getGlobalPerfData(ctx) ?? return;
@@ -770,17 +893,42 @@ pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: [
     data.response_end = now_ms;
     * = JS_SetOpaque(obj, data);
     notifyPerfObservers(ctx, pdata, OBS_TYPE_RESOURCE, obj);
-    let res_count: f64 = 0.0;
-    for (entry_item of pdata.entries) {
-        const et_prop = unsafe { JS_GetPropertyStr(ctx, entry_item, "entryType") };
-        const et_s = jsValToCAllocString(ctx, et_prop);
-        JS_FreeValue(ctx, et_prop);
-        if (std.mem.eql(u8, et_s, "resource")) res_count += 1.0;
-        freeBytesC(et_s);
-    }
-    if (pdata.resource_timing_buffer_size >= 0.0 && res_count >= pdata.resource_timing_buffer_size) {
-        pdata.dropped_resource_count += 1;
-        JS_FreeValue(ctx, obj);
+    const is_full = !canAddResourceTimingEntry(ctx, pdata);
+    if (is_full || pdata.buffer_full_task_queued || pdata.secondary_entries.len > 0) {
+        pdata.secondary_entries = pushJsValList(pdata.secondary_entries, &pdata.secondary_cap, obj);
+        if (!pdata.buffer_full_task_queued) {
+            pdata.buffer_full_task_queued = true;
+            const global = JS_GetGlobalObject(ctx);
+            defer JS_FreeValue(ctx, global);
+            const perf_val = unsafe { JS_GetPropertyStr(ctx, global, "performance") };
+            defer JS_FreeValue(ctx, perf_val);
+            const set_timeout = unsafe { JS_GetPropertyStr(ctx, global, "setTimeout") };
+            defer JS_FreeValue(ctx, set_timeout);
+            if (JS_IsFunction(ctx, set_timeout) && perf_val.tag == JS_TAG_OBJECT) {
+                let fdata: [1]JSValue = [perf_val];
+                const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_perf_buffer_full_cb, "perfBufferFull", 0, 0, 1, @ptrCast(&fdata[0])) };
+                let args: [2]JSValue = [cb, jsInt(0)];
+                const tr = unsafe { JS_Call(ctx, set_timeout, global, 2, @ptrCast(&args)) };
+                JS_FreeValue(ctx, cb);
+                if (jsIsException(tr)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else {
+                    JS_FreeValue(ctx, tr);
+                }
+            } else {
+                if (jsIsException(set_timeout)) JS_FreeValue(ctx, JS_GetException(ctx));
+                pdata.buffer_full_task_queued = false;
+                if (pdata.secondary_entries.len > 0) {
+                    const rem = pdata.secondary_entries.len;
+                    pdata.dropped_resource_count += @as(u64, @intCast(rem));
+                    let si: usize = 0;
+                    while (si < rem) : (si += 1) {
+                        JS_FreeValue(ctx, pdata.secondary_entries[si]);
+                    }
+                    pdata.secondary_entries = unsafe { pdata.secondary_entries.ptr[0..0] };
+                }
+            }
+        }
     } else {
         pdata.entries = pushJsValList(pdata.entries, &pdata.entries_cap, obj);
     }
@@ -1590,7 +1738,7 @@ fn getObsPtr(ctx: *JSContext, val: JSValue): (*PerfObsData)? {
                 let dropped: u64 = 0;
                 if ((data.type_mask & OBS_TYPE_RESOURCE) != 0) {
                     if (pdata := getGlobalPerfData(ctx)) {
-                        dropped += pdata.dropped_resource_count;
+                        dropped += pdata.dropped_resource_count + @as(u64, @intCast(pdata.secondary_entries.len));
                     }
                 }
                 unsafe {
@@ -1768,7 +1916,7 @@ fn notifyPerfObservers(ctx: *JSContext, perf_data: *PerfData, mask: u8, entry_va
                     }
                     freeBytesC(et_s);
                 }
-                if ((mask & OBS_TYPE_RESOURCE) != 0 && pdata.dropped_resource_count > 0) {
+                if ((mask & OBS_TYPE_RESOURCE) != 0 && (pdata.dropped_resource_count > 0 || pdata.secondary_entries.len > 0)) {
                     buffered_has_dropped = true;
                 }
             }
@@ -1845,7 +1993,9 @@ fn notifyPerfObservers(ctx: *JSContext, perf_data: *PerfData, mask: u8, entry_va
     if (ptr := JS_GetOpaque(val, g_perf_class_id)) {
         const data = unsafe { @as(*PerfData, @ptrCast(ptr)) };
         freeJsValListRT(rt, data.entries, data.entries_cap);
+        freeJsValListRT(rt, data.secondary_entries, data.secondary_cap);
         freeJsValListRT(rt, data.observers, data.observers_cap);
+        JS_FreeValueRT(rt, data.on_buffer_full);
         JS_FreeValueRT(rt, data.timing);
         JS_FreeValueRT(rt, data.navigation);
         JS_FreeValueRT(rt, data.cached_supported_types);
@@ -1859,9 +2009,13 @@ fn notifyPerfObservers(ctx: *JSContext, perf_data: *PerfData, mask: u8, entry_va
         for (it of data.entries) {
             JS_MarkValue(rt, it, mark_func);
         }
+        for (sit of data.secondary_entries) {
+            JS_MarkValue(rt, sit, mark_func);
+        }
         for (obs of data.observers) {
             JS_MarkValue(rt, obs, mark_func);
         }
+        JS_MarkValue(rt, data.on_buffer_full, mark_func);
         JS_MarkValue(rt, data.timing, mark_func);
         JS_MarkValue(rt, data.navigation, mark_func);
         JS_MarkValue(rt, data.cached_supported_types, mark_func);
@@ -1939,6 +2093,10 @@ fn makePerformanceInstance(ctx: *JSContext, origin_mono: u64, origin_epoch: f64)
         origin_mono_ns: origin_mono,
         entries: emptyJsSlice(),
         entries_cap: 0,
+        secondary_entries: emptyJsSlice(),
+        secondary_cap: 0,
+        buffer_full_task_queued: false,
+        on_buffer_full: jsNull(),
         observers: emptyJsSlice(),
         observers_cap: 0,
         timing: makePerfTimingInstance(ctx, origin_epoch),
@@ -2374,6 +2532,24 @@ fn clearEntriesByTypeAndName(ctx: *JSContext, data: *PerfData, target_type: []co
     return jsUndefined();
 }
 
+@c fn qjs_perf_get_on_buffer_full(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const data = getPerfPtr(ctx, this_val) ?? return jsException();
+    return JS_DupValue(ctx, data.on_buffer_full);
+}
+
+@c fn qjs_perf_set_on_buffer_full(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const data = getPerfPtr(ctx, this_val) ?? return jsException();
+    const val = getArg(argc, argv, 0);
+    JS_FreeValue(ctx, data.on_buffer_full);
+    if (JS_IsFunction(ctx, val)) {
+        data.on_buffer_full = JS_DupValue(ctx, val);
+    } else {
+        data.on_buffer_full = jsNull();
+    }
+    return jsUndefined();
+}
+
 @c fn qjs_perf_to_json(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const data = getPerfPtr(ctx, this_val) ?? return jsException();
@@ -2676,6 +2852,7 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     webidlDefineMethod(ctx, perf_proto, "clearMeasures", qjs_perf_clear_measures, 0);
     webidlDefineMethod(ctx, perf_proto, "clearResourceTimings", qjs_perf_clear_resource_timings, 0);
     webidlDefineMethod(ctx, perf_proto, "setResourceTimingBufferSize", qjs_perf_set_resource_buf_size, 1);
+    webidlDefineGetterSetter(ctx, perf_proto, "onresourcetimingbufferfull", qjs_perf_get_on_buffer_full, qjs_perf_set_on_buffer_full);
     webidlDefineMethod(ctx, perf_proto, "toJSON", qjs_perf_to_json, 0);
     webidlDefineToStringTag(ctx, perf_proto, "Performance");
     JS_SetClassProto(ctx, g_perf_class_id, JS_DupValue(ctx, perf_proto));

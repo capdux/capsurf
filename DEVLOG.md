@@ -2259,3 +2259,8 @@
 
 ### Phase 2865–2866 (2026-12-27) — **`MessagePort` transfer 双向桥接落地（`service-workers/` `21 -> 23/193`，`wpt-tier1` `925 / 1,933 = 47.85%`）**
 - 打通 `messaging_impl.cp` <-> `session_hooks.cp` <-> `window_hit_pointer_impl.cp` 的整数 `bridge_id` 双向代理，并修复 `whpWorkerOnUpstreamFn` 对不在 `live_workers` 内的 ServiceWorker 丢弃 `port.message` 的顺序缺陷；**31 例** transfer 限制清零、`promise did not settle` `73 -> 60`，`/workers/` `80/81` 零回归（`imagedata-cloned-canvas-in-array.html` 已对比 `p2864` 确认属既有失败）。
+
+### Phase 2867–2869 (2026-12-27) — **Resource Timing L2 二级缓冲 + `MessagePort` hop 对齐（`wpt-tier1` `926 / 1,933 = 47.90%`）**
+- `performance_impl.cp` 落地二级缓冲与 `resourcetimingbufferfull` 事件（`buffer-full-eventually.html` 转绿，`performance-timeline/` `21/21` 零回归）。
+- `timers_raf_impl.cp:432` 将 `message_task_queue` hop 数对齐为 `jsInt(8)`，彻底修复 `postmessage.https.html` 首个 `MessagePort` 往返子测试抢跑丢消息问题。
+- 实测发现 `initiator-type-for-script.html` 仍返回 `"fetch"`（`fetch_core_impl.cp:1350` 在脚本路径提前记了 `"fetch"`），下一轮在 `fetch_core_impl.cp` 按 `_resourceType` 传入真实 `initiatorType`。

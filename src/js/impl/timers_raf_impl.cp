@@ -429,7 +429,8 @@ fn scheduleTaskDrain(ctx: *JSContext, state: *TimerRafState, from_drain: bool) {
     if (state.is_draining_tasks) return;
     if (state.message_task_queue.items.len > 0) {
         state.is_draining_tasks = true;
-        let hop_arg: [1]JSValue = [jsInt(1)];
+        // Match task_queue hop count so Promise .then() chains settle before the next MessagePort task.
+        let hop_arg: [1]JSValue = [jsInt(8)];
         * = unsafe { JS_EnqueueJob(ctx, qjs_drain_hop_job, 1, @ptrCast(&hop_arg)) };
         return;
     }

@@ -1378,6 +1378,17 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
     JS_FreeValue(ctx, prev_script);
     JS_FreeValue(ctx, doc);
 
+    // Record ResourceTiming entry with initiatorType="script" for external <script src>.
+    if (!jsIsNull(src_val) && !jsIsUndefined(src_val)) {
+        const rt_alloc = std.heap.c_allocator;
+        if (rt_s := jsValToAllocSlice(ctx, src_val, rt_alloc)) {
+            defer unsafe { rt_alloc.free(rt_s); }
+            if (rt_s.len > 0) {
+                recordResourceTiming(ctx, rt_s, "script");
+            }
+        }
+    }
+
     const evt = createSimpleEvent(ctx, "load");
     dispatchEventOnNode(ctx, node, evt, "onload");
     JS_FreeValue(ctx, evt);
