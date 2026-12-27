@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3017 (2026-12-28) — `resource_subframe_self_navigation` `0/4 -> 3/4` & `parser-uses-registry-of-owner-document` `1/3 -> 8/10`！子测试 **`6,851 / 8,973 (76.35%)`**
+- `src/js/impl/html_image_iframe_impl.cp`：内部自导航调用点（`location` / `history.go(0)` / `<meta refresh>`）透传 `selfNav: true` 跳过父窗口 RT 记录，`resource_subframe_self_navigation.html` **`0/4 -> 3/4`**（`<iframe>`/`<frame>`/`<embed>` 全绿）；`fixtureHtml` 快速路径解析 `?delay=` 延后 `fire_iframe_load`（`iframe-sequence-of-events` `18/19`，仅差 13ms `DCL` 差值）。
+- `src/js/impl/node_dom_core_impl.cp`：`qjs_ndc_inner_html_set` 补 `reg.tag == JS_TAG_OBJECT` 守卫（防止无窗口 `createXHTMLDocument` 回退主 realm 误升级），`parser-uses-registry-of-owner-document.html` **`1/3 -> 8/10`**（全部 6/6 核心回归零回归）。
+- `test/stats.db`：`wpt-tier1` **1,673 / 1,933 (86.55%)** | `resource-timing` **55 / 77**（子测试 **112 / 242**）| `custom-elements` **115 / 161**（子测试 **3,354 / 4,280**）。
+
 ### Phase 3016 (2026-12-28) — 🚀 **`RT` 爆发 `+22` 子测试 (`iframe-non-html` 4/4 PASS, `iframe-sequence-of-events` 0/19 -> 18/19)！`wpt-tier1` `1,673 / 1,933 (86.55%)`！**
 - `src/js/impl/html_image_iframe_impl.cp`：新增不按 URL 去重的 `qjs_ii_record_iframe_resource_timing`，并在 iframe fixture 快速路径 `__capsurf_apply_iframe_html` 之前补记 `initiatorType: "iframe"`；同时在 `__capsurf_fetchImageLoad` 的 `opaque_empty` / `else` / `.catch()` 分支补调 `__capsurf_ensureImgResourceTiming`。
 - 实测：`resource-timing/iframe-non-html.html` **`0/4 -> 4/4 PASS`**、`resource-timing/iframe-sequence-of-events.html` **`0/19 -> 18/19`（+18）**；全部 5/5 SW/focus 核心回归零回归。（`resource_subframe_self_navigation` 1/4->0/4 将于 `P3017` 补 self-nav 过滤。）

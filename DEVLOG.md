@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3017 (2026-12-28) — `selfNav` 隔离 & `innerHTML` ScopedRegistry 守卫
+- **Self-navigation RT 过滤**：区分内部自导航（`selfNav: true`）与父窗口发起的 iframe 加载，立即收复 `resource_subframe_self_navigation` 的 `<iframe>`/`<frame>`/`<embed>` 三项（`0/4 -> 3/4`）。
+- **`iframe-sequence-of-events` 第 1 条**：`delay=500` 已生效，仅差 `domContentLoadedEventAbsoluteTime` 早于 `frameResponseEndAbsoluteTime` 13ms（下一批把 `DCL` 锚定到 `responseEnd` 后即可 **19/19 PASS**！）。
+- **`createXHTMLDocument` 误升级根治**：`node_dom_core_impl.cp:3984` 补 `reg.tag == JS_TAG_OBJECT` 后 `parser-uses-registry-of-owner-document` 升至 **`8/10`**。
+
 ### Phase 3016 (2026-12-28) — `iframe-non-html` `4/4` & `iframe-sequence-of-events` `18/19`（`RT` 子测试 `88 -> 109`）
 - **Iframe fixture 快速路径补记 RT**：在 `__capsurf_apply_iframe_html` 前调 `__capsurf_recordIframeResourceTiming(resolvedUrl)`（不去重），保证 `responseEnd < DCL` 且 `change_src` 连续两次导航各记 1 条，一次拿下 **+22 子测试**（`iframe-non-html` 4/4 PASS、`iframe-sequence-of-events` 18/19）。
 - **待收尾**：`iframe-sequence-of-events` 仅剩第 1 条 `delay=500` 时序断言（`got 126.5 > 607.25`）；`resource_subframe_self_navigation` 需区分父窗口发起 vs iframe 自身导航。

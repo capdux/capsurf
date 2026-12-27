@@ -3981,7 +3981,7 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
         const upgrade_fn = JS_GetPropertyStr(ctx, g, "upgradeCustomElement");
         const get_def = JS_GetPropertyStr(ctx, g, "__capsurf_getCustomElementDefinition");
         const reg = getCeRegistryForDoc(ctx, od);
-        if (JS_IsFunction(ctx, upgrade_fn) && JS_IsFunction(ctx, get_def)) {
+        if (reg.tag == JS_TAG_OBJECT && JS_IsFunction(ctx, upgrade_fn) && JS_IsFunction(ctx, get_def)) {
             let ni: i32 = 0;
             while (ni < new_len) : (ni += 1) {
                 const nk = JS_GetPropertyUint32(ctx, new_kids, @as(u32, @intCast(ni)));

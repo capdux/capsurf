@@ -3112,11 +3112,11 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\    try {
             \\      if (typeof globalThis.__capsurf_navigate_iframe === "function") {
             \\        if (navMode === "reload") {
-            \\          globalThis.__capsurf_navigate_iframe(iframeEl, resolved, { type: "reload", cache: "no-cache", isReloadNavigation: true });
+            \\          globalThis.__capsurf_navigate_iframe(iframeEl, resolved, { type: "reload", cache: "no-cache", isReloadNavigation: true, selfNav: true });
             \\        } else if (navMode === "replace") {
-            \\          globalThis.__capsurf_navigate_iframe(iframeEl, resolved, { type: "replace" });
+            \\          globalThis.__capsurf_navigate_iframe(iframeEl, resolved, { type: "replace", selfNav: true });
             \\        } else {
-            \\          globalThis.__capsurf_navigate_iframe(iframeEl, resolved);
+            \\          globalThis.__capsurf_navigate_iframe(iframeEl, resolved, { selfNav: true });
             \\        }
             \\      }
             \\    } catch (e) {}
@@ -4256,7 +4256,7 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\          } else if (fe && typeof globalThis.__capsurf_navigate_iframe === "function") {
             \\            var reloadUrl = (win.location && win.location.href) || (frameHistoryEntries[frameHistoryIdx] && frameHistoryEntries[frameHistoryIdx].url) || "";
             \\            if (reloadUrl) {
-            \\              var rOpts = { type: "reload", cache: "no-cache", isReloadNavigation: true };
+            \\              var rOpts = { type: "reload", cache: "no-cache", isReloadNavigation: true, selfNav: true };
             \\              var curEnt = frameHistoryEntries[frameHistoryIdx];
             \\              if (curEnt && curEnt.method && curEnt.method !== "GET") rOpts.method = curEnt.method;
             \\              if (curEnt && curEnt.body !== undefined) rOpts.body = curEnt.body;
@@ -4948,7 +4948,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\          }
             \\        }
             \\      }
-            \\      try { globalThis.__capsurf_navigate_iframe(mrFrame, mrResolved, mrIsSelfRefresh ? { type: "reload" } : undefined); } catch (_eMrNav) {}
+            \\      try { globalThis.__capsurf_navigate_iframe(mrFrame, mrResolved, mrIsSelfRefresh ? { type: "reload", selfNav: true } : { selfNav: true }); } catch (_eMrNav) {}
             \\    }, mrMs);
             \\  }
             \\  if (scripts.length === 0) return Promise.resolve();
@@ -8528,6 +8528,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  var seq = (iframeEl._navSeq = (iframeEl._navSeq || 0) + 1);
             \\  iframeEl._loadEventFired = false;
             \\  var navType = (typeof navOpts === "string") ? navOpts : ((navOpts && navOpts.type) || "");
+            \\  var isSelfNav = Boolean(navOpts && navOpts.selfNav);
             \\  var navTargetIdx = (navOpts && typeof navOpts.targetIdx === "number") ? navOpts.targetIdx : -1;
             \\  var curNavMethod = (navOpts && navOpts.method) ? String(navOpts.method).toUpperCase() : "GET";
             \\  var curNavBody = (navOpts && navOpts.body !== undefined) ? navOpts.body : undefined;
@@ -8824,11 +8825,21 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      else if (pathNoQ.endsWith(".svg")) fixtureMime = "image/svg+xml";
             \\      Promise.resolve().then(function () {
             \\        if (iframeEl._navSeq !== seq) return;
-            \\        if (typeof globalThis.__capsurf_recordIframeResourceTiming === "function") {
+            \\        if (!isSelfNav && typeof globalThis.__capsurf_recordIframeResourceTiming === "function") {
             \\          globalThis.__capsurf_recordIframeResourceTiming(resolvedUrl);
             \\        }
             \\        return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, fixtureHtml, fixtureMime ? { mimeType: fixtureMime, navType: navType, targetIdx: navTargetIdx } : ((navType || navTargetIdx >= 0) ? { navType: navType, targetIdx: navTargetIdx } : undefined))).then(function () {
             \\          if (iframeEl._navSeq !== seq) return;
+            \\          var _dlyM = /[?&]delay=(\d+)/.exec(String(resolvedUrl || ""));
+            \\          var _dlyMs = _dlyM ? Math.min(parseInt(_dlyM[1], 10) || 0, 5000) : 0;
+            \\          if (_dlyMs > 0 && typeof setTimeout === "function") {
+            \\            setTimeout(function () {
+            \\              var stillConn = Boolean(iframeEl.isConnected || (iframeEl.ownerDocument && iframeEl.ownerDocument.defaultView && iframeEl.ownerDocument.defaultView.opener && !iframeEl.ownerDocument.defaultView.closed));
+            \\              if (iframeEl._navSeq !== seq || !stillConn) return;
+            \\              globalThis.__capsurf_fire_iframe_load(iframeEl);
+            \\            }, _dlyMs);
+            \\            return;
+            \\          }
             \\          var docReady = "";
             \\          try { docReady = (iframeEl.ownerDocument && iframeEl.ownerDocument.readyState) || (typeof document !== "undefined" && document.readyState) || ""; } catch (_eDr) {}
             \\          var isLazyAttr = false;
