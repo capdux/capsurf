@@ -2378,3 +2378,6 @@
 ### Phase 2956 (2026-12-28) — **🚀 `+5 PASS / 0 回归`，`wpt-tier1` 达 `1,557 / 1,933 (80.55%)`，总计 `13,254 / 13,734 (96.50%)`**
 - `web_apis_misc_impl.cp` 去 `onstatechange`/`oncontrollerchange`/`onmessage` 重复 `addEventListener` 彻底根除 SW 事件双触发（`registration-end-to-end` 1/1）；`session_hooks.cp` 补 `isActiveForReg` 与 `claim()` 后旧 `active -> redundant` + `waiting -> activated`（`clients-matchall-exact-controller` 1/1、`claim-affect-other-registration` 1/1）。
 - `fragment_shadow_impl.cp` `qjs_child_before` 异常返回前 flush `disconnectedCallback`（`reactions/with-exceptions` 1/1）。
+
+### Phase 2957 (2026-12-28) — **🚀 `service-worker-src-*` 5/5 真实拦截满贯（`1,562 / 1,933 = 80.81%`，本会话 `+164 PASS`）**
+- 补齐 `__capsurf_native_check_worker_csp` 并接入 `qjs_sw_container_register`，`blocked` 与全部 4 个 `fallback` 均按真实 CSP 规范 5/5 满贯；`content-security-policy/` 突破 `200` 关口（`203 / 245 = 82.9%`）。

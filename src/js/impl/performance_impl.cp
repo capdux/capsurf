@@ -985,6 +985,113 @@ pub fn recordResourceTimingWithBlocking(ctx: *JSContext, name: []const u8, initi
     recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0, 0, false);
 }
 
+fn perfHexVal(b: u8): u8? {
+    if (b >= '0' && b <= '9') return b - '0';
+    if (b >= 'a' && b <= 'f') return b - 'a' + 10;
+    if (b >= 'A' && b <= 'F') return b - 'A' + 10;
+    return null;
+}
+
+fn perfTrimAscii(s: []const u8): []const u8 {
+    let a: usize = 0;
+    let b: usize = s.len;
+    while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) : (a += 1) {}
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) : (b -= 1) {}
+    return s[a..b];
+}
+
+fn perfIsTaoHeaderAllowed(doc_origin: []const u8, tao_hdr: []const u8): bool {
+    if (tao_hdr.len == 0) return false;
+    let start: usize = 0;
+    while (start <= tao_hdr.len) {
+        let end = start;
+        while (end < tao_hdr.len && tao_hdr[end] != ',') : (end += 1) {}
+        const token = perfTrimAscii(tao_hdr[start..end]);
+        if (std.mem.eql(u8, token, "*")) return true;
+        if (doc_origin.len > 0 && !std.mem.eql(u8, doc_origin, "null") && std.ascii.eqlIgnoreCase(token, doc_origin)) {
+            return true;
+        }
+        if (end >= tao_hdr.len) break;
+        start = end + 1;
+    }
+    return false;
+}
+
+fn perfUrlPipeAllowsTimingOrigin(ctx: *JSContext, url: []const u8): bool {
+    const qpos = std.mem.indexOfScalar(u8, url, '?') ?? return false;
+    let query = url[qpos + 1 ..];
+    if (hpos := std.mem.indexOfScalar(u8, query, '#')) {
+        query = query[0..hpos];
+    }
+    if (std.mem.indexOf(u8, query, "pipe=") == null) return false;
+
+    let doc_origin_loaded = false;
+    let doc_origin: []u8 = emptyU8Slice();
+    defer if (doc_origin_loaded) freeBytesC(doc_origin);
+
+    let pstart: usize = 0;
+    while (pstart < query.len) {
+        let pend = pstart;
+        while (pend < query.len && query[pend] != '&') : (pend += 1) {}
+        const part = query[pstart..pend];
+        pstart = pend + 1;
+        if (!std.mem.startsWith(u8, part, "pipe=")) continue;
+        const raw = part[5..];
+        let dec_buf: [1024]u8 = [0; 1024];
+        let dec_len: usize = 0;
+        let ri: usize = 0;
+        while (ri < raw.len && dec_len < dec_buf.len) {
+            if (raw[ri] == '%' && ri + 2 < raw.len) {
+                if (hi := perfHexVal(raw[ri + 1])) {
+                    if (lo := perfHexVal(raw[ri + 2])) {
+                        dec_buf[dec_len] = (hi << 4) | lo;
+                        dec_len += 1;
+                        ri += 3;
+                        continue;
+                    }
+                }
+            }
+            dec_buf[dec_len] = raw[ri];
+            dec_len += 1;
+            ri += 1;
+        }
+        const pipe_val = dec_buf[0..dec_len];
+        let sstart: usize = 0;
+        while (sstart <= pipe_val.len) {
+            let send = sstart;
+            while (send < pipe_val.len && pipe_val[send] != '|') : (send += 1) {}
+            const seg = perfTrimAscii(pipe_val[sstart..send]);
+            if (seg.len > 8 && std.ascii.eqlIgnoreCase(seg[0..7], "header(") && seg[seg.len - 1] == ')') {
+                const inner = seg[7 .. seg.len - 1];
+                if (cpos := std.mem.indexOfScalar(u8, inner, ',')) {
+                    const hname = perfTrimAscii(inner[0..cpos]);
+                    if (std.ascii.eqlIgnoreCase(hname, "timing-allow-origin")) {
+                        const hval = perfTrimAscii(inner[cpos + 1 ..]);
+                        if (!doc_origin_loaded) {
+                            doc_origin_loaded = true;
+                            const global = JS_GetGlobalObject(ctx);
+                            const loc = unsafe { JS_GetPropertyStr(ctx, global, "location") };
+                            if (loc.tag == JS_TAG_OBJECT) {
+                                const orig_val = unsafe { JS_GetPropertyStr(ctx, loc, "origin") };
+                                if (orig_val.tag == JS_TAG_STRING) {
+                                    doc_origin = jsValToCAllocString(ctx, orig_val);
+                                }
+                                JS_FreeValue(ctx, orig_val);
+                            }
+                            JS_FreeValue(ctx, loc);
+                            JS_FreeValue(ctx, global);
+                        }
+                        if (perfIsTaoHeaderAllowed(doc_origin, hval)) return true;
+                    }
+                }
+            }
+            if (send >= pipe_val.len) break;
+            sstart = send + 1;
+        }
+    }
+    return false;
+}
+
 pub fn recordResourceTimingWithSizes(
     ctx: *JSContext,
     name: []const u8,
@@ -994,7 +1101,8 @@ pub fn recordResourceTimingWithSizes(
 ) {
     if (name.len == 0) return;
     const pdata = getGlobalPerfData(ctx) ?? return;
-    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0, body_size, false);
+    const tao_allowed = perfUrlPipeAllowsTimingOrigin(ctx, name);
+    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0, body_size, tao_allowed);
 }
 
 fn recordResourceTimingIntoPerf(

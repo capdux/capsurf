@@ -3692,7 +3692,7 @@ const WPT_SHIM_P6: []const u8 =
     "    root.__capsurf_check_js_url_csp = function(doc, url) {\n" ++
     "      var uTrim = String(url || '').trim();\n" ++
     "      var targetDoc = doc || (typeof document !== 'undefined' ? document : null);\n" ++
-    "      if (targetDoc && targetDoc !== root.document && typeof root.__capsurf_native_check_js_url_csp === 'function') {\n" ++
+    "      if (targetDoc && typeof root.__capsurf_native_check_js_url_csp === 'function') {\n" ++
     "        var docPols = [];\n" ++
     "        try {\n" ++
     "          if (targetDoc._cspHeader) docPols.push(String(targetDoc._cspHeader));\n" ++
@@ -10629,6 +10629,59 @@ fn wptMakeHttpMetaJson(
     return jsBool(allowed);
 }
 
+@c fn wptNativeCheckWorkerCsp(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (g_wpt_csp_count == 0) return jsBool(true);
+    if (argc < 1) return jsBool(true);
+    let u_len: usize = 0;
+    const u_ptr = JS_ToCStringLen2(raw_ctx, &u_len, unsafe { argv[0] }, 0);
+    if (u_ptr == null) return jsBool(true);
+    defer JS_FreeCString(raw_ctx, u_ptr);
+    const target_url = unsafe { u_ptr.?[0..u_len] };
+    const doc_origin = wptDocOrigin();
+
+    let allowed = true;
+    let pi: usize = 0;
+    while (pi < g_wpt_csp_count) : (pi += 1) {
+        const pol = &g_wpt_csp_policies[pi];
+        let eff_idx: usize? = null;
+        const order: [4][]const u8 = ["worker-src", "child-src", "script-src", "default-src"];
+        let oi: usize = 0;
+        while (oi < order.len) : (oi += 1) {
+            let di: usize = 0;
+            while (di < pol.directive_count) : (di += 1) {
+                if (std.ascii.eqlIgnoreCase(pol.directives[di].name, order[oi])) {
+                    eff_idx = di;
+                    break;
+                }
+            }
+            if (eff_idx != null) break;
+        }
+        if (idx := eff_idx) {
+            const dir = &pol.directives[idx];
+            let ok = false;
+            if (dir.count > 0) {
+                let vi: usize = 0;
+                while (vi < dir.count) : (vi += 1) {
+                    const src = dir.values[vi];
+                    if (std.ascii.eqlIgnoreCase(src, "'self'") && doc_origin.len > 0 && target_url.len >= doc_origin.len && std.ascii.startsWithIgnoreCase(target_url, doc_origin)) {
+                        if (target_url.len == doc_origin.len || target_url[doc_origin.len] == '/' || target_url[doc_origin.len] == '?' || target_url[doc_origin.len] == '#') {
+                            ok = true;
+                            break;
+                        }
+                    }
+                }
+                if (!ok) ok = isSourceAllowed(pol, dir.name, target_url);
+            }
+            if (!ok) {
+                allowed = false;
+                wptDispatchCspViolationEx(raw_ctx, target_url, "worker-src", "worker-src", "", pol.raw_text, false);
+            }
+        }
+    }
+    return jsBool(allowed);
+}
+
 @c fn wptNativeCheckLinkCsp(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (g_wpt_csp_count == 0 && g_wpt_csp_ro_count == 0) return jsBool(true);
@@ -16517,6 +16570,8 @@ pub struct WptNativeRunner {
             * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_hooks, "__capsurf_native_check_script_csp", script_csp_fn);
             const link_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckLinkCsp, "__capsurf_native_check_link_csp", 3, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_hooks, "__capsurf_native_check_link_csp", link_csp_fn);
+            const worker_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckWorkerCsp, "__capsurf_native_check_worker_csp", 1, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_hooks, "__capsurf_native_check_worker_csp", worker_csp_fn);
             const img_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckImgCsp, "__capsurf_native_check_img_csp", 2, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_hooks, "__capsurf_native_check_img_csp", img_csp_fn);
             const img_wrap_js =

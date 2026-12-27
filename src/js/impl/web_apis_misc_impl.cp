@@ -1870,6 +1870,25 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
     }
     defer JS_FreeValue(ctx, abs_url_v);
 
+    const csp_check_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_check_worker_csp") };
+    if (!jsIsException(csp_check_fn) && JS_IsFunction(ctx, csp_check_fn)) {
+        let csp_args: [1]JSValue = [abs_url_v];
+        const csp_res = unsafe { JS_Call(ctx, csp_check_fn, g, 1, @ptrCast(&csp_args[0])) };
+        JS_FreeValue(ctx, csp_check_fn);
+        if (jsIsException(csp_res)) {
+            swClearExc(ctx);
+        } else {
+            const allowed = jsToBool(ctx, csp_res);
+            JS_FreeValue(ctx, csp_res);
+            if (!allowed) {
+                * = webidlThrowDOMException(ctx, "Failed to register a ServiceWorker: violates the Content Security Policy.", "SecurityError");
+                return swRejectCurrentException(ctx);
+            }
+        }
+    } else {
+        if (jsIsException(csp_check_fn)) swClearExc(ctx) else JS_FreeValue(ctx, csp_check_fn);
+    }
+
     let scope_raw = jsUndefined();
     if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT && !jsIsNull(unsafe { argv[1] })) {
         scope_raw = unsafe { JS_GetPropertyStr(ctx, argv[1], "scope") };
@@ -7492,6 +7511,15 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
         JS_FreeValue(ctx, JS_GetException(ctx));
     }
     JS_FreeValue(ctx, skip_realm);
+
+    // Read __nav_act_doc BEFORE navEnsureEntries, which lazily initializes it to the current document.
+    let last_doc_sync = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_act_doc") };
+    if (jsIsException(last_doc_sync)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        last_doc_sync = jsUndefined();
+    }
+    defer JS_FreeValue(ctx, last_doc_sync);
+
     const entries = navEnsureEntries(ctx, nav_obj);
     if (jsIsException(entries) || !JS_IsArray(entries)) {
         if (jsIsException(entries)) JS_FreeValue(ctx, JS_GetException(ctx));
@@ -7569,13 +7597,6 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
         JS_FreeValue(ctx, effective_nt_val);
         effective_nt_val = jsNewString(ctx, "replace");
     }
-
-    let last_doc_sync = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_act_doc") };
-    if (jsIsException(last_doc_sync)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-        last_doc_sync = jsUndefined();
-    }
-    defer JS_FreeValue(ctx, last_doc_sync);
 
     const is_same_doc_sync = !prev_is_initial_blank && cur_doc_sync.tag == JS_TAG_OBJECT && last_doc_sync.tag == JS_TAG_OBJECT && unsafe { JS_IsSameValue(ctx, cur_doc_sync, last_doc_sync) };
 

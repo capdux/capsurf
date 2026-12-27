@@ -4172,6 +4172,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      }\n" ++
     "      _swWrapClientFn = _wrapClient;\n" ++
     "      g.skipWaiting = function() {\n" ++
+    "        var res = Promise.resolve(undefined);\n" ++
     "        if (_swState === 'installed' && !_closing) {\n" ++
     "          _swState = 'activating';\n" ++
     "          var actObj = regObj.waiting || regObj.active || { scriptURL: loc.href, state: 'activating' };\n" ++
@@ -4189,14 +4190,16 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "            ev._waitPromises.length = 0;\n" ++
     "            return Promise.all(batch).then(function() { return _waitSkip(ev); });\n" ++
     "          }\n" ++
-    "          _waitSkip(ae).then(function() {\n" ++
+    "          res.then(function() {\n" ++
+    "            return _waitSkip(ae);\n" ++
+    "          }).then(function() {\n" ++
     "            if (!_closing) {\n" ++
     "              _swState = 'activated';\n" ++
     "              if (regObj.active) regObj.active.state = 'activated';\n" ++
     "            }\n" ++
     "          });\n" ++
     "        }\n" ++
-    "        return Promise.resolve(undefined);\n" ++
+    "        return res;\n" ++
     "      };\n" ++
     "      g.clients = {\n" ++
     "        claim: function() {\n" ++
