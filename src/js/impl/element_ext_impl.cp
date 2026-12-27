@@ -1131,6 +1131,46 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
     * = argc;
     * = argv;
     if (!extRequireElementBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const has_cer = JS_GetPropertyStr(ctx, this_val, "_hasCustomElementRegistry");
+    if (jsIsException(has_cer)) return has_cer;
+    const has_explicit = JS_ToBool(ctx, has_cer) > 0;
+    JS_FreeValue(ctx, has_cer);
+    if (has_explicit) {
+        const reg = JS_GetPropertyStr(ctx, this_val, "_customElementRegistry");
+        if (jsIsException(reg)) return reg;
+        if (jsIsUndefined(reg)) {
+            JS_FreeValue(ctx, reg);
+            return jsNull();
+        }
+        return reg;
+    }
+    const root = extCallMethod0(ctx, this_val, "getRootNode");
+    if (jsIsException(root)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    } else {
+        if (root.tag == JS_TAG_OBJECT) {
+            const sr_has_cer = JS_GetPropertyStr(ctx, root, "_hasCustomElementRegistry");
+            if (jsIsException(sr_has_cer)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            } else {
+                const sr_has_explicit = JS_ToBool(ctx, sr_has_cer) > 0;
+                JS_FreeValue(ctx, sr_has_cer);
+                if (sr_has_explicit) {
+                    const sr_reg = JS_GetPropertyStr(ctx, root, "_customElementRegistry");
+                    JS_FreeValue(ctx, root);
+                    if (jsIsException(sr_reg)) return sr_reg;
+                    if (jsIsUndefined(sr_reg)) {
+                        JS_FreeValue(ctx, sr_reg);
+                        return jsNull();
+                    }
+                    return sr_reg;
+                }
+            }
+        }
+        JS_FreeValue(ctx, root);
+    }
     const doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
     if (jsIsException(doc)) return doc;
     if (doc.tag != JS_TAG_OBJECT) {

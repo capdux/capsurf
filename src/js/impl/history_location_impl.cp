@@ -954,6 +954,15 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
             hlPushHistoryEntry(ctx, nav, jsNull(), nav.current_href);
         }
         hlPushSameDocNav(ctx, global, nav.current_href, if (is_replace) "replaceState" else "fragment");
+        hlSyncNavigationApi(
+            ctx,
+            global,
+            if (is_replace) "replace" else "push",
+            nav.current_href,
+            nav.history_idx,
+            jsNull(),
+            !std.mem.eql(u8, prev_href, nav.current_href),
+        );
         hlScheduleHashChange(ctx, global, prev_href, nav.current_href);
         return jsUndefined();
     }
@@ -1251,6 +1260,20 @@ fn hlLocationSetUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8,
         const global = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, global);
         hlPushSameDocNav(ctx, global, nav.current_href, "fragment");
+        const skip_nav_v = hlGetPropStr(ctx, global, "__capsurf_skip_nav_sync");
+        const skip_nav = jsToBool(ctx, skip_nav_v);
+        JS_FreeValue(ctx, skip_nav_v);
+        if (!skip_nav) {
+            hlSyncNavigationApi(
+                ctx,
+                global,
+                "push",
+                nav.current_href,
+                nav.history_idx,
+                jsNull(),
+                true,
+            );
+        }
         hlScrollToFragment(ctx, global, nav.current_href);
         hlScheduleHashChange(ctx, global, prev_href, nav.current_href);
     }

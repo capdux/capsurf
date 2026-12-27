@@ -2277,3 +2277,7 @@
 ### Phase 2876 (2026-12-27) — **CSP 违规事件 + `pageshow`（`wpt-tier1` `944 / 1,933 = 48.84%`）**
 - `csp.cp` 补齐 `style-src`/`img-src`/`eval` 校验 API，`wpt_native_runner.cp` 接入 `securitypolicyviolation` 与 `pageshow` 派发，拿下 `script-src-1_10.html`、`script-src-elem-blocked-src-allowed.html`、`not-on-load.html`（`+3 PASS`，`72/72` 零回归）。
 - `NavApiZeroRegPlanDiag` 对比 `p2874` vs `p2875` 实锤 8 个 `cross-doc`/`focus-reset` 失败均为既有 FAIL，同时定位 `same_doc` 硬编码 `true` 与 intercept handler 异步调度两大根因，待下一轮一并修复。
+
+### Phase 2877–2878 (2026-12-27) — **`wpt-tier1` 逼近半程 `947 / 1,933 (48.99%)`**
+- `navigation-api/currententrychange-event/` 拿下 `anchor-click`、`location-api`、`navigation-navigate-replace-same-doc`（`+3 PASS`）；`ShadowRoot-init-customElementRegistry.html` 升至 `11/13`（`+9` subtests）。
+- 已知待跟进：`navigation-navigate-intercept.html` / `navigation-reload-intercept.html`（`intercepted` 字段检查时机）与 `navigation-*-cross-doc.html`（`same_doc`）。

@@ -71,6 +71,10 @@ import {
 } from "../webidl_runtime.cp";
 import { ttRequireHtml, ttRequireAttrValue, ttRequireAttrValueNS, ttConfigureCspFromHeader } from "./trusted_types_impl.cp";
 
+@c {
+    fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
+}
+
 let g_element_core_state_class_id: u32 = 0;
 
 struct ElementCoreState {
@@ -3234,6 +3238,28 @@ fn isValidShadowHostName(local_name: []const u8): bool {
         is_manual_slot = std.mem.eql(u8, sa, "manual");
     }
 
+    const cer_v = JS_GetPropertyStr(ctx, init, "customElementRegistry");
+    if (jsIsException(cer_v)) return cer_v;
+    defer JS_FreeValue(ctx, cer_v);
+    let has_custom_cer = false;
+    if (!jsIsUndefined(cer_v)) {
+        if (jsIsNull(cer_v)) {
+            has_custom_cer = true;
+        } else if (cer_v.tag != JS_TAG_OBJECT) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'attachShadow' on 'Element': Failed to read the 'customElementRegistry' property from 'ShadowRootInit': Failed to convert value to 'CustomElementRegistry'.");
+        } else {
+            const cer_global = JS_GetGlobalObject(ctx);
+            const cer_ctor = JS_GetPropertyStr(ctx, cer_global, "CustomElementRegistry");
+            JS_FreeValue(ctx, cer_global);
+            const is_cer_inst = cer_ctor.tag == JS_TAG_OBJECT && unsafe { JS_IsInstanceOf(ctx, cer_v, cer_ctor) } > 0;
+            JS_FreeValue(ctx, cer_ctor);
+            if (!is_cer_inst) {
+                return webidlThrowTypeError(ctx, "Failed to execute 'attachShadow' on 'Element': Failed to read the 'customElementRegistry' property from 'ShadowRootInit': Failed to convert value to 'CustomElementRegistry'.");
+            }
+            has_custom_cer = true;
+        }
+    }
+
     const ns_v = JS_GetPropertyStr(ctx, this_val, "namespaceURI");
     defer JS_FreeValue(ctx, ns_v);
     let is_html_ns = false;
@@ -3354,6 +3380,10 @@ fn isValidShadowHostName(local_name: []const u8): bool {
     const clo_v = JS_GetPropertyStr(ctx, init, "clonable");
     * = JS_SetPropertyStr(ctx, shadow, "_clonable", jsBool(JS_ToBool(ctx, clo_v) > 0));
     JS_FreeValue(ctx, clo_v);
+    * = JS_SetPropertyStr(ctx, shadow, "_hasCustomElementRegistry", jsBool(has_custom_cer));
+    if (has_custom_cer) {
+        * = JS_SetPropertyStr(ctx, shadow, "_customElementRegistry", if (jsIsNull(cer_v)) jsNull() else JS_DupValue(ctx, cer_v));
+    }
 
     let wm_set_args: [2]JSValue = [this_val, shadow];
     const s_res = unsafe { JS_Call(ctx, core.wm_set, core.shadow_root_wm, 2, @ptrCast(&wm_set_args[0])) };

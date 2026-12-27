@@ -2271,6 +2271,19 @@ fn getShadowRootData(val: JSValue): (*ShadowRootData)? {
     * = argc;
     * = argv;
     const st = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    const has_cer = JS_GetPropertyStr(ctx, this_val, "_hasCustomElementRegistry");
+    if (jsIsException(has_cer)) return has_cer;
+    const has_explicit = JS_ToBool(ctx, has_cer) > 0;
+    JS_FreeValue(ctx, has_cer);
+    if (has_explicit) {
+        const reg = JS_GetPropertyStr(ctx, this_val, "_customElementRegistry");
+        if (jsIsException(reg)) return reg;
+        if (jsIsUndefined(reg)) {
+            JS_FreeValue(ctx, reg);
+            return jsNull();
+        }
+        return reg;
+    }
     if (st.host.tag != JS_TAG_OBJECT) return jsNull();
     const doc = JS_GetPropertyStr(ctx, st.host, "ownerDocument");
     if (jsIsException(doc)) return doc;
