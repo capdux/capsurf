@@ -2839,6 +2839,9 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\    var isSameDocHash = !!(curNoHash && resNoHash === curNoHash && (String(resolved).indexOf("#") !== -1 || String(current).indexOf("#") !== -1));
             \\    var isHashChange = !!(isSameDocHash && current !== resolved);
             \\    var navType = navMode === "reload" ? "reload" : (navMode === "replace" ? "replace" : "push");
+            \\    if (navType === "push" && isSameDocHash && contentWindow && contentWindow.document && contentWindow.document.readyState !== "complete") {
+            \\      navType = "replace";
+            \\    }
             \\    if (!loc._capsurf_inHistoryRestore && !(contentWindow && contentWindow.__capsurf_skip_nav_sync) && contentWindow && contentWindow.navigation && typeof contentWindow.navigation.dispatchEvent === "function") {
             \\      var targetNav = contentWindow.navigation;
             \\      var NavEvCtor = (contentWindow && contentWindow.NavigateEvent) ||
@@ -3920,7 +3923,30 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\        win.navigator = frameNav;
             \\      }
             \\    }
-            \\    if (!Object.prototype.hasOwnProperty.call(frameNav, "serviceWorker") || frameNav.serviceWorker === baseNav.serviceWorker) {
+            \\    var _swSandboxOpaque = false;
+            \\    try {
+            \\      var _swOwnerIframe = win.frameElement || win._frameElement;
+            \\      if (win._opaqueSandbox) {
+            \\        _swSandboxOpaque = true;
+            \\      } else if (_swOwnerIframe && _swOwnerIframe.hasAttribute && _swOwnerIframe.hasAttribute("sandbox")) {
+            \\        var _swSbVal = String(_swOwnerIframe.getAttribute("sandbox") || "").trim().toLowerCase();
+            \\        if (!_swSbVal || _swSbVal.split(/\s+/).indexOf("allow-same-origin") === -1) {
+            \\          _swSandboxOpaque = true;
+            \\        }
+            \\      }
+            \\    } catch (_eSwSb) {}
+            \\    if (_swSandboxOpaque) {
+            \\      try {
+            \\        Object.defineProperty(frameNav, "serviceWorker", {
+            \\          get: function() {
+            \\            var FrameDOMEx = (win && win.DOMException) || getPg("DOMException") || DOMException;
+            \\            throw new FrameDOMEx("Failed to read the 'serviceWorker' property from 'Navigator': Service worker is disabled because the context is sandboxed and lacks the 'allow-same-origin' flag.", "SecurityError");
+            \\          },
+            \\          enumerable: true,
+            \\          configurable: true
+            \\        });
+            \\      } catch (_swSbDef) {}
+            \\    } else if (!Object.prototype.hasOwnProperty.call(frameNav, "serviceWorker") || frameNav.serviceWorker === baseNav.serviceWorker) {
             \\      var frameSW = Object.create(baseNav.serviceWorker);
             \\      Object.defineProperty(frameSW, "_ownerWin", { value: win, writable: true, enumerable: false, configurable: true });
             \\      Object.defineProperty(frameSW, "_sharedContainer", { value: baseNav.serviceWorker, writable: true, enumerable: false, configurable: true });
@@ -6667,10 +6693,34 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\  Object.defineProperty(contentWindow, "innerHeight", { enumerable: true, configurable: true, get: function () { return getIframeViewportDim(iframeEl, "height"); } });
             \\  Object.defineProperty(contentWindow, "outerWidth", { enumerable: true, configurable: true, get: function () { return getIframeViewportDim(iframeEl, "width"); } });
             \\  Object.defineProperty(contentWindow, "outerHeight", { enumerable: true, configurable: true, get: function () { return getIframeViewportDim(iframeEl, "height"); } });
+            \\  var inClampFrameScrollY = false;
+            \\  function getClampedFrameScrollY() {
+            \\    var sy = frameScrollY;
+            \\    if (sy <= 0) return 0;
+            \\    if (inClampFrameScrollY) return sy;
+            \\    inClampFrameScrollY = true;
+            \\    try {
+            \\      var doc = contentWindow.document;
+            \\      var de = doc && doc.documentElement;
+            \\      if (de) {
+            \\        var sh = Number(de.scrollHeight);
+            \\        if (sh > 0) {
+            \\          var ih = getIframeViewportDim(iframeEl, "height");
+            \\          var maxSy = sh > ih ? (sh - ih) : 0;
+            \\          if (sy > maxSy) {
+            \\            sy = maxSy;
+            \\            frameScrollY = maxSy;
+            \\          }
+            \\        }
+            \\      }
+            \\    } catch (_eClampY) {}
+            \\    inClampFrameScrollY = false;
+            \\    return sy;
+            \\  }
             \\  Object.defineProperty(contentWindow, "scrollX", { enumerable: true, configurable: true, get: function () { return frameScrollX; } });
-            \\  Object.defineProperty(contentWindow, "scrollY", { enumerable: true, configurable: true, get: function () { return frameScrollY; } });
+            \\  Object.defineProperty(contentWindow, "scrollY", { enumerable: true, configurable: true, get: getClampedFrameScrollY });
             \\  Object.defineProperty(contentWindow, "pageXOffset", { enumerable: true, configurable: true, get: function () { return frameScrollX; } });
-            \\  Object.defineProperty(contentWindow, "pageYOffset", { enumerable: true, configurable: true, get: function () { return frameScrollY; } });
+            \\  Object.defineProperty(contentWindow, "pageYOffset", { enumerable: true, configurable: true, get: getClampedFrameScrollY });
             \\  function dispatchFrameScrollEvt(evName) {
             \\    var EvCtor = g.Event || (typeof Event === "function" ? Event : null);
             \\    if (typeof EvCtor !== "function") return;
@@ -7868,6 +7918,12 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    }
             \\  }
             \\  var isJsUrlEarly = typeof resolvedUrl === "string" && resolvedUrl.trim().toLowerCase().startsWith("javascript:");
+            \\  if (isJsUrlEarly) {
+            \\    var jsCspDoc = (iframeEl._contentWindow && iframeEl._contentWindow.document) || iframeEl._contentDocument || iframeEl.ownerDocument || globalThis.document;
+            \\    if (typeof globalThis.__capsurf_check_js_url_csp === "function" && !globalThis.__capsurf_check_js_url_csp(jsCspDoc, resolvedUrl.trim())) {
+            \\      return;
+            \\    }
+            \\  }
             \\  var __hasUnloadTiming = false;
             \\  var __unloadStart = 0;
             \\  var __unloadEnd = 0;

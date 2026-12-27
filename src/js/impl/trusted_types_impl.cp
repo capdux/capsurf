@@ -2368,9 +2368,8 @@ pub fn ttRequireAttrValueNS(ctx: *JSContext, elem_tag: []const u8, elem_ns: []co
         return JS_DupValue(ctx, val);
     }
     let tag_buf: [256]u8 = [0; 256];
-    let attr_buf: [256]u8 = [0; 256];
     const tag = ttSliceToAsciiLower(elem_tag, &tag_buf);
-    const attr = ttSliceToAsciiLower(attr_name, &attr_buf);
+    const attr = attr_name;
 
     const expected_type = ttLookupAttributeType(tag, attr, is_html, is_svg, is_mathml, attr_ns_is_empty, attr_ns_is_xlink) ?? return JS_DupValue(ctx, val);
 

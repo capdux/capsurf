@@ -2354,7 +2354,104 @@ fn hlSwitchFocusedWindow(ctx: *JSContext, global: JSValue, target: JSValue) {
     unsafe {
         * = JS_SetPropertyStr(ctx, global, "__capsurf_focused_window", JS_DupValue(ctx, target));
     }
+    // Sync ancestor frame elements' ownerDocument._activeElement when focusing a nested window
+    // (e.g., via iframe.contentWindow.focus() in a multi-level frame tree).
+    {
+        let cur_win = JS_DupValue(ctx, target);
+        let fdepth: usize = 0;
+        while (cur_win.tag == JS_TAG_OBJECT && !jsIsNull(cur_win) && fdepth < 16) : (fdepth += 1) {
+            let fe = hlGetPropStr(ctx, cur_win, "_frameElement");
+            if (jsIsException(fe)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                fe = jsNull();
+            }
+            if (fe.tag != JS_TAG_OBJECT || jsIsNull(fe)) {
+                JS_FreeValue(ctx, fe);
+                fe = hlGetPropStr(ctx, cur_win, "frameElement");
+                if (jsIsException(fe)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                    fe = jsNull();
+                }
+            }
+            if (fe.tag != JS_TAG_OBJECT || jsIsNull(fe)) {
+                JS_FreeValue(ctx, fe);
+                break;
+            }
+            const parent_doc = hlGetPropStr(ctx, fe, "ownerDocument");
+            if (jsIsException(parent_doc)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                JS_FreeValue(ctx, fe);
+                break;
+            }
+            if (parent_doc.tag != JS_TAG_OBJECT || jsIsNull(parent_doc)) {
+                JS_FreeValue(ctx, parent_doc);
+                JS_FreeValue(ctx, fe);
+                break;
+            }
+            unsafe {
+                * = JS_SetPropertyStr(ctx, parent_doc, "_activeElement", JS_DupValue(ctx, fe));
+            }
+            {
+                const pseq_v = hlGetPropStr(ctx, parent_doc, "_focusChangeSeq");
+                let pseq: i32 = 0;
+                if (!jsIsException(pseq_v) && !jsIsUndefined(pseq_v) && !jsIsNull(pseq_v)) {
+                    * = unsafe { JS_ToInt32(ctx, &pseq, pseq_v) };
+                }
+                if (jsIsException(pseq_v)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else {
+                    JS_FreeValue(ctx, pseq_v);
+                }
+                unsafe {
+                    * = JS_SetPropertyStr(ctx, parent_doc, "_focusChangeSeq", jsInt(pseq +% 1));
+                }
+            }
+            let next_win = hlGetPropStr(ctx, parent_doc, "defaultView");
+            if (jsIsException(next_win)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                next_win = jsNull();
+            }
+            JS_FreeValue(ctx, parent_doc);
+            JS_FreeValue(ctx, fe);
+            if (next_win.tag == cur_win.tag && next_win.u.uint64 == cur_win.u.uint64) {
+                JS_FreeValue(ctx, next_win);
+                break;
+            }
+            JS_FreeValue(ctx, cur_win);
+            cur_win = next_win;
+        }
+        JS_FreeValue(ctx, cur_win);
+    }
     if (!hlIsAncestorWindow(ctx, prev, target)) {
+        // When focus moves from a nested frame OUT to an ancestor window, clear the
+        // nested frame document's _activeElement before firing window.blur so that
+        // document.activeElement reports BODY inside the blur handler.
+        if (hlIsAncestorWindow(ctx, target, prev)) {
+            const prev_doc = hlGetPropStr(ctx, prev, "document");
+            if (jsIsException(prev_doc)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else if (prev_doc.tag == JS_TAG_OBJECT && !jsIsNull(prev_doc)) {
+                unsafe {
+                    * = JS_SetPropertyStr(ctx, prev_doc, "_activeElement", jsNull());
+                }
+                const seq_v = hlGetPropStr(ctx, prev_doc, "_focusChangeSeq");
+                let seq: i32 = 0;
+                if (!jsIsException(seq_v) && !jsIsUndefined(seq_v) && !jsIsNull(seq_v)) {
+                    * = unsafe { JS_ToInt32(ctx, &seq, seq_v) };
+                }
+                if (jsIsException(seq_v)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else {
+                    JS_FreeValue(ctx, seq_v);
+                }
+                unsafe {
+                    * = JS_SetPropertyStr(ctx, prev_doc, "_focusChangeSeq", jsInt(seq +% 1));
+                }
+                JS_FreeValue(ctx, prev_doc);
+            } else {
+                JS_FreeValue(ctx, prev_doc);
+            }
+        }
         hlDispatchWindowFocusEvent(ctx, global, prev, "blur");
     }
     hlDispatchWindowFocusEvent(ctx, global, target, "focus");

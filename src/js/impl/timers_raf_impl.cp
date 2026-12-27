@@ -17,6 +17,7 @@ import {
     JS_TAG_FLOAT64,
     JS_NewClassID,
     JS_NewClass,
+    JS_NewObject,
     JS_NewObjectClass,
     JS_GetGlobalObject,
     JS_GetRuntime,
@@ -27,6 +28,7 @@ import {
     JS_DefinePropertyValueStr,
     JS_NewArray,
     JS_NewCFunction2,
+    JS_NewCFunctionData2,
     JS_Call,
     JS_CallConstructor,
     JS_NewStringLen,
@@ -1162,6 +1164,61 @@ fn pumpRafImpl(ctx: *JSContext, state: *TimerRafState, has_ts: bool, ts_arg: f64
     return jsUndefined();
 }
 
+@c fn qjs_idle_time_remaining(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsFloat(50.0);
+}
+
+@c fn qjs_idle_callback_thunk(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const cb = unsafe { func_data[0] };
+    if (!JS_IsFunction(ctx, cb)) return jsUndefined();
+    const deadline = JS_NewObject(ctx);
+    if (jsIsException(deadline)) return deadline;
+    defer JS_FreeValue(ctx, deadline);
+    * = JS_SetPropertyStr(ctx, deadline, "didTimeout", jsBool(false));
+    const tr_fn = JS_NewCFunction2(ctx, qjs_idle_time_remaining, "timeRemaining", 0, 0, 0);
+    * = JS_SetPropertyStr(ctx, deadline, "timeRemaining", tr_fn);
+    let call_args: [1]JSValue = [deadline];
+    return unsafe { JS_Call(ctx, cb, jsUndefined(), 1, @ptrCast(&call_args[0])) };
+}
+
+@c fn qjs_request_idle_callback(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!checkGlobalThis(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'requestIdleCallback' on 'Window': 1 argument required, but only 0 present.");
+    }
+    const cb = unsafe { argv[0] };
+    if (!JS_IsFunction(ctx, cb)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'requestIdleCallback' on 'Window': parameter 1 is not of type 'Function'.");
+    }
+    let data: [1]JSValue = [cb];
+    const thunk = unsafe { JS_NewCFunctionData2(ctx, qjs_idle_callback_thunk, "", 0, 0, 1, @ptrCast(&data[0])) };
+    if (jsIsException(thunk)) return thunk;
+    defer JS_FreeValue(ctx, thunk);
+    let to_args: [2]JSValue = [thunk, jsInt(0)];
+    return unsafe { qjs_set_timeout(ctx, this_val, 2, @ptrCast(&to_args[0])) };
+}
+
+@c fn qjs_cancel_idle_callback(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return qjs_clear_timeout(ctx, this_val, argc, argv);
+}
+
 // ---------------------------------------------------------------------------
 // Public registration entrypoint
 // ---------------------------------------------------------------------------
@@ -1316,6 +1373,14 @@ pub fn registerTimersAndRaf(ctx: *JSContext, global: JSValue) {
     const cancel_raf_fn = JS_NewCFunction2(ctx, qjs_cancel_animation_frame, "cancelAnimationFrame", 1, 0, 0);
     defer JS_FreeValue(ctx, cancel_raf_fn);
     definePropIfMissingOnTargets(ctx, global, win_obj, gt_obj, "cancelAnimationFrame", cancel_raf_fn);
+
+    const req_idle_fn = JS_NewCFunction2(ctx, qjs_request_idle_callback, "requestIdleCallback", 1, 0, 0);
+    defer JS_FreeValue(ctx, req_idle_fn);
+    definePropIfMissingOnTargets(ctx, global, win_obj, gt_obj, "requestIdleCallback", req_idle_fn);
+
+    const cancel_idle_fn = JS_NewCFunction2(ctx, qjs_cancel_idle_callback, "cancelIdleCallback", 1, 0, 0);
+    defer JS_FreeValue(ctx, cancel_idle_fn);
+    definePropIfMissingOnTargets(ctx, global, win_obj, gt_obj, "cancelIdleCallback", cancel_idle_fn);
 
     webidlDefineMethod(ctx, global, "__capsurf_register_timers_raf", qjs_register_timers_raf_hook, 0);
 }

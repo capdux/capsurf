@@ -2438,6 +2438,26 @@ fn updatePlaybackRateInternal(ctx: *JSContext, d: *AnimationData, rate: f64): bo
     return jsUndefined();
 }
 
+fn camelToKebab(src: []const u8, out: []u8): []const u8 {
+    if (std.mem.eql(u8, src, "cssFloat")) return "float";
+    if (src.len >= 2 && src[0] == '-' && src[1] == '-') return src;
+    let wi: usize = 0;
+    for (c of src) {
+        if (c >= 'A' && c <= 'Z') {
+            if (wi + 2 > out.len) break;
+            out[wi] = '-';
+            wi += 1;
+            out[wi] = c + 32;
+            wi += 1;
+        } else {
+            if (wi + 1 > out.len) break;
+            out[wi] = c;
+            wi += 1;
+        }
+    }
+    return out[0..wi];
+}
+
 @c fn qjs_animation_commit_styles(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_animation_class_id);
@@ -2450,6 +2470,104 @@ fn updatePlaybackRateInternal(ctx: *JSContext, d: *AnimationData, rate: f64): bo
         const eff = unsafe { @as(*KeyframeEffectData, @ptrCast(eff_ptr)) };
         if (jsIsNull(eff.target) || jsIsUndefined(eff.target)) {
             return webidlThrowDOMException(ctx, "Target element is not rendered.", "InvalidStateError");
+        }
+        if (!JS_IsArray(eff.keyframes)) return jsUndefined();
+        const len_val = unsafe { JS_GetPropertyStr(ctx, eff.keyframes, "length") };
+        if (jsIsException(len_val)) {
+            clearPendingException(ctx);
+            return jsUndefined();
+        }
+        let len_f: f64 = 0.0;
+        * = JS_ToFloat64(ctx, &len_f, len_val);
+        JS_FreeValue(ctx, len_val);
+        const len: u32 = if (len_f > 0.0) @as(u32, @intFromFloat(len_f)) else 0;
+        if (len == 0) return jsUndefined();
+
+        const frame = JS_GetPropertyUint32(ctx, eff.keyframes, len - 1);
+        if (jsIsException(frame)) {
+            clearPendingException(ctx);
+            return jsUndefined();
+        }
+        defer JS_FreeValue(ctx, frame);
+        if (frame.tag != JS_TAG_OBJECT) return jsUndefined();
+
+        const style_obj = unsafe { JS_GetPropertyStr(ctx, eff.target, "style") };
+        if (jsIsException(style_obj)) {
+            clearPendingException(ctx);
+            return jsUndefined();
+        }
+        defer JS_FreeValue(ctx, style_obj);
+        if (style_obj.tag != JS_TAG_OBJECT) return jsUndefined();
+
+        const set_prop_fn = unsafe { JS_GetPropertyStr(ctx, style_obj, "setProperty") };
+        if (jsIsException(set_prop_fn)) {
+            clearPendingException(ctx);
+            return jsUndefined();
+        }
+        defer JS_FreeValue(ctx, set_prop_fn);
+        if (!JS_IsFunction(ctx, set_prop_fn)) return jsUndefined();
+
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Object") };
+        defer JS_FreeValue(ctx, obj_ctor);
+        const keys_fn = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "keys") };
+        defer JS_FreeValue(ctx, keys_fn);
+        if (!JS_IsFunction(ctx, keys_fn)) return jsUndefined();
+
+        let keys_args: [1]JSValue = [frame];
+        const keys_arr = unsafe { JS_Call(ctx, keys_fn, obj_ctor, 1, @ptrCast(&keys_args[0])) };
+        if (jsIsException(keys_arr)) {
+            clearPendingException(ctx);
+            return jsUndefined();
+        }
+        defer JS_FreeValue(ctx, keys_arr);
+
+        const klen_val = unsafe { JS_GetPropertyStr(ctx, keys_arr, "length") };
+        let klen_f: f64 = 0.0;
+        * = JS_ToFloat64(ctx, &klen_f, klen_val);
+        JS_FreeValue(ctx, klen_val);
+        const klen: u32 = if (klen_f > 0.0) @as(u32, @intFromFloat(klen_f)) else 0;
+
+        let prop_buf: [256]u8 = undefined;
+        let ki: u32 = 0;
+        while (ki < klen) : (ki += 1) {
+            const k_val = JS_GetPropertyUint32(ctx, keys_arr, ki);
+            let k_len: usize = 0;
+            const k_ptr = JS_ToCStringLen2(ctx, &k_len, k_val, 0);
+            if (k_ptr != null) {
+                const ks = unsafe { k_ptr.?[0..k_len] };
+                if (!std.mem.eql(u8, ks, "offset") &&
+                    !std.mem.eql(u8, ks, "computedOffset") &&
+                    !std.mem.eql(u8, ks, "easing") &&
+                    !std.mem.eql(u8, ks, "composite"))
+                {
+                    const pv = unsafe { JS_GetPropertyStr(ctx, frame, @ptrCast(k_ptr.?)) };
+                    if (!jsIsException(pv)) {
+                        if (!jsIsUndefined(pv) && !jsIsNull(pv)) {
+                            const kebab = camelToKebab(ks, prop_buf[0..]);
+                            const prop_js = newJsStr(ctx, kebab);
+                            let v_len: usize = 0;
+                            const v_ptr = JS_ToCStringLen2(ctx, &v_len, pv, 0);
+                            if (v_ptr != null) {
+                                const vs = unsafe { v_ptr.?[0..v_len] };
+                                const val_js = newJsStr(ctx, vs);
+                                JS_FreeCString(ctx, v_ptr.?);
+                                let sp_args: [2]JSValue = [prop_js, val_js];
+                                const sp_res = unsafe { JS_Call(ctx, set_prop_fn, style_obj, 2, @ptrCast(&sp_args[0])) };
+                                if (jsIsException(sp_res)) clearPendingException(ctx) else JS_FreeValue(ctx, sp_res);
+                                JS_FreeValue(ctx, val_js);
+                            }
+                            JS_FreeValue(ctx, prop_js);
+                        }
+                        JS_FreeValue(ctx, pv);
+                    } else {
+                        clearPendingException(ctx);
+                    }
+                }
+                JS_FreeCString(ctx, k_ptr.?);
+            }
+            JS_FreeValue(ctx, k_val);
         }
     }
     return jsUndefined();

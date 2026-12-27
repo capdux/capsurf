@@ -50,7 +50,7 @@ import {
     responseGetClassId,
     rrRequestHasBodyStream,
 } from "./request_response_impl.cp";
-import { perfMonotonicNs, recordResourceTiming, recordResourceTimingForWindow } from "./performance_impl.cp";
+import { perfMonotonicNs, recordResourceTiming, recordResourceTimingTao, recordResourceTimingForWindowTao } from "./performance_impl.cp";
 import { privateNetworkRefusal } from "../../net/private_network.cp";
 import {
     JSRuntime,
@@ -166,6 +166,7 @@ pub struct FetchAsyncState {
     initiator_type: []u8,
     settled: bool,
     from_cache: bool,
+    tao_allowed: bool,
     start_mono_ns: u64,
     sw_wid: i32,
     sw_ctrl_win: JSValue,
@@ -1411,6 +1412,27 @@ fn fcCheckAndMarkImgRtCache(ctx: *JSContext, ctrl_win: JSValue, url: []const u8)
     return false;
 }
 
+fn fcIsTimingAllowOriginAllowed(doc_origin: []const u8, tao_hdr: []const u8): bool {
+    if (tao_hdr.len == 0) return false;
+    let start: usize = 0;
+    while (start <= tao_hdr.len) {
+        let end = start;
+        while (end < tao_hdr.len && tao_hdr[end] != ',') : (end += 1) {}
+        let ts = start;
+        let te = end;
+        while (ts < te && (tao_hdr[ts] == ' ' || tao_hdr[ts] == '\t' || tao_hdr[ts] == '\r' || tao_hdr[ts] == '\n')) : (ts += 1) {}
+        while (te > ts && (tao_hdr[te - 1] == ' ' || tao_hdr[te - 1] == '\t' || tao_hdr[te - 1] == '\r' || tao_hdr[te - 1] == '\n')) : (te -= 1) {}
+        const token = tao_hdr[ts..te];
+        if (std.mem.eql(u8, token, "*")) return true;
+        if (doc_origin.len > 0 && !std.mem.eql(u8, doc_origin, "null") && std.mem.eql(u8, token, doc_origin)) {
+            return true;
+        }
+        if (end >= tao_hdr.len) break;
+        start = end + 1;
+    }
+    return false;
+}
+
 fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
     if (st.settled) {
         JS_FreeValue(ctx, resp);
@@ -1419,10 +1441,10 @@ fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
     st.settled = true;
     if (!st.is_navigation && !st.from_cache) {
         const init_type = if (st.initiator_type.len > 0) st.initiator_type else "fetch";
-        recordResourceTimingForWindow(ctx, st.sw_ctrl_win, st.url, init_type, st.start_mono_ns);
+        recordResourceTimingForWindowTao(ctx, st.sw_ctrl_win, st.url, init_type, st.start_mono_ns, st.tao_allowed);
     } else if (std.mem.eql(u8, st.initiator_type, "iframe") || std.mem.eql(u8, st.initiator_type, "document")) {
         if (st.url.len > 0 && !std.ascii.startsWithIgnoreCase(st.url, "about:") && !std.ascii.startsWithIgnoreCase(st.url, "data:")) {
-            recordResourceTiming(ctx, st.url, "iframe");
+            recordResourceTimingTao(ctx, st.url, "iframe", st.tao_allowed);
         }
     }
     let args: [1]JSValue = [resp];
@@ -1668,6 +1690,7 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                 const resp_hdrs_obj = unsafe { JS_GetPropertyStr(ctx, meta, "headers") };
                 let resp_hdrs = ManagedVec<FetchHeaderEntry>.init(alloc);
                 fcExtractHeadersFromJS(ctx, resp_hdrs_obj, alloc, &resp_hdrs);
+                st.tao_allowed = fcIsTimingAllowOriginAllowed(st.doc_origin, fcFindHeader(resp_hdrs.items, "timing-allow-origin") ?? "");
 
                 // Record Set-Cookie if present (only when credentials are included)
                 const allow_set_cookie = std.mem.eql(u8, st.credentials, "include") ||
@@ -2341,6 +2364,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                                 let resp_hdrs = ManagedVec<FetchHeaderEntry>.init(alloc);
                                 defer fcFreeHeaderEntries(alloc, &resp_hdrs);
                                 fcExtractHeadersFromJS(ctx, hdrs_v, alloc, &resp_hdrs);
+                                st.tao_allowed = fcIsTimingAllowOriginAllowed(st.doc_origin, fcFindHeader(resp_hdrs.items, "timing-allow-origin") ?? "");
                                 JS_FreeValue(ctx, hdrs_v);
                                 const filtered_hdrs = fcBuildFilteredResponseHeadersObj(ctx, resp_hdrs.items, eff_res_type, creds_include);
                                 * = unsafe { JS_SetPropertyStr(ctx, init_obj, "headers", filtered_hdrs) };
@@ -2737,6 +2761,7 @@ fn fcExecuteHttpFetch(
         initiator_type: fcAllocCopy(alloc, initiator_type),
         settled: false,
         from_cache: false,
+        tao_allowed: false,
         start_mono_ns: perfMonotonicNs(),
         sw_wid: sw_wid,
         sw_ctrl_win: JS_DupValue(ctx, ctrl_win),

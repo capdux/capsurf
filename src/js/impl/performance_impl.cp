@@ -938,12 +938,29 @@ pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: [
     recordResourceTimingWithBlocking(ctx, name, initiator_type, false);
 }
 
+pub fn recordResourceTimingTao(ctx: *JSContext, name: []const u8, initiator_type: []const u8, tao_allowed: bool) {
+    if (name.len == 0) return;
+    const pdata = getGlobalPerfData(ctx) ?? return;
+    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, false, 0, 0, tao_allowed);
+}
+
 pub fn recordResourceTimingForWindow(
     ctx: *JSContext,
     owner_win: JSValue,
     name: []const u8,
     initiator_type: []const u8,
     start_mono_ns: u64,
+) {
+    recordResourceTimingForWindowTao(ctx, owner_win, name, initiator_type, start_mono_ns, false);
+}
+
+pub fn recordResourceTimingForWindowTao(
+    ctx: *JSContext,
+    owner_win: JSValue,
+    name: []const u8,
+    initiator_type: []const u8,
+    start_mono_ns: u64,
+    tao_allowed: bool,
 ) {
     if (name.len == 0) return;
     let pdata_opt: (*PerfData)? = null;
@@ -959,13 +976,13 @@ pub fn recordResourceTimingForWindow(
         }
     }
     const pdata = pdata_opt ?? getGlobalPerfData(ctx) ?? return;
-    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, false, start_mono_ns, 0);
+    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, false, start_mono_ns, 0, tao_allowed);
 }
 
 pub fn recordResourceTimingWithBlocking(ctx: *JSContext, name: []const u8, initiator_type: []const u8, render_blocking: bool) {
     if (name.len == 0) return;
     const pdata = getGlobalPerfData(ctx) ?? return;
-    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0, 0);
+    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0, 0, false);
 }
 
 pub fn recordResourceTimingWithSizes(
@@ -977,7 +994,7 @@ pub fn recordResourceTimingWithSizes(
 ) {
     if (name.len == 0) return;
     const pdata = getGlobalPerfData(ctx) ?? return;
-    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0, body_size);
+    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0, body_size, false);
 }
 
 fn recordResourceTimingIntoPerf(
@@ -988,6 +1005,7 @@ fn recordResourceTimingIntoPerf(
     render_blocking: bool,
     start_mono_ns: u64,
     body_size: usize,
+    tao_allowed: bool,
 ) {
     const data = allocPerfEntryData() ?? return;
     const obj = JS_NewObjectClass(ctx, g_perf_resource_class_id);
@@ -1016,12 +1034,12 @@ fn recordResourceTimingIntoPerf(
     data.start_time = start_ms;
     data.duration = dur_ms;
     data.fetch_start = start_ms;
-    if (same_origin) {
+    if (same_origin || tao_allowed) {
         data.domain_lookup_start = start_ms;
         data.domain_lookup_end = start_ms;
         data.connect_start = start_ms;
         data.connect_end = start_ms;
-        if (std.mem.startsWith(u8, name, "https://")) {
+        if (std.ascii.startsWithIgnoreCase(name, "https://")) {
             data.secure_connection_start = start_ms;
         }
         data.request_start = start_ms;

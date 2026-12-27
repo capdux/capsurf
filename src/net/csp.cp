@@ -488,6 +488,8 @@ pub fn isInlineScriptAllowed(policy: *const CspPolicy, nonce: []const u8, body: 
         const src = dir.values[i];
         if (std.ascii.eqlIgnoreCase(src, "'unsafe-inline'")) {
             has_unsafe_inline = true;
+        } else if (std.ascii.eqlIgnoreCase(src, "'strict-dynamic'")) {
+            has_nonce_or_hash = true;
         } else if (isNonceSource(src)) {
             has_nonce_or_hash = true;
             if (matchesNonceSource(src, nonce)) return true;

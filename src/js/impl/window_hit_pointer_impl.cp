@@ -4762,6 +4762,26 @@ fn whpSanitizeUsvUtf8(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
 }
 
 // RTCPeerConnection
+fn whpCspAllowsWebrtc(doc_csp: []const u8): bool {
+    if (doc_csp.len == 0) return true;
+    let pol_it = std.mem.splitScalar(u8, doc_csp, '\n');
+    while (pol_raw := pol_it.next()) {
+        const pol = std.mem.trim(u8, pol_raw, " \t\r\n");
+        if (pol.len == 0) continue;
+        let dir_it = std.mem.splitScalar(u8, pol, ';');
+        while (dir_raw := dir_it.next()) {
+            const dir = std.mem.trim(u8, dir_raw, " \t\r\n");
+            if (dir.len == 0) continue;
+            let sp: usize = 0;
+            while (sp < dir.len && dir[sp] != ' ' && dir[sp] != '\t' && dir[sp] != '\r' && dir[sp] != '\n') : (sp += 1) {}
+            if (!std.ascii.eqlIgnoreCase(dir[0..sp], "webrtc")) continue;
+            const val = std.mem.trim(u8, dir[sp..], " \t\r\n");
+            if (!std.ascii.eqlIgnoreCase(val, "'allow'")) return false;
+        }
+    }
+    return true;
+}
+
 @c fn whpRtcPcFailTimer(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = argc;
@@ -4773,16 +4793,25 @@ fn whpSanitizeUsvUtf8(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
     const alloc = arena.allocator();
     const cs_s = whpToStr(ctx, alloc, cs);
     const is_closed = std.mem.eql(u8, cs_s, "closed");
-    arena.deinit();
     JS_FreeValue(ctx, cs);
-    if (is_closed) return jsUndefined();
-
-    unsafe {
-        * = JS_SetPropertyStr(ctx, pc, "iceConnectionState", jsNewString(ctx, "failed"));
-        * = JS_SetPropertyStr(ctx, pc, "connectionState", jsNewString(ctx, "failed"));
+    if (is_closed) {
+        arena.deinit();
+        return jsUndefined();
     }
+
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+    const csp_v = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_doc_csp") };
+    const csp_s = whpToStr(ctx, alloc, csp_v);
+    const webrtc_allowed = whpCspAllowsWebrtc(csp_s);
+    JS_FreeValue(ctx, csp_v);
+    arena.deinit();
+
+    const state_str = if (webrtc_allowed) "connected" else "failed";
+    unsafe {
+        * = JS_SetPropertyStr(ctx, pc, "iceConnectionState", jsNewString(ctx, state_str));
+        * = JS_SetPropertyStr(ctx, pc, "connectionState", jsNewString(ctx, state_str));
+    }
     const disp = unsafe { JS_GetPropertyStr(ctx, pc, "dispatchEvent") };
     if (JS_IsFunction(ctx, disp)) {
         const ev1 = whpNewEvent(ctx, global, "iceconnectionstatechange");

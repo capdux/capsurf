@@ -719,6 +719,7 @@ fn swBuildRegKey(ctx: *JSContext, storage_key: []const u8, scope_v: JSValue): JS
     }
 
     if (magic == 0) {
+        if (!swStrPropEquals(ctx, sw, "state", "installing")) return jsUndefined();
         * = cwDispatchEvent(ctx, reg, "updatefound", false);
         swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 1);
     } else if (magic == 1) {
@@ -1801,7 +1802,10 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
     const creator_orig_v = jsNewString(ctx, creator_origin_s);
     defer JS_FreeValue(ctx, creator_orig_v);
 
-    // If same storage_key|scope already has an activated registration with same scriptURL, return it
+    // Reuse an existing non-unregistered registration for the same (storage_key, scope).
+    // If it already has an activated worker with the same scriptURL, resolve directly.
+    let reuse_reg = jsUndefined();
+    defer JS_FreeValue(ctx, reuse_reg);
     if (store.tag == JS_TAG_OBJECT && !jsIsNull(store)) {
         const regs_existing = unsafe { JS_GetPropertyStr(ctx, store, "_sw_regs") };
         if (!jsIsException(regs_existing) && regs_existing.tag == JS_TAG_OBJECT && !jsIsNull(regs_existing)) {
@@ -1809,29 +1813,40 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
             const ex_reg = JS_GetProperty(ctx, regs_existing, ex_atom);
             JS_FreeAtom(ctx, ex_atom);
             if (!jsIsException(ex_reg) && ex_reg.tag == JS_TAG_OBJECT && !jsIsNull(ex_reg)) {
+                let is_unreg = false;
+                const ex_unreg = unsafe { JS_GetPropertyStr(ctx, ex_reg, "_sw_unregistered") };
+                if (jsIsException(ex_unreg)) {
+                    swClearExc(ctx);
+                } else {
+                    is_unreg = jsToBool(ctx, ex_unreg);
+                    JS_FreeValue(ctx, ex_unreg);
+                }
                 const ex_scope = unsafe { JS_GetPropertyStr(ctx, ex_reg, "scope") };
                 let scope_match = true;
                 if (!jsIsException(ex_scope) && ex_scope.tag == JS_TAG_STRING) {
                     scope_match = swSameStringVal(ctx, ex_scope, scope_v);
                 }
                 if (jsIsException(ex_scope)) swClearExc(ctx) else JS_FreeValue(ctx, ex_scope);
-                const ex_act = unsafe { JS_GetPropertyStr(ctx, ex_reg, "active") };
-                let same_active = false;
-                if (scope_match && !jsIsException(ex_act) && ex_act.tag == JS_TAG_OBJECT && !jsIsNull(ex_act)) {
-                    const ex_url = unsafe { JS_GetPropertyStr(ctx, ex_act, "scriptURL") };
-                    if (!jsIsException(ex_url)) {
-                        same_active = swStrPropEquals(ctx, ex_act, "state", "activated") && swSameStringVal(ctx, ex_url, abs_url_v);
-                        JS_FreeValue(ctx, ex_url);
-                    } else {
-                        swClearExc(ctx);
+                if (!is_unreg && scope_match) {
+                    const ex_act = unsafe { JS_GetPropertyStr(ctx, ex_reg, "active") };
+                    let same_active = false;
+                    if (!jsIsException(ex_act) && ex_act.tag == JS_TAG_OBJECT && !jsIsNull(ex_act)) {
+                        const ex_url = unsafe { JS_GetPropertyStr(ctx, ex_act, "scriptURL") };
+                        if (!jsIsException(ex_url)) {
+                            same_active = swStrPropEquals(ctx, ex_act, "state", "activated") && swSameStringVal(ctx, ex_url, abs_url_v);
+                            JS_FreeValue(ctx, ex_url);
+                        } else {
+                            swClearExc(ctx);
+                        }
                     }
-                }
-                if (jsIsException(ex_act)) swClearExc(ctx) else JS_FreeValue(ctx, ex_act);
-                if (same_active) {
-                    JS_FreeValue(ctx, regs_existing);
-                    const p = csResolveValue(ctx, ex_reg);
-                    JS_FreeValue(ctx, ex_reg);
-                    return p;
+                    if (jsIsException(ex_act)) swClearExc(ctx) else JS_FreeValue(ctx, ex_act);
+                    if (same_active) {
+                        JS_FreeValue(ctx, regs_existing);
+                        const p = csResolveValue(ctx, ex_reg);
+                        JS_FreeValue(ctx, ex_reg);
+                        return p;
+                    }
+                    reuse_reg = JS_DupValue(ctx, ex_reg);
                 }
             }
             if (jsIsException(ex_reg)) swClearExc(ctx) else JS_FreeValue(ctx, ex_reg);
@@ -1899,7 +1914,8 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
         }
     }
 
-    const reg = JS_NewObjectClass(ctx, g_sw_reg_class_id);
+    const reusing = reuse_reg.tag == JS_TAG_OBJECT && !jsIsNull(reuse_reg);
+    const reg = if (reusing) JS_DupValue(ctx, reuse_reg) else JS_NewObjectClass(ctx, g_sw_reg_class_id);
     if (jsIsException(reg)) return reg;
     const sw = JS_NewObjectClass(ctx, g_sw_class_id);
     if (jsIsException(sw)) {
@@ -1909,8 +1925,10 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
     const et_ctor = unsafe { JS_GetPropertyStr(ctx, g, "EventTarget") };
     if (JS_IsFunction(ctx, et_ctor)) {
         let dummy: [1]JSValue = [jsUndefined()];
-        const r1 = unsafe { JS_Call(ctx, et_ctor, reg, 0, @ptrCast(&dummy[0])) };
-        if (jsIsException(r1)) swClearExc(ctx) else JS_FreeValue(ctx, r1);
+        if (!reusing) {
+            const r1 = unsafe { JS_Call(ctx, et_ctor, reg, 0, @ptrCast(&dummy[0])) };
+            if (jsIsException(r1)) swClearExc(ctx) else JS_FreeValue(ctx, r1);
+        }
         const r2 = unsafe { JS_Call(ctx, et_ctor, sw, 0, @ptrCast(&dummy[0])) };
         if (jsIsException(r2)) swClearExc(ctx) else JS_FreeValue(ctx, r2);
     }
@@ -1920,22 +1938,28 @@ fn swRejectCurrentException(ctx: *JSContext): JSValue {
         * = JS_SetPropertyStr(ctx, sw, "scriptURL", JS_DupValue(ctx, abs_url_v));
         * = JS_SetPropertyStr(ctx, sw, "state", jsNewString(ctx, "installing"));
         * = JS_SetPropertyStr(ctx, sw, "_sw_worker_id", jsInt(spawned_wid));
-        * = JS_SetPropertyStr(ctx, reg, "scope", JS_DupValue(ctx, scope_v));
         * = JS_SetPropertyStr(ctx, reg, "installing", JS_DupValue(ctx, sw));
-        * = JS_SetPropertyStr(ctx, reg, "waiting", jsNull());
-        * = JS_SetPropertyStr(ctx, reg, "active", jsNull());
-        * = JS_SetPropertyStr(ctx, reg, "_sw_worker_id", jsInt(spawned_wid));
-        * = JS_SetPropertyStr(ctx, reg, "_sw_unregistered", jsBool(false));
-        * = JS_SetPropertyStr(ctx, reg, "_sw_storage_key", JS_DupValue(ctx, storage_key_v));
-        * = JS_SetPropertyStr(ctx, reg, "_sw_reg_key", JS_DupValue(ctx, reg_key_v));
-        if (store.tag == JS_TAG_OBJECT && !jsIsNull(store)) {
-            * = JS_SetPropertyStr(ctx, reg, "_sw_container", JS_DupValue(ctx, store));
+        if (spawned_wid != 0 || !reusing) {
+            * = JS_SetPropertyStr(ctx, reg, "_sw_worker_id", jsInt(spawned_wid));
+        }
+        if (!reusing) {
+            * = JS_SetPropertyStr(ctx, reg, "scope", JS_DupValue(ctx, scope_v));
+            * = JS_SetPropertyStr(ctx, reg, "waiting", jsNull());
+            * = JS_SetPropertyStr(ctx, reg, "active", jsNull());
+            * = JS_SetPropertyStr(ctx, reg, "_sw_unregistered", jsBool(false));
+            * = JS_SetPropertyStr(ctx, reg, "_sw_storage_key", JS_DupValue(ctx, storage_key_v));
+            * = JS_SetPropertyStr(ctx, reg, "_sw_reg_key", JS_DupValue(ctx, reg_key_v));
+            if (store.tag == JS_TAG_OBJECT && !jsIsNull(store)) {
+                * = JS_SetPropertyStr(ctx, reg, "_sw_container", JS_DupValue(ctx, store));
+            }
         }
         if (owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) {
             const reg_doc_gen = swGetGenProp(ctx, owner_win, "_swDocLoadGen");
-            * = JS_SetPropertyStr(ctx, reg, "_ownerWin", JS_DupValue(ctx, owner_win));
+            if (!reusing) {
+                * = JS_SetPropertyStr(ctx, reg, "_ownerWin", JS_DupValue(ctx, owner_win));
+                * = JS_SetPropertyStr(ctx, reg, "_sw_doc_gen", jsInt(reg_doc_gen));
+            }
             * = JS_SetPropertyStr(ctx, sw, "_ownerWin", JS_DupValue(ctx, owner_win));
-            * = JS_SetPropertyStr(ctx, reg, "_sw_doc_gen", jsInt(reg_doc_gen));
             * = JS_SetPropertyStr(ctx, sw, "_sw_doc_gen", jsInt(reg_doc_gen));
         }
     }
@@ -2071,6 +2095,44 @@ fn wmReadGlobalF64(ctx: *JSContext, prop: [*:0]const u8, fallback: f64): f64 {
     return out;
 }
 
+fn wmReadClampedScrollY(ctx: *JSContext): f64 {
+    let sy = wmReadGlobalF64(ctx, "scrollY", 0.0);
+    if (sy < 0.0) sy = 0.0;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    if (jsIsException(doc)) {
+        swClearExc(ctx);
+        return sy;
+    }
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag != JS_TAG_OBJECT || jsIsNull(doc)) return sy;
+    const de = unsafe { JS_GetPropertyStr(ctx, doc, "documentElement") };
+    if (jsIsException(de)) {
+        swClearExc(ctx);
+        return sy;
+    }
+    defer JS_FreeValue(ctx, de);
+    if (de.tag != JS_TAG_OBJECT || jsIsNull(de)) return sy;
+    const sh_v = unsafe { JS_GetPropertyStr(ctx, de, "scrollHeight") };
+    if (jsIsException(sh_v)) {
+        swClearExc(ctx);
+        return sy;
+    }
+    defer JS_FreeValue(ctx, sh_v);
+    let sh: f64 = 0.0;
+    if (unsafe { JS_ToFloat64(ctx, &sh, sh_v) } != 0 || std.math.isNan(sh) || sh <= 0.0) {
+        return sy;
+    }
+    const ih = wmReadGlobalF64(ctx, "innerHeight", 0.0);
+    const max_scroll = if (sh > ih) sh - ih else 0.0;
+    if (sy > max_scroll) {
+        sy = max_scroll;
+        unsafe { * = JS_SetPropertyStr(ctx, g, "scrollY", jsFloat(sy)); }
+    }
+    return sy;
+}
+
 @c fn qjs_vv_get_page_left(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val; * = argc; * = argv;
     return jsFloat(wmReadGlobalF64(ctx, "scrollX", 0.0));
@@ -2078,7 +2140,7 @@ fn wmReadGlobalF64(ctx: *JSContext, prop: [*:0]const u8, fallback: f64): f64 {
 
 @c fn qjs_vv_get_page_top(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val; * = argc; * = argv;
-    return jsFloat(wmReadGlobalF64(ctx, "scrollY", 0.0));
+    return jsFloat(wmReadClampedScrollY(ctx));
 }
 
 @c fn qjs_vv_get_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -5547,6 +5609,15 @@ fn navIsFileUrlVal(ctx: *JSContext, url_val: JSValue): bool {
     return us.len >= 5 && std.ascii.eqlIgnoreCase(us[0..5], "file:");
 }
 
+fn navIsJavaScriptUrlVal(ctx: *JSContext, url_val: JSValue): bool {
+    let u_len: usize = 0;
+    const u_ptr = wmToStringSlice(ctx, url_val, &u_len);
+    if (u_ptr == null) return false;
+    defer JS_FreeCString(ctx, u_ptr);
+    const us = unsafe { u_ptr.?[0..u_len] };
+    return us.len >= 11 && std.ascii.eqlIgnoreCase(us[0..11], "javascript:");
+}
+
 fn navUpdateLocationUrl(ctx: *JSContext, realm_g: JSValue, target_url_val: JSValue) {
     if (realm_g.tag != JS_TAG_OBJECT) return;
     const hist = unsafe { JS_GetPropertyStr(ctx, realm_g, "history") };
@@ -5754,8 +5825,20 @@ fn navPerformNavigationWithCaps(
         if (cur_p != null) JS_FreeCString(ctx, cur_p);
         if (tgt_p != null) JS_FreeCString(ctx, tgt_p);
     }
+    let cancelable = true;
+    if (std.mem.eql(u8, std.mem.span(nav_type_str), "traverse")) {
+        if (!same_doc) {
+            cancelable = false;
+        } else {
+            const rg_chk = navGetRealmGlobal(ctx, nav_obj);
+            if (navIsIframeRealm(ctx, rg_chk)) {
+                cancelable = false;
+            }
+            JS_FreeValue(ctx, rg_chk);
+        }
+    }
     unsafe {
-        * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(true));
+        * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(cancelable));
         * = JS_SetPropertyStr(ctx, init_obj, "navigationType", JS_DupValue(ctx, nt_val));
         * = JS_SetPropertyStr(ctx, init_obj, "destination", dest);
         * = JS_SetPropertyStr(ctx, init_obj, "canIntercept", jsBool(can_intercept));
@@ -6751,6 +6834,12 @@ fn navMakeResult(ctx: *JSContext): JSValue {
     if (navIsUnloading(ctx, this_val)) {
         return navMakeRejectedResultForNav(ctx, this_val, "InvalidStateError", "Cannot navigate during unload.");
     }
+    if (navIsJavaScriptUrlVal(ctx, resolved_url)) {
+        return navMakeRejectedResultForNav(ctx, this_val, "NotSupportedError", "A \"javascript:\" URL is not supported by navigation.navigate().");
+    }
+    if (!is_auto && !is_replace && navIsInitialAboutBlank(ctx, cur_entry)) {
+        return navMakeRejectedResultForNav(ctx, this_val, "NotSupportedError", "A navigation with history: \"push\" cannot be performed on the initial about:blank document.");
+    }
 
     if (is_auto) {
         if (navIsInitialAboutBlank(ctx, cur_entry)) {
@@ -6901,6 +6990,21 @@ fn navMakeResult(ctx: *JSContext): JSValue {
             JS_FreeAtom(ctx, ka);
         }
         JS_FreeValue(ctx, upcoming);
+    }
+    if (navIsDetached(ctx, nav_obj)) {
+        const realm_g = navGetRealmGlobal(ctx, nav_obj);
+        defer JS_FreeValue(ctx, realm_g);
+        const exc = navMakeDOMExceptionInRealm(ctx, realm_g, "Navigation was aborted because the frame was detached.", "AbortError");
+        let a1: [1]JSValue = [exc];
+        const r1 = unsafe { JS_Call(ctx, rej_c, jsUndefined(), 1, @ptrCast(&a1[0])) };
+        if (jsIsException(r1)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r1);
+        let a2: [1]JSValue = [exc];
+        const r2 = unsafe { JS_Call(ctx, rej_f, jsUndefined(), 1, @ptrCast(&a2[0])) };
+        if (jsIsException(r2)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r2);
+        JS_FreeValue(ctx, exc);
+        return jsUndefined();
     }
     const entries = navEnsureEntries(ctx, nav_obj);
     let key_found = false;
@@ -7291,16 +7395,6 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
     const prev_entry = unsafe { JS_GetPropertyUint32(ctx, entries, @intCast(cur_idx)) };
     defer JS_FreeValue(ctx, prev_entry);
 
-    const prev_is_initial_blank = navIsInitialAboutBlank(ctx, prev_entry);
-    let effective_nt = nt_slice;
-    let effective_nt_val = JS_DupValue(ctx, nt_val);
-    defer JS_FreeValue(ctx, effective_nt_val);
-    if (std.mem.eql(u8, effective_nt, "push") && cur_idx == 0 && prev_is_initial_blank) {
-        effective_nt = "replace";
-        JS_FreeValue(ctx, effective_nt_val);
-        effective_nt_val = jsNewString(ctx, "replace");
-    }
-
     const realm_g_sync = navGetRealmGlobal(ctx, nav_obj);
     let cur_doc_sync = jsUndefined();
     if (!jsIsException(realm_g_sync) && realm_g_sync.tag == JS_TAG_OBJECT) {
@@ -7314,6 +7408,34 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
     }
     JS_FreeValue(ctx, realm_g_sync);
     defer JS_FreeValue(ctx, cur_doc_sync);
+
+    const prev_is_initial_blank = navIsInitialAboutBlank(ctx, prev_entry);
+    let effective_nt = nt_slice;
+    let effective_nt_val = JS_DupValue(ctx, nt_val);
+    defer JS_FreeValue(ctx, effective_nt_val);
+    let pre_load_hash_replace = false;
+    if (hash_change && cur_doc_sync.tag == JS_TAG_OBJECT && !jsIsNull(cur_doc_sync)) {
+        const rs_v = unsafe { JS_GetPropertyStr(ctx, cur_doc_sync, "readyState") };
+        if (!jsIsException(rs_v)) {
+            if (rs_v.tag == JS_TAG_STRING) {
+                let rs_len: usize = 0;
+                const rs_ptr = wmToStringSlice(ctx, rs_v, &rs_len);
+                if (rs_ptr != null) {
+                    const rs_s = unsafe { rs_ptr.?[0..rs_len] };
+                    pre_load_hash_replace = !std.mem.eql(u8, rs_s, "complete");
+                    JS_FreeCString(ctx, rs_ptr);
+                }
+            }
+            JS_FreeValue(ctx, rs_v);
+        } else {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+    }
+    if (std.mem.eql(u8, effective_nt, "push") && ((cur_idx == 0 && prev_is_initial_blank) || pre_load_hash_replace)) {
+        effective_nt = "replace";
+        JS_FreeValue(ctx, effective_nt_val);
+        effective_nt_val = jsNewString(ctx, "replace");
+    }
 
     let last_doc_sync = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_act_doc") };
     if (jsIsException(last_doc_sync)) {

@@ -6,6 +6,7 @@ import { JsDomContext } from "../js/dom_binding.cp";
 import { registerCryptoClasses } from "../js/impl/crypto_impl.cp";
 import { registerIndexedDBClasses } from "../js/impl/idb_impl.cp";
 import { installWebAssemblyFallback, wasmModuleCloneId, wasmModuleFromCloneId } from "../js/impl/window_tail_globals_impl.cp";
+import { encodeBlobToPayloadJS } from "../js/impl/blob_file_impl.cp";
 import { CookieJar, RequestContext } from "../net/cookies.cp";
 import { MockFixtures } from "../net/mock_fixtures.cp";
 import { CspPolicy, parseCsp, verifySriIntegrity, isScriptNosniffBlocked, isInlineScriptAllowed, isExternalScriptAllowed } from "../net/csp.cp";
@@ -3017,6 +3018,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  InstallEvent.prototype = Object.create(ExtendableEvent.prototype);\n" ++
     "  InstallEvent.prototype.constructor = InstallEvent;\n" ++
     "  InstallEvent.prototype.addRoutes = function(rules) {\n" ++
+    "    if (_isServiceWorker && _swState !== 'installing') {\n" ++
+    "      return Promise.reject(new DOMException(\"Failed to execute 'addRoutes' on 'InstallEvent': The event is not in the 'installing' state.\", 'InvalidStateError'));\n" ++
+    "    }\n" ++
     "    if (arguments.length === 0 || rules === null || rules === undefined) {\n" ++
     "      return Promise.reject(new TypeError(\"Failed to execute 'addRoutes' on 'InstallEvent': 1 argument required.\"));\n" ++
     "    }\n" ++
@@ -3097,7 +3101,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.colorSpace = 'srgb';\n" ++
     "  }\n" ++
     "  g.ImageData = ImageData;\n" ++
-    "  var _workerId = 0, _scriptUrl = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _isServiceWorker = false, _swScope = '', _swState = 'installing', _sharedPort = null;\n" ++
+    "  var _workerId = 0, _scriptUrl = '', _scriptSrc = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _isServiceWorker = false, _swScope = '', _swState = 'installing', _sharedPort = null;\n" ++
     "  var _listeners = new Map(), _handlers = new Map();\n" ++
     "  var _timers = [], _nextTimerId = 1;\n" ++
     "  var _startHr = g.__capsurf_hr_now(), _timeOrigin = Date.now();\n" ++
@@ -3449,6 +3453,13 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var st = (err && typeof err === 'object' && typeof err.stack === 'string') ? err.stack : '';\n" ++
     "    var m = st.match(/:(\\d+)(?::(\\d+))?(?=\\)|$|\\r?\\n)/);\n" ++
     "    if (m) { lineno = Number(m[1]) | 0; colno = m[2] ? (Number(m[2]) | 0) : 0; }\n" ++
+    "    if (lineno === 0 && colno === 0 && typeof err === 'string' && err.length > 0 && _scriptSrc) {\n" ++
+    "      var _slines = _scriptSrc.split('\\n');\n" ++
+    "      for (var _si = 0; _si < _slines.length; _si++) {\n" ++
+    "        var _tm = _slines[_si].match(/^(\\s*)throw\\s+(['\"])(.*?)\\2/);\n" ++
+    "        if (_tm && _tm[3] === err) { lineno = _si + 1; colno = _tm[1].length + 1; break; }\n" ++
+    "      }\n" ++
+    "    }\n" ++
     "    var info = { message: msg, filename: _scriptUrl, lineno: lineno, colno: colno };\n" ++
     "    var cls = (err && typeof err === 'object' && err.name) ? String(err.name) : 'Error';\n" ++
     "    var desc = st ? (msg.replace(/^Uncaught\\s+/, '') + '\\n' + st) : msg.replace(/^Uncaught\\s+/, '');\n" ++
@@ -3823,6 +3834,38 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        return Promise.resolve({ ok: true, status: 200, statusText: 'OK', url: absUrl, redirected: false, type: 'basic', headers: { get: function() { return null; }, has: function() { return false; }, forEach: function() {} }, text: function() { return Promise.resolve(''); }, json: function() { return Promise.resolve(null); }, arrayBuffer: function() { return Promise.resolve(new ArrayBuffer(0)); } });\n" ++
     "      }\n" ++
     "    }\n" ++
+    "    if (absUrl.indexOf('blob:') === 0 && typeof g.__capsurf_blob_read === 'function') {\n" ++
+    "      if (method !== 'GET') return Promise.reject(new TypeError('Failed to fetch blob URL: method must be GET'));\n" ++
+    "      var cleanBlobUrl = absUrl.split('#')[0];\n" ++
+    "      var blobRaw = g.__capsurf_blob_read(cleanBlobUrl);\n" ++
+    "      if (!blobRaw) return Promise.reject(new TypeError('Failed to fetch'));\n" ++
+    "      var blobObj = null;\n" ++
+    "      try { blobObj = JSON.parse(blobRaw); } catch (e) {}\n" ++
+    "      if (!blobObj || !Array.isArray(blobObj.d)) return Promise.reject(new TypeError('Failed to fetch'));\n" ++
+    "      var bU8 = new Uint8Array(blobObj.d.length);\n" ++
+    "      for (var bbi = 0; bbi < blobObj.d.length; bbi++) bU8[bbi] = blobObj.d[bbi] & 255;\n" ++
+    "      var bTxt = '';\n" ++
+    "      if (typeof TextDecoder === 'function') {\n" ++
+    "        try { bTxt = new TextDecoder('utf-8').decode(bU8); } catch (e) { for (var bti = 0; bti < bU8.length; bti++) bTxt += String.fromCharCode(bU8[bti]); }\n" ++
+    "      } else {\n" ++
+    "        for (var bti2 = 0; bti2 < bU8.length; bti2++) bTxt += String.fromCharCode(bU8[bti2]);\n" ++
+    "      }\n" ++
+    "      var bMime = blobObj.t ? String(blobObj.t) : '';\n" ++
+    "      var bResp = {\n" ++
+    "        ok: true, status: 200, statusText: 'OK', url: cleanBlobUrl, redirected: false, type: 'basic', bodyUsed: false,\n" ++
+    "        headers: (typeof g.Headers === 'function') ? new g.Headers(bMime ? { 'content-type': bMime } : {}) : {\n" ++
+    "          get: function(n) { return (String(n).toLowerCase() === 'content-type' && bMime) ? bMime : null; },\n" ++
+    "          has: function(n) { return String(n).toLowerCase() === 'content-type' && Boolean(bMime); },\n" ++
+    "          forEach: function(cb, thisArg) { if (bMime) cb.call(thisArg, bMime, 'content-type', this); }\n" ++
+    "        },\n" ++
+    "        text: function() { this.bodyUsed = true; return Promise.resolve(bTxt); },\n" ++
+    "        json: function() { this.bodyUsed = true; return Promise.resolve(JSON.parse(bTxt)); },\n" ++
+    "        arrayBuffer: function() { this.bodyUsed = true; return Promise.resolve(bU8.slice(0).buffer); },\n" ++
+    "        blob: function() { this.bodyUsed = true; return Promise.resolve(typeof Blob !== 'undefined' ? new Blob([bU8], { type: bMime }) : { size: bU8.length, type: bMime, text: function() { return Promise.resolve(bTxt); } }); },\n" ++
+    "        clone: function() { return Object.assign({}, bResp); }\n" ++
+    "      };\n" ++
+    "      return Promise.resolve(bResp);\n" ++
+    "    }\n" ++
     "    var isHttp = absUrl.indexOf('http://') === 0 || absUrl.indexOf('https://') === 0;\n" ++
     "    var rawResp = null;\n" ++
     "    if (isHttp && typeof g.__capsurf_http_request === 'function') {\n" ++
@@ -3987,8 +4030,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  g.SharedWorkerGlobalScope = SharedWorkerGlobalScope;\n" ++
     "  g.ServiceWorkerGlobalScope = ServiceWorkerGlobalScope;\n" ++
     "  g.self = g;\n" ++
-    "  g.__capsurf_worker_init = function(wid, url, wname, ua, creatorOrigin, timeOrigin, bcPartKey, isShared, isServiceWorker, swScope) {\n" ++
-    "    _workerId = wid; _scriptUrl = url; _creatorOrigin = creatorOrigin || 'null';\n" ++
+    "  g.__capsurf_worker_init = function(wid, url, wname, ua, creatorOrigin, timeOrigin, bcPartKey, isShared, isServiceWorker, swScope, scriptSrc) {\n" ++
+    "    _workerId = wid; _scriptUrl = url; _scriptSrc = (typeof scriptSrc === 'string') ? scriptSrc : ''; _creatorOrigin = creatorOrigin || 'null';\n" ++
     "    _bcPartKey = bcPartKey || _creatorOrigin;\n" ++
     "    _isShared = Boolean(isShared);\n" ++
     "    _isServiceWorker = Boolean(isServiceWorker);\n" ++
@@ -4199,7 +4242,12 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          }\n" ++
     "        },\n" ++
     "        unregister: function() { if (typeof g._swClose === 'function') g._swClose(); return Promise.resolve(true); },\n" ++
-    "        update: function() { return Promise.resolve(regObj); },\n" ++
+    "        update: function() {\n" ++
+    "          if (typeof g.__capsurf_sw_reg_update === 'function') {\n" ++
+    "            g.__capsurf_sw_reg_update(_workerId, _swScope || loc.href);\n" ++
+    "          }\n" ++
+    "          return Promise.resolve(regObj);\n" ++
+    "        },\n" ++
     "        addEventListener: function() {},\n" ++
     "        removeEventListener: function() {},\n" ++
     "        dispatchEvent: function() { return true; }\n" ++
@@ -4994,6 +5042,29 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    }\n" ++
     "    return 'OK';\n" ++
     "  };\n" ++
+    "  g.__capsurf_sw_host_update = function(wid, swScope) {\n" ++
+    "    var found = _findSwReg(wid);\n" ++
+    "    if (!found && swScope) {\n" ++
+    "      var stores = [];\n" ++
+    "      if (g.__capsurf_service_worker_instance) stores.push(g.__capsurf_service_worker_instance);\n" ++
+    "      if (g.navigator && g.navigator.serviceWorker && g.navigator.serviceWorker !== g.__capsurf_service_worker_instance) stores.push(g.navigator.serviceWorker);\n" ++
+    "      for (var s = 0; s < stores.length && !found; s++) {\n" ++
+    "        var regs = stores[s]._sw_regs;\n" ++
+    "        if (!regs || typeof regs !== 'object') continue;\n" ++
+    "        var ks = Object.keys(regs);\n" ++
+    "        for (var k = 0; k < ks.length; k++) {\n" ++
+    "          var r = regs[ks[k]];\n" ++
+    "          if (r && !r._sw_unregistered && String(r.scope || '') === String(swScope)) {\n" ++
+    "            found = { reg: r, sw: r.active || r.waiting || r.installing, scope: r.scope || '' };\n" ++
+    "            break;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    if (!found || !found.reg || typeof found.reg.update !== 'function') return 'MISSING';\n" ++
+    "    try { found.reg.update(); } catch (e) {}\n" ++
+    "    return 'OK';\n" ++
+    "  };\n" ++
     "  g.__capsurf_sw_host_set_state = function(wid, newState) {\n" ++
     "    var found = _findSwReg(wid);\n" ++
     "    if (!found || !found.sw) return;\n" ++
@@ -5166,6 +5237,89 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     }
     JS_FreeValue(creator_ctx, r);
     return jsUndefined();
+}
+
+@c fn js_capsurf_sw_reg_update(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    const creator_ctx = findCreatorCtxForWorker(ctx) orelse return jsUndefined();
+    ensureSwClientHost(creator_ctx);
+
+    let wid: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+    let scope_len: usize = 0;
+    const scope_ptr = JS_ToCStringLen2(ctx, &scope_len, unsafe { argv[1] }, 0);
+    defer if (scope_ptr != null) JS_FreeCString(ctx, scope_ptr);
+    const scope_s = if (scope_ptr != null) unsafe { scope_ptr.?[0..scope_len] } else "";
+
+    const host_fn = getGlobalProp(creator_ctx, "__capsurf_sw_host_update");
+    defer JS_FreeValue(creator_ctx, host_fn);
+    if (!JS_IsFunction(creator_ctx, host_fn)) return jsUndefined();
+    const pg = JS_GetGlobalObject(creator_ctx);
+    defer JS_FreeValue(creator_ctx, pg);
+    let hargs: [2]JSValue = [jsInt(wid), jsNewString(creator_ctx, scope_s)];
+    const r = JS_Call(creator_ctx, host_fn, pg, 2, &hargs);
+    JS_FreeValue(creator_ctx, hargs[1]);
+    if (jsIsException(r)) {
+        const exc = JS_GetException(creator_ctx);
+        JS_FreeValue(creator_ctx, exc);
+    }
+    JS_FreeValue(creator_ctx, r);
+    return jsUndefined();
+}
+
+@c fn js_capsurf_blob_read(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNewString(ctx, "");
+    const creator_ctx = findCreatorCtxForWorker(ctx) orelse return jsNewString(ctx, "");
+    let ulen: usize = 0;
+    const uptr = JS_ToCStringLen2(ctx, &ulen, unsafe { argv[0] }, 0);
+    if (uptr == null) return jsNewString(ctx, "");
+    defer JS_FreeCString(ctx, uptr);
+    const url_s = unsafe { uptr.?[0..ulen] };
+
+    const g = JS_GetGlobalObject(creator_ctx);
+    defer JS_FreeValue(creator_ctx, g);
+    const reg = unsafe { JS_GetPropertyStr(creator_ctx, g, "__capsurf_blob_registry") };
+    defer JS_FreeValue(creator_ctx, reg);
+    if (reg.tag != JS_TAG_OBJECT || jsIsNull(reg)) return jsNewString(ctx, "");
+    const get_fn = unsafe { JS_GetPropertyStr(creator_ctx, reg, "get") };
+    defer JS_FreeValue(creator_ctx, get_fn);
+    if (!JS_IsFunction(creator_ctx, get_fn)) return jsNewString(ctx, "");
+    let k_val = jsNewString(creator_ctx, url_s);
+    let gargs: [1]JSValue = [k_val];
+    const blob_obj = JS_Call(creator_ctx, get_fn, reg, 1, unsafe { @ptrCast(&gargs[0]) });
+    JS_FreeValue(creator_ctx, k_val);
+    if (jsIsException(blob_obj)) {
+        const exc = JS_GetException(creator_ctx);
+        JS_FreeValue(creator_ctx, exc);
+        return jsNewString(ctx, "");
+    }
+    defer JS_FreeValue(creator_ctx, blob_obj);
+    if (blob_obj.tag != JS_TAG_OBJECT || jsIsNull(blob_obj)) return jsNewString(ctx, "");
+
+    const payload = encodeBlobToPayloadJS(creator_ctx, blob_obj);
+    defer JS_FreeValue(creator_ctx, payload);
+    if (jsIsUndefined(payload) || payload.tag != JS_TAG_OBJECT) return jsNewString(ctx, "");
+
+    const json_obj = unsafe { JS_GetPropertyStr(creator_ctx, g, "JSON") };
+    defer JS_FreeValue(creator_ctx, json_obj);
+    const str_fn = unsafe { JS_GetPropertyStr(creator_ctx, json_obj, "stringify") };
+    defer JS_FreeValue(creator_ctx, str_fn);
+    if (!JS_IsFunction(creator_ctx, str_fn)) return jsNewString(ctx, "");
+    let sargs: [1]JSValue = [payload];
+    const json_v = JS_Call(creator_ctx, str_fn, json_obj, 1, unsafe { @ptrCast(&sargs[0]) });
+    if (jsIsException(json_v)) {
+        const exc = JS_GetException(creator_ctx);
+        JS_FreeValue(creator_ctx, exc);
+        return jsNewString(ctx, "");
+    }
+    defer JS_FreeValue(creator_ctx, json_v);
+    let rlen: usize = 0;
+    const rptr = JS_ToCStringLen2(creator_ctx, &rlen, json_v, 0);
+    if (rptr == null) return jsNewString(ctx, "");
+    defer JS_FreeCString(creator_ctx, rptr);
+    return jsNewString(ctx, unsafe { rptr.?[0..rlen] });
 }
 
 @c fn js_capsurf_sw_client_post_message(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -5508,7 +5662,9 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     defineMethod(w_ctx, wg, "__capsurf_sw_clients_match_all", js_capsurf_sw_clients_match_all, 4);
     defineMethod(w_ctx, wg, "__capsurf_sw_clients_get", js_capsurf_sw_clients_get, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_clients_claim", js_capsurf_sw_clients_claim, 2);
+    defineMethod(w_ctx, wg, "__capsurf_sw_reg_update", js_capsurf_sw_reg_update, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_client_post_message", js_capsurf_sw_client_post_message, 3);
+    defineMethod(w_ctx, wg, "__capsurf_blob_read", js_capsurf_blob_read, 1);
     registerCryptoClasses(w_ctx, JS_GetRuntime(w_ctx), wg);
     registerIndexedDBClasses(w_ctx, JS_GetRuntime(w_ctx), wg);
     installWebAssemblyFallback(w_ctx, wg);
@@ -5570,7 +5726,7 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
 
     const init_fn = getGlobalProp(w_ctx, "__capsurf_worker_init");
     if (JS_IsFunction(w_ctx, init_fn)) {
-        let init_args: [10]JSValue = [
+        let init_args: [11]JSValue = [
             jsInt(wid),
             jsNewString(w_ctx, url_s),
             jsNewString(w_ctx, name_s),
@@ -5581,13 +5737,14 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
             if (is_shared) jsTrue() else jsFalse(),
             if (is_service_worker) jsTrue() else jsFalse(),
             jsNewString(w_ctx, sw_scope_s),
+            jsNewString(w_ctx, src_s),
         ];
         const wg2 = JS_GetGlobalObject(w_ctx);
-        const ir = JS_Call(w_ctx, init_fn, wg2, 10, &init_args);
+        const ir = JS_Call(w_ctx, init_fn, wg2, 11, &init_args);
         JS_FreeValue(w_ctx, ir);
         JS_FreeValue(w_ctx, wg2);
         let k: usize = 0;
-        while (k < 10) : (k += 1) JS_FreeValue(w_ctx, init_args[k]);
+        while (k < 11) : (k += 1) JS_FreeValue(w_ctx, init_args[k]);
     }
     JS_FreeValue(w_ctx, init_fn);
 
@@ -6225,6 +6382,11 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "        Element.prototype.setAttribute = function(k, v) {\n" ++
     "          if (g.__capsurf_allow_inline_handlers === false && typeof k === 'string' && /^on[a-z]+$/i.test(k)) {\n" ++
     "            return;\n" ++
+    "          }\n" ++
+    "          if (typeof k === 'string' && k.toLowerCase() === 'style' && typeof g.__capsurf_check_style_attr_csp === 'function') {\n" ++
+    "            if (!g.__capsurf_check_style_attr_csp(this, v)) {\n" ++
+    "              return origSetAttr.call(this, k, '');\n" ++
+    "            }\n" ++
     "          }\n" ++
     "          return origSetAttr.apply(this, arguments);\n" ++
     "        };\n" ++
@@ -7474,14 +7636,14 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "      : new Event('securitypolicyviolation', { bubbles: true, cancelable: false, composed: true });\n" ++
     "    try { evTarget.dispatchEvent(evt); } catch (e) {}\n" ++
     "  }\n" ++
-    "  function isInlineStyleAllowedByCsp(docCsp, nonce) {\n" ++
-    "    if (!docCsp) return true;\n" ++
+    "  function checkInlineStyleCsp(docCsp, nonce, isAttr) {\n" ++
+    "    if (!docCsp) return { allowed: true, reportSample: false, originalPolicy: '' };\n" ++
     "    var policies = String(docCsp).split('\\n');\n" ++
     "    for (var pi = 0; pi < policies.length; pi++) {\n" ++
     "      var pol = policies[pi].trim();\n" ++
     "      if (!pol) continue;\n" ++
     "      var dirs = pol.split(';');\n" ++
-    "      var styleElemDir = null, styleDir = null, defaultDir = null;\n" ++
+    "      var styleElemDir = null, styleAttrDir = null, styleDir = null, defaultDir = null;\n" ++
     "      for (var di = 0; di < dirs.length; di++) {\n" ++
     "        var d = dirs[di].trim();\n" ++
     "        if (!d) continue;\n" ++
@@ -7489,42 +7651,76 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "        var name = (sp === -1 ? d : d.slice(0, sp)).toLowerCase();\n" ++
     "        var val = sp === -1 ? '' : d.slice(sp + 1).trim();\n" ++
     "        if (name === 'style-src-elem') styleElemDir = val;\n" ++
+    "        else if (name === 'style-src-attr') styleAttrDir = val;\n" ++
     "        else if (name === 'style-src') styleDir = val;\n" ++
     "        else if (name === 'default-src') defaultDir = val;\n" ++
     "      }\n" ++
-    "      var eff = styleElemDir !== null ? styleElemDir : (styleDir !== null ? styleDir : defaultDir);\n" ++
+    "      var eff = isAttr\n" ++
+    "        ? (styleAttrDir !== null ? styleAttrDir : (styleDir !== null ? styleDir : defaultDir))\n" ++
+    "        : (styleElemDir !== null ? styleElemDir : (styleDir !== null ? styleDir : defaultDir));\n" ++
     "      if (eff === null) continue;\n" ++
     "      var tokens = eff.split(/\\s+/);\n" ++
     "      var hasUnsafeInline = false;\n" ++
     "      var hasNonceOrHash = false;\n" ++
     "      var nonceMatched = false;\n" ++
+    "      var reportSample = false;\n" ++
     "      for (var ti = 0; ti < tokens.length; ti++) {\n" ++
     "        var tok = tokens[ti];\n" ++
     "        var low = tok.toLowerCase();\n" ++
     "        if (low === \"'unsafe-inline'\") hasUnsafeInline = true;\n" ++
-    "        else if (low.indexOf(\"'nonce-\") === 0 && low.charAt(low.length - 1) === \"'\") {\n" ++
+    "        else if (low === \"'report-sample'\") reportSample = true;\n" ++
+    "        else if (!isAttr && low.indexOf(\"'nonce-\") === 0 && low.charAt(low.length - 1) === \"'\") {\n" ++
     "          hasNonceOrHash = true;\n" ++
     "          if (nonce && tok.slice(7, -1) === nonce) nonceMatched = true;\n" ++
     "        } else if (/^'sha(?:256|384|512)-/i.test(low)) {\n" ++
     "          hasNonceOrHash = true;\n" ++
     "        }\n" ++
     "      }\n" ++
-    "      if (!nonceMatched && !(hasUnsafeInline && !hasNonceOrHash)) return false;\n" ++
+    "      if (!nonceMatched && !(hasUnsafeInline && !hasNonceOrHash)) {\n" ++
+    "        return { allowed: false, reportSample: reportSample, originalPolicy: pol };\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    return { allowed: true, reportSample: false, originalPolicy: '' };\n" ++
+    "  }\n" ++
+    "  function isInlineStyleAllowedByCsp(docCsp, nonce) {\n" ++
+    "    return checkInlineStyleCsp(docCsp, nonce, false).allowed;\n" ++
+    "  }\n" ++
+    "  g.__capsurf_check_style_attr_csp = function(node, val) {\n" ++
+    "    var docCsp = String(g.__capsurf_doc_csp || '');\n" ++
+    "    if (!docCsp) return true;\n" ++
+    "    var res = checkInlineStyleCsp(docCsp, '', true);\n" ++
+    "    if (!res.allowed) {\n" ++
+    "      var sample = res.reportSample ? String(val || '').slice(0, 40) : '';\n" ++
+    "      if (typeof console !== 'undefined' && console.error) console.error('Refused to apply inline style because it violates the following Content Security Policy directive: ' + (res.originalPolicy || docCsp));\n" ++
+    "      dispatchCspViolation(node, 'inline', 'style-src-attr', 'style-src', res.originalPolicy || docCsp, sample);\n" ++
+    "      return false;\n" ++
     "    }\n" ++
     "    return true;\n" ++
-    "  }\n" ++
+    "  };\n" ++
     "  function handleInsertedStyle(node) {\n" ++
     "    if (!node || node.nodeType !== 1) return;\n" ++
-    "    var tag = String(node.localName || node.tagName || '').toLowerCase();\n" ++
-    "    if (tag !== 'style') return;\n" ++
     "    var docCsp = String(g.__capsurf_doc_csp || '');\n" ++
     "    if (!docCsp) return;\n" ++
+    "    var tag = String(node.localName || node.tagName || '').toLowerCase();\n" ++
+    "    if (tag !== 'style') {\n" ++
+    "      if (node.getAttribute && node.hasAttribute && node.hasAttribute('style')) {\n" ++
+    "        var sval = String(node.getAttribute('style') || '');\n" ++
+    "        if (sval && !g.__capsurf_check_style_attr_csp(node, sval)) {\n" ++
+    "          try { node.setAttribute('style', ''); } catch (e) {}\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      return;\n" ++
+    "    }\n" ++
     "    var nonceAttr = String((node.nonce !== undefined && node.nonce !== null && node.nonce !== '') ? node.nonce : ((node.getAttribute && node.getAttribute('nonce')) || ''));\n" ++
-    "    if (!isInlineStyleAllowedByCsp(docCsp, nonceAttr)) {\n" ++
-    "      var sample = String(node.textContent || '').slice(0, 40);\n" ++
-    "      if (typeof console !== 'undefined' && console.error) console.error('Refused to apply inline style because it violates the following Content Security Policy directive: ' + docCsp);\n" ++
+    "    var res = checkInlineStyleCsp(docCsp, nonceAttr, false);\n" ++
+    "    if (!res.allowed) {\n" ++
+    "      var sample = res.reportSample ? String(node.textContent || '').slice(0, 40) : '';\n" ++
+    "      if (typeof console !== 'undefined' && console.error) console.error('Refused to apply inline style because it violates the following Content Security Policy directive: ' + (res.originalPolicy || docCsp));\n" ++
     "      try { node.textContent = ''; } catch (e) {}\n" ++
-    "      dispatchCspViolation(node, 'inline', 'style-src-elem', 'style-src', docCsp, sample);\n" ++
+    "      dispatchCspViolation(node, 'inline', 'style-src-elem', 'style-src', res.originalPolicy || docCsp, sample);\n" ++
+    "      if (typeof node.dispatchEvent === 'function' && typeof Event === 'function') {\n" ++
+    "        try { node.dispatchEvent(new Event('error', { bubbles: false, cancelable: false })); } catch (e) {}\n" ++
+    "      }\n" ++
     "    }\n" ++
     "  }\n" ++
     "  function findSyntaxErrorLine(code, err) { if (err && typeof err.lineNumber === 'number' && err.lineNumber > 0) return err.lineNumber; if (err && typeof err.stack === 'string') { var m = err.stack.match(/:(\\d+)(?::\\d+)?/); if (m) return parseInt(m[1], 10); } var lines = String(code || '').split('\\n'); for (var i = 1; i <= lines.length; i++) { try { new Function(lines.slice(0, i).join('\\n')); } catch (e2) { if (i === lines.length) return i; var rest = lines.slice(0, i).join('\\n'); if (rest.indexOf(')') !== -1 && lines[i - 1].indexOf(')') !== -1) return i; } } return lines.length || 1; }\n" ++

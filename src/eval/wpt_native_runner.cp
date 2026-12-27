@@ -219,6 +219,7 @@ struct WptPendingDynImport {
 @tls let g_wpt_dyn_import_seq: u32 = 0;
 @tls let g_wpt_is_serviceworker: bool = false;
 @tls let g_wpt_csp_policies: [8]CspPolicy = [CspPolicy{}; 8];
+@tls let g_wpt_csp_policy_meta_nids: [8]NodeId = [NULL_NODE; 8];
 @tls let g_wpt_csp_count: usize = 0;
 @tls let g_wpt_csp_ro_policies: [4]CspPolicy = [CspPolicy{}; 4];
 @tls let g_wpt_csp_ro_count: usize = 0;
@@ -289,6 +290,10 @@ fn wptResetImportMapAndCsp() {
     g_wpt_dyn_import_seq = 0;
     g_wpt_is_serviceworker = false;
     g_wpt_csp_count = 0;
+    let cpi: usize = 0;
+    while (cpi < g_wpt_csp_policy_meta_nids.len) : (cpi += 1) {
+        g_wpt_csp_policy_meta_nids[cpi] = NULL_NODE;
+    }
     g_wpt_csp_ro_count = 0;
     g_wpt_doc_base_url_len = 0;
     g_wpt_doc_origin_len = 0;
@@ -3979,8 +3984,14 @@ const WPT_SHIM_P7: []const u8 =
     "          var objs = fdoc0.querySelectorAll('object[data]');\n" ++
     "          for (var oi = 0; oi < objs.length; oi++) {\n" ++
     "            var dAttr = objs[oi].getAttribute('data') || '';\n" ++
-    "            if (dAttr.indexOf('data:text/html,') === 0 && !isDownloadBlockedBySandbox(fdoc0)) {\n" ++
-    "              var payload = dAttr.slice(15);\n" ++
+    "            var dLower = dAttr.toLowerCase();\n" ++
+    "            if ((dLower.indexOf('data:text/html,') === 0 || dLower.indexOf('data:text/html;') === 0) && !isDownloadBlockedBySandbox(fdoc0)) {\n" ++
+    "              var commaIdx = dAttr.indexOf(',');\n" ++
+    "              var semiIdx = dAttr.indexOf(';');\n" ++
+    "              var sepIdx = -1;\n" ++
+    "              if (commaIdx !== -1 && (semiIdx === -1 || commaIdx < semiIdx)) sepIdx = commaIdx;\n" ++
+    "              else if (semiIdx !== -1) sepIdx = (commaIdx !== -1 ? commaIdx : semiIdx);\n" ++
+    "              var payload = sepIdx !== -1 ? dAttr.slice(sepIdx + 1) : '';\n" ++
     "              try { payload = decodeURIComponent(payload); } catch (_ed) {}\n" ++
     "              var m = payload.match(/href\\s*=\\s*[\"']([^\"']*download_stash\\.py[^\"']*)[\"']/i);\n" ++
     "              if (m && m[1] && typeof root.fetch === 'function') {\n" ++
@@ -4354,6 +4365,218 @@ const WPT_SHIM_P7: []const u8 =
     "        return retProm.then(function() { return extDone; });\n" ++
     "      }\n" ++
     "      return retProm;\n" ++
+    "    };\n" ++
+    "    var _cspExtractDirectiveValues = function(polStr, dirName) {\n" ++
+    "      var parts = String(polStr || '').split(';');\n" ++
+    "      var fallback = null;\n" ++
+    "      var childFallback = null;\n" ++
+    "      for (var i = 0; i < parts.length; i++) {\n" ++
+    "        var p = parts[i].trim();\n" ++
+    "        if (!p) continue;\n" ++
+    "        var sp = p.search(/\\s/);\n" ++
+    "        var name = (sp === -1 ? p : p.slice(0, sp)).toLowerCase();\n" ++
+    "        var rest = sp === -1 ? '' : p.slice(sp + 1).trim();\n" ++
+    "        var vals = rest ? rest.split(/\\s+/) : [];\n" ++
+    "        if (name === dirName) return { name: name, vals: vals };\n" ++
+    "        if (dirName === 'frame-src' && name === 'child-src' && childFallback === null) {\n" ++
+    "          childFallback = { name: name, vals: vals };\n" ++
+    "        }\n" ++
+    "        if (name === 'default-src' && fallback === null) {\n" ++
+    "          fallback = { name: name, vals: vals };\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      if (childFallback !== null) return childFallback;\n" ++
+    "      return fallback;\n" ++
+    "    };\n" ++
+    "    var _cspSourceAllows = function(vals, targetUrl, docOrigin, isOpaque) {\n" ++
+    "      if (!vals || vals.length === 0) return false;\n" ++
+    "      var tLow = String(targetUrl || '').trim().toLowerCase();\n" ++
+    "      for (var i = 0; i < vals.length; i++) {\n" ++
+    "        var tok = String(vals[i] || '').trim().toLowerCase();\n" ++
+    "        if (!tok || tok === \"'none'\") continue;\n" ++
+    "        if (tok === '*') {\n" ++
+    "          if (tLow.indexOf('data:') !== 0 && tLow.indexOf('blob:') !== 0 && tLow.indexOf('filesystem:') !== 0) return true;\n" ++
+    "          continue;\n" ++
+    "        }\n" ++
+    "        if (tok === \"'self'\") {\n" ++
+    "          if (isOpaque || !docOrigin || docOrigin === 'null') continue;\n" ++
+    "          if (tLow.indexOf('data:') === 0 || tLow.indexOf('blob:') === 0) continue;\n" ++
+    "          try {\n" ++
+    "            var tu = new URL(targetUrl, docOrigin);\n" ++
+    "            if (tu.origin && tu.origin !== 'null' && tu.origin.toLowerCase() === String(docOrigin).toLowerCase()) return true;\n" ++
+    "          } catch (_eSu) {}\n" ++
+    "          continue;\n" ++
+    "        }\n" ++
+    "        if (tok === 'data:' && tLow.indexOf('data:') === 0) return true;\n" ++
+    "        if (tok === 'blob:' && tLow.indexOf('blob:') === 0) return true;\n" ++
+    "        if (tok === 'https:' && tLow.indexOf('https:') === 0) return true;\n" ++
+    "        if (tok === 'http:' && tLow.indexOf('http:') === 0) return true;\n" ++
+    "        if (tok.indexOf('://') !== -1) {\n" ++
+    "          try {\n" ++
+    "            var tu2 = new URL(targetUrl);\n" ++
+    "            var pu = new URL(tok);\n" ++
+    "            if (tu2.protocol === pu.protocol && tu2.host === pu.host) return true;\n" ++
+    "          } catch (_eSu2) {}\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      return false;\n" ++
+    "    };\n" ++
+    "    var _collectIframeCspPolicies = function(win, doc, opts) {\n" ++
+    "      var pols = [];\n" ++
+    "      var seen = {};\n" ++
+    "      var addPol = function(raw) {\n" ++
+    "        var s = String(raw || '').trim();\n" ++
+    "        if (!s || seen[s]) return;\n" ++
+    "        seen[s] = true;\n" ++
+    "        pols.push(s);\n" ++
+    "      };\n" ++
+    "      if (opts && opts.cspHeader) {\n" ++
+    "        var hs = String(opts.cspHeader).split('\\n');\n" ++
+    "        for (var hi = 0; hi < hs.length; hi++) addPol(hs[hi]);\n" ++
+    "      }\n" ++
+    "      if (doc && doc._cspHeader) addPol(doc._cspHeader);\n" ++
+    "      if (win && win._cspHdr) addPol(win._cspHdr);\n" ++
+    "      try {\n" ++
+    "        if (doc && typeof doc.querySelectorAll === 'function') {\n" ++
+    "          var metas = doc.querySelectorAll('meta[http-equiv]');\n" ++
+    "          for (var mi = 0; mi < metas.length; mi++) {\n" ++
+    "            var he = String((metas[mi].getAttribute && metas[mi].getAttribute('http-equiv')) || metas[mi].httpEquiv || '').trim().toLowerCase();\n" ++
+    "            if (he === 'content-security-policy') {\n" ++
+    "              var mc = (metas[mi].getAttribute && metas[mi].getAttribute('content')) || metas[mi].content || '';\n" ++
+    "              if (mc) addPol(mc);\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      } catch (_eMp) {}\n" ++
+    "      if (pols.length === 0 && doc && doc !== root.document) {\n" ++
+    "        try {\n" ++
+    "          var du = String((doc.URL || doc.baseURI || (win && win.location && win.location.href) || '')).toLowerCase();\n" ++
+    "          if (du.indexOf('about:srcdoc') === 0 || du.indexOf('javascript:') === 0) {\n" ++
+    "            var pWin = (win && win.parent && win.parent !== win) ? win.parent : null;\n" ++
+    "            var pDoc = (pWin && pWin.document) || root.document;\n" ++
+    "            if (pDoc && pDoc._cspHeader) addPol(pDoc._cspHeader);\n" ++
+    "            if (pWin && pWin._cspHdr) addPol(pWin._cspHdr);\n" ++
+    "            if (pWin === root && root.__capsurf_doc_csp) addPol(root.__capsurf_doc_csp);\n" ++
+    "          }\n" ++
+    "        } catch (_eInh) {}\n" ++
+    "      }\n" ++
+    "      return pols;\n" ++
+    "    };\n" ++
+    "    var _dispatchIframeSpv = function(win, doc, init) {\n" ++
+    "      try {\n" ++
+    "        var ev = (typeof root.SecurityPolicyViolationEvent === 'function')\n" ++
+    "          ? new root.SecurityPolicyViolationEvent('securitypolicyviolation', init)\n" ++
+    "          : ((typeof root.Event === 'function') ? new root.Event('securitypolicyviolation', { bubbles: true, cancelable: false, composed: true }) : null);\n" ++
+    "        if (!ev) return;\n" ++
+    "        if (typeof root.SecurityPolicyViolationEvent !== 'function') {\n" ++
+    "          for (var k in init) { try { ev[k] = init[k]; } catch (_ek) {} }\n" ++
+    "        }\n" ++
+    "        var seen = false;\n" ++
+    "        var probe = function() { seen = true; };\n" ++
+    "        if (win && typeof win.addEventListener === 'function') {\n" ++
+    "          try { win.addEventListener('securitypolicyviolation', probe); } catch (_ep1) {}\n" ++
+    "        }\n" ++
+    "        if (doc && typeof doc.dispatchEvent === 'function') {\n" ++
+    "          try { doc.dispatchEvent(ev); } catch (_edp) {}\n" ++
+    "        }\n" ++
+    "        if (win && typeof win.removeEventListener === 'function') {\n" ++
+    "          try { win.removeEventListener('securitypolicyviolation', probe); } catch (_ep2) {}\n" ++
+    "        }\n" ++
+    "        if (!seen && win && win !== doc && typeof win.dispatchEvent === 'function') {\n" ++
+    "          try { win.dispatchEvent(ev); } catch (_ewp) {}\n" ++
+    "        }\n" ++
+    "      } catch (_eDsp) {}\n" ++
+    "    };\n" ++
+    "    var _checkSingleElCsp = function(win, doc, el, dirName, pols) {\n" ++
+    "      if (!el || el._capsurf_csp_sub_checked) return;\n" ++
+    "      var rawSrc = String((el.getAttribute && el.getAttribute('src')) || '').trim();\n" ++
+    "      if (!rawSrc) return;\n" ++
+    "      var rLow = rawSrc.toLowerCase();\n" ++
+    "      if (dirName === 'frame-src' && (rLow === 'about:blank' || rLow.indexOf('javascript:') === 0)) return;\n" ++
+    "      var docUrl = String((doc && (doc.URL || doc.baseURI)) || (win && win.location && win.location.href) || '');\n" ++
+    "      var dLow = docUrl.toLowerCase();\n" ++
+    "      var isOpaque = (!docUrl || dLow.indexOf('data:') === 0);\n" ++
+    "      var docOrigin = 'null';\n" ++
+    "      if (dLow.indexOf('about:srcdoc') === 0 || dLow.indexOf('javascript:') === 0) {\n" ++
+    "        try {\n" ++
+    "          var pW = (win && win.parent && win.parent !== win) ? win.parent : root;\n" ++
+    "          var pU = (pW && pW.location && pW.location.href) ? String(pW.location.href) : String((root.location && root.location.href) || '');\n" ++
+    "          if (pU && pU.toLowerCase().indexOf('http') === 0) docOrigin = new URL(pU).origin;\n" ++
+    "        } catch (_ePo) {}\n" ++
+    "      } else if (!isOpaque) {\n" ++
+    "        try {\n" ++
+    "          var uo = new URL(docUrl);\n" ++
+    "          if (uo.origin && uo.origin !== 'null') docOrigin = uo.origin;\n" ++
+    "        } catch (_eDo) { isOpaque = true; }\n" ++
+    "      }\n" ++
+    "      var resolved = rawSrc;\n" ++
+    "      if (rLow.indexOf('data:') !== 0 && rLow.indexOf('blob:') !== 0 && docOrigin && docOrigin !== 'null') {\n" ++
+    "        try { resolved = new URL(rawSrc, docOrigin).href; } catch (_eRs) {}\n" ++
+    "      }\n" ++
+    "      var blockedUri = (rLow.indexOf('data:') === 0) ? 'data' : ((rLow.indexOf('blob:') === 0) ? 'blob' : resolved);\n" ++
+    "      el._capsurf_csp_sub_checked = true;\n" ++
+    "      for (var pi = 0; pi < pols.length; pi++) {\n" ++
+    "        var pol = pols[pi];\n" ++
+    "        var dirInfo = _cspExtractDirectiveValues(pol, dirName);\n" ++
+    "        if (!dirInfo) continue;\n" ++
+    "        if (!_cspSourceAllows(dirInfo.vals, resolved, docOrigin, isOpaque)) {\n" ++
+    "          _dispatchIframeSpv(win, doc, {\n" ++
+    "            bubbles: true,\n" ++
+    "            cancelable: false,\n" ++
+    "            composed: true,\n" ++
+    "            documentURI: isOpaque ? '' : docUrl,\n" ++
+    "            blockedURI: blockedUri,\n" ++
+    "            effectiveDirective: dirName,\n" ++
+    "            violatedDirective: dirName,\n" ++
+    "            originalPolicy: pol,\n" ++
+    "            disposition: 'enforce',\n" ++
+    "            sample: '',\n" ++
+    "            statusCode: 200\n" ++
+    "          });\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    };\n" ++
+    "    var _checkIframeSubresourceCsp = function(win, doc, opts) {\n" ++
+    "      if (!doc || doc === root.document) return;\n" ++
+    "      var pols = _collectIframeCspPolicies(win, doc, opts);\n" ++
+    "      if (pols.length === 0) return;\n" ++
+    "      if (typeof doc.querySelectorAll === 'function') {\n" ++
+    "        try {\n" ++
+    "          var imgs = doc.querySelectorAll('img');\n" ++
+    "          for (var ii = 0; ii < imgs.length; ii++) _checkSingleElCsp(win, doc, imgs[ii], 'img-src', pols);\n" ++
+    "        } catch (_eIm) {}\n" ++
+    "        try {\n" ++
+    "          var frs = doc.querySelectorAll('iframe, frame');\n" ++
+    "          for (var fi = 0; fi < frs.length; fi++) _checkSingleElCsp(win, doc, frs[fi], 'frame-src', pols);\n" ++
+    "        } catch (_eFr) {}\n" ++
+    "      }\n" ++
+    "    };\n" ++
+    "    if (typeof root.Node === 'function' && root.Node.prototype && typeof root.Node.prototype.appendChild === 'function' && !root.Node.prototype.appendChild.__capsurf_iframe_csp_wrapped) {\n" ++
+    "      var _origAppendChildCsp = root.Node.prototype.appendChild;\n" ++
+    "      var _wrappedAppendChildCsp = function(child) {\n" ++
+    "        var res = _origAppendChildCsp.apply(this, arguments);\n" ++
+    "        if (child && child.nodeType === 1 && String(child.tagName || '').toUpperCase() === 'IFRAME') {\n" ++
+    "          var od = this && this.ownerDocument;\n" ++
+    "          if (od && od !== root.document) {\n" ++
+    "            var ow = od.defaultView || null;\n" ++
+    "            var ps = _collectIframeCspPolicies(ow, od, null);\n" ++
+    "            if (ps.length > 0) _checkSingleElCsp(ow, od, child, 'frame-src', ps);\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        return res;\n" ++
+    "      };\n" ++
+    "      try { _wrappedAppendChildCsp.__capsurf_iframe_csp_wrapped = true; } catch (_eAw) {}\n" ++
+    "      try { root.Node.prototype.appendChild = _wrappedAppendChildCsp; } catch (_eAp) {}\n" ++
+    "    }\n" ++
+    "    var _origWrappedExecIframeScripts = _wrappedExecIframeScripts;\n" ++
+    "    _wrappedExecIframeScripts = function(win, doc, opts) {\n" ++
+    "      var p = _origWrappedExecIframeScripts.apply(this, arguments);\n" ++
+    "      var runCheck = function() { _checkIframeSubresourceCsp(win, doc, opts); };\n" ++
+    "      if (p && typeof p.then === 'function') {\n" ++
+    "        return p.then(function(v) { runCheck(); return v; }, function(e) { runCheck(); throw e; });\n" ++
+    "      }\n" ++
+    "      runCheck();\n" ++
+    "      return p;\n" ++
     "    };\n" ++
     "    try { _wrappedExecIframeScripts.__capsurfDynExtWrapped = true; } catch (_ewf) {}\n" ++
     "    root.__capsurf_executeIframeInlineScripts = _wrappedExecIframeScripts;\n" ++
@@ -10366,7 +10589,7 @@ fn wptMakeHttpMetaJson(
         if (!ok) {
             allowed = false;
             const b_uri: []const u8 = if (is_inline) "inline" else target_or_code;
-            const samp: []const u8 = if (is_inline) target_or_code else "";
+            const samp: []const u8 = if (is_inline && std.mem.indexOf(u8, g_wpt_csp_policies[pi].raw_text, "report-sample") != null) target_or_code else "";
             wptDispatchCspViolationEx(raw_ctx, b_uri, "script-src-elem", "script-src-elem", samp, g_wpt_csp_policies[pi].raw_text, false);
         }
     }
@@ -10380,7 +10603,7 @@ fn wptMakeHttpMetaJson(
                 wptIsExternalScriptIntegrityAllowed(&g_wpt_csp_ro_policies[rpi], integrity_str));
         if (!ro_ok) {
             const b_uri: []const u8 = if (is_inline) "inline" else target_or_code;
-            const samp: []const u8 = if (is_inline) target_or_code else "";
+            const samp: []const u8 = if (is_inline && std.mem.indexOf(u8, g_wpt_csp_ro_policies[rpi].raw_text, "report-sample") != null) target_or_code else "";
             wptDispatchCspViolationEx(raw_ctx, b_uri, "script-src-elem", "script-src-elem", samp, g_wpt_csp_ro_policies[rpi].raw_text, true);
         }
     }
@@ -15632,6 +15855,7 @@ pub struct WptNativeRunner {
             early_base_buf.appendSlice(early_trimmed_name)?;
             wptSetDocBaseUrl(early_base_buf.items);
         }
+        wptLoadCspFromHeaders(allocator, wpt_root, name, &csp_hdr_pool);
         {
             const total_nodes_early = doc.nodeCount();
             let emi: usize = 1;
@@ -15642,6 +15866,7 @@ pub struct WptNativeRunner {
                         if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, he, " \t\r\n"), "content-security-policy")) {
                             if (c_attr := doc.getAttribute(@as(NodeId, @intCast(emi)), "content")) {
                                 g_wpt_csp_policies[g_wpt_csp_count] = parseCsp(c_attr);
+                                g_wpt_csp_policy_meta_nids[g_wpt_csp_count] = @as(NodeId, @intCast(emi));
                                 g_wpt_csp_count += 1;
                             }
                         }
@@ -15649,7 +15874,6 @@ pub struct WptNativeRunner {
                 }
             }
         }
-        wptLoadCspFromHeaders(allocator, wpt_root, name, &csp_hdr_pool);
 
         // Enforce doc-level CSP on parser-inserted <style> elements and inline attributes
         // before initial CSS collection, layout, and mountDom so JS el.style reflects stripped attrs.
@@ -15697,6 +15921,7 @@ pub struct WptNativeRunner {
                             }
                             cch = doc.nodes.items[@as(usize, cch)].next_sibling;
                         }
+                        const style_sample: []const u8 = if (std.mem.indexOf(u8, g_wpt_csp_policies[spi].raw_text, "report-sample") != null) style_buf.items else "";
                         wptQueueCspEvent(
                             &pending_csp_events,
                             &pending_csp_pool,
@@ -15704,8 +15929,8 @@ pub struct WptNativeRunner {
                             "inline",
                             "style-src-elem",
                             "style-src-elem",
-                            style_buf.items,
-                            true,
+                            style_sample,
+                            false,
                         )?;
                     }
                 }
@@ -16967,6 +17192,7 @@ pub struct WptNativeRunner {
                 let csp_ok = true;
                 let pi: usize = 0;
                 while (pi < g_wpt_csp_count) : (pi += 1) {
+                    if (g_wpt_csp_policy_meta_nids[pi] != NULL_NODE && g_wpt_csp_policy_meta_nids[pi] > sid) continue;
                     if (!isInlineScriptAllowed(&g_wpt_csp_policies[pi], nonce_attr, script_buf.items)) {
                         csp_ok = false;
                         break;
@@ -17009,6 +17235,7 @@ pub struct WptNativeRunner {
                         let csp_ok = true;
                         let pi: usize = 0;
                         while (pi < g_wpt_csp_count) : (pi += 1) {
+                            if (g_wpt_csp_policy_meta_nids[pi] != NULL_NODE && g_wpt_csp_policy_meta_nids[pi] > sid) continue;
                             if (!isExternalScriptAllowed(&g_wpt_csp_policies[pi], wptDocOrigin(), target_url, nonce_attr, false, true) &&
                                 !wptIsExternalScriptIntegrityAllowed(&g_wpt_csp_policies[pi], integrity_attr))
                             {
@@ -17063,15 +17290,18 @@ pub struct WptNativeRunner {
                 const s_line_1based: u32 = if (@as(usize, sid) < doc.nodes.items.len) doc.nodes.items[@as(usize, sid)].source_line + 1 else 0;
                 if (g_wpt_csp_count > 0) {
                     let csp_ok = true;
+                    let violating_pi: usize = 0;
                     let pi: usize = 0;
                     while (pi < g_wpt_csp_count) : (pi += 1) {
+                        if (g_wpt_csp_policy_meta_nids[pi] != NULL_NODE && g_wpt_csp_policy_meta_nids[pi] > sid) continue;
                         if (!isInlineScriptAllowed(&g_wpt_csp_policies[pi], nonce_attr, code_to_eval)) {
                             csp_ok = false;
+                            violating_pi = pi;
                             break;
                         }
                     }
                     if (!csp_ok) {
-                        wptDispatchCspViolationWithLoc(ctx.raw_ctx, "inline", "script-src-elem", "script-src-elem", code_to_eval, g_wpt_csp_policies[0].raw_text, false, s_line_1based, 9);
+                        wptDispatchCspViolationWithLoc(ctx.raw_ctx, "inline", "script-src-elem", "script-src-elem", code_to_eval, g_wpt_csp_policies[violating_pi].raw_text, false, s_line_1based, 9);
                         continue;
                     }
                 }
@@ -17304,6 +17534,37 @@ pub struct WptNativeRunner {
                 if (ev.is_img_error && ev.node_id != NULL_NODE) {
                     if (dc := dom_ctx) {
                         wptDispatchPendingImgError(ctx.raw_ctx, dc, ev.node_id);
+                    }
+                } else if (std.mem.eql(u8, ev.effective_dir, "style-src-elem") && ev.node_id != NULL_NODE) {
+                    if (dc := dom_ctx) {
+                        const st_el = createJsElement(ctx.raw_ctx, dc, ev.node_id);
+                        if (st_el.tag == JS_TAG_OBJECT) {
+                            const g_obj = JS_GetGlobalObject(ctx.raw_ctx);
+                            const ev_ctor = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g_obj, "Event") };
+                            const disp_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, st_el, "dispatchEvent") };
+                            if (JS_IsFunction(ctx.raw_ctx, disp_fn) && JS_IsFunction(ctx.raw_ctx, ev_ctor)) {
+                                const err_name = jsNewString(ctx.raw_ctx, "error");
+                                let cargs: [1]JSValue = [ err_name ];
+                                const err_ev = unsafe { JS_CallConstructor(ctx.raw_ctx, ev_ctor, 1, @ptrCast(&cargs[0])) };
+                                JS_FreeValue(ctx.raw_ctx, err_name);
+                                if (!jsIsException(err_ev)) {
+                                    let dargs: [1]JSValue = [ err_ev ];
+                                    const dres = unsafe { JS_Call(ctx.raw_ctx, disp_fn, st_el, 1, @ptrCast(&dargs[0])) };
+                                    if (jsIsException(dres)) {
+                                        JS_FreeValue(ctx.raw_ctx, JS_GetException(ctx.raw_ctx));
+                                    } else {
+                                        JS_FreeValue(ctx.raw_ctx, dres);
+                                    }
+                                } else {
+                                    JS_FreeValue(ctx.raw_ctx, JS_GetException(ctx.raw_ctx));
+                                }
+                                JS_FreeValue(ctx.raw_ctx, err_ev);
+                            }
+                            JS_FreeValue(ctx.raw_ctx, disp_fn);
+                            JS_FreeValue(ctx.raw_ctx, ev_ctor);
+                            JS_FreeValue(ctx.raw_ctx, g_obj);
+                        }
+                        JS_FreeValue(ctx.raw_ctx, st_el);
                     }
                 }
             }

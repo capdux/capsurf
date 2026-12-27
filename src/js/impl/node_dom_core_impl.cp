@@ -2298,7 +2298,8 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
     const get_def = JS_GetPropertyStr(ctx, g, "__capsurf_getCustomElementDefinition");
     let def_val = jsNull();
     if (JS_IsFunction(ctx, get_def)) {
-        if (!jsIsNull(is_attr) && !jsIsUndefined(is_attr)) {
+        const has_hyphen = std.mem.indexOfScalar(u8, tag_str, '-') != null;
+        if (!has_hyphen && !jsIsNull(is_attr) && !jsIsUndefined(is_attr)) {
             let args: [2]JSValue = [is_attr, reg];
             const ext_def = unsafe { JS_Call(ctx, get_def, g, 2, @ptrCast(&args[0])) };
             if (!jsIsException(ext_def) && ext_def.tag == JS_TAG_OBJECT) {
@@ -2310,7 +2311,8 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
                 JS_FreeValue(ctx, et);
             } else if (jsIsException(ext_def)) clearExc(ctx);
             JS_FreeValue(ctx, ext_def);
-        } else {
+        }
+        if (jsIsNull(def_val)) {
             const tval = jsNewString(ctx, tag_str);
             let args: [2]JSValue = [tval, reg];
             const auto_def = unsafe { JS_Call(ctx, get_def, g, 2, @ptrCast(&args[0])) };

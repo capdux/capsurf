@@ -2357,6 +2357,199 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
     return jsUndefined();
 }
 
+fn b3CspExtractOrigin(url: []const u8): []const u8 {
+    let scheme_end: usize = 0;
+    if (se := std.mem.indexOf(u8, url, "://")) {
+        scheme_end = se;
+    } else {
+        return "";
+    }
+    const after_scheme = scheme_end + 3;
+    const slash = std.mem.indexOfScalarPos(u8, url, after_scheme, '/') ?? url.len;
+    const q = std.mem.indexOfScalarPos(u8, url, after_scheme, '?') ?? url.len;
+    const h = std.mem.indexOfScalarPos(u8, url, after_scheme, '#') ?? url.len;
+    const end = @min(slash, @min(q, h));
+    return url[0..end];
+}
+
+fn b3CspTokenMatchesUrl(tok: []const u8, doc_origin: []const u8, url: []const u8): bool {
+    if (tok.len == 0) return false;
+    if (std.ascii.eqlIgnoreCase(tok, "'none'")) return false;
+    if (std.mem.eql(u8, tok, "*")) {
+        if (std.ascii.startsWithIgnoreCase(url, "blob:") ||
+            std.ascii.startsWithIgnoreCase(url, "data:") ||
+            std.ascii.startsWithIgnoreCase(url, "filesystem:"))
+        {
+            return false;
+        }
+        return true;
+    }
+    if (std.ascii.eqlIgnoreCase(tok, "'self'")) {
+        if (doc_origin.len == 0) return false;
+        if (std.ascii.startsWithIgnoreCase(url, "blob:") ||
+            std.ascii.startsWithIgnoreCase(url, "data:") ||
+            std.ascii.startsWithIgnoreCase(url, "filesystem:"))
+        {
+            return false;
+        }
+        const u_orig = b3CspExtractOrigin(url);
+        return u_orig.len > 0 && std.ascii.eqlIgnoreCase(u_orig, doc_origin);
+    }
+    if (tok[tok.len - 1] == ':') {
+        return std.ascii.startsWithIgnoreCase(url, tok);
+    }
+    // Host / origin source match
+    let target = url;
+    let pat = tok;
+    if (ps := std.mem.indexOf(u8, pat, "://")) {
+        let ts: usize = 0;
+        if (tsi := std.mem.indexOf(u8, target, "://")) {
+            ts = tsi;
+        } else {
+            return false;
+        }
+        if (!std.ascii.eqlIgnoreCase(target[0..ts], pat[0..ps])) return false;
+        target = target[ts + 3 ..];
+        pat = pat[ps + 3 ..];
+    } else if (ts := std.mem.indexOf(u8, target, "://")) {
+        target = target[ts + 3 ..];
+    }
+    const p_slash = std.mem.indexOfScalar(u8, pat, '/');
+    let p_host = pat;
+    let p_path: []const u8 = "";
+    if (i := p_slash) {
+        p_host = pat[0..i];
+        p_path = pat[i..];
+    }
+    const t_slash = std.mem.indexOfScalar(u8, target, '/');
+    let t_host = target;
+    let t_path: []const u8 = "/";
+    if (i := t_slash) {
+        t_host = target[0..i];
+        t_path = target[i..];
+    }
+    let host_ok = false;
+    if (std.mem.startsWith(u8, p_host, "*.")) {
+        const suffix = p_host[1..];
+        host_ok = t_host.len > suffix.len && std.ascii.endsWithIgnoreCase(t_host, suffix);
+    } else {
+        host_ok = std.ascii.eqlIgnoreCase(t_host, p_host);
+    }
+    if (!host_ok) return false;
+    if (p_path.len == 0) return true;
+    if (p_path[p_path.len - 1] == '/') return std.mem.startsWith(u8, t_path, p_path);
+    return std.mem.eql(u8, t_path, p_path);
+}
+
+fn b3CspAllowsMediaSrc(doc_csp: []const u8, doc_origin: []const u8, url: []const u8): bool {
+    if (doc_csp.len == 0) return true;
+    let pol_it = std.mem.splitScalar(u8, doc_csp, '\n');
+    while (pol_raw := pol_it.next()) {
+        const pol = std.mem.trim(u8, pol_raw, " \t\r\n");
+        if (pol.len == 0) continue;
+        let has_media = false;
+        let media_val: []const u8 = "";
+        let has_default = false;
+        let default_val: []const u8 = "";
+        let dir_it = std.mem.splitScalar(u8, pol, ';');
+        while (dir_raw := dir_it.next()) {
+            const dir = std.mem.trim(u8, dir_raw, " \t\r\n");
+            if (dir.len == 0) continue;
+            let sp: usize = 0;
+            while (sp < dir.len && dir[sp] != ' ' && dir[sp] != '\t' && dir[sp] != '\r' && dir[sp] != '\n') : (sp += 1) {}
+            const name = dir[0..sp];
+            const val = std.mem.trim(u8, dir[sp..], " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(name, "media-src")) {
+                has_media = true;
+                media_val = val;
+            } else if (std.ascii.eqlIgnoreCase(name, "default-src")) {
+                has_default = true;
+                default_val = val;
+            }
+        }
+        if (!has_media && !has_default) continue;
+        const eff = if (has_media) media_val else default_val;
+        if (eff.len == 0) return false;
+        let matched = false;
+        let tok_it = std.mem.tokenizeAny(u8, eff, " \t\r\n");
+        while (tok := tok_it.next()) {
+            if (b3CspTokenMatchesUrl(tok, doc_origin, url)) {
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) return false;
+    }
+    return true;
+}
+
+fn b3DispatchMediaCspViolation(ctx: *JSContext, g: JSValue, el: JSValue, blocked_uri: []const u8, original_policy: []const u8) {
+    let target = el;
+    let owns_target = false;
+    const is_conn = unsafe { JS_GetPropertyStr(ctx, el, "isConnected") };
+    const connected = JS_ToBool(ctx, is_conn) > 0;
+    JS_FreeValue(ctx, is_conn);
+    const doc = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
+    defer JS_FreeValue(ctx, doc);
+    if (!connected && isObjectOrFunction(doc)) {
+        target = doc;
+    }
+    let doc_uri_val = jsNewString(ctx, "");
+    if (isObjectOrFunction(doc)) {
+        const du = unsafe { JS_GetPropertyStr(ctx, doc, "URL") };
+        if (JS_ToBool(ctx, du) > 0) {
+            JS_FreeValue(ctx, doc_uri_val);
+            doc_uri_val = du;
+        } else {
+            JS_FreeValue(ctx, du);
+        }
+    }
+    defer JS_FreeValue(ctx, doc_uri_val);
+    const disp = unsafe { JS_GetPropertyStr(ctx, target, "dispatchEvent") };
+    defer JS_FreeValue(ctx, disp);
+    if (!JS_IsFunction(ctx, disp)) return;
+
+    const spv_ctor = unsafe { JS_GetPropertyStr(ctx, g, "SecurityPolicyViolationEvent") };
+    defer JS_FreeValue(ctx, spv_ctor);
+    let ev = jsUndefined();
+    if (JS_IsFunction(ctx, spv_ctor)) {
+        const ename = jsNewString(ctx, "securitypolicyviolation");
+        defer JS_FreeValue(ctx, ename);
+        const init = JS_NewObject(ctx);
+        defer JS_FreeValue(ctx, init);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, init, "documentURI", JS_DupValue(ctx, doc_uri_val));
+            * = JS_SetPropertyStr(ctx, init, "blockedURI", jsNewString(ctx, blocked_uri));
+            * = JS_SetPropertyStr(ctx, init, "violatedDirective", jsNewString(ctx, "media-src"));
+            * = JS_SetPropertyStr(ctx, init, "effectiveDirective", jsNewString(ctx, "media-src"));
+            * = JS_SetPropertyStr(ctx, init, "originalPolicy", jsNewString(ctx, original_policy));
+            * = JS_SetPropertyStr(ctx, init, "disposition", jsNewString(ctx, "enforce"));
+            * = JS_SetPropertyStr(ctx, init, "sample", jsNewString(ctx, ""));
+            * = JS_SetPropertyStr(ctx, init, "bubbles", jsBool(true));
+            * = JS_SetPropertyStr(ctx, init, "cancelable", jsBool(false));
+            * = JS_SetPropertyStr(ctx, init, "composed", jsBool(true));
+        }
+        ev = jsNewGlobalInstance2(ctx, "SecurityPolicyViolationEvent", ename, init);
+    } else {
+        const ename = jsNewString(ctx, "securitypolicyviolation");
+        defer JS_FreeValue(ctx, ename);
+        const init = JS_NewObject(ctx);
+        defer JS_FreeValue(ctx, init);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, init, "bubbles", jsBool(true));
+            * = JS_SetPropertyStr(ctx, init, "cancelable", jsBool(false));
+            * = JS_SetPropertyStr(ctx, init, "composed", jsBool(true));
+        }
+        ev = jsNewGlobalInstance2(ctx, "Event", ename, init);
+    }
+    defer JS_FreeValue(ctx, ev);
+    if (isObjectOrFunction(ev)) {
+        const r = jsCall1(ctx, disp, target, ev);
+        JS_FreeValue(ctx, r);
+    }
+    * = owns_target;
+}
+
 @c fn qjs_media_src_microtask(
     ctx: *JSContext,
     this_val: JSValue,
@@ -2391,6 +2584,42 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
 
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
+
+    // CSP media-src check before fetch
+    const csp_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_doc_csp") };
+    defer JS_FreeValue(ctx, csp_v);
+    let csp_len: usize = 0;
+    const csp_ptr = JS_ToCStringLen2(ctx, &csp_len, csp_v, 0);
+    if (csp_ptr != null) {
+        defer JS_FreeCString(ctx, csp_ptr);
+        const csp_s = unsafe { csp_ptr.?[0..csp_len] };
+        if (csp_s.len > 0) {
+            let ulen: usize = 0;
+            const uptr = JS_ToCStringLen2(ctx, &ulen, resolved_js, 0);
+            if (uptr != null) {
+                defer JS_FreeCString(ctx, uptr);
+                const url_s = unsafe { uptr.?[0..ulen] };
+                const orig_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_doc_origin") };
+                defer JS_FreeValue(ctx, orig_v);
+                let olen: usize = 0;
+                const optr = JS_ToCStringLen2(ctx, &olen, orig_v, 0);
+                defer if (optr != null) JS_FreeCString(ctx, optr);
+                const doc_orig = if (optr != null) unsafe { optr.?[0..olen] } else "";
+                if (!b3CspAllowsMediaSrc(csp_s, doc_orig, url_s)) {
+                    const blocked_uri = if (std.ascii.startsWithIgnoreCase(url_s, "blob:"))
+                        "blob"
+                    else if (std.ascii.startsWithIgnoreCase(url_s, "data:"))
+                        "data"
+                    else
+                        url_s;
+                    b3DispatchMediaCspViolation(ctx, g, el, blocked_uri, csp_s);
+                    finishMediaLoadJS(ctx, el, st, magic, false);
+                    return jsUndefined();
+                }
+            }
+        }
+    }
+
     let fetch_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_fetch") };
     if (!JS_IsFunction(ctx, fetch_fn)) {
         JS_FreeValue(ctx, fetch_fn);

@@ -2358,3 +2358,12 @@
 ### Phase 2950 (2026-12-28) — **🎉🎉 历史性突破 `1,500`（`1,501 / 1,933 = 77.65%`），单轮 `+17 PASS / 0 回归`，总计 `13,198 / 13,734 (96.09%)`**
 - 本会话接手（`1,398`）至今已累计净增 **`+103 PASS`**！
 - **关键根因**：`html_image_iframe_impl.cp:7608` + `wtg_cache_popup.cp:1814` 的 `hasOwnProperty` 守卫秒杀全部 **4** 个 `focus-already-focused-iframe-*`；`wpt_native_runner.cp` 将 `wptNativeScriptGate` 改挂 `__capsurf_wpt_script_gate`，彻底避开覆写 `session_hooks.cp:js_capsurf_script_gate`；`html_image_iframe_impl.cp` `sameDocTraverse` 增加 `!entry.docNav` 守卫。
+
+### Phase 2951 (2026-12-28) — **🚀 单轮暴增 `+36 PASS`（`1,536 / 1,933 = 79.46%`），`navigation-timing/` 达成 `39/39 (100%)` 满贯，`focus/` 跃至 `34/36 (94.4%)`**
+- 含 9 个零重编免费收割（`navigation-timing/` 3/3、`navigation-api/` 6）+ 27 个新绿验证 PASS（`focus/` +7、`navigation-api/` +6、`content-security-policy/` +5、`trusted-types/` +4、`service-workers/` +3、`custom-elements/` +2）。
+- 清理 `test/stats.db` 中 `dir='/service-workers/service-worker/'` 的重复脏行（`1,934 -> 1,933`）。
+- 5/6 核心回归全绿（`fetch-event` 43/43、`fetch-event-redirect` 56/56、`trusted-types-reporting` 8/8、`activeelement-after-focusing-same-site-iframe` 2/2、`intercept-same-document-history-back` 1/1）；`navigate-form-traverse` 待后续核查。
+
+### Phase 2952 & 2953 (2026-12-28) — **🚀 连拿 `+8 PASS / 0 回归`，`wpt-tier1` 达 `1,544 / 1,933 (79.88%)`（距 `80%` 仅差 3 文件）**
+- `P2952`：`webrtc/` **5/5 满贯**（+3）、`media-src-blocked-{blob,data}-url`（+2）；`gdb` 4s 秒杀 `getClampedFrameScrollY` ↔ `getComputedStyle` 无限递归超时（补 `inClampFrameScrollY` 与 `sy <= 0` 快退）。
+- `P2953`：`Document-createElement-customized-builtins` **4/4**、`reactions/Animation` **3/3**、`request-idle-callback` **1/1**；单文件回退 `_loadEventFired` 守卫（`374ms` 增量重编），`activeelement-after-focusing-same-site-iframe` 恢复 **2/2 PASS**。

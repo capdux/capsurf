@@ -6326,10 +6326,6 @@ fn heFindFirstFocusableInShadowTree(ctx: *JSContext, root: JSValue, depth: usize
         }
     }
 
-    const related = if (same_owner_doc) prev_active else jsNull();
-    heDispatchFocusEvent(ctx, this_val, "focus", false, related);
-    heDispatchFocusEvent(ctx, this_val, "focusin", true, related);
-    heMaybeOpenInputDatalistPopover(ctx, global, this_val);
     let is_iframe_focus = false;
     {
         const tn_v = unsafe { JS_GetPropertyStr(ctx, this_val, "tagName") };
@@ -6343,6 +6339,28 @@ fn heFindFirstFocusableInShadowTree(ctx: *JSContext, root: JSValue, depth: usize
         }
         JS_FreeValue(ctx, tn_v);
     }
+    if (!is_iframe_focus && isObjectOrFunction(doc)) {
+        const dv = unsafe { JS_GetPropertyStr(ctx, doc, "defaultView") };
+        if (jsIsException(dv)) {
+            heClearExc(ctx);
+        } else if (dv.tag == JS_TAG_OBJECT && !jsIsNull(dv)) {
+            const sw_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_switchFocusedWindow") };
+            if (JS_IsFunction(ctx, sw_fn)) {
+                let sargs: [1]JSValue = [dv];
+                const sr = unsafe { JS_Call(ctx, sw_fn, global, 1, @ptrCast(&sargs[0])) };
+                if (jsIsException(sr)) heClearExc(ctx) else JS_FreeValue(ctx, sr);
+            }
+            JS_FreeValue(ctx, sw_fn);
+            JS_FreeValue(ctx, dv);
+        } else {
+            JS_FreeValue(ctx, dv);
+        }
+    }
+
+    const related = if (same_owner_doc) prev_active else jsNull();
+    heDispatchFocusEvent(ctx, this_val, "focus", false, related);
+    heDispatchFocusEvent(ctx, this_val, "focusin", true, related);
+    heMaybeOpenInputDatalistPopover(ctx, global, this_val);
     if (is_iframe_focus) {
         let switched_iframe_win = false;
         const cw = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentWindow") };
@@ -6359,22 +6377,6 @@ fn heFindFirstFocusableInShadowTree(ctx: *JSContext, root: JSValue, depth: usize
         JS_FreeValue(ctx, cw);
         if (!switched_iframe_win) {
             heScheduleIframeBodyFocusEvent(ctx, global, this_val, "focus");
-        }
-    } else if (isObjectOrFunction(doc)) {
-        const dv = unsafe { JS_GetPropertyStr(ctx, doc, "defaultView") };
-        if (jsIsException(dv)) {
-            heClearExc(ctx);
-        } else if (dv.tag == JS_TAG_OBJECT && !jsIsNull(dv)) {
-            const sw_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_switchFocusedWindow") };
-            if (JS_IsFunction(ctx, sw_fn)) {
-                let sargs: [1]JSValue = [dv];
-                const sr = unsafe { JS_Call(ctx, sw_fn, global, 1, @ptrCast(&sargs[0])) };
-                if (jsIsException(sr)) heClearExc(ctx) else JS_FreeValue(ctx, sr);
-            }
-            JS_FreeValue(ctx, sw_fn);
-            JS_FreeValue(ctx, dv);
-        } else {
-            JS_FreeValue(ctx, dv);
         }
     }
     return jsUndefined();
@@ -6419,7 +6421,9 @@ fn heFindFirstFocusableInShadowTree(ctx: *JSContext, root: JSValue, depth: usize
 
     heDispatchFocusEvent(ctx, this_val, "blur", false, next_target);
     heDispatchFocusEvent(ctx, this_val, "focusout", true, next_target);
-    heScheduleIframeBodyFocusEvent(ctx, global, this_val, "blur");
+    if (jsIsNull(next_target)) {
+        heScheduleIframeBodyFocusEvent(ctx, global, this_val, "blur");
+    }
     return jsUndefined();
 }
 

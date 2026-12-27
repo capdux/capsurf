@@ -4337,25 +4337,15 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
                 * = JS_DefinePropertyValueStr(ctx, el, "_customElementRegistry", JS_DupValue(ctx, opt_cer), IB_PROP_C_W);
             }
         }
-        unsafe { * = JS_DefinePropertyValueStr(ctx, el, "_isValue", JS_DupValue(ctx, is_opt), IB_PROP_C_W); }
-        if (!jsIsNull(is_opt)) {
-            const sa = JS_GetPropertyStr(ctx, el, "setAttribute");
-            if (JS_IsFunction(ctx, sa)) {
-                const k = jsNewString(ctx, "is");
-                let s_args: [2]JSValue = [k, is_opt];
-                const sr = JS_Call(ctx, sa, el, 2, &s_args);
-                JS_FreeValue(ctx, sr);
-                JS_FreeValue(ctx, k);
-            }
-            JS_FreeValue(ctx, sa);
-        }
+        const has_hyphen = std.mem.indexOfScalar(u8, lower_tag, '-') != null;
+        unsafe { * = JS_DefinePropertyValueStr(ctx, el, "_isValue", if (!has_hyphen) JS_DupValue(ctx, is_opt) else jsNull(), IB_PROP_C_W); }
 
         const get_def = JS_GetPropertyStr(ctx, gt, "__capsurf_getCustomElementDefinition");
         const ce_reg = if (has_opt_cer) JS_DupValue(ctx, opt_cer) else ibResolveDocCeRegistry(ctx, this_val);
         const skip_ce_lookup = has_opt_cer && jsIsNull(ce_reg);
         let def = jsNull();
         if (is_html_doc && !is_inert_tpl && !skip_ce_lookup && JS_IsFunction(ctx, get_def)) {
-            if (!jsIsNull(is_opt)) {
+            if (!jsIsNull(is_opt) && !has_hyphen) {
                 let ed = jsNull();
                 if (ibIsObj(ce_reg)) {
                     let d_args: [2]JSValue = [is_opt, ce_reg];
@@ -4378,7 +4368,8 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
                     JS_FreeValue(ctx, ext_v);
                 }
                 JS_FreeValue(ctx, ed);
-            } else {
+            }
+            if (!ibIsObj(def)) {
                 const lt_v = jsNewString(ctx, lower_tag);
                 let ad = jsNull();
                 if (ibIsObj(ce_reg)) {
