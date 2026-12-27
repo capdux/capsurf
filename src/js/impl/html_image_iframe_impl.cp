@@ -7066,6 +7066,17 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\      if (typeof globalThis.__capsurf_ensureIframeLocationFacade === "function") {
             \\        globalThis.__capsurf_ensureIframeLocationFacade(iframeEl._contentWindow, iframeEl, opts.isSrcdoc ? "about:srcdoc" : resolvedUrl);
             \\      }
+            \\      if (iframeEl._hasLoadedDocument && opts.navType !== "back_forward" && iframeEl._contentWindow.navigation && typeof globalThis.__capsurf_nav_sync_history === "function") {
+            \\        try {
+            \\          var _navSyncUrl = opts.isSrcdoc ? "about:srcdoc" : (resolvedUrl ? String(resolvedUrl) : "about:blank");
+            \\          var _navSyncMode = (opts.navType === "replace") ? "replace" : "push";
+            \\          var _navSyncSeq = iframeEl._navSeq || 0;
+            \\          if (!(_navSyncSeq > 0 && iframeEl._lastNavSyncSeq === _navSyncSeq)) {
+            \\            iframeEl._lastNavSyncSeq = _navSyncSeq;
+            \\            globalThis.__capsurf_nav_sync_history(iframeEl._contentWindow.navigation, _navSyncMode, _navSyncUrl, 0, null, false);
+            \\          }
+            \\        } catch (_eNavSync) {}
+            \\      }
             \\      if (!opts.isSrcdoc && resolvedUrl && typeof URL === "function") {
             \\        try {
             \\          var topOrigin = (typeof window !== "undefined" && window.location && window.location.origin) ? String(window.location.origin) : "";

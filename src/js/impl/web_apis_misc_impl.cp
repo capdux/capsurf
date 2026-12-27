@@ -2169,6 +2169,12 @@ fn navEvGetProp(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8, fallback
 @c fn qjs_navigate_event_scroll(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (webidlCheckBrand(ctx, this_val, g_navigate_event_class_id) == null) return jsException();
+    const trusted_v = unsafe { JS_GetPropertyStr(ctx, this_val, "__nav_trusted") };
+    const is_trusted = jsToBool(ctx, trusted_v);
+    JS_FreeValue(ctx, trusted_v);
+    if (!is_trusted) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'scroll' on 'NavigateEvent': Cannot scroll on a synthetic NavigateEvent.", "SecurityError");
+    }
     const ic_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_intercepted") };
     const is_intercepted = jsToBool(ctx, ic_v);
     JS_FreeValue(ctx, ic_v);
@@ -2215,9 +2221,9 @@ fn navEvGetProp(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8, fallback
 
 @c fn qjs_navigate_event_intercept(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (webidlCheckBrand(ctx, this_val, g_navigate_event_class_id) == null) return jsException();
-    const tr_v = unsafe { JS_GetPropertyStr(ctx, this_val, "__nav_trusted") };
-    const is_trusted = jsToBool(ctx, tr_v);
-    JS_FreeValue(ctx, tr_v);
+    const trusted_v = unsafe { JS_GetPropertyStr(ctx, this_val, "__nav_trusted") };
+    const is_trusted = jsToBool(ctx, trusted_v);
+    JS_FreeValue(ctx, trusted_v);
     if (!is_trusted) {
         return webidlThrowDOMException(ctx, "Failed to execute 'intercept' on 'NavigateEvent': intercept() may only be called on trusted NavigateEvent instances.", "SecurityError");
     }
@@ -2383,9 +2389,9 @@ fn navIsTraverseEvent(ctx: *JSContext, ev: JSValue): bool {
 
 @c fn qjs_navigate_event_defer_page_swap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (webidlCheckBrand(ctx, this_val, g_navigate_event_class_id) == null) return jsException();
-    const tr_v = unsafe { JS_GetPropertyStr(ctx, this_val, "__nav_trusted") };
-    const is_trusted = jsToBool(ctx, tr_v);
-    JS_FreeValue(ctx, tr_v);
+    const trusted_v = unsafe { JS_GetPropertyStr(ctx, this_val, "__nav_trusted") };
+    const is_trusted = jsToBool(ctx, trusted_v);
+    JS_FreeValue(ctx, trusted_v);
     if (!is_trusted) {
         return webidlThrowDOMException(ctx, "Failed to execute 'deferPageSwap' on 'NavigateEvent': deferPageSwap() may only be called on trusted NavigateEvent instances.", "SecurityError");
     }
@@ -2506,9 +2512,15 @@ fn navGetArrayLen(ctx: *JSContext, arr: JSValue): u32 {
 }
 
 fn navNextUid(prefix: []const u8, buf: []u8): []const u8 {
+    * = prefix;
     const uid = g_nav_next_entry_uid;
     g_nav_next_entry_uid += 1;
-    return std.fmt.bufPrint(buf, "{s}-{d}", .{ prefix, uid }) catch prefix;
+    const p1: u32 = @truncate(uid >> 32);
+    const p2: u16 = @truncate(uid >> 16);
+    const p3: u16 = @truncate(uid & 0x0fff);
+    const p4: u16 = @truncate((uid >> 48) & 0x0fff);
+    const p5: u64 = uid & 0x0000_ffff_ffff_ffff;
+    return std.fmt.bufPrint(buf, "{x:0>8}-{x:0>4}-4{x:0>3}-8{x:0>3}-{x:0>12}", .{ p1, p2, p3, p4, p5 }) catch "00000000-0000-4000-8000-000000000000";
 }
 
 fn navGetLocationHrefForNav(ctx: *JSContext, nav_obj: JSValue): JSValue {
@@ -4745,6 +4757,9 @@ fn navPerformNavigationWithCaps(
         navClearOngoing(ctx, nav_obj);
         if (same_doc) {
             navDispatchCurrentEntryChange(ctx, nav_obj, nt_val, prev_entry);
+            if (hash_change) {
+                navDoScroll(ctx, nav_obj, target_url_val);
+            }
         }
         if (!same_doc) {
             const def_v = unsafe { JS_GetPropertyStr(ctx, ev, "_deferPageSwap") };
