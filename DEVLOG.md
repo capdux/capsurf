@@ -2337,3 +2337,7 @@
 ### Phase 2945 (2026-12-28) — **`+2 PASS / 0 回归`，`wpt-tier1` 达 `1,452 / 1,933 (75.12%)`，总计 `13,149 / 13,734 (95.74%)`**
 - `intercept-same-document-history-back.html` **1/1** + `intercept-popstate.html` **1/1**：打通 `navigation.__nav_entries` 回退与 `__nhe_historyState`。
 - `fetch-event.https.html` **`29 -> 30/43`**：`history.go(0)` 转绿，发现 `frameHistory.go` `iframeEl is not defined` 阻塞后续 8 条 `isHistoryNavigation` 子测。
+
+### Phase 2946 (2026-12-28) — **`fetch-event.https.html` `30 -> 39/43`，`+6 PASS / 0 回归`，`wpt-tier1` 达 `1,458 / 1,933 (75.43%)`，总计 `13,155 / 13,734 (95.78%)`**
+- `frameHistory.go` 修复 `iframeEl` 越界 + 持久化 `method`/`body`/`headers` 一举连下 **9 个** `fetch-event.https.html` 子测，仅剩 `XHR upload progress` x2 与 `421` 不重试。
+- `serializing-html-fragments-customized-builtins.html` **3/3**、`intercept-detach-multiple.html` **1/1**、`navigate-destination-*` **+4 PASS**。

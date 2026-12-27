@@ -3072,7 +3072,7 @@ fn wtgResetFocusedWindow(ctx: *JSContext, global: JSValue, target_win: JSValue) 
 
     const alloc = std.heap.c_allocator;
     const fu_s = wtgToSlice(ctx, alloc, full_url);
-    const is_blank = std.mem.eql(u8, fu_s, "about:blank");
+    const is_blank = std.mem.eql(u8, fu_s, "about:blank") || std.mem.startsWith(u8, fu_s, "about:blank#");
     unsafe { alloc.free(fu_s); }
     if (!is_blank) {
         let lph_arr: [4]JSValue = [ popup_win, popup_loc, caller_win, full_url ];

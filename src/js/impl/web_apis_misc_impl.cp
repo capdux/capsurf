@@ -5401,6 +5401,20 @@ fn navPerformNavigationWithCaps(
     unsafe {
         * = JS_DefinePropertyValueStr(ctx, dest, "__nd_owner", JS_DupValue(ctx, nav_obj), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     }
+    if (is_traverse) {
+        const entries_arr = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_entries") };
+        if (entries_arr.tag == JS_TAG_OBJECT) {
+            const target_entry = unsafe { JS_GetPropertyUint32(ctx, entries_arr, @intCast(target_idx)) };
+            if (target_entry.tag == JS_TAG_OBJECT) {
+                unsafe {
+                    * = JS_DefinePropertyValueStr(ctx, dest, "__nd_entry", target_entry, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                }
+            } else {
+                JS_FreeValue(ctx, target_entry);
+            }
+        }
+        JS_FreeValue(ctx, entries_arr);
+    }
 
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
@@ -8144,6 +8158,16 @@ fn navTransitionGetPromiseSlot(ctx: *JSContext, this_val: JSValue, key: [*:0]con
     * = argc; * = argv;
     if (webidlCheckBrand(ctx, this_val, g_nav_dest_class_id) == null) return jsException();
     if (navDestOwnerDetached(ctx, this_val)) return jsInt(-1);
+    const entry_ref = unsafe { JS_GetPropertyStr(ctx, this_val, "__nd_entry") };
+    if (!jsIsException(entry_ref)) {
+        if (entry_ref.tag == JS_TAG_OBJECT) {
+            defer JS_FreeValue(ctx, entry_ref);
+            return navObjGetSlot(ctx, entry_ref, g_nav_history_entry_class_id, "__nhe_index", jsInt(-1));
+        }
+        JS_FreeValue(ctx, entry_ref);
+    } else {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
     return navObjGetSlot(ctx, this_val, g_nav_dest_class_id, "__nd_index", jsInt(-1));
 }
 
@@ -8154,7 +8178,17 @@ fn navTransitionGetPromiseSlot(ctx: *JSContext, this_val: JSValue, key: [*:0]con
 
 @c fn qjs_nav_dest_brand_get_state(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    return navObjGetSlot(ctx, this_val, g_nav_dest_class_id, "__nd_state", jsUndefined());
+    if (webidlCheckBrand(ctx, this_val, g_nav_dest_class_id) == null) return jsException();
+    const raw = unsafe { JS_GetPropertyStr(ctx, this_val, "__nd_state") };
+    if (jsIsException(raw)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsUndefined();
+    }
+    if (jsIsUndefined(raw) || jsIsNull(raw)) {
+        return raw;
+    }
+    defer JS_FreeValue(ctx, raw);
+    return navCloneState(ctx, raw);
 }
 
 @c fn qjs_nav_precommit_ctrl_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

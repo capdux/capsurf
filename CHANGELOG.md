@@ -3782,3 +3782,10 @@
 - [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp) + [fetch_core_impl.cp](file:///data/dev/capsurf/src/js/impl/fetch_core_impl.cp) + [session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp)：`history.go(0)` reload 与 `isHistoryNavigation` 端到端透传（`fetch-event.https.html` **`29 -> 30/43`**；余下 8 条暴露 `frameHistory.go` `iframeEl is not defined`）。
 - [dom_parser_impl.cp](file:///data/dev/capsurf/src/js/impl/dom_parser_impl.cp)：`serializeHtmlAttrs` 补齐 `_isValue` 序列化。
 - **兄弟回归**：`trusted-types-reporting` **8/8**、`activeelement-after-focusing-same-site-iframe` **2/2**、`fetch-event-redirect` **56/56**、`intercept-history-{push,replace}State` **1/1** 零回归。
+
+## Phase 2946 (2026-12-28) — **🚀 `fetch-event.https.html` 飙升 `30 -> 39/43`！单轮 `+6 PASS / 0 回归`，`wpt-tier1` 达 `1,458 / 1,933 (75.43%)`**
+- [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)：修复 `frameHistory.go` 中 `iframeEl` 越界引用为 `win._frameElement` 并持久化 `method`/`body`/`headers`（`fetch-event.https.html` **`30 -> 39/43`**, `+9` 子测，全部 `isReloadNavigation` 与 `isHistoryNavigation` 满绿！）；`iiMakeIframeLocationFacade` 执行 `__capsurf_nav_run_intercept`（`intercept-detach-multiple.html` **1/1 PASS**）。
+- [index_boot_impl.cp](file:///data/dev/capsurf/src/js/impl/index_boot_impl.cp)：`qjs_ib_el_outer_html_get` 在无 `is` 内容属性时序列化 `_isValue`（`serializing-html-fragments-customized-builtins.html` **3/3 PASS**）。
+- [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp)：`qjs_nav_dest_brand_get_state` 返回 `navCloneState`、`qjs_nav_dest_get_index` 动态读取 `__nd_entry.__nhe_index`（`navigation-api/` **+4 PASS**：`navigate-destination-getState-back-forward`、`navigate-destination-getState-navigate`、`navigate-destination-dynamic-index`、`navigate-destination-after-detach`）。
+- [wtg_cache_popup.cp](file:///data/dev/capsurf/src/js/impl/wtg/wtg_cache_popup.cp)：`is_blank` 匹配 `"about:blank#..."`。
+- **兄弟回归**：`trusted-types-reporting` **8/8**、`activeelement-after-focusing-same-site-iframe` **2/2**、`fetch-event-redirect` **56/56**、`intercept-same-document-history-back` **1/1**、`intercept-popstate` **1/1** 零回归。

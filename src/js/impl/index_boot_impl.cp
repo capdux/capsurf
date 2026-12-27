@@ -1446,6 +1446,35 @@ fn ibLastIndexOfSubstr(hay: []const u8, needle: []const u8): usize? {
     return null;
 }
 
+fn ibHasIsContentAttr(ctx: *JSContext, el: JSValue): bool {
+    const has_fn = JS_GetPropertyStr(ctx, el, "hasAttribute");
+    defer JS_FreeValue(ctx, has_fn);
+    if (!JS_IsFunction(ctx, has_fn)) return false;
+    const is_k = jsNewString(ctx, "is");
+    defer JS_FreeValue(ctx, is_k);
+    let args: [1]JSValue = [is_k];
+    const res = JS_Call(ctx, has_fn, el, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    const b = jsToBool(ctx, res);
+    JS_FreeValue(ctx, res);
+    return b;
+}
+
+fn ibFindOpenTagNameEnd(raw: []const u8): usize? {
+    if (raw.len < 3 || raw[0] != '<') return null;
+    let i: usize = 1;
+    while (i < raw.len) : (i += 1) {
+        const ch = raw[i];
+        if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '>' || ch == '/') {
+            return i;
+        }
+    }
+    return null;
+}
+
 fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *OwnedBytes, val: []const u8)! {
     * = alloc;
     let i: usize = 0;
@@ -1630,16 +1659,54 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *OwnedBytes, val: []const 
         }
     }
 
+    let is_attr_buf = OwnedBytes.init(alloc);
+    if (is_html) {
+        const is_v = JS_GetPropertyStr(ctx, this_val, "_isValue");
+        if (jsIsException(is_v)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            defer JS_FreeValue(ctx, is_v);
+            if (!jsIsUndefined(is_v) && !jsIsNull(is_v) && !ibHasIsContentAttr(ctx, this_val)) {
+                let is_len: usize = 0;
+                const is_ptr = JS_ToCStringLen2(ctx, &is_len, is_v, 0);
+                if (is_ptr != null) {
+                    defer JS_FreeCString(ctx, is_ptr);
+                    if (is_len > 0) {
+                        const is_s = unsafe { is_ptr.?[0..is_len] };
+                        is_attr_buf.appendSlice(" is=\"") catch {};
+                        ibAppendEscapedAttr(alloc, &is_attr_buf, is_s) catch {};
+                        is_attr_buf.appendByte('"') catch {};
+                    }
+                }
+            }
+        }
+    }
+    const is_inject = is_attr_buf.asSlice();
+
     if (is_html && ibIsVoidOuterTag(tag)) {
         const suffix_len = 2 + tag.len + 1;
+        let base = raw;
         if (raw.len >= suffix_len) {
             const tail = raw[raw.len - suffix_len .. raw.len];
             if (tail[0] == '<' && tail[1] == '/' && tail[tail.len - 1] == '>' &&
                 ibAsciiEqlIgnoreCase(tail[2 .. 2 + tag.len], tag)) {
-                const trimmed = jsNewString(ctx, raw[0 .. raw.len - suffix_len]);
-                JS_FreeValue(ctx, raw_val);
-                return trimmed;
+                base = raw[0 .. raw.len - suffix_len];
             }
+        }
+        if (is_inject.len > 0) {
+            if (name_end := ibFindOpenTagNameEnd(base)) {
+                let out = OwnedBytes.init(alloc);
+                out.appendSlice(base[0..name_end]) catch return raw_val;
+                out.appendSlice(is_inject) catch return raw_val;
+                out.appendSlice(base[name_end..base.len]) catch return raw_val;
+                JS_FreeValue(ctx, raw_val);
+                return jsNewString(ctx, out.asSlice());
+            }
+        }
+        if (base.len != raw.len) {
+            const trimmed = jsNewString(ctx, base);
+            JS_FreeValue(ctx, raw_val);
+            return trimmed;
         }
         return raw_val;
     }
@@ -1655,7 +1722,17 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *OwnedBytes, val: []const 
                     const ih = JS_GetPropertyStr(ctx, this_val, "innerHTML");
                     defer JS_FreeValue(ctx, ih);
                     let out = OwnedBytes.init(alloc);
-                    out.appendSlice(raw[0 .. gt + 1]) catch return raw_val;
+                    if (is_inject.len > 0) {
+                        if (name_end := ibFindOpenTagNameEnd(raw[0 .. gt + 1])) {
+                            out.appendSlice(raw[0..name_end]) catch return raw_val;
+                            out.appendSlice(is_inject) catch return raw_val;
+                            out.appendSlice(raw[name_end .. gt + 1]) catch return raw_val;
+                        } else {
+                            out.appendSlice(raw[0 .. gt + 1]) catch return raw_val;
+                        }
+                    } else {
+                        out.appendSlice(raw[0 .. gt + 1]) catch return raw_val;
+                    }
                     if (jsToBool(ctx, ih)) {
                         if (ih_s := ibToOwnedSlice(ctx, alloc, ih) catch null) {
                             out.appendSlice(ih_s) catch {};
@@ -1667,6 +1744,17 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *OwnedBytes, val: []const 
                     return jsNewString(ctx, out.asSlice());
                 }
             }
+        }
+    }
+
+    if (is_inject.len > 0) {
+        if (name_end := ibFindOpenTagNameEnd(raw)) {
+            let out = OwnedBytes.init(alloc);
+            out.appendSlice(raw[0..name_end]) catch return raw_val;
+            out.appendSlice(is_inject) catch return raw_val;
+            out.appendSlice(raw[name_end..raw.len]) catch return raw_val;
+            JS_FreeValue(ctx, raw_val);
+            return jsNewString(ctx, out.asSlice());
         }
     }
 
