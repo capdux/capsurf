@@ -90,6 +90,7 @@ import {
     elementNativeRemoveAttr,
     elementNativeHasAttr,
 } from "./element_core_impl.cp";
+import { ttRequireAttrValue } from "./trusted_types_impl.cp";
 
 @c {
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
@@ -2814,7 +2815,10 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
 
 @c fn qjs_script_src_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const raw_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const v = ttRequireAttrValue(ctx, "SCRIPT", "src", raw_val);
+    if (jsIsException(v)) return jsException();
+    defer JS_FreeValue(ctx, v);
     return htmlReflectSetStr(ctx, this_val, "src", v);
 }
 

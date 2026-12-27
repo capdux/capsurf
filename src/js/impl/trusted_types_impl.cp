@@ -312,6 +312,8 @@ fn ttIsEventHandlerAttr(attr: []const u8): bool {
         ttEql(rest, "focusin") ||
         ttEql(rest, "focusout") ||
         ttEql(rest, "formdata") ||
+        ttEql(rest, "fullscreenchange") ||
+        ttEql(rest, "fullscreenerror") ||
         ttEql(rest, "gotpointercapture") ||
         ttEql(rest, "hashchange") ||
         ttEql(rest, "input") ||
@@ -1237,7 +1239,22 @@ pub fn ttRequireHtml(ctx: *JSContext, val: JSValue, sink_name: []const u8): JSVa
 }
 
 pub fn ttRequireAttrValue(ctx: *JSContext, elem_tag: []const u8, attr_name: []const u8, val: JSValue): JSValue {
+    return ttRequireAttrValueNS(ctx, elem_tag, HTML_NAMESPACE, attr_name, "", val);
+}
+
+pub fn ttRequireAttrValueNS(ctx: *JSContext, elem_tag: []const u8, elem_ns: []const u8, attr_name: []const u8, attr_ns: []const u8, val: JSValue): JSValue {
     if (elem_tag.len > 256 || attr_name.len > 256) {
+        return JS_DupValue(ctx, val);
+    }
+    const is_html = ttEql(elem_ns, HTML_NAMESPACE);
+    const is_svg = ttEql(elem_ns, SVG_NAMESPACE);
+    const is_mathml = ttEql(elem_ns, MATHML_NAMESPACE);
+    if (!is_html && !is_svg && !is_mathml) {
+        return JS_DupValue(ctx, val);
+    }
+    const attr_ns_is_empty = attr_ns.len == 0;
+    const attr_ns_is_xlink = ttEql(attr_ns, XLINK_NAMESPACE);
+    if (!attr_ns_is_empty && !attr_ns_is_xlink) {
         return JS_DupValue(ctx, val);
     }
     let tag_buf: [256]u8 = [0; 256];
@@ -1245,7 +1262,7 @@ pub fn ttRequireAttrValue(ctx: *JSContext, elem_tag: []const u8, attr_name: []co
     const tag = ttSliceToAsciiLower(elem_tag, &tag_buf);
     const attr = ttSliceToAsciiLower(attr_name, &attr_buf);
 
-    const expected_type = ttLookupAttributeType(tag, attr, true, false, false, true, false) ?? return JS_DupValue(ctx, val);
+    const expected_type = ttLookupAttributeType(tag, attr, is_html, is_svg, is_mathml, attr_ns_is_empty, attr_ns_is_xlink) ?? return JS_DupValue(ctx, val);
 
     if (g_trusted_type_policy_factory_class_id == 0) {
         return JS_DupValue(ctx, val);

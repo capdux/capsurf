@@ -68,6 +68,7 @@ import {
     webidlDefineToStringTag,
     webidlDefineConstant,
 } from "../webidl_runtime.cp";
+import { ttRequireHtml } from "./trusted_types_impl.cp";
 
 pub let g_abstract_range_class_id: u32 = 0;
 pub let g_static_range_class_id: u32 = 0;
@@ -2501,6 +2502,10 @@ fn cfMaybeDemandFontOutlines(ctx: *JSContext, global: JSValue, ctx_tag: []const 
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'createContextualFragment' on 'Range': 1 argument required, but only 0 present.");
     }
+    const raw_val = unsafe { argv[0] };
+    const markup_val = ttRequireHtml(ctx, raw_val, "Range createContextualFragment");
+    if (jsIsException(markup_val)) return jsException();
+    defer JS_FreeValue(ctx, markup_val);
     const data = unsafe { @as(*RangeData, @ptrCast(ptr.?)) };
 
     const global = JS_GetGlobalObject(ctx);
@@ -2599,7 +2604,6 @@ fn cfMaybeDemandFontOutlines(ctx: *JSContext, global: JSValue, ctx_tag: []const 
         depth = 1;
     }
 
-    let markup_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     let markup_str_val = if (jsIsNull(markup_val)) jsNewString(ctx, "null") else JS_DupValue(ctx, markup_val);
     defer JS_FreeValue(ctx, markup_str_val);
 

@@ -69,7 +69,7 @@ import {
     webidlThrowDOMException,
     webidlDefineMethod,
 } from "../webidl_runtime.cp";
-import { ttRequireHtml, ttRequireAttrValue } from "./trusted_types_impl.cp";
+import { ttRequireHtml, ttRequireAttrValue, ttRequireAttrValueNS } from "./trusted_types_impl.cp";
 
 let g_element_core_state_class_id: u32 = 0;
 
@@ -977,7 +977,15 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
             elem_tag_ob = et_ob;
         }
     }
-    const checked_val = ttRequireAttrValue(ctx, elem_tag_ob.asSlice(), key, val_arg);
+    const elem_ns_v = JS_GetPropertyStr(ctx, this_val, "namespaceURI");
+    defer JS_FreeValue(ctx, elem_ns_v);
+    let elem_ns_ob = OwnedBytes.init(alloc);
+    if (elem_ns_v.tag == JS_TAG_STRING) {
+        if (en_ob := jsValToAllocSlice(ctx, elem_ns_v, alloc)) {
+            elem_ns_ob = en_ob;
+        }
+    }
+    const checked_val = ttRequireAttrValueNS(ctx, elem_tag_ob.asSlice(), elem_ns_ob.asSlice(), key, "", val_arg);
     if (jsIsException(checked_val)) return jsException();
     defer JS_FreeValue(ctx, checked_val);
     const val_str_ob = jsValToAllocSlice(ctx, checked_val, alloc) orelse return jsException();
@@ -1625,7 +1633,21 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     if (colon_i := std.mem.indexOfScalar(u8, qname, ':')) {
         attr_local = qname[colon_i + 1 ..];
     }
-    const checked_val = ttRequireAttrValue(ctx, elem_tag_ob.asSlice(), attr_local, val_arg);
+    const elem_ns_v = JS_GetPropertyStr(ctx, this_val, "namespaceURI");
+    defer JS_FreeValue(ctx, elem_ns_v);
+    let elem_ns_ob = OwnedBytes.init(alloc);
+    if (elem_ns_v.tag == JS_TAG_STRING) {
+        if (en_ob := jsValToAllocSlice(ctx, elem_ns_v, alloc)) {
+            elem_ns_ob = en_ob;
+        }
+    }
+    let attr_ns_ob = OwnedBytes.init(alloc);
+    if (!jsIsNull(ns_arg) && !jsIsUndefined(ns_arg)) {
+        if (an_ob := jsValToAllocSlice(ctx, ns_arg, alloc)) {
+            attr_ns_ob = an_ob;
+        }
+    }
+    const checked_val = ttRequireAttrValueNS(ctx, elem_tag_ob.asSlice(), elem_ns_ob.asSlice(), attr_local, attr_ns_ob.asSlice(), val_arg);
     if (jsIsException(checked_val)) return jsException();
     defer JS_FreeValue(ctx, checked_val);
     const val_str_ob = jsValToAllocSlice(ctx, checked_val, alloc) orelse return jsException();

@@ -2225,3 +2225,6 @@
 
 ### Phase 2848 (2026-12-27) — **`ttRequireAttrValue` + `ownerDocument` focus（`+120` subtests，`51/51 = 1,424/1,424` 零回归）**
 - `setAttribute`/`setAttributeNS` 接入 `ttRequireAttrValue` 立即新增 `+120` subtests、`+3` `trusted-types/` PASS（`89/213 = 41.8%`）；`qjs_he_focus`/`qjs_he_blur` 改优先 `ownerDocument` 修复 `activeElement:IFRAME`。`wpt-tier1` 达 **`862 / 1,933 (44.59%)`**。
+
+### Phase 2849 (2026-12-27) — **`trusted-types/` `91/213 (42.7%)`（单批 `+134` subtests，`51/51 = 1,424/1,424` 零回归）**
+- `setAttribute`/`setAttributeNS` 改用 `ttRequireAttrValueNS` 传入真实元素/属性命名空间并补齐 `fullscreenchange`/`fullscreenerror`，叠加 `srcdoc`/`script.src`/`createContextualFragment` 三大 sink，一举将 `trusted-types/` subtests 拉升至 **`825/1,650 (50.0%)`**。

@@ -89,6 +89,7 @@ import {
     htmlReflectGetBool,
     htmlReflectSetBool,
 } from "./html_reflect_impl.cp";
+import { ttRequireHtml } from "./trusted_types_impl.cp";
 
 @c {
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
@@ -8588,7 +8589,10 @@ fn iiIsCrossOriginIframe(ctx: *JSContext, iframe_el: JSValue): bool {
 
 @c fn qjs_iframe_srcdoc_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!iiRequireIframeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const raw_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const v = ttRequireHtml(ctx, raw_val, "HTMLIFrameElement srcdoc");
+    if (jsIsException(v)) return jsException();
+    defer JS_FreeValue(ctx, v);
     const alloc = std.heap.c_allocator;
     const s = iiToSliceAlloc(ctx, v, alloc) orelse return jsException();
     defer unsafe { alloc.free(s); }

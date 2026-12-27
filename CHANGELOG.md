@@ -3629,3 +3629,8 @@
 - [trusted_types_impl.cp](file:///data/dev/capsurf/src/js/impl/trusted_types_impl.cp) + [element_core_impl.cp](file:///data/dev/capsurf/src/js/impl/element_core_impl.cp)：新增并导出 `ttRequireAttrValue`，同时接入 `setAttribute` 与 `setAttributeNS`（`trusted-types` + `focus` subtests **`571 -> 691`, `+120`**，`trusted-types/` **`86 -> 89/213`**）。
 - [html_element_impl.cp](file:///data/dev/capsurf/src/js/impl/html_element_impl.cp)：`qjs_he_focus`/`qjs_he_blur` 优先读写 `this_val.ownerDocument`（修复 `iframe.focus()` 后 `document.activeElement` 仍为 `BODY`）。
 - 回归门禁（`WPT_THREADS=4`, `2.0s`）：`custom-elements/` (`17/17 = 148/148`)、`html/dom/idlharness.any.html` (`1/1 = 808/808`)、`domparsing/` (`33/33 = 468/468`)，合计 **`51/51 = 1,424/1,424` 零回归**。
+
+## Phase 2849 (2026-12-27) — 🚀 **`trusted-types/` 再涨 `+134` subtests / `+2` 全绿（`91/213 = 42.7%`，`wpt-tier1` 达 `864 / 1,933 = 44.70%`）**
+- [trusted_types_impl.cp](file:///data/dev/capsurf/src/js/impl/trusted_types_impl.cp) + [element_core_impl.cp](file:///data/dev/capsurf/src/js/impl/element_core_impl.cp)：新增 `ttRequireAttrValueNS` 并在 `setAttribute`/`setAttributeNS` 传入真实 `elem_ns`/`attr_ns`，补齐 `fullscreenchange`/`fullscreenerror` 事件处理器。
+- [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)、[html_classes_batch2_impl.cp](file:///data/dev/capsurf/src/js/impl/html_classes_batch2_impl.cp)、[range_impl.cp](file:///data/dev/capsurf/src/js/impl/range_impl.cp)：接入 `HTMLIFrameElement.srcdoc`、`HTMLScriptElement.src`、`Range.createContextualFragment`。
+- 实测验收：`trusted-types/` **`89 -> 91/213`（`42.7%`）**，subtests **`691 -> 825 / 1,650`（`+134`）**，**`wpt-tier1` 达 `864 / 1,933`（`44.70%`，较首扫 `+90 PASS`）**；回归门禁 **`51/51 = 1,424/1,424`（`2.05s`）零回归**。
