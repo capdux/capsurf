@@ -2045,6 +2045,68 @@ fn ncHideNoncesInSubtree(ctx: *JSContext, node: JSValue, depth: u32) {
     }
 }
 
+fn ncUpgradeScopedInSubtree(ctx: *JSContext, node: JSValue, depth: i32) {
+    if (depth > 64 || node.tag != JS_TAG_OBJECT || jsIsNull(node)) return;
+    const nt = getNodeType(ctx, node);
+    if (nt == ELEMENT_NODE) {
+        const has_cer_v = JS_GetPropertyStr(ctx, node, "_hasCustomElementRegistry");
+        let has_explicit = false;
+        if (jsIsException(has_cer_v)) {
+            clearPendingException(ctx);
+        } else {
+            has_explicit = jsToBool(ctx, has_cer_v);
+            JS_FreeValue(ctx, has_cer_v);
+        }
+        if (has_explicit) {
+            const reg = JS_GetPropertyStr(ctx, node, "_customElementRegistry");
+            if (jsIsException(reg)) {
+                clearPendingException(ctx);
+            } else if (reg.tag == JS_TAG_OBJECT && !jsIsNull(reg)) {
+                const g = JS_GetGlobalObject(ctx);
+                const gce = JS_GetPropertyStr(ctx, g, "customElements");
+                const is_global = jsSameObject(reg, gce);
+                JS_FreeValue(ctx, gce);
+                JS_FreeValue(ctx, g);
+                if (!is_global) {
+                    const up_fn = JS_GetPropertyStr(ctx, reg, "upgrade");
+                    if (JS_IsFunction(ctx, up_fn)) {
+                        let uargs: [1]JSValue = [node];
+                        const ur = unsafe { JS_Call(ctx, up_fn, reg, 1, @ptrCast(&uargs[0])) };
+                        if (jsIsException(ur)) clearPendingException(ctx) else JS_FreeValue(ctx, ur);
+                    }
+                    JS_FreeValue(ctx, up_fn);
+                }
+            }
+            JS_FreeValue(ctx, reg);
+        }
+    }
+    const sr = JS_GetPropertyStr(ctx, node, "_shadowRoot");
+    if (sr.tag == JS_TAG_OBJECT && !jsIsNull(sr)) {
+        ncUpgradeScopedInSubtree(ctx, sr, depth + 1);
+    }
+    JS_FreeValue(ctx, sr);
+    let kids = JS_GetPropertyStr(ctx, node, "childNodes");
+    if (kids.tag != JS_TAG_OBJECT || getArrayLength(ctx, kids) == 0) {
+        const alt = JS_GetPropertyStr(ctx, node, "_children");
+        if (alt.tag == JS_TAG_OBJECT && getArrayLength(ctx, alt) > 0) {
+            JS_FreeValue(ctx, kids);
+            kids = alt;
+        } else {
+            JS_FreeValue(ctx, alt);
+        }
+    }
+    if (kids.tag == JS_TAG_OBJECT) {
+        const klen = getArrayLength(ctx, kids);
+        let i: i32 = 0;
+        while (i < klen) : (i += 1) {
+            const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
+            ncUpgradeScopedInSubtree(ctx, k, depth + 1);
+            JS_FreeValue(ctx, k);
+        }
+    }
+    JS_FreeValue(ctx, kids);
+}
+
 fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connected: bool, will_be_connected: bool, doc_changed: bool) {
     const nt = getNodeType(ctx, child);
     const alloc = std.heap.c_allocator;
@@ -2069,6 +2131,7 @@ fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connect
         callGlobal1(ctx, "executeConnectedScripts", child);
         if (will_be_connected && (!was_connected || doc_changed)) {
             callGlobal1(ctx, "notifyConnectedCustomElements", child);
+            ncUpgradeScopedInSubtree(ctx, child, 0);
         }
         if (will_be_connected || nodeIsConnected(ctx, child)) {
             ncHideNoncesInSubtree(ctx, child, 0);
@@ -2649,7 +2712,10 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
                 callGlobal1(ctx, "executeConnectedScripts", k);
             }
             for (k of saved.items) {
-                if (will_be_conn) callGlobal1(ctx, "notifyConnectedCustomElements", k);
+                if (will_be_conn) {
+                    callGlobal1(ctx, "notifyConnectedCustomElements", k);
+                    ncUpgradeScopedInSubtree(ctx, k, 0);
+                }
                 if (getNodeType(ctx, k) == ELEMENT_NODE && nodeIsConnected(ctx, k)) {
                     if (tag := getLowerTagName(ctx, k, alloc)) {
                         if (std.mem.eql(u8, tag, "iframe") || std.mem.eql(u8, tag, "frame")) {
@@ -2709,6 +2775,7 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
             callGlobal1(ctx, "executeConnectedScripts", child);
             if (will_be_connected && (!was_connected || doc_changed)) {
                 callGlobal1(ctx, "notifyConnectedCustomElements", child);
+                ncUpgradeScopedInSubtree(ctx, child, 0);
             }
         }
         return JS_DupValue(ctx, child);
@@ -2871,7 +2938,10 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
                 callGlobal1(ctx, "executeConnectedScripts", k);
             }
             for (k of saved.items) {
-                if (will_be_conn) callGlobal1(ctx, "notifyConnectedCustomElements", k);
+                if (will_be_conn) {
+                    callGlobal1(ctx, "notifyConnectedCustomElements", k);
+                    ncUpgradeScopedInSubtree(ctx, k, 0);
+                }
             }
         }
         return JS_DupValue(ctx, new_child);
@@ -3802,6 +3872,54 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
                 }
             }
         }
+        let has_node_cer = false;
+        let node_cer = jsNull();
+        const n_has_cer_v = JS_GetPropertyStr(ctx, node, "_hasCustomElementRegistry");
+        if (jsIsException(n_has_cer_v)) {
+            clearPendingException(ctx);
+        } else {
+            if (jsToBool(ctx, n_has_cer_v)) {
+                has_node_cer = true;
+                let cval = JS_GetPropertyStr(ctx, node, "_customElementRegistry");
+                if (jsIsException(cval)) {
+                    clearPendingException(ctx);
+                    cval = jsNull();
+                } else if (jsIsUndefined(cval)) {
+                    JS_FreeValue(ctx, cval);
+                    cval = jsNull();
+                }
+                node_cer = cval;
+            }
+            JS_FreeValue(ctx, n_has_cer_v);
+        }
+        if (!has_node_cer) {
+            const n_root = callMethod0(ctx, node, "getRootNode");
+            if (!jsIsException(n_root) && n_root.tag == JS_TAG_OBJECT && !jsIsNull(n_root)) {
+                const r_has_cer_v = JS_GetPropertyStr(ctx, n_root, "_hasCustomElementRegistry");
+                if (jsIsException(r_has_cer_v)) {
+                    clearPendingException(ctx);
+                } else {
+                    if (jsToBool(ctx, r_has_cer_v)) {
+                        has_node_cer = true;
+                        let cval = JS_GetPropertyStr(ctx, n_root, "_customElementRegistry");
+                        if (jsIsException(cval)) {
+                            clearPendingException(ctx);
+                            cval = jsNull();
+                        } else if (jsIsUndefined(cval)) {
+                            JS_FreeValue(ctx, cval);
+                            cval = jsNull();
+                        }
+                        node_cer = cval;
+                    }
+                    JS_FreeValue(ctx, r_has_cer_v);
+                }
+            } else if (jsIsException(n_root)) {
+                clearPendingException(ctx);
+            }
+            JS_FreeValue(ctx, n_root);
+        }
+        defer JS_FreeValue(ctx, node_cer);
+
         let clone = jsNull();
         if (is_empty_ns && (is_via_ns || is_xml_owned || is_non_html_doc)) {
             clone = callMethod2(ctx, doc, "createElementNS", jsNull(), qname);
@@ -3810,12 +3928,23 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
         } else {
             const tag = getLowerTagName(ctx, node, alloc);
             const tag_val = if (t := tag) jsNewString(ctx, t) else JS_DupValue(ctx, qname);
-            clone = callMethod1(ctx, doc, "createElement", tag_val);
+            if (has_node_cer) {
+                const ce_opts = JS_NewObject(ctx);
+                * = JS_SetPropertyStr(ctx, ce_opts, "customElementRegistry", JS_DupValue(ctx, node_cer));
+                clone = callMethod2(ctx, doc, "createElement", tag_val, ce_opts);
+                JS_FreeValue(ctx, ce_opts);
+            } else {
+                clone = callMethod1(ctx, doc, "createElement", tag_val);
+            }
             JS_FreeValue(ctx, tag_val);
         }
         if (clone.tag != JS_TAG_OBJECT) {
             JS_FreeValue(ctx, clone);
             return JS_DupValue(ctx, node);
+        }
+        if (has_node_cer) {
+            * = JS_DefinePropertyValueStr(ctx, clone, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            * = JS_DefinePropertyValueStr(ctx, clone, "_customElementRegistry", JS_DupValue(ctx, node_cer), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         }
 
         const attrs = JS_GetPropertyStr(ctx, node, "attributes");

@@ -347,7 +347,9 @@ fn fsRequireParentNodeBrand(ctx: *JSContext, this_val: JSValue): bool {
     if (fsHasOwnPropStr(ctx, this_val, "constructor")) return false;
     const nt = fsGetIntProp(ctx, this_val, "nodeType", 0);
     if (nt == DOCUMENT_FRAGMENT_NODE) {
-        return fsHasOwnPropStr(ctx, this_val, "_children");
+        return fsHasOwnPropStr(ctx, this_val, "_children") ||
+            fsHasOwnPropStr(ctx, this_val, "_nid") ||
+            fsHasOwnPropStr(ctx, this_val, "_id");
     }
     return nt == ELEMENT_NODE || nt == DOCUMENT_NODE;
 }

@@ -89,6 +89,8 @@ import { ttRequireScriptUrl } from "./trusted_types_impl.cp";
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
     fn JS_SetProperty(ctx: *JSContext, this_obj: JSValue, prop: u32, val: JSValue): i32;
     fn JS_HasProperty(ctx: *JSContext, this_obj: JSValue, prop: u32): i32;
+    fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
+    fn JS_IsSameValue(ctx: *JSContext, op1: JSValue, op2: JSValue): bool;
 }
 
 let g_nav_next_entry_uid: u64 = 1;
@@ -3104,12 +3106,38 @@ fn navMakeRejectedResultWithExc(ctx: *JSContext, nav_obj: JSValue, exc: JSValue)
     return navMakeResultPair(ctx, realm_g, p1, p2);
 }
 
+fn navIsInstanceOfGlobal(ctx: *JSContext, val: JSValue, g: JSValue, ctor_name: [*:0]const u8): bool {
+    const ctor = unsafe { JS_GetPropertyStr(ctx, g, ctor_name) };
+    if (jsIsException(ctor)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    const is_inst = if (JS_IsFunction(ctx, ctor)) unsafe { JS_IsInstanceOf(ctx, val, ctor) } else 0;
+    JS_FreeValue(ctx, ctor);
+    if (is_inst < 0) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    return is_inst > 0;
+}
+
+fn navIsUnserializableStream(ctx: *JSContext, val: JSValue, g: JSValue): bool {
+    if (val.tag != JS_TAG_OBJECT) return false;
+    if (navIsInstanceOfGlobal(ctx, val, g, "WritableStream")) return true;
+    if (navIsInstanceOfGlobal(ctx, val, g, "ReadableStream")) return true;
+    if (navIsInstanceOfGlobal(ctx, val, g, "TransformStream")) return true;
+    return false;
+}
+
 fn navCloneState(ctx: *JSContext, val: JSValue): JSValue {
     if (jsIsUndefined(val) || jsIsNull(val)) {
         return JS_DupValue(ctx, val);
     }
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
+    if (navIsUnserializableStream(ctx, val, g)) {
+        return webidlThrowDOMException(ctx, "Value cannot be cloned.", "DataCloneError");
+    }
     const sc_fn = unsafe { JS_GetPropertyStr(ctx, g, "structuredClone") };
     if (jsIsException(sc_fn)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
@@ -3393,6 +3421,17 @@ fn navDispatchCurrentEntryChange(ctx: *JSContext, nav_obj: JSValue, nav_type: JS
     }
     defer JS_FreeValue(ctx, ev);
     unsafe { * = JS_SetPropertyStr(ctx, ev, "_isTrusted", jsBool(true)); }
+    const trusted_dispatch_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_dispatchTrustedEvent") };
+    if (!jsIsException(trusted_dispatch_fn) && JS_IsFunction(ctx, trusted_dispatch_fn)) {
+        defer JS_FreeValue(ctx, trusted_dispatch_fn);
+        let dargs: [2]JSValue = [nav_obj, ev];
+        const r = unsafe { JS_Call(ctx, trusted_dispatch_fn, jsUndefined(), 2, @ptrCast(&dargs[0])) };
+        if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r);
+        return;
+    }
+    if (jsIsException(trusted_dispatch_fn)) JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, trusted_dispatch_fn);
     const dispatch_fn = unsafe { JS_GetPropertyStr(ctx, nav_obj, "dispatchEvent") };
     defer JS_FreeValue(ctx, dispatch_fn);
     if (!JS_IsFunction(ctx, dispatch_fn)) return;
@@ -6021,6 +6060,21 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
     unsafe {
         * = JS_DefinePropertyValueStr(ctx, this_val, "__nav_activation", JS_DupValue(ctx, act), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     }
+    const realm_g = navGetRealmGlobal(ctx, this_val);
+    if (!jsIsException(realm_g) && realm_g.tag == JS_TAG_OBJECT) {
+        const cur_doc = unsafe { JS_GetPropertyStr(ctx, realm_g, "document") };
+        if (!jsIsException(cur_doc) && cur_doc.tag == JS_TAG_OBJECT) {
+            unsafe {
+                * = JS_DefinePropertyValueStr(ctx, this_val, "__nav_act_doc", cur_doc, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            }
+        } else {
+            if (jsIsException(cur_doc)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, cur_doc);
+        }
+    } else if (jsIsException(realm_g)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    JS_FreeValue(ctx, realm_g);
     return act;
 }
 
@@ -6068,20 +6122,30 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
     const prev_entry = unsafe { JS_GetPropertyUint32(ctx, entries, @intCast(cur_idx)) };
     defer JS_FreeValue(ctx, prev_entry);
 
+    const prev_is_initial_blank = navIsInitialAboutBlank(ctx, prev_entry);
+    let effective_nt = nt_slice;
+    let effective_nt_val = JS_DupValue(ctx, nt_val);
+    defer JS_FreeValue(ctx, effective_nt_val);
+    if (std.mem.eql(u8, effective_nt, "push") && cur_idx == 0 && prev_is_initial_blank) {
+        effective_nt = "replace";
+        JS_FreeValue(ctx, effective_nt_val);
+        effective_nt_val = jsNewString(ctx, "replace");
+    }
+
     let dest_key = jsNewString(ctx, "");
     let dest_id = jsNewString(ctx, "");
     defer {
         JS_FreeValue(ctx, dest_key);
         JS_FreeValue(ctx, dest_id);
     }
-    if (std.mem.eql(u8, nt_slice, "push")) {
+    if (std.mem.eql(u8, effective_nt, "push")) {
         let kb: [64]u8 = [0; 64];
         let ib: [64]u8 = [0; 64];
         JS_FreeValue(ctx, dest_key);
         JS_FreeValue(ctx, dest_id);
         dest_key = jsNewString(ctx, navNextUid("nav-key", kb[0..]));
         dest_id = jsNewString(ctx, navNextUid("nav-id", ib[0..]));
-    } else if (std.mem.eql(u8, nt_slice, "replace")) {
+    } else if (std.mem.eql(u8, effective_nt, "replace")) {
         const pk = unsafe { JS_GetPropertyStr(ctx, prev_entry, "__nhe_key") };
         if (!jsIsException(pk) && !jsIsUndefined(pk)) {
             JS_FreeValue(ctx, dest_key);
@@ -6093,7 +6157,7 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
         let ib: [64]u8 = [0; 64];
         JS_FreeValue(ctx, dest_id);
         dest_id = jsNewString(ctx, navNextUid("nav-id", ib[0..]));
-    } else if (std.mem.eql(u8, nt_slice, "traverse")) {
+    } else if (std.mem.eql(u8, effective_nt, "traverse")) {
         if (target_idx < 0 || @as(u32, @intCast(target_idx)) >= entries_len) {
             return jsUndefined();
         }
@@ -6121,13 +6185,13 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
     defer JS_FreeValue(ctx, g);
     const ne_ctor = unsafe { JS_GetPropertyStr(ctx, g, "NavigateEvent") };
     if (JS_IsFunction(ctx, ne_ctor)) {
-        const dest_idx: i32 = if (std.mem.eql(u8, nt_slice, "push")) cur_idx + 1 else if (std.mem.eql(u8, nt_slice, "replace")) cur_idx else target_idx;
+        const dest_idx: i32 = if (std.mem.eql(u8, effective_nt, "push")) cur_idx + 1 else if (std.mem.eql(u8, effective_nt, "replace")) cur_idx else target_idx;
         const dest = navCreateDest(ctx, url_val, dest_key, dest_id, dest_idx, true, state_val);
         if (!jsIsException(dest)) {
             const init_obj = JS_NewObject(ctx);
             unsafe {
                 * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(true));
-                * = JS_SetPropertyStr(ctx, init_obj, "navigationType", JS_DupValue(ctx, nt_val));
+                * = JS_SetPropertyStr(ctx, init_obj, "navigationType", JS_DupValue(ctx, effective_nt_val));
                 * = JS_SetPropertyStr(ctx, init_obj, "destination", dest);
                 * = JS_SetPropertyStr(ctx, init_obj, "canIntercept", jsBool(true));
                 * = JS_SetPropertyStr(ctx, init_obj, "userInitiated", jsBool(false));
@@ -6166,7 +6230,7 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
 
     let committed_entry = JS_DupValue(ctx, prev_entry);
     defer JS_FreeValue(ctx, committed_entry);
-    if (std.mem.eql(u8, nt_slice, "push")) {
+    if (std.mem.eql(u8, effective_nt, "push")) {
         const new_arr = JS_NewArray(ctx);
         let i: i32 = 0;
         while (i <= cur_idx) : (i += 1) {
@@ -6187,7 +6251,7 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
             JS_FreeValue(ctx, JS_GetException(ctx));
             JS_FreeValue(ctx, new_arr);
         }
-    } else if (std.mem.eql(u8, nt_slice, "replace")) {
+    } else if (std.mem.eql(u8, effective_nt, "replace")) {
         unsafe { * = JS_DefinePropertyValueStr(ctx, prev_entry, "__nhe_index", jsInt(-1), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
         const new_entry = navCreateEntry(ctx, nav_obj, url_val, dest_key, dest_id, cur_idx, true, state_val);
         if (!jsIsException(new_entry)) {
@@ -6200,7 +6264,7 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
         } else {
             JS_FreeValue(ctx, JS_GetException(ctx));
         }
-    } else if (std.mem.eql(u8, nt_slice, "traverse")) {
+    } else if (std.mem.eql(u8, effective_nt, "traverse")) {
         JS_FreeValue(ctx, committed_entry);
         committed_entry = unsafe { JS_GetPropertyUint32(ctx, entries, @intCast(target_idx)) };
         unsafe {
@@ -6208,11 +6272,61 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
         }
     }
 
-    if (std.mem.eql(u8, nt_slice, "traverse")) {
+    // Update navigation.activation for cross-document navigations (push/replace/traverse).
+    // Same-document history.pushState/replaceState keep the same document object.
+    if (std.mem.eql(u8, effective_nt, "push") || std.mem.eql(u8, effective_nt, "replace") || std.mem.eql(u8, effective_nt, "traverse")) {
+        const realm_g = navGetRealmGlobal(ctx, nav_obj);
+        let cur_doc = jsUndefined();
+        if (!jsIsException(realm_g) && realm_g.tag == JS_TAG_OBJECT) {
+            cur_doc = unsafe { JS_GetPropertyStr(ctx, realm_g, "document") };
+            if (jsIsException(cur_doc)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                cur_doc = jsUndefined();
+            }
+        } else if (jsIsException(realm_g)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+        JS_FreeValue(ctx, realm_g);
+        defer JS_FreeValue(ctx, cur_doc);
+
+        let last_doc = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_act_doc") };
+        if (jsIsException(last_doc)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            last_doc = jsUndefined();
+        }
+        defer JS_FreeValue(ctx, last_doc);
+
+        const is_same_doc_sync = !prev_is_initial_blank && cur_doc.tag == JS_TAG_OBJECT && last_doc.tag == JS_TAG_OBJECT && unsafe { JS_IsSameValue(ctx, cur_doc, last_doc) };
+        if (!is_same_doc_sync) {
+            let prev_url = unsafe { JS_GetPropertyStr(ctx, prev_entry, "__nhe_url") };
+            if (jsIsException(prev_url)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                prev_url = jsNewString(ctx, "");
+            }
+            const same_origin = !prev_is_initial_blank && navIsSameOriginUrl(ctx, prev_url, url_val);
+            JS_FreeValue(ctx, prev_url);
+            const act_from = if (same_origin) prev_entry else jsNull();
+            const act = navCreateActivation(ctx, committed_entry, act_from, effective_nt_val);
+            if (!jsIsException(act)) {
+                unsafe {
+                    * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_activation", act, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                }
+            } else {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+            if (cur_doc.tag == JS_TAG_OBJECT) {
+                unsafe {
+                    * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_act_doc", JS_DupValue(ctx, cur_doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                }
+            }
+        }
+    }
+
+    if (std.mem.eql(u8, effective_nt, "traverse")) {
         const task_obj = JS_NewObject(ctx);
         unsafe {
             * = JS_SetPropertyStr(ctx, task_obj, "nav", JS_DupValue(ctx, nav_obj));
-            * = JS_SetPropertyStr(ctx, task_obj, "nt", JS_DupValue(ctx, nt_val));
+            * = JS_SetPropertyStr(ctx, task_obj, "nt", JS_DupValue(ctx, effective_nt_val));
             * = JS_SetPropertyStr(ctx, task_obj, "from", JS_DupValue(ctx, prev_entry));
         }
         let fd: [1]JSValue = [task_obj];
@@ -6242,7 +6356,7 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
             JS_FreeValue(ctx, JS_GetException(ctx));
         }
     } else {
-        navDispatchCurrentEntryChange(ctx, nav_obj, nt_val, prev_entry);
+        navDispatchCurrentEntryChange(ctx, nav_obj, effective_nt_val, prev_entry);
     }
     return jsUndefined();
 }

@@ -1226,6 +1226,22 @@ fn makeNavigationTimingInstance(ctx: *JSContext, name: []const u8, nav_type: []c
     data.initiator_type = dupeBytesC("navigation");
     data.next_hop_protocol = dupeBytesC("http/1.1");
     data.nav_type = dupeBytesC(nav_type);
+    data.start_time = 0.0;
+    data.fetch_start = 0.0;
+    data.domain_lookup_start = 0.0;
+    data.domain_lookup_end = 0.0;
+    data.connect_start = 0.0;
+    data.connect_end = 0.0;
+    data.request_start = 1.0;
+    data.response_start = 2.0;
+    data.response_end = 3.0;
+    data.dom_interactive = 4.0;
+    data.dom_content_loaded_event_start = 4.0;
+    data.dom_content_loaded_event_end = 5.0;
+    data.dom_complete = 6.0;
+    data.load_event_start = 6.0;
+    data.load_event_end = 7.0;
+    data.duration = 7.0;
     * = JS_SetOpaque(obj, data);
     return obj;
 }

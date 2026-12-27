@@ -3602,6 +3602,9 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    }
             \\    return false;
             \\  };
+            \\  if (!Array.isArray(globalThis.__capsurf_active_window_stack)) {
+            \\    globalThis.__capsurf_active_window_stack = [];
+            \\  }
             \\  var wrapIframeRealmCb = function (cb, checkAlive) {
             \\    return function () {
             \\      if (checkAlive && isWinDead(win)) return;
