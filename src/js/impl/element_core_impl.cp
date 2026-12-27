@@ -69,7 +69,7 @@ import {
     webidlThrowDOMException,
     webidlDefineMethod,
 } from "../webidl_runtime.cp";
-import { ttRequireHtml } from "./trusted_types_impl.cp";
+import { ttRequireHtml, ttRequireAttrValue } from "./trusted_types_impl.cp";
 
 let g_element_core_state_class_id: u32 = 0;
 
@@ -969,7 +969,18 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     const key = key_ob.asSlice();
     clearAriaOrPopoverExplicit(ctx, this_val, key);
 
-    const val_str_ob = jsValToAllocSlice(ctx, val_arg, alloc) orelse return jsException();
+    const elem_tag_v = JS_GetPropertyStr(ctx, this_val, "tagName");
+    defer JS_FreeValue(ctx, elem_tag_v);
+    let elem_tag_ob = OwnedBytes.init(alloc);
+    if (elem_tag_v.tag == JS_TAG_STRING) {
+        if (et_ob := jsValToAllocSlice(ctx, elem_tag_v, alloc)) {
+            elem_tag_ob = et_ob;
+        }
+    }
+    const checked_val = ttRequireAttrValue(ctx, elem_tag_ob.asSlice(), key, val_arg);
+    if (jsIsException(checked_val)) return jsException();
+    defer JS_FreeValue(ctx, checked_val);
+    const val_str_ob = jsValToAllocSlice(ctx, checked_val, alloc) orelse return jsException();
 
     const val_str = val_str_ob.asSlice();
     const val_js = jsNewString(ctx, val_str);
@@ -1602,7 +1613,22 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     const qname_ob = jsValToAllocSlice(ctx, qname_arg, alloc) orelse return jsException();
 
     const qname = qname_ob.asSlice();
-    const val_str_ob = jsValToAllocSlice(ctx, val_arg, alloc) orelse return jsException();
+    const elem_tag_v = JS_GetPropertyStr(ctx, this_val, "tagName");
+    defer JS_FreeValue(ctx, elem_tag_v);
+    let elem_tag_ob = OwnedBytes.init(alloc);
+    if (elem_tag_v.tag == JS_TAG_STRING) {
+        if (et_ob := jsValToAllocSlice(ctx, elem_tag_v, alloc)) {
+            elem_tag_ob = et_ob;
+        }
+    }
+    let attr_local = qname;
+    if (colon_i := std.mem.indexOfScalar(u8, qname, ':')) {
+        attr_local = qname[colon_i + 1 ..];
+    }
+    const checked_val = ttRequireAttrValue(ctx, elem_tag_ob.asSlice(), attr_local, val_arg);
+    if (jsIsException(checked_val)) return jsException();
+    defer JS_FreeValue(ctx, checked_val);
+    const val_str_ob = jsValToAllocSlice(ctx, checked_val, alloc) orelse return jsException();
     const val_str = val_str_ob.asSlice();
     let ns_str = OwnedBytes.init(alloc);
     

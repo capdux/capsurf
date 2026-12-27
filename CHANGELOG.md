@@ -3624,3 +3624,8 @@
 - [element_core_impl.cp](file:///data/dev/capsurf/src/js/impl/element_core_impl.cp)、[fragment_shadow_impl.cp](file:///data/dev/capsurf/src/js/impl/fragment_shadow_impl.cp)、[dom_parser_impl.cp](file:///data/dev/capsurf/src/js/impl/dom_parser_impl.cp)：`insertAdjacentHTML`、`ShadowRoot.innerHTML`、`DOMParser.parseFromString` 接入 `ttRequireHtml`（`trusted-types/` **`85 -> 86/213`**）。
 - [history_location_impl.cp](file:///data/dev/capsurf/src/js/impl/history_location_impl.cp)、[web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp)：`window.focus()` / `window.blur()` 实现非冒泡 `FocusEvent` 派发与 iframe 父子窗口切换。
 - 回归门禁（`WPT_THREADS=4`, `2.1s`）：`domparsing/` (`33/33 = 468/468`)、`custom-elements/` (`17/17 = 148/148`)、`html/dom/idlharness.any.html` (`1/1 = 808/808`)，合计 **`51/51 = 1,424/1,424` 零回归**。
+
+## Phase 2848 (2026-12-27) — **单批 `+120` subtests（`trusted-types` `+3 -> 89/213 = 41.8%`，`wpt-tier1` 达 `862 / 1,933 = 44.59%`）**
+- [trusted_types_impl.cp](file:///data/dev/capsurf/src/js/impl/trusted_types_impl.cp) + [element_core_impl.cp](file:///data/dev/capsurf/src/js/impl/element_core_impl.cp)：新增并导出 `ttRequireAttrValue`，同时接入 `setAttribute` 与 `setAttributeNS`（`trusted-types` + `focus` subtests **`571 -> 691`, `+120`**，`trusted-types/` **`86 -> 89/213`**）。
+- [html_element_impl.cp](file:///data/dev/capsurf/src/js/impl/html_element_impl.cp)：`qjs_he_focus`/`qjs_he_blur` 优先读写 `this_val.ownerDocument`（修复 `iframe.focus()` 后 `document.activeElement` 仍为 `BODY`）。
+- 回归门禁（`WPT_THREADS=4`, `2.0s`）：`custom-elements/` (`17/17 = 148/148`)、`html/dom/idlharness.any.html` (`1/1 = 808/808`)、`domparsing/` (`33/33 = 468/468`)，合计 **`51/51 = 1,424/1,424` 零回归**。

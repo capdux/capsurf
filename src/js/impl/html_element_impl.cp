@@ -5223,7 +5223,11 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    let doc = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+    if (!isObjectOrFunction(doc)) {
+        JS_FreeValue(ctx, doc);
+        doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    }
     defer JS_FreeValue(ctx, doc);
 
     let prev_active = jsNull();
@@ -5471,7 +5475,11 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    let doc = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+    if (!isObjectOrFunction(doc)) {
+        JS_FreeValue(ctx, doc);
+        doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    }
     defer JS_FreeValue(ctx, doc);
     if (isObjectOrFunction(doc)) {
         const ae = unsafe { JS_GetPropertyStr(ctx, doc, "activeElement") };

@@ -2222,3 +2222,6 @@
 
 ### Phase 2847 (2026-12-27) — **`trusted-types/` `86/213 (40.4%)` + `window.focus`/`blur`（`51/51 = 1,424/1,424` 零回归）**
 - 完成 `insertAdjacentHTML`/`ShadowRoot.innerHTML`/`DOMParser.parseFromString` 的 `ttRequireHtml` 接入与 `window.focus`/`blur` 非冒泡事件派发；`wpt-tier1` 推至 **`859 / 1,933 (44.44%)`**。
+
+### Phase 2848 (2026-12-27) — **`ttRequireAttrValue` + `ownerDocument` focus（`+120` subtests，`51/51 = 1,424/1,424` 零回归）**
+- `setAttribute`/`setAttributeNS` 接入 `ttRequireAttrValue` 立即新增 `+120` subtests、`+3` `trusted-types/` PASS（`89/213 = 41.8%`）；`qjs_he_focus`/`qjs_he_blur` 改优先 `ownerDocument` 修复 `activeElement:IFRAME`。`wpt-tier1` 达 **`862 / 1,933 (44.59%)`**。
