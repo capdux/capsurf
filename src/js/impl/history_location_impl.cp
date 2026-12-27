@@ -606,14 +606,14 @@ fn hlPercentDecode(alloc: std.mem.Allocator, input: []const u8): []u8 {
     };
 }
 
-pub fn hlScrollToFragment(ctx: *JSContext, global: JSValue, full_url: []const u8) {
+pub fn hlScrollToFragment(ctx: *JSContext, global: JSValue, full_url: []const u8): bool {
     const hash_idx_opt = std.mem.indexOfScalar(u8, full_url, '#');
-    if (hash_idx_opt == null) return;
+    if (hash_idx_opt == null) return false;
     const raw_frag = full_url[hash_idx_opt.? + 1 ..];
 
     const doc = hlGetPropStr(ctx, global, "document");
     defer JS_FreeValue(ctx, doc);
-    if (doc.tag != JS_TAG_OBJECT) return;
+    if (doc.tag != JS_TAG_OBJECT) return false;
 
     if (raw_frag.len == 0) {
         const scroll_fn = hlGetPropStr(ctx, global, "scrollTo");
@@ -623,7 +623,7 @@ pub fn hlScrollToFragment(ctx: *JSContext, global: JSValue, full_url: []const u8
             const sr = hlClearException(ctx, JS_Call(ctx, scroll_fn, global, 2, unsafe { @ptrCast(&sargs[0]) }));
             JS_FreeValue(ctx, sr);
         }
-        return;
+        return true;
     }
 
     const alloc = std.heap.c_allocator;
@@ -706,7 +706,7 @@ pub fn hlScrollToFragment(ctx: *JSContext, global: JSValue, full_url: []const u8
         }
         JS_FreeValue(ctx, siv);
         JS_FreeValue(ctx, target);
-        return;
+        return true;
     }
 
     // 3. Fallback: ASCII case-insensitive "#top" scrolls to top.
@@ -718,7 +718,9 @@ pub fn hlScrollToFragment(ctx: *JSContext, global: JSValue, full_url: []const u8
             const sr = hlClearException(ctx, JS_Call(ctx, scroll_fn, global, 2, unsafe { @ptrCast(&sargs[0]) }));
             JS_FreeValue(ctx, sr);
         }
+        return true;
     }
+    return false;
 }
 
 @c fn qjs_hl_async_jsurl_cb(
@@ -1394,7 +1396,7 @@ fn hlLocationSetUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8,
                 jsNull(),
                 true,
             );
-            hlScrollToFragment(ctx, global, nav.current_href);
+            * = hlScrollToFragment(ctx, global, nav.current_href);
         }
         hlScheduleHashChange(ctx, global, prev_href, nav.current_href);
     }

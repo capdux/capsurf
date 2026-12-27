@@ -2201,6 +2201,12 @@ fn navEvGetProp(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8, fallback
     const tr_v = unsafe { JS_GetPropertyStr(ctx, owner, "__nav_transition") };
     const has_transition = tr_v.tag == JS_TAG_OBJECT;
     JS_FreeValue(ctx, tr_v);
+    const pc_v = unsafe { JS_GetPropertyStr(ctx, this_val, "__nav_in_precommit") };
+    const in_precommit = jsToBool(ctx, pc_v);
+    JS_FreeValue(ctx, pc_v);
+    if (in_precommit) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'scroll' on 'NavigateEvent': Cannot scroll in a precommit handler.", "InvalidStateError");
+    }
     const ongoing_ev = unsafe { JS_GetPropertyStr(ctx, owner, "__nav_ongoing_ev") };
     const is_ongoing = ongoing_ev.tag == JS_TAG_OBJECT && ongoing_ev.u.uint64 == this_val.u.uint64;
     JS_FreeValue(ctx, ongoing_ev);
@@ -3371,6 +3377,55 @@ fn navDispatchCurrentEntryChange(ctx: *JSContext, nav_obj: JSValue, nav_type: JS
     JS_FreeValue(ctx, r);
 }
 
+fn navSaveEntryScroll(ctx: *JSContext, realm_g: JSValue, entry: JSValue) {
+    if (entry.tag != JS_TAG_OBJECT || realm_g.tag != JS_TAG_OBJECT) return;
+    let sx: f64 = 0.0;
+    let sy: f64 = 0.0;
+    const sx_v = unsafe { JS_GetPropertyStr(ctx, realm_g, "scrollX") };
+    if (!jsIsUndefined(sx_v) && !jsIsNull(sx_v) && !jsIsException(sx_v)) {
+        * = unsafe { JS_ToFloat64(ctx, &sx, sx_v) };
+    }
+    JS_FreeValue(ctx, sx_v);
+    const sy_v = unsafe { JS_GetPropertyStr(ctx, realm_g, "scrollY") };
+    if (!jsIsUndefined(sy_v) && !jsIsNull(sy_v) && !jsIsException(sy_v)) {
+        * = unsafe { JS_ToFloat64(ctx, &sy, sy_v) };
+    }
+    JS_FreeValue(ctx, sy_v);
+    if (std.math.isNan(sx)) sx = 0.0;
+    if (std.math.isNan(sy)) sy = 0.0;
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, entry, "__nhe_scroll_x", jsFloat(sx), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, entry, "__nhe_scroll_y", jsFloat(sy), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    }
+}
+
+fn navRestoreEntryScroll(ctx: *JSContext, nav_obj: JSValue, entry: JSValue): bool {
+    if (entry.tag != JS_TAG_OBJECT) return false;
+    const sx_v = unsafe { JS_GetPropertyStr(ctx, entry, "__nhe_scroll_x") };
+    const sy_v = unsafe { JS_GetPropertyStr(ctx, entry, "__nhe_scroll_y") };
+    defer {
+        JS_FreeValue(ctx, sx_v);
+        JS_FreeValue(ctx, sy_v);
+    }
+    if (jsIsUndefined(sx_v) || jsIsNull(sx_v) || jsIsException(sx_v)) return false;
+    if (jsIsUndefined(sy_v) || jsIsNull(sy_v) || jsIsException(sy_v)) return false;
+    let sx: f64 = 0.0;
+    let sy: f64 = 0.0;
+    if (unsafe { JS_ToFloat64(ctx, &sx, sx_v) } != 0 || unsafe { JS_ToFloat64(ctx, &sy, sy_v) } != 0) return false;
+    if (std.math.isNan(sx) || std.math.isNan(sy)) return false;
+    const realm_g = navGetRealmGlobal(ctx, nav_obj);
+    defer JS_FreeValue(ctx, realm_g);
+    if (realm_g.tag != JS_TAG_OBJECT) return false;
+    const scroll_fn = unsafe { JS_GetPropertyStr(ctx, realm_g, "scrollTo") };
+    defer JS_FreeValue(ctx, scroll_fn);
+    if (!JS_IsFunction(ctx, scroll_fn)) return false;
+    let sargs: [2]JSValue = [jsFloat(sx), jsFloat(sy)];
+    const sr = unsafe { JS_Call(ctx, scroll_fn, realm_g, 2, @ptrCast(&sargs[0])) };
+    if (jsIsException(sr)) JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, sr);
+    return true;
+}
+
 fn navDoScroll(ctx: *JSContext, nav_obj: JSValue, target_url_val: JSValue) {
     const realm_g = navGetRealmGlobal(ctx, nav_obj);
     defer JS_FreeValue(ctx, realm_g);
@@ -3382,11 +3437,12 @@ fn navDoScroll(ctx: *JSContext, nav_obj: JSValue, target_url_val: JSValue) {
             const url_s = unsafe { u_ptr.?[0..u_len] };
             const has_hash = std.mem.indexOfScalar(u8, url_s, '#') != null;
             if (has_hash) {
-                hlScrollToFragment(ctx, realm_g, url_s);
+                const found = hlScrollToFragment(ctx, realm_g, url_s);
                 JS_FreeCString(ctx, u_ptr);
-                return;
+                if (found) return;
+            } else {
+                JS_FreeCString(ctx, u_ptr);
             }
-            JS_FreeCString(ctx, u_ptr);
         }
     }
     const scroll_fn = unsafe { JS_GetPropertyStr(ctx, realm_g, "scrollTo") };
@@ -3415,12 +3471,41 @@ fn navMaybeScroll(ctx: *JSContext, nav_obj: JSValue, state_obj: JSValue) {
 
     const ev = unsafe { JS_GetPropertyStr(ctx, state_obj, "ev") };
     defer JS_FreeValue(ctx, ev);
+    let is_traverse = false;
     if (ev.tag == JS_TAG_OBJECT) {
         const called_v = unsafe { JS_GetPropertyStr(ctx, ev, "_scrollCalled") };
         const already_called = jsToBool(ctx, called_v);
         JS_FreeValue(ctx, called_v);
         if (already_called) return;
         unsafe { * = JS_DefinePropertyValueStr(ctx, ev, "_scrollCalled", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+        const nt_v = unsafe { JS_GetPropertyStr(ctx, ev, "__ne_navigationType") };
+        if (nt_v.tag == JS_TAG_STRING) {
+            let nt_len: usize = 0;
+            const nt_ptr = wmToStringSlice(ctx, nt_v, &nt_len);
+            if (nt_ptr != null) {
+                is_traverse = std.mem.eql(u8, unsafe { nt_ptr.?[0..nt_len] }, "traverse");
+                JS_FreeCString(ctx, nt_ptr);
+            }
+        }
+        JS_FreeValue(ctx, nt_v);
+    }
+
+    if (is_traverse) {
+        const entries = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_entries") };
+        const idx_v = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_index") };
+        let idx: i32 = -1;
+        if (!jsIsUndefined(idx_v) && !jsIsNull(idx_v)) {
+            * = unsafe { JS_ToInt32(ctx, &idx, idx_v) };
+        }
+        JS_FreeValue(ctx, idx_v);
+        let restored = false;
+        if (idx >= 0 && JS_IsArray(entries)) {
+            const target_entry = unsafe { JS_GetPropertyUint32(ctx, entries, @intCast(idx)) };
+            restored = navRestoreEntryScroll(ctx, nav_obj, target_entry);
+            JS_FreeValue(ctx, target_entry);
+        }
+        JS_FreeValue(ctx, entries);
+        if (restored) return;
     }
 
     let target_url = unsafe { JS_GetPropertyStr(ctx, state_obj, "targetUrl") };
@@ -3625,7 +3710,6 @@ fn navCommitDeferredSwap(
     if (ev.tag == JS_TAG_OBJECT) {
         navAbortEventSignal(ctx, ev, err_val);
     }
-    navMaybeScroll(ctx, nav_obj, state_obj);
     navMaybeResetFocus(ctx, nav_obj, state_obj);
     navDispatchErrorEvent(ctx, nav_obj, err_val);
     navClearTransition(ctx, nav_obj);
@@ -3772,6 +3856,10 @@ fn navPrecommitCommit(ctx: *JSContext, pstate: JSValue) {
     const nt_slice = if (nt_ptr != null) unsafe { nt_ptr.?[0..nt_len] } else "";
     defer if (nt_ptr != null) JS_FreeCString(ctx, nt_ptr);
 
+    if (ev.tag == JS_TAG_OBJECT) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, ev, "__nav_in_precommit", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    }
+
     const realm_g = navGetRealmGlobal(ctx, nav_obj);
     defer JS_FreeValue(ctx, realm_g);
     const top_g = JS_GetGlobalObject(ctx);
@@ -3845,6 +3933,7 @@ fn navPrecommitCommit(ctx: *JSContext, pstate: JSValue) {
         JS_FreeValue(ctx, JS_GetException(ctx));
     }
 
+    navSaveEntryScroll(ctx, realm_g, prev_entry);
     navDispatchCurrentEntryChange(ctx, nav_obj, nt_val, prev_entry);
 
     const state_obj = JS_NewObject(ctx);
@@ -3940,7 +4029,6 @@ fn navPrecommitCommit(ctx: *JSContext, pstate: JSValue) {
             unsafe { * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(true)); }
             navClearOngoing(ctx, nav_obj);
             navAbortEventSignal(ctx, ev, sync_err);
-            navMaybeScroll(ctx, nav_obj, state_obj);
             navMaybeResetFocus(ctx, nav_obj, state_obj);
             navDispatchErrorEvent(ctx, nav_obj, sync_err);
             navClearTransition(ctx, nav_obj);
@@ -4099,6 +4187,9 @@ fn navStartPrecommit(
     let sync_failed = false;
     let sync_err = jsUndefined();
 
+    if (ev.tag == JS_TAG_OBJECT) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, ev, "__nav_in_precommit", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    }
     let pi: u32 = 0;
     while (pi < pc_len) : (pi += 1) {
         const pfn = unsafe { JS_GetPropertyUint32(ctx, pc_handlers, pi) };
@@ -4948,6 +5039,7 @@ fn navPerformNavigationWithCaps(
     } else {
         JS_FreeValue(ctx, JS_GetException(ctx));
     }
+    navSaveEntryScroll(ctx, realm_g, prev_entry);
     navDispatchCurrentEntryChange(ctx, nav_obj, nt_val, prev_entry);
     JS_FreeValue(ctx, nt_val);
     const state_obj = JS_NewObject(ctx);
@@ -5043,7 +5135,6 @@ fn navPerformNavigationWithCaps(
             unsafe { * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(true)); }
             navClearOngoing(ctx, nav_obj);
             navAbortEventSignal(ctx, ev, sync_err);
-            navMaybeScroll(ctx, nav_obj, state_obj);
             navMaybeResetFocus(ctx, nav_obj, state_obj);
             navDispatchErrorEvent(ctx, nav_obj, sync_err);
             navClearTransition(ctx, nav_obj);
@@ -6123,6 +6214,7 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
         JS_FreeValue(ctx, JS_GetException(ctx));
     }
 
+    navSaveEntryScroll(ctx, realm_g, prev_entry);
     navUpdateLocationHash(ctx, realm_g, url_val);
     navDispatchCurrentEntryChange(ctx, nav_obj, nt_val, prev_entry);
 
@@ -6224,7 +6316,6 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
             unsafe { * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(true)); }
             navClearOngoing(ctx, nav_obj);
             navAbortEventSignal(ctx, ev, sync_err);
-            navMaybeScroll(ctx, nav_obj, state_obj);
             navMaybeResetFocus(ctx, nav_obj, state_obj);
             navDispatchErrorEvent(ctx, nav_obj, sync_err);
             navClearTransition(ctx, nav_obj);
