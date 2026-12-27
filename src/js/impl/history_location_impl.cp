@@ -892,6 +892,10 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
             const nav_ev = hlClearException(ctx, JS_CallConstructor(ctx, nav_ev_ctor, 2, unsafe { @ptrCast(&ctor_args[0]) }));
             defer JS_FreeValue(ctx, nav_ev);
             if (!jsIsUndefined(nav_ev) && !jsIsException(nav_ev)) {
+                unsafe {
+                    * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_trusted", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                    * = JS_DefinePropertyValueStr(ctx, nav_ev, "__nav_owner", JS_DupValue(ctx, nav_inst), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                }
                 let d_arg = JS_DupValue(ctx, nav_ev);
                 defer JS_FreeValue(ctx, d_arg);
                 const d_res = hlClearException(ctx, JS_Call(ctx, nav_disp, nav_inst, 1, unsafe { @ptrCast(&d_arg) }));
@@ -1510,6 +1514,39 @@ fn hlIsPathChange(ctx: *JSContext, global: JSValue, old_url: []const u8, new_url
     return false;
 }
 
+fn hlSyncNavigationApi(
+    ctx: *JSContext,
+    global: JSValue,
+    nav_type_str: [*:0]const u8,
+    target_url: []const u8,
+    target_idx: usize,
+    state_val: JSValue,
+    hash_change: bool,
+) {
+    const nav_inst = hlGetPropStr(ctx, global, "navigation");
+    defer JS_FreeValue(ctx, nav_inst);
+    if (jsIsUndefined(nav_inst) || jsIsNull(nav_inst) || jsIsException(nav_inst)) return;
+    const sync_fn = hlGetPropStr(ctx, global, "__capsurf_nav_sync_history");
+    defer JS_FreeValue(ctx, sync_fn);
+    if (!JS_IsFunction(ctx, sync_fn)) return;
+    const nt_val = jsNewString(ctx, std.mem.span(nav_type_str));
+    const url_val = jsNewString(ctx, target_url);
+    defer {
+        JS_FreeValue(ctx, nt_val);
+        JS_FreeValue(ctx, url_val);
+    }
+    let sargs: [6]JSValue = [
+        nav_inst,
+        nt_val,
+        url_val,
+        jsInt(@as(i32, @intCast(target_idx))),
+        state_val,
+        jsBool(hash_change),
+    ];
+    const sr = hlClearException(ctx, JS_Call(ctx, sync_fn, global, 6, unsafe { @ptrCast(&sargs[0]) }));
+    JS_FreeValue(ctx, sr);
+}
+
 fn hlHistoryMutateState(ctx: *JSContext, nav: *NavState, argc: i32, argv: [*]const JSValue!, is_replace: bool): JSValue {
     const method_name: []const u8 = if (is_replace) "replaceState" else "pushState";
     if (argc < 2) {
@@ -1554,6 +1591,16 @@ fn hlHistoryMutateState(ctx: *JSContext, nav: *NavState, argc: i32, argv: [*]con
         hlTriggerOnLocationNavigate(ctx, global, nav.current_href);
     } else {
         hlPushSameDocNav(ctx, global, nav.current_href, if (is_replace) "replaceState" else "historyApi");
+        const is_hash_change = std.mem.eql(u8, hlSplitBeforeHash(old_url), hlSplitBeforeHash(nav.current_href)) && !std.mem.eql(u8, old_url, nav.current_href);
+        hlSyncNavigationApi(
+            ctx,
+            global,
+            if (is_replace) "replace" else "push",
+            nav.current_href,
+            nav.history_idx,
+            st,
+            is_hash_change,
+        );
         if (std.mem.eql(u8, hlSplitBeforeHash(old_url), hlSplitBeforeHash(nav.current_href)) && hlHasHash(nav.current_href)) {
             hlScheduleHashChange(ctx, global, old_url, nav.current_href);
         }
@@ -1594,6 +1641,16 @@ fn hlHistoryGoDelta(ctx: *JSContext, nav: *NavState, delta: i32) {
         nav.current_href = dupBytes(nav.history_stack.items[nav.history_idx].url);
         hlSyncDocumentUrl(ctx, global, nav.current_href);
         hlPushSameDocNav(ctx, global, nav.current_href, "historyApi");
+        const is_hash_change = std.mem.eql(u8, hlSplitBeforeHash(old_url), hlSplitBeforeHash(nav.current_href)) && !std.mem.eql(u8, old_url, nav.current_href);
+        hlSyncNavigationApi(
+            ctx,
+            global,
+            "traverse",
+            nav.current_href,
+            nav.history_idx,
+            nav.history_stack.items[nav.history_idx].state,
+            is_hash_change,
+        );
         hlSchedulePopState(ctx, global, nav.history_stack.items[nav.history_idx].state, old_url, nav.current_href);
     } else if (delta != 0) {
         hlAddPendingHistoryDelta(ctx, global, delta);

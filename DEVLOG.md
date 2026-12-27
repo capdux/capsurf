@@ -2204,3 +2204,6 @@
 ### Phase 2841 (2026-12-27) — **清零 122 个 `service-workers` 与 67+17+14+9 个 `navigation-api` 根因簇（`824 / 1,933 = 42.6%`）**
 - **教训与突破**：`Object.create(NavProto)` + `EventTarget.call(navObj)` 在 QuickJS 中因 `JS_CFUNC_constructor` 禁止非 `new` 调用而必抛异常；统一由 CP 侧 `__capsurf_createNavigation(contentWindow)` 用 `JS_NewObjectClass` 构造并绑定 `__nav_realm`，一次性清空 4 个高频失败簇。
 - **下一步**：合批编译已过 `--strict-raii` 的 `performance_impl.cp`（`resourcetimingbufferfull`）并复测 `resource-timing/`。
+
+### Phase 2842 (2026-12-27) — **`wpt-tier1` 达 `830 / 1,933 = 42.9%`（`+56` vs 首扫），回滚守门 100% 生效**
+- `performance_impl.cp` 改动引入 `droppedentriescount.any.html` 回归（`21/21 -> 20/21`），按铁律当轮单文件回滚；`web_apis_misc_impl.cp` + `history_location_impl.cp` + `session_hooks.cp` 全部通过 `cpc brief --strict-raii` 与 `40/40 = 1,058/1,058` 回归门禁。

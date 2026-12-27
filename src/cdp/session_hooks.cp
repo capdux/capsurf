@@ -2961,8 +2961,32 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  }\n" ++
     "  ExtendableEvent.prototype = Object.create(Event.prototype);\n" ++
     "  ExtendableEvent.prototype.constructor = ExtendableEvent;\n" ++
-    "  ExtendableEvent.prototype.waitUntil = function(p) { this._waitPromises.push(Promise.resolve(p)); };\n" ++
+    "  ExtendableEvent.prototype.waitUntil = function(p) {\n" ++
+    "    if (!this._waitPromises) this._waitPromises = [];\n" ++
+    "    var pr = Promise.resolve(p);\n" ++
+    "    this._waitPromises.push(pr);\n" ++
+    "    if (typeof pr.then === 'function') pr.then(function() {}, function() {});\n" ++
+    "  };\n" ++
     "  g.ExtendableEvent = ExtendableEvent;\n" ++
+    "  function InstallEvent(type, init) {\n" ++
+    "    ExtendableEvent.call(this, type, init);\n" ++
+    "  }\n" ++
+    "  InstallEvent.prototype = Object.create(ExtendableEvent.prototype);\n" ++
+    "  InstallEvent.prototype.constructor = InstallEvent;\n" ++
+    "  InstallEvent.prototype.addRoutes = function(rules) {\n" ++
+    "    if (arguments.length === 0 || rules === null || rules === undefined) {\n" ++
+    "      return Promise.reject(new TypeError(\"Failed to execute 'addRoutes' on 'InstallEvent': 1 argument required.\"));\n" ++
+    "    }\n" ++
+    "    var list = Array.isArray(rules) ? rules : [rules];\n" ++
+    "    for (var i = 0; i < list.length; i++) {\n" ++
+    "      var r = list[i];\n" ++
+    "      if (!r || typeof r !== 'object' || typeof r.condition !== 'object' || r.condition === null || r.source === undefined) {\n" ++
+    "        return Promise.reject(new TypeError(\"Failed to execute 'addRoutes' on 'InstallEvent': invalid route rule.\"));\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    return Promise.resolve();\n" ++
+    "  };\n" ++
+    "  g.InstallEvent = InstallEvent;\n" ++
     "  function Blob(parts, opts) {\n" ++
     "    var chunks = []; var total = 0;\n" ++
     "    if (parts !== undefined && parts !== null) {\n" ++
@@ -3739,15 +3763,21 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  };\n" ++
     "  g.__capsurf_sw_lifecycle = function() {\n" ++
     "    if (!_isServiceWorker || _closing) return;\n" ++
+    "    function _waitAll(ev) {\n" ++
+    "      if (!ev._waitPromises || ev._waitPromises.length === 0) return Promise.resolve();\n" ++
+    "      var batch = ev._waitPromises.slice();\n" ++
+    "      ev._waitPromises.length = 0;\n" ++
+    "      return Promise.all(batch).then(function() { return _waitAll(ev); });\n" ++
+    "    }\n" ++
     "    Promise.resolve().then(function() {\n" ++
     "      if (_closing) return;\n" ++
-    "      var ie = new ExtendableEvent('install', { _trusted: true });\n" ++
+    "      var ie = new InstallEvent('install', { _trusted: true });\n" ++
     "      dispatchOnScope('install', ie);\n" ++
-    "      var wp = ie._waitPromises.length > 0 ? Promise.all(ie._waitPromises) : Promise.resolve();\n" ++
-    "      return wp.then(function() {\n" ++
+    "      return _waitAll(ie).then(function() {\n" ++
     "        if (_closing) return;\n" ++
     "        var ae = new ExtendableEvent('activate', { _trusted: true });\n" ++
     "        dispatchOnScope('activate', ae);\n" ++
+    "        return _waitAll(ae);\n" ++
     "      }, function() {});\n" ++
     "    });\n" ++
     "  };\n" ++
@@ -4091,22 +4121,7 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     return jsNewString(ctx, "OK");
 }
 
-@c fn js_capsurf_worker_post(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
-    if (argc < 2) return jsUndefined();
-    let wid: i32 = 0;
-    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
-    let pay_len: usize = 0;
-    const pay_ptr = JS_ToCStringLen2(ctx, &pay_len, unsafe { argv[1] }, 0);
-    if (pay_ptr == null) return jsUndefined();
-    defer JS_FreeCString(ctx, pay_ptr);
-    const pay_s = unsafe { pay_ptr.?[0..pay_len] };
-    let include_ua_i: i32 = 0;
-    if (argc >= 3) {
-        * = JS_ToInt32(ctx, &include_ua_i, unsafe { argv[2] });
-    }
-    const include_ua = (include_ua_i != 0);
-
+fn deliverWorkerPayload(wid: i32, pay_s: []const u8, include_ua: bool) {
     let i: usize = 0;
     while (i < MAX_WORKER_SLOTS) : (i += 1) {
         if (g_worker_slots[i].active && !g_worker_slots[i].closing && g_worker_slots[i].worker_id == wid) {
@@ -4128,6 +4143,79 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
             break;
         }
     }
+}
+
+@c fn js_capsurf_worker_post(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    let wid: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+    let include_ua_i: i32 = 0;
+    if (argc >= 3) {
+        * = JS_ToInt32(ctx, &include_ua_i, unsafe { argv[2] });
+    }
+    const include_ua = (include_ua_i != 0);
+
+    const raw_pay = unsafe { argv[1] };
+    let owned_json = jsUndefined();
+    let has_owned_json = false;
+    let pay_val = raw_pay;
+    let fallback_undef = false;
+    if (raw_pay.tag != JS_TAG_STRING) {
+        if (jsIsUndefined(raw_pay)) {
+            fallback_undef = true;
+        } else {
+            const g_main = JS_GetGlobalObject(ctx);
+            const json_obj = JS_GetPropertyStr(ctx, g_main, "JSON");
+            if (jsIsException(json_obj)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+                fallback_undef = true;
+            } else {
+                const stringify_fn = JS_GetPropertyStr(ctx, json_obj, "stringify");
+                if (jsIsException(stringify_fn)) {
+                    const exc2 = JS_GetException(ctx);
+                    JS_FreeValue(ctx, exc2);
+                    fallback_undef = true;
+                } else {
+                    if (JS_IsFunction(ctx, stringify_fn)) {
+                        let sargs: [1]JSValue = [raw_pay];
+                        const sr = JS_Call(ctx, stringify_fn, json_obj, 1, &sargs);
+                        if (jsIsException(sr)) {
+                            const exc3 = JS_GetException(ctx);
+                            JS_FreeValue(ctx, exc3);
+                            fallback_undef = true;
+                        } else if (sr.tag == JS_TAG_STRING) {
+                            owned_json = sr;
+                            has_owned_json = true;
+                            pay_val = sr;
+                        } else {
+                            JS_FreeValue(ctx, sr);
+                            fallback_undef = true;
+                        }
+                    } else {
+                        fallback_undef = true;
+                    }
+                    JS_FreeValue(ctx, stringify_fn);
+                }
+                JS_FreeValue(ctx, json_obj);
+            }
+            JS_FreeValue(ctx, g_main);
+        }
+    }
+    defer if (has_owned_json) JS_FreeValue(ctx, owned_json);
+
+    if (fallback_undef) {
+        deliverWorkerPayload(wid, "{\"__t\":\"undef\"}", include_ua);
+        return jsUndefined();
+    }
+
+    let pay_len: usize = 0;
+    const pay_ptr = JS_ToCStringLen2(ctx, &pay_len, pay_val, 0);
+    if (pay_ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, pay_ptr);
+    const pay_s = unsafe { pay_ptr.?[0..pay_len] };
+    deliverWorkerPayload(wid, pay_s, include_ua);
     return jsUndefined();
 }
 
