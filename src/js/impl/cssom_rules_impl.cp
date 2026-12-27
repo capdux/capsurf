@@ -5990,7 +5990,25 @@ fn sheetGetDocOriginUrl(ctx: *JSContext, owner: JSValue): ([]u8)? {
 fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetData) {
     let clean = data.origin_clean;
 
-    if (sheetIsLinkElement(ctx, data.owner_node)) {
+    // Respect Service Worker / Fetch response type when attached on the sheet.
+    const rtype_v = unsafe { JS_GetPropertyStr(ctx, sheet_val, "_responseType") };
+    defer JS_FreeValue(ctx, rtype_v);
+    let has_explicit_rtype = false;
+    if (rtype_v.tag == JS_TAG_STRING) {
+        if (rtype_s := jsValToSliceAlloc(ctx, rtype_v)) {
+            defer freeSliceAlloc(rtype_s);
+            if (std.mem.eql(u8, rtype_s, "opaque") || std.mem.eql(u8, rtype_s, "opaqueredirect")) {
+                data.origin_clean = false;
+                return;
+            }
+            if (std.mem.eql(u8, rtype_s, "basic") || std.mem.eql(u8, rtype_s, "cors") || std.mem.eql(u8, rtype_s, "default")) {
+                clean = true;
+                has_explicit_rtype = true;
+            }
+        }
+    }
+
+    if (!has_explicit_rtype && sheetIsLinkElement(ctx, data.owner_node)) {
         let has_co = false;
         let checked_co = false;
         const href_v = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "href") };
@@ -6047,9 +6065,7 @@ fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleS
         }
     }
 
-    if (!clean) {
-        data.origin_clean = false;
-    }
+    data.origin_clean = clean;
 }
 
 fn crContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {

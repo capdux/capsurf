@@ -7,6 +7,7 @@ import { registerCryptoClasses } from "../js/impl/crypto_impl.cp";
 import { registerIndexedDBClasses } from "../js/impl/idb_impl.cp";
 import { installWebAssemblyFallback, wasmModuleCloneId, wasmModuleFromCloneId } from "../js/impl/window_tail_globals_impl.cp";
 import { encodeBlobToPayloadJS } from "../js/impl/blob_file_impl.cp";
+import { attachMessagePortBridge } from "../js/impl/messaging_impl.cp";
 import { CookieJar, RequestContext } from "../net/cookies.cp";
 import { MockFixtures } from "../net/mock_fixtures.cp";
 import { CspPolicy, parseCsp, verifySriIntegrity, isScriptNosniffBlocked, isInlineScriptAllowed, isExternalScriptAllowed } from "../net/csp.cp";
@@ -1768,6 +1769,7 @@ pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_spawn", js_capsurf_worker_spawn, 7);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_post", js_capsurf_worker_post, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_port_post", js_capsurf_port_post, 4);
+    defineMethod(raw_ctx, global_obj, "__capsurf_port_attach_bridge", js_capsurf_port_attach_bridge, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_terminate", js_capsurf_worker_terminate, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump", js_capsurf_worker_pump, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump_cb", js_capsurf_worker_pump_timer_cb, 0);
@@ -1788,6 +1790,7 @@ pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_spawn", js_capsurf_worker_spawn, 7);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_post", js_capsurf_worker_post, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_port_post", js_capsurf_port_post, 4);
+    defineMethod(raw_ctx, global_obj, "__capsurf_port_attach_bridge", js_capsurf_port_attach_bridge, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_terminate", js_capsurf_worker_terminate, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump", js_capsurf_worker_pump, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump_cb", js_capsurf_worker_pump_timer_cb, 0);
@@ -3272,6 +3275,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    return cp;\n" ++
     "  }\n" ++
     "  var _nextLocalPortId = 1;\n" ++
+    "  var _nextSwPortBridgeId = 1000000;\n" ++
     "  var _localPortMap = new Map();\n" ++
     "  function _transferLocalPort(p) {\n" ++
     "    if (p._bridgeId > 0) return p._bridgeId;\n" ++
@@ -4165,12 +4169,54 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        c.postMessage = function(msg, transferOrOpts) {\n" ++
     "          if (arguments.length === 0) throw new TypeError(\"Failed to execute 'postMessage' on 'Client': 1 argument required, but only 0 present.\");\n" ++
     "          var pay;\n" ++
-    "          try { pay = _encodePayload(msg, transferOrOpts); } catch (e) {\n" ++
+    "          var portsJson = '[]';\n" ++
+    "          try {\n" ++
+    "            var encRes = _encodePayloadImpl(msg, transferOrOpts);\n" ++
+    "            pay = encRes.data;\n" ++
+    "            if (encRes.portIds && encRes.portIds.length > 0) {\n" ++
+    "              var pidRemap = {};\n" ++
+    "              var hasRemap = false;\n" ++
+    "              var outPortIds = [];\n" ++
+    "              for (var pi = 0; pi < encRes.portIds.length; pi++) {\n" ++
+    "                var pid = encRes.portIds[pi];\n" ++
+    "                if (pid < 0) {\n" ++
+    "                  var lp = _localPortMap.get(pid);\n" ++
+    "                  _localPortMap.delete(pid);\n" ++
+    "                  var bid = _nextSwPortBridgeId++;\n" ++
+    "                  if (lp && lp._peer) {\n" ++
+    "                    var wport = lp._peer;\n" ++
+    "                    lp._peer = null;\n" ++
+    "                    wport._peer = null;\n" ++
+    "                    wport._bridgeId = bid;\n" ++
+    "                    _bridgePortMap.set(bid, wport);\n" ++
+    "                  }\n" ++
+    "                  pidRemap[pid] = bid;\n" ++
+    "                  hasRemap = true;\n" ++
+    "                  outPortIds.push(bid);\n" ++
+    "                } else {\n" ++
+    "                  outPortIds.push(pid);\n" ++
+    "                }\n" ++
+    "              }\n" ++
+    "              if (hasRemap) {\n" ++
+    "                try {\n" ++
+    "                  var parsedPay = JSON.parse(pay);\n" ++
+    "                  function _remapSwPort(v) {\n" ++
+    "                    if (v === null || typeof v !== 'object') return v;\n" ++
+    "                    if (Array.isArray(v)) return v.map(_remapSwPort);\n" ++
+    "                    if (v.__t === 'port' && pidRemap[v.id] !== undefined) return { __t: 'port', id: pidRemap[v.id] };\n" ++
+    "                    var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = _remapSwPort(v[ks[j]]); return o;\n" ++
+    "                  }\n" ++
+    "                  pay = JSON.stringify(_remapSwPort(parsedPay));\n" ++
+    "                } catch (_eRm) {}\n" ++
+    "              }\n" ++
+    "              portsJson = JSON.stringify(outPortIds);\n" ++
+    "            }\n" ++
+    "          } catch (e) {\n" ++
     "            if (msg === undefined) pay = '{\"__t\":\"undef\"}';\n" ++
     "            else { try { pay = JSON.stringify(msg); } catch (e2) { pay = JSON.stringify(String(msg)); } }\n" ++
     "          }\n" ++
     "          if (typeof g.__capsurf_sw_client_post_message === 'function') {\n" ++
-    "            g.__capsurf_sw_client_post_message(_workerId, c.id, pay);\n" ++
+    "            g.__capsurf_sw_client_post_message(_workerId, c.id, pay, portsJson);\n" ++
     "          }\n" ++
     "        };\n" ++
     "        c.focus = function() { return Promise.resolve(c); };\n" ++
@@ -4339,12 +4385,13 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        };\n" ++
     "        g.Headers.prototype.get = function(k) { var v = this._map[String(k).toLowerCase()]; return v === undefined ? null : v; };\n" ++
     "        g.Headers.prototype.has = function(k) { return Object.prototype.hasOwnProperty.call(this._map, String(k).toLowerCase()); };\n" ++
-    "        g.Headers.prototype.set = function(k, v) { this._map[String(k).toLowerCase()] = String(v); };\n" ++
+    "        g.Headers.prototype.set = function(k, v) { if (this._immutable) throw new TypeError('Headers are immutable'); this._map[String(k).toLowerCase()] = String(v); };\n" ++
     "        g.Headers.prototype.append = function(k, v) {\n" ++
+    "          if (this._immutable) throw new TypeError('Headers are immutable');\n" ++
     "          var lk = String(k).toLowerCase();\n" ++
     "          this._map[lk] = Object.prototype.hasOwnProperty.call(this._map, lk) ? (this._map[lk] + ', ' + String(v)) : String(v);\n" ++
     "        };\n" ++
-    "        g.Headers.prototype.delete = function(k) { delete this._map[String(k).toLowerCase()]; };\n" ++
+    "        g.Headers.prototype.delete = function(k) { if (this._immutable) throw new TypeError('Headers are immutable'); delete this._map[String(k).toLowerCase()]; };\n" ++
     "        g.Headers.prototype.forEach = function(cb, ctx) {\n" ++
     "          var ks = Object.keys(this._map);\n" ++
     "          for (var i = 0; i < ks.length; i++) cb.call(ctx, this._map[ks[i]], ks[i], this);\n" ++
@@ -4723,7 +4770,14 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      var rpIn = (req.referrerPolicy !== undefined) ? req.referrerPolicy : '';\n" ++
     "      var refIn = (req.referrer !== undefined) ? String(req.referrer) : '';\n" ++
     "      var normRef = _swApplyReferrerPolicy(refIn, rpIn, req.url);\n" ++
-    "      req = new g.Request(req);\n" ++
+    "      var reqInit = req;\n" ++
+    "      if (req && req.mode === 'navigate' && (req.credentials === undefined || req.credentials === '' || req.redirect === undefined || req.redirect === '')) {\n" ++
+    "        reqInit = Object.assign({}, req);\n" ++
+    "        if (reqInit.credentials === undefined || reqInit.credentials === '') reqInit.credentials = 'include';\n" ++
+    "        if (reqInit.redirect === undefined || reqInit.redirect === '') reqInit.redirect = 'manual';\n" ++
+    "      }\n" ++
+    "      req = new g.Request(reqInit);\n" ++
+    "      if (req.mode === 'navigate' && req.headers) { try { req.headers._immutable = true; } catch (e) {} }\n" ++
     "      try { req.referrer = normRef.referrer; req.referrerPolicy = normRef.policy; } catch (e) {}\n" ++
     "      if (isReloadNav) { try { req.isReloadNavigation = true; } catch (e) {} }\n" ++
     "      if (isHistoryNav) { try { req.isHistoryNavigation = true; } catch (e) {} }\n" ++
@@ -5361,13 +5415,27 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      else Promise.resolve().then(applyRedundant);\n" ++
     "    }\n" ++
     "  };\n" ++
-    "  g.__capsurf_sw_host_client_post_message = function(wid, clientId, payload) {\n" ++
+    "  g.__capsurf_sw_host_client_post_message = function(wid, clientId, payload, portsJson) {\n" ++
     "    var wins = _collectWindows(g);\n" ++
     "    for (var i = 0; i < wins.length; i++) {\n" ++
     "      var w = wins[i].win;\n" ++
     "      if (String(w.__capsurf_sw_client_id || '') !== clientId) continue;\n" ++
     "      var navSw = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : null;\n" ++
     "      if (!navSw) return;\n" ++
+    "      var portCache = new Map();\n" ++
+    "      function _getHostBridgePort(bid) {\n" ++
+    "        if (portCache.has(bid)) return portCache.get(bid);\n" ++
+    "        var McCtor = (typeof w.MessageChannel === 'function') ? w.MessageChannel : ((typeof g.MessageChannel === 'function') ? g.MessageChannel : null);\n" ++
+    "        if (!McCtor || bid <= 0) return null;\n" ++
+    "        try {\n" ++
+    "          var mc = new McCtor();\n" ++
+    "          if (typeof g.__capsurf_port_attach_bridge === 'function') {\n" ++
+    "            g.__capsurf_port_attach_bridge(mc.port1, wid, bid);\n" ++
+    "          }\n" ++
+    "          portCache.set(bid, mc.port2);\n" ++
+    "          return mc.port2;\n" ++
+    "        } catch (_eMc) { return null; }\n" ++
+    "      }\n" ++
     "      var data = undefined;\n" ++
     "      try {\n" ++
     "        var parsed = JSON.parse(payload);\n" ++
@@ -5376,15 +5444,36 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "          if (Array.isArray(v)) return v.map(_decSw);\n" ++
     "          if (v.__capsurf_undef === true || v.__t === 'undef') return undefined;\n" ++
     "          if (v.__t === 'num') { if (v.v === 'NaN') return NaN; if (v.v === 'Inf') return Infinity; if (v.v === '-Inf') return -Infinity; if (v.v === '-0') return -0; }\n" ++
+    "          if (v.__t === 'port') return _getHostBridgePort(v.id);\n" ++
     "          if (v.__t === 'domex') return (typeof g.DOMException !== 'undefined') ? new g.DOMException(v.m || '', v.n || 'Error') : Object.assign(new g.Error(v.m || ''), { name: v.n || 'Error' });\n" ++
     "          if (v.__t === 'err') { var EC = (v.n && typeof g[v.n] === 'function' && (g[v.n] === g.Error || g[v.n].prototype instanceof g.Error)) ? g[v.n] : g.Error; var eo = new EC(v.m || ''); if (v.n && eo.name !== v.n) eo.name = v.n; return eo; }\n" ++
     "          var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = _decSw(v[ks[j]]); return o;\n" ++
     "        }\n" ++
     "        data = _decSw(parsed);\n" ++
     "      } catch (e) { data = payload; }\n" ++
+    "      var decodedPorts = [];\n" ++
+    "      if (typeof portsJson === 'string' && portsJson.length > 2) {\n" ++
+    "        try {\n" ++
+    "          var pids = JSON.parse(portsJson);\n" ++
+    "          if (Array.isArray(pids)) {\n" ++
+    "            for (var pi = 0; pi < pids.length; pi++) {\n" ++
+    "              var bp = _getHostBridgePort(pids[pi]);\n" ++
+    "              if (bp) decodedPorts.push(bp);\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "        } catch (_ePj) {}\n" ++
+    "      }\n" ++
     "      var found = _findSwReg(wid);\n" ++
     "      var orig = _swOrigin(wid, found ? found.scope : '');\n" ++
-    "      var ev = (typeof g.MessageEvent === 'function') ? new g.MessageEvent('message', { data: data, origin: orig, source: found ? found.sw : null }) : { type: 'message', data: data, origin: orig, source: found ? found.sw : null };\n" ++
+    "      var src = found ? found.sw : null;\n" ++
+    "      var ctrl = navSw.controller || null;\n" ++
+    "      if (src && ctrl && src._sw_worker_id && ctrl._sw_worker_id === src._sw_worker_id) {\n" ++
+    "        src = ctrl;\n" ++
+    "      } else if (!src && ctrl && ctrl._sw_worker_id === wid) {\n" ++
+    "        src = ctrl;\n" ++
+    "      }\n" ++
+    "      var MeCtor = (typeof w.MessageEvent === 'function') ? w.MessageEvent : ((typeof g.MessageEvent === 'function') ? g.MessageEvent : null);\n" ++
+    "      var ev = MeCtor ? new MeCtor('message', { data: data, origin: orig, source: src, ports: decodedPorts }) : { type: 'message', data: data, origin: orig, source: src, ports: decodedPorts };\n" ++
     "      if (typeof navSw.dispatchEvent === 'function') {\n" ++
     "        try { navSw.dispatchEvent(ev); } catch (e) {}\n" ++
     "      }\n" ++
@@ -5642,16 +5731,21 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     const pay_ptr = JS_ToCStringLen2(ctx, &pay_len, unsafe { argv[2] }, 0);
     defer if (pay_ptr != null) JS_FreeCString(ctx, pay_ptr);
     const pay_s = if (pay_ptr != null) unsafe { pay_ptr.?[0..pay_len] } else "";
+    let ports_len: usize = 0;
+    const ports_ptr = if (argc >= 4) JS_ToCStringLen2(ctx, &ports_len, unsafe { argv[3] }, 0) else null;
+    defer if (ports_ptr != null) JS_FreeCString(ctx, ports_ptr);
+    const ports_s = if (ports_ptr != null) unsafe { ports_ptr.?[0..ports_len] } else "[]";
 
     const host_fn = getGlobalProp(creator_ctx, "__capsurf_sw_host_client_post_message");
     defer JS_FreeValue(creator_ctx, host_fn);
     if (!JS_IsFunction(creator_ctx, host_fn)) return jsUndefined();
     const pg = JS_GetGlobalObject(creator_ctx);
     defer JS_FreeValue(creator_ctx, pg);
-    let hargs: [3]JSValue = [jsInt(wid), jsNewString(creator_ctx, cid_s), jsNewString(creator_ctx, pay_s)];
-    const r = JS_Call(creator_ctx, host_fn, pg, 3, &hargs);
+    let hargs: [4]JSValue = [jsInt(wid), jsNewString(creator_ctx, cid_s), jsNewString(creator_ctx, pay_s), jsNewString(creator_ctx, ports_s)];
+    const r = JS_Call(creator_ctx, host_fn, pg, 4, &hargs);
     JS_FreeValue(creator_ctx, hargs[1]);
     JS_FreeValue(creator_ctx, hargs[2]);
+    JS_FreeValue(creator_ctx, hargs[3]);
     if (jsIsException(r)) {
         const exc = JS_GetException(creator_ctx);
         JS_FreeValue(creator_ctx, exc);
@@ -5974,7 +6068,7 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     defineMethod(w_ctx, wg, "__capsurf_sw_clients_claim", js_capsurf_sw_clients_claim, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_skip_waiting", js_capsurf_sw_skip_waiting, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_reg_update", js_capsurf_sw_reg_update, 2);
-    defineMethod(w_ctx, wg, "__capsurf_sw_client_post_message", js_capsurf_sw_client_post_message, 3);
+    defineMethod(w_ctx, wg, "__capsurf_sw_client_post_message", js_capsurf_sw_client_post_message, 4);
     defineMethod(w_ctx, wg, "__capsurf_blob_read", js_capsurf_blob_read, 1);
     registerCryptoClasses(w_ctx, JS_GetRuntime(w_ctx), wg);
     registerIndexedDBClasses(w_ctx, JS_GetRuntime(w_ctx), wg);
@@ -6214,6 +6308,18 @@ fn deliverPortEventToWorker(wid: i32, bridge_id: u32, is_close: bool, pay_s: []c
             break;
         }
     }
+}
+
+@c fn js_capsurf_port_attach_bridge(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsFalse();
+    let wid: i32 = 0;
+    let bid_i: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[1] });
+    * = JS_ToInt32(ctx, &bid_i, unsafe { argv[2] });
+    if (wid <= 0 || bid_i <= 0) return jsFalse();
+    const ok = attachMessagePortBridge(ctx, unsafe { argv[0] }, wid, @as(u32, @intCast(bid_i)));
+    return if (ok) jsTrue() else jsFalse();
 }
 
 @c fn js_capsurf_port_post(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

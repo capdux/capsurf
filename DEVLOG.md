@@ -2425,3 +2425,6 @@
 
 ### Phase 2972 (2026-12-28) — **🏆 `9/9` 满分全扫（+4/4 目标 + 5/5 回归），`wpt-tier1` 达 `1,608 / 1,933 (83.19%)`（本会话 `+210 PASS`）**
 - `service-workers/` 三连满绿：`fetch-event-handled` **8/8**、`fetch-event-after-navigation-within-page` **2/2**、`fetch-waits-for-activate` **2/2**（`75 / 193`！）；`content-security-policy/`：`script-nonces-hidden` **12/12**（`214 / 245 = 87.3%`！）。
+
+### Phase 2973 (2026-12-28) — **🚀 `+1 PASS / 0 回归`，`wpt-tier1` 达 `1,609 / 1,933 (83.24%)`（本会话 `+211 PASS`）**
+- 免费收割 `postmessage-from-waiting-serviceworker.https.html` **1/1 PASS**；补齐导航请求 `credentials: "include"` 与 `Headers._immutable`（`request-end-to-end` 推进至仅差剔除 `user-agent`）；**5/5 SW 核心回归全绿**。

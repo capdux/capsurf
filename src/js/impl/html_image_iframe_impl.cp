@@ -8574,7 +8574,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  } else {
             \\    var nativeFetch = globalThis.__capsurf_native_fetch || (typeof fetch === "function" ? fetch : null);
             \\    if (typeof nativeFetch === "function") {
-            \\      var fetchInit = { _resourceType: "document", _isNavigation: true };
+            \\      var fetchInit = { _resourceType: "document", _isNavigation: true, credentials: "include" };
             \\      if (navOpts && navOpts.method) fetchInit.method = navOpts.method;
             \\      else if (navType === "reload" && iframeEl._lastNavMethod && iframeEl._lastNavMethod !== "GET") fetchInit.method = iframeEl._lastNavMethod;
             \\      if (navOpts && navOpts.body !== undefined) fetchInit.body = navOpts.body;
