@@ -3860,3 +3860,9 @@
 - [performance_impl.cp](file:///data/dev/capsurf/src/js/impl/performance_impl.cp)：`recordResourceTimingWithSizes` 解析 URL `pipe=` 的 `Timing-Allow-Origin` header。
 - [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp)：`qjs_capsurf_nav_sync_history` 将 `last_doc_sync` 读取提前至 `navEnsureEntries` 前。
 - **兄弟回归（6/6 全绿）**：`fetch-event` **43/43**、`fetch-event-redirect` **56/56**、`registration-end-to-end` **1/1**、`claim-affect-other-registration` **1/1**、`javascript_src_allowed-window_location` **1/1**、`prefetch-blocked-by-default` **1/1**。
+
+## Phase 2958 (2026-12-28) — **🚀 单轮 `+7 PASS / 0 回归`（+4 新绿 + 3 免费收割）！`wpt-tier1` 突破 `81.0%` 达 `1,569 / 1,933 (81.17%)`！**
+- **免费收割（+3 PASS）**：`navigation-api/navigate-event/{navigate-history-go-0,navigate-window-open,signal-abort-detach-in-onnavigate}.html` 全 **1/1 PASS**。
+- [session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp) + [window_hit_pointer_impl.cp](file:///data/dev/capsurf/src/js/impl/window_hit_pointer_impl.cp)：Worker / `MessagePort` 结构化克隆补齐 `DOMException`（`domex`）与 `Error`（`err`）编解码（**`service-workers/service-worker/add-routes.https.html` 1/1 PASS**！）。
+- [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp) + [history_location_impl.cp](file:///data/dev/capsurf/src/js/impl/history_location_impl.cp)：`pushState`/`replaceState` 固定 `hash_change=false` 且先校验 `defaultPrevented`；`push`/`replace` 的 `destination.{key,id,index}` 置 `""`/`""`/`-1`；补 `qjs_nav_success_microtask_cb` 与跨文档 `traverse` `beforeunload`（**`navigation-api/` +3 PASS**：`navigate-history-pushState` **1/1**、`navigate-history-replaceState` **1/1**、`navigatesuccess-same-document` **1/1**）。
+- **兄弟回归（6/6 全绿）**：`fetch-event` **43/43**、`fetch-event-redirect` **56/56**、`registration-end-to-end` **1/1**、`navigate-location` **1/1**、`intercept-same-document-history-back` **1/1**、`activeelement-after-focusing-same-site-iframe` **2/2**。

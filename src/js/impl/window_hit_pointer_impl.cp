@@ -2487,6 +2487,59 @@ fn whpDecodeVal(ctx: *JSContext, global: JSValue, v: JSValue): JSValue {
             }
             return jsUndefined();
         }
+        if (std.mem.eql(u8, ts, "domex")) {
+            const nv = unsafe { JS_GetPropertyStr(ctx, v, "n") };
+            const mv = unsafe { JS_GetPropertyStr(ctx, v, "m") };
+            defer {
+                JS_FreeValue(ctx, nv);
+                JS_FreeValue(ctx, mv);
+            }
+            const dex_ctor = unsafe { JS_GetPropertyStr(ctx, global, "DOMException") };
+            defer JS_FreeValue(ctx, dex_ctor);
+            if (JS_IsFunction(ctx, dex_ctor)) {
+                const dargs: [2]JSValue = [ mv, nv ];
+                const res = unsafe { JS_CallConstructor(ctx, dex_ctor, 2, @ptrCast(&dargs[0])) };
+                if (!jsIsException(res)) return res;
+                whpClearExc(ctx);
+            }
+            const err_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Error") };
+            defer JS_FreeValue(ctx, err_ctor);
+            const eargs: [1]JSValue = [ mv ];
+            const eres = unsafe { JS_CallConstructor(ctx, err_ctor, 1, @ptrCast(&eargs[0])) };
+            if (!jsIsException(eres) && eres.tag == JS_TAG_OBJECT) {
+                * = JS_SetPropertyStr(ctx, eres, "name", JS_DupValue(ctx, nv));
+            }
+            return eres;
+        }
+        if (std.mem.eql(u8, ts, "err")) {
+            const nv = unsafe { JS_GetPropertyStr(ctx, v, "n") };
+            const mv = unsafe { JS_GetPropertyStr(ctx, v, "m") };
+            defer {
+                JS_FreeValue(ctx, nv);
+                JS_FreeValue(ctx, mv);
+            }
+            let nlen: usize = 0;
+            const nptr = JS_ToCStringLen2(ctx, &nlen, nv, 0);
+            defer if (nptr != null) JS_FreeCString(ctx, nptr);
+            let ctor = jsUndefined();
+            if (nptr != null && nlen > 0) {
+                ctor = unsafe { JS_GetPropertyStr(ctx, global, nptr.?) };
+                if (jsIsException(ctor) || !JS_IsFunction(ctx, ctor)) {
+                    if (jsIsException(ctor)) whpClearExc(ctx);
+                    JS_FreeValue(ctx, ctor);
+                    ctor = unsafe { JS_GetPropertyStr(ctx, global, "Error") };
+                }
+            } else {
+                ctor = unsafe { JS_GetPropertyStr(ctx, global, "Error") };
+            }
+            defer JS_FreeValue(ctx, ctor);
+            const eargs: [1]JSValue = [ mv ];
+            const eres = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&eargs[0])) };
+            if (!jsIsException(eres) && eres.tag == JS_TAG_OBJECT) {
+                * = JS_SetPropertyStr(ctx, eres, "name", JS_DupValue(ctx, nv));
+            }
+            return eres;
+        }
     } else {
         JS_FreeValue(ctx, t_val);
     }

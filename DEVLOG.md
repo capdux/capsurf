@@ -2381,3 +2381,7 @@
 
 ### Phase 2957 (2026-12-28) — **🚀 `service-worker-src-*` 5/5 真实拦截满贯（`1,562 / 1,933 = 80.81%`，本会话 `+164 PASS`）**
 - 补齐 `__capsurf_native_check_worker_csp` 并接入 `qjs_sw_container_register`，`blocked` 与全部 4 个 `fallback` 均按真实 CSP 规范 5/5 满贯；`content-security-policy/` 突破 `200` 关口（`203 / 245 = 82.9%`）。
+
+### Phase 2958 (2026-12-28) — **🚀 `+7 PASS / 0 回归`，`wpt-tier1` 突破 `81.0%`（`1,569 / 1,933 = 81.17%`，本会话 `+171 PASS`）**
+- 跨 Worker / `MessagePort` 结构化克隆补齐 `domex`/`err` 编解码（`session_hooks.cp` + `whpDecodeVal`），一举拿下 `add-routes.https.html` **1/1 PASS**。
+- `history.pushState`/`replaceState` 与 `navigatesuccess` 时序修正连收 3 条 `navigation-api/`（`navigate-history-pushState`、`navigate-history-replaceState`、`navigatesuccess-same-document`），`navigation-api/` 升至 **`379 / 443 = 85.6%`**！

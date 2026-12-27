@@ -64,6 +64,7 @@ import {
     jsIsException,
     JS_TAG_OBJECT,
     JS_TAG_STRING,
+    JS_TAG_BOOL,
 } from "../qjs_engine.cp";
 import {
     webidlRegisterDescriptor,
@@ -1166,7 +1167,7 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
         hlPushSameDocNav(ctx, global, nav.current_href, if (eff_replace) "replaceState" else "fragment");
         const prev_nav_state = hlGetCurrentNavState(ctx, global);
         defer JS_FreeValue(ctx, prev_nav_state);
-        hlSyncNavigationApi(
+        * = hlSyncNavigationApi(
             ctx,
             global,
             if (eff_replace) "replace" else "push",
@@ -1508,7 +1509,7 @@ fn hlLocationSetUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8,
         if (!skip_nav) {
             const prev_nav_state = hlGetCurrentNavState(ctx, global);
             defer JS_FreeValue(ctx, prev_nav_state);
-            hlSyncNavigationApi(
+            * = hlSyncNavigationApi(
                 ctx,
                 global,
                 if (eff_replace) "replace" else "push",
@@ -1901,13 +1902,13 @@ fn hlSyncNavigationApi(
     target_idx: usize,
     state_val: JSValue,
     hash_change: bool,
-) {
+): bool {
     const nav_inst = hlGetPropStr(ctx, global, "navigation");
     defer JS_FreeValue(ctx, nav_inst);
-    if (jsIsUndefined(nav_inst) || jsIsNull(nav_inst) || jsIsException(nav_inst)) return;
+    if (jsIsUndefined(nav_inst) || jsIsNull(nav_inst) || jsIsException(nav_inst)) return true;
     const sync_fn = hlGetPropStr(ctx, global, "__capsurf_nav_sync_history");
     defer JS_FreeValue(ctx, sync_fn);
-    if (!JS_IsFunction(ctx, sync_fn)) return;
+    if (!JS_IsFunction(ctx, sync_fn)) return true;
     const nt_val = jsNewString(ctx, std.mem.span(nav_type_str));
     const url_val = jsNewString(ctx, target_url);
     defer {
@@ -1923,7 +1924,9 @@ fn hlSyncNavigationApi(
         jsBool(hash_change),
     ];
     const sr = hlClearException(ctx, JS_Call(ctx, sync_fn, global, 6, unsafe { @ptrCast(&sargs[0]) }));
+    const allowed = !(sr.tag == JS_TAG_BOOL && !jsToBool(ctx, sr));
     JS_FreeValue(ctx, sr);
+    return allowed;
 }
 
 fn hlHistoryMutateState(ctx: *JSContext, nav: *NavState, argc: i32, argv: [*]const JSValue!, is_replace: bool): JSValue {
@@ -1956,30 +1959,39 @@ fn hlHistoryMutateState(ctx: *JSContext, nav: *NavState, argc: i32, argv: [*]con
 
     const old_url = dupBytes(nav.current_href);
     defer freeBytes(old_url);
-    freeBytes(nav.current_href);
-    nav.current_href = dupBytes(target_buf.items);
-    hlSyncDocumentUrl(ctx, global, nav.current_href);
 
-    if (is_replace) {
-        hlReplaceHistoryEntry(ctx, nav, nav.history_idx, st, nav.current_href);
-    } else {
-        hlPushHistoryEntry(ctx, nav, st, nav.current_href);
-    }
-
-    if (nav.refetch_on_pushstate && hlIsPathChange(ctx, global, old_url, nav.current_href)) {
+    if (nav.refetch_on_pushstate && hlIsPathChange(ctx, global, old_url, target_buf.items)) {
+        freeBytes(nav.current_href);
+        nav.current_href = dupBytes(target_buf.items);
+        hlSyncDocumentUrl(ctx, global, nav.current_href);
+        if (is_replace) {
+            hlReplaceHistoryEntry(ctx, nav, nav.history_idx, st, nav.current_href);
+        } else {
+            hlPushHistoryEntry(ctx, nav, st, nav.current_href);
+        }
         hlTriggerOnLocationNavigate(ctx, global, nav.current_href);
     } else {
-        hlPushSameDocNav(ctx, global, nav.current_href, if (is_replace) "replaceState" else "historyApi");
-        const is_hash_change = std.mem.eql(u8, hlSplitBeforeHash(old_url), hlSplitBeforeHash(nav.current_href)) && !std.mem.eql(u8, old_url, nav.current_href);
-        hlSyncNavigationApi(
+        const next_idx: usize = if (is_replace) nav.history_idx else nav.history_idx + 1;
+        if (!hlSyncNavigationApi(
             ctx,
             global,
             if (is_replace) "replace" else "push",
-            nav.current_href,
-            nav.history_idx,
+            target_buf.items,
+            next_idx,
             jsUndefined(),
-            is_hash_change,
-        );
+            false,
+        )) {
+            return jsUndefined();
+        }
+        freeBytes(nav.current_href);
+        nav.current_href = dupBytes(target_buf.items);
+        hlSyncDocumentUrl(ctx, global, nav.current_href);
+        if (is_replace) {
+            hlReplaceHistoryEntry(ctx, nav, nav.history_idx, st, nav.current_href);
+        } else {
+            hlPushHistoryEntry(ctx, nav, st, nav.current_href);
+        }
+        hlPushSameDocNav(ctx, global, nav.current_href, if (is_replace) "replaceState" else "historyApi");
         // Store classic history state on the synced NavigationHistoryEntry so
         // navigation.back()/forward()/traverseTo() deliver the right popstate
         // event.state without polluting navigation.currentEntry.getState().
@@ -2078,7 +2090,7 @@ fn hlHistoryGoDelta(ctx: *JSContext, nav: *NavState, delta: i32) {
                                         ps_state = hs_v;
                                         own_ps_state = true;
                                     }
-                                    hlSyncNavigationApi(ctx, global, "traverse", nav.current_href, @as(usize, @intCast(nt)), ps_state, is_hc);
+                                    * = hlSyncNavigationApi(ctx, global, "traverse", nav.current_href, @as(usize, @intCast(nt)), ps_state, is_hc);
                                     if (own_ps_state) JS_FreeValue(ctx, ps_state);
                                     JS_FreeCString(ctx, uptr);
                                     JS_FreeValue(ctx, url_v);
@@ -2111,7 +2123,7 @@ fn hlHistoryGoDelta(ctx: *JSContext, nav: *NavState, delta: i32) {
         hlSyncDocumentUrl(ctx, global, nav.current_href);
         hlPushSameDocNav(ctx, global, nav.current_href, "historyApi");
         const is_hash_change = std.mem.eql(u8, hlSplitBeforeHash(old_url), hlSplitBeforeHash(nav.current_href)) && !std.mem.eql(u8, old_url, nav.current_href);
-        hlSyncNavigationApi(
+        * = hlSyncNavigationApi(
             ctx,
             global,
             "traverse",

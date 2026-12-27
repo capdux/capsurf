@@ -3342,6 +3342,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          if (wmId > 0) return { __t: 'wasm_mod', id: wmId };\n" ++
     "        }\n" ++
     "      }\n" ++
+    "      if (typeof DOMException !== 'undefined' && v instanceof DOMException) return { __t: 'domex', n: String(v.name || 'Error'), m: String(v.message || '') };\n" ++
+    "      if (v instanceof Error) return { __t: 'err', n: String(v.name || 'Error'), m: String(v.message || '') };\n" ++
     "      if (Array.isArray(v)) return v.map(enc);\n" ++
     "      var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = enc(v[ks[j]]); return o;\n" ++
     "    }\n" ++
@@ -3370,6 +3372,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (v.__t === 'ta') { var buf = dec(v.b); var Ctor = g[v.c] || Uint8Array; return new Ctor(buf, v.o, v.l); }\n" ++
     "      if (v.__t === 'blob' && typeof Blob !== 'undefined') return new Blob([new Uint8Array(v.d || [])], { type: v.t || '' });\n" ++
     "      if (v.__t === 'wasm_mod' && typeof g.__capsurf_wasm_mod_decode === 'function') return g.__capsurf_wasm_mod_decode(v.id);\n" ++
+    "      if (v.__t === 'domex') return (typeof DOMException !== 'undefined') ? new DOMException(v.m || '', v.n || 'Error') : Object.assign(new Error(v.m || ''), { name: v.n || 'Error' });\n" ++
+    "      if (v.__t === 'err') { var EC = (v.n && typeof g[v.n] === 'function' && (g[v.n] === Error || g[v.n].prototype instanceof Error)) ? g[v.n] : Error; var eo = new EC(v.m || ''); if (v.n && eo.name !== v.n) eo.name = v.n; return eo; }\n" ++
     "      if (v.__t === 'port') return _getOrCreateBridgePort(v.id, decCache);\n" ++
     "      var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = dec(v[ks[j]]); return o;\n" ++
     "    }\n" ++
@@ -5284,6 +5288,8 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "          if (Array.isArray(v)) return v.map(_decSw);\n" ++
     "          if (v.__capsurf_undef === true || v.__t === 'undef') return undefined;\n" ++
     "          if (v.__t === 'num') { if (v.v === 'NaN') return NaN; if (v.v === 'Inf') return Infinity; if (v.v === '-Inf') return -Infinity; if (v.v === '-0') return -0; }\n" ++
+    "          if (v.__t === 'domex') return (typeof g.DOMException !== 'undefined') ? new g.DOMException(v.m || '', v.n || 'Error') : Object.assign(new g.Error(v.m || ''), { name: v.n || 'Error' });\n" ++
+    "          if (v.__t === 'err') { var EC = (v.n && typeof g[v.n] === 'function' && (g[v.n] === g.Error || g[v.n].prototype instanceof g.Error)) ? g[v.n] : g.Error; var eo = new EC(v.m || ''); if (v.n && eo.name !== v.n) eo.name = v.n; return eo; }\n" ++
     "          var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = _decSw(v[ks[j]]); return o;\n" ++
     "        }\n" ++
     "        data = _decSw(parsed);\n" ++
