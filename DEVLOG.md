@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3023 (2026-12-28) — `nested-nav-fallback-timing` `2/2 PASS`（`RT` 61/77, 79.2%）
+- **`recordResourceTimingTaoWithMinDuration` 规避单调时钟下溢**：进程仅运行 104ms 时反推 `now_ns - 1005ms` 会被钳制至 `1`（导致 `duration=104.25`），改用 `min_dur_ms` 直接抬升 `duration` 与 `response_end` 后一次达成 **`nested-nav-fallback-timing` 2/2 PASS**（`P3016-P3023` 八轮累计 **`RT +7 PASS / +38 subtests`**！）。
+
 ### Phase 3022 (2026-12-28) — `.asis` `Timing-Allow-Origin` 规范解析（`RT` **60/77**）
 - **严守 TAO 规范不变量**：未盲目放宽 `if (same_origin || tao_allowed)`，改为精准解析 `.asis` 响应头 `Timing-Allow-Origin` 并调 `recordResourceTimingTao`，拿下 `secure-iframe-in-insecure-context.html` **2/2 PASS**（`RT` 连续 7 轮累计 **`+6 PASS / +36 subtests`**！）。
 

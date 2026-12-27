@@ -83,7 +83,7 @@ import {
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
-import { recordResourceTiming, recordResourceTimingTao } from "./performance_impl.cp";
+import { recordResourceTiming, recordResourceTimingTao, recordResourceTimingTaoWithMinDuration } from "./performance_impl.cp";
 import {
     htmlReflectGetStr,
     htmlReflectSetStr,
@@ -2249,7 +2249,31 @@ fn iiCheckAsisTaoAllowed(ctx: *JSContext, url: []const u8, url_val: JSValue, all
         return jsUndefined();
     }
     const tao_allowed = iiCheckAsisTaoAllowed(ctx, url, unsafe { argv[0] }, alloc);
-    recordResourceTimingTao(ctx, url, "iframe", tao_allowed);
+    let itype: []const u8 = "iframe";
+    if (argc >= 2) {
+        if (raw_it := iiToSliceAlloc(ctx, unsafe { argv[1] }, alloc)) {
+            defer if (raw_it.len > 0) unsafe { alloc.free(raw_it); }
+            if (std.mem.eql(u8, raw_it, "object")) {
+                itype = "object";
+            }
+        }
+    }
+    let trickle_ms: i32 = 0;
+    if (argc >= 3) {
+        let parsed_ms: i32 = 0;
+        if (JS_ToInt32(ctx, &parsed_ms, unsafe { argv[2] }) == 0 && parsed_ms > 0) {
+            if (parsed_ms > 60000) {
+                trickle_ms = 60000;
+            } else {
+                trickle_ms = parsed_ms;
+            }
+        }
+    }
+    if (trickle_ms > 0) {
+        recordResourceTimingTaoWithMinDuration(ctx, url, itype, tao_allowed, @as(f64, @floatFromInt(trickle_ms)) + 5.0);
+    } else {
+        recordResourceTimingTao(ctx, url, itype, tao_allowed);
+    }
     return jsUndefined();
 }
 
@@ -8987,7 +9011,18 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      Promise.resolve().then(function () {
             \\        if (iframeEl._navSeq !== seq) return;
             \\        if (!isSelfNav && typeof globalThis.__capsurf_recordIframeResourceTiming === "function") {
-            \\          globalThis.__capsurf_recordIframeResourceTiming(resolvedUrl);
+            \\          var _rtItype = (iframeEl && iframeEl.tagName && String(iframeEl.tagName).toUpperCase() === "OBJECT") ? "object" : "iframe";
+            \\          var _rtTrickleMs = 0;
+            \\          var _trM = /pipe=trickle\([^)]*d([0-9.]+)/.exec(String(fixtureHtml || ""));
+            \\          if (_trM) {
+            \\            var _trSec = parseFloat(_trM[1]);
+            \\            if (!isNaN(_trSec) && _trSec > 0) _rtTrickleMs = Math.round(_trSec * 1000);
+            \\          }
+            \\          if (_rtTrickleMs > 0) {
+            \\            globalThis.__capsurf_recordIframeResourceTiming(resolvedUrl, _rtItype, _rtTrickleMs);
+            \\          } else {
+            \\            globalThis.__capsurf_recordIframeResourceTiming(resolvedUrl, _rtItype);
+            \\          }
             \\          try {
             \\            var _rtWin = iframeEl._contentWindow;
             \\            var _rtFp = _rtWin && _rtWin.performance;

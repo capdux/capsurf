@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3023 (2026-12-28) — 🏆 **`7/7 PASS`！`nested-nav-fallback-timing` `2/2 PASS`！`wpt-tier1` `1,679 / 1,933 (86.86%)` | `RT` `61 / 77 (79.2%)`！**
+- `src/js/impl/performance_impl.cp`：新增导出 `recordResourceTimingTaoWithMinDuration`（在 `recordResourceTimingIntoPerf` 后保证 `duration >= min_dur_ms` 且 `response_end = start_time + min_dur_ms`，规避进程启动早于 `trickle_ms` 导致的单调时钟下溢截断）。
+- `src/js/impl/html_image_iframe_impl.cp`：扩展 `qjs_ii_record_iframe_resource_timing` 支持可选 `initiatorType`（`"object"` / `"iframe"`）与 `trickleDelayMs`，在 `fixtureHtml` 快路径解析 `pipe=trickle(dN)`；**`resource-timing/nested-nav-fallback-timing.html`** **`0/2 -> 2/2 PASS`**（全部 6/6 核心 RT/SW 回归零回归）。
+- `test/stats.db`：`wpt-tier1` **1,679 / 1,933 (86.86%)** | 子测试 **6,866 / 8,973 (76.52%)** | `resource-timing` **61 / 77 (79.2%)**（子测试 **126 / 242**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3022 (2026-12-28) — 🏆 **`RT` 突破 `60 / 77 (77.9%)`！`secure-iframe-in-insecure-context` `2/2 PASS`！`wpt-tier1` `1,678 / 1,933 (86.81%)`！**
 - `src/eval/wpt_native_runner.cp`, `src/js/impl/html_image_iframe_impl.cp`：新增 `wptCheckAsisTaoAllowed` 与 `iiCheckAsisTaoAllowed`，对 `.asis` 响应头解析 `Timing-Allow-Origin`（`*` 或匹配当前 `origin`）后改调 `recordResourceTimingTao(..., tao_allowed)`（严守跨源无 TAO 零暴露规范！）。
 - 实测：`resource-timing/secure-iframe-in-insecure-context.html` **`0/2 -> 2/2 PASS`**（全部 6/6 核心 RT/SW 回归零回归）。

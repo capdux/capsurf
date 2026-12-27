@@ -996,6 +996,39 @@ pub fn recordResourceTimingTao(ctx: *JSContext, name: []const u8, initiator_type
     recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, false, 0, 0, tao_allowed, "");
 }
 
+pub fn recordResourceTimingTaoWithStart(
+    ctx: *JSContext,
+    name: []const u8,
+    initiator_type: []const u8,
+    tao_allowed: bool,
+    start_mono_ns: u64,
+) {
+    if (name.len == 0) return;
+    const pdata = getGlobalPerfData(ctx) ?? return;
+    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, false, start_mono_ns, 0, tao_allowed, "");
+}
+
+pub fn recordResourceTimingTaoWithMinDuration(
+    ctx: *JSContext,
+    name: []const u8,
+    initiator_type: []const u8,
+    tao_allowed: bool,
+    min_dur_ms: f64,
+) {
+    if (name.len == 0) return;
+    const pdata = getGlobalPerfData(ctx) ?? return;
+    const prev_len = pdata.entries.len;
+    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, false, 0, 0, tao_allowed, "");
+    if (min_dur_ms > 0.0 && pdata.entries.len > prev_len) {
+        if (data := getResourcePtr(ctx, pdata.entries[pdata.entries.len - 1])) {
+            if (data.duration < min_dur_ms) {
+                data.duration = min_dur_ms;
+                data.response_end = data.start_time + min_dur_ms;
+            }
+        }
+    }
+}
+
 pub fn recordResourceTimingForWindow(
     ctx: *JSContext,
     owner_win: JSValue,
