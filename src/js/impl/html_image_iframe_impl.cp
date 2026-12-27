@@ -11073,7 +11073,8 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\      img.dispatchEvent(new Event("error"));
         \\      return;
         \\    }
-        \\    nativeFetch(resolvedSrc, { _resourceType: "img" }).then(function(resp) {
+        \\    var fetchOwnerWin = (img && img.ownerDocument && img.ownerDocument.defaultView) ? img.ownerDocument.defaultView : globalThis;
+        \\    nativeFetch.call(fetchOwnerWin, resolvedSrc, { _resourceType: "img" }).then(function(resp) {
         \\      if (img._imgLoadSeq !== seq) return null;
         \\      if (!resp || !resp.ok) throw new Error("http");
         \\      return resp.arrayBuffer();

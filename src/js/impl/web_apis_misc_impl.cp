@@ -886,6 +886,7 @@ fn swNotifyWorkerUpdateFoundOnce(ctx: *JSContext, reg: JSValue, sw: JSValue) {
         swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 2);
     } else if (magic == 2) {
         if (!swStrPropEquals(ctx, sw, "state", "installed")) return jsUndefined();
+        if (swIsHostWaiting(ctx, reg, sw)) return jsUndefined();
         const old_active = unsafe { JS_GetPropertyStr(ctx, reg, "active") };
         unsafe {
             * = JS_SetPropertyStr(ctx, sw, "state", jsNewString(ctx, "activating"));
@@ -921,6 +922,35 @@ fn swNotifyWorkerUpdateFoundOnce(ctx: *JSContext, reg: JSValue, sw: JSValue) {
         swResolveReady(ctx, store, storage_key_v, reg);
     }
     return jsUndefined();
+}
+
+fn swIsHostWaiting(ctx: *JSContext, reg: JSValue, sw: JSValue): bool {
+    const wid = swGetGenProp(ctx, sw, "_sw_worker_id");
+    if (wid <= 0) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const is_wait_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_host_is_waiting") };
+    if (jsIsException(is_wait_fn)) {
+        swClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, is_wait_fn);
+    if (!JS_IsFunction(ctx, is_wait_fn)) return false;
+    const scope_v = unsafe { JS_GetPropertyStr(ctx, reg, "scope") };
+    if (jsIsException(scope_v)) {
+        swClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, scope_v);
+    let qargs: [2]JSValue = [jsInt(wid), scope_v];
+    const is_wait_v = unsafe { JS_Call(ctx, is_wait_fn, g, 2, @ptrCast(&qargs[0])) };
+    if (jsIsException(is_wait_v)) {
+        swClearExc(ctx);
+        return false;
+    }
+    const is_waiting = jsToBool(ctx, is_wait_v);
+    JS_FreeValue(ctx, is_wait_v);
+    return is_waiting;
 }
 
 fn swWaitForHostActivated(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSValue, storage_key_v: JSValue): bool {
@@ -2201,6 +2231,15 @@ fn swUrlHasMatchingOrigin(url_s: []const u8, creator_origin: []const u8): bool {
     const orig_chk_ptr = wmToStringSlice(ctx, abs_url_v, &orig_chk_len);
     if (orig_chk_ptr != null) {
         const orig_chk_s = unsafe { orig_chk_ptr.?[0..orig_chk_len] };
+        let is_http_scheme = false;
+        if (ci := std.mem.indexOfScalar(u8, orig_chk_s, ':')) {
+            const scheme = orig_chk_s[0..ci];
+            is_http_scheme = std.ascii.eqlIgnoreCase(scheme, "http") || std.ascii.eqlIgnoreCase(scheme, "https");
+        }
+        if (!is_http_scheme) {
+            JS_FreeCString(ctx, orig_chk_ptr);
+            return csRejectTypeError(ctx, "Failed to register a ServiceWorker: The URL protocol of the scriptURL is not supported.");
+        }
         const same_orig = swUrlHasMatchingOrigin(orig_chk_s, creator_origin_s);
         JS_FreeCString(ctx, orig_chk_ptr);
         if (!same_orig) {
@@ -2237,7 +2276,7 @@ fn swUrlHasMatchingOrigin(url_s: []const u8, creator_origin: []const u8): bool {
         }
     }
     let scope_v = jsUndefined();
-    if (!jsIsUndefined(scope_raw) && !jsIsNull(scope_raw)) {
+    if (!jsIsUndefined(scope_raw)) {
         scope_v = swResolveUrlAbs(ctx, g, scope_raw, base_href);
         if (jsIsUndefined(scope_v) || jsIsNull(scope_v)) {
             JS_FreeValue(ctx, scope_v);

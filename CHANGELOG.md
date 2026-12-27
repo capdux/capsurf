@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3009-3010 (2026-12-28) — 🏆 **`SW` 破百 `100 / 193 (51.8%)`！`wpt-tier1` `1,670 / 1,933 (86.39%)` | 子测试破 `76%`！**
+- `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_container_register` 按 WebIDL `USVString` 转换 `options.scope === null` 为 `"null"`（`register-default-scope.https.html` **`2/3 -> 3/3 PASS`**），并在 `swUrlHasMatchingOrigin` 前前置 `http:`/`https:` scheme 校验返回 rejected `TypeError`（`registration-script-url.https.html` **`6/8 -> 8/8 PASS`**）；`magic==2` 补 `swIsHostWaiting` 检查。
+- `src/js/impl/fetch_core_impl.cp`：`fcTryDispatchSwFetch` 序列化 `hdrs_json` 时过滤 `"accept-encoding"` 头（保留网络层发送），`fetch-request-xhr.https.html` **`9/13 -> 13/13 PASS`**；`FetchAsyncState` 透传 `body_size`/`is_sw_response`。
+- `src/js/impl/html_classes_batch3_impl.cp`：`finishMediaLoadJS()` 成功分支按规范顺序派发 `"loadeddata"` -> `"canplay"` -> `"canplaythrough"`，`fetch-request-redirect.https.html` **`9/13 -> 22/29`（+13 子测试！）**。
+- `src/js/impl/performance_impl.cp`, `src/cdp/session_hooks.cp`, `src/js/impl/html_image_iframe_impl.cp`：导出 `setNavigationTimingSizesForWindow` / `recordResourceTimingForWindowFull`、补 `_skipWaitingRequested` 标志、修正 `__capsurf_fetchImageLoad` 接收者为 `ownerDocument.defaultView`（全部 7/7 核心 SW 回归零回归）。
+- `test/stats.db`：`wpt-tier1` **1,670 / 1,933 (86.39%)** | `service-workers` **100 / 193 (51.8%)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3008 (2026-12-28) — 🚀 SW 双满分 (`extendable-event-async-waituntil` 14/14, `ServiceWorkerGlobalScope/update` 1/1) + 零重编收割 `+2 PASS / +38 subtests`！`wpt-tier1` **1,667 / 1,933 (86.24%)**
 - `src/cdp/session_hooks.cp`：为 `ExtendableEvent` 补齐 `_swDispatching` 与 `_swPendingPromises` 过期校验（`finally` 双微任务清空 dispatch flag，`.then` 二次微任务递减 pending count）；`extendable-event-async-waituntil.https.html` **`0/14 -> 14/14 PASS`**（`extendable-event-waituntil` 6/6、`fetch-event` 43/43 零回归）。
 - `src/js/impl/web_apis_misc_impl.cp`：新增 `swNotifyWorkerUpdateFoundOnce`，保持页面 `registration` 的 `updatefound` 在 `magic==0` 异步派发以被 `wait_for_update()` 捕获，同时提前 Worker 侧 `self.registration` `updatefound` 到 `sw` 创建后；`ServiceWorkerGlobalScope/update.https.html` **`0/1 -> 1/1 PASS`**。

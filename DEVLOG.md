@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3009-3010 (2026-12-28) — `SW` 破百里程碑 (`100 / 193`) & 10/11 全绿验收
+- **3 处 1 行 SW 满分**：WebIDL `USVString` `scope: null -> "null"`（`register-default-scope` 3/3）、非 `http(s):` scheme 前置 reject `TypeError`（`registration-script-url` 8/8）、`fcTryDispatchSwFetch` 过滤forbidden `"accept-encoding"` 头（`fetch-request-xhr` 13/13）。
+- **媒体 `canplay`/`canplaythrough` 补齐**：`finishMediaLoadJS()` 长期只发 `loadeddata` 导致监听 `oncanplay` 的 WPT 永挂，补发 `canplay` + `canplaythrough` 后一次解封 `fetch-request-redirect` `9/13 -> 22/29`（+13 子测试）。
+- **7/7 核心 SW 回归全绿**：`extendable-event-async-waituntil` 14/14、`extendable-event-waituntil` 6/6、`update` 1/1、`fetch-event` 43/43、`fetch-cors-xhr` 41/41、`unregister-controller` 3/3、`unregister-then-register` 4/4。
+
 ### Phase 3008 (2026-12-28) — `extendable-event-async-waituntil` 14/14 & `update.https.html` 1/1（`SW` 97/193）
 - **`ExtendableEvent.waitUntil` 规范微任务时序**：通过 `_swDispatching`（`finally` 双微任务复位）与 `_swPendingPromises`（`.then` 内再排一轮微任务递减），同时满足微任务检查点内合法扩展与下一宏任务/脚本自建事件/respondWith 异步微任务抛 `InvalidStateError`（`extendable-event-async-waituntil` **14/14 PASS**）。
 - **`updatefound` 双端时机拆分**：页面 `reg.onupdatefound` 必须异步派发（否则先于 `wait_for_update()` 挂监听器导致永久挂起），而 Worker `self.registration.onupdatefound` 必须先于 `activate` 触发；拆分 `swNotifyWorkerUpdateFoundOnce` 后一次打通 `ServiceWorkerGlobalScope/update.https.html` **1/1 PASS**。

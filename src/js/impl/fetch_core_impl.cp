@@ -50,7 +50,7 @@ import {
     responseGetClassId,
     rrRequestHasBodyStream,
 } from "./request_response_impl.cp";
-import { perfMonotonicNs, recordResourceTiming, recordResourceTimingTao, recordResourceTimingForWindowTao } from "./performance_impl.cp";
+import { perfMonotonicNs, recordResourceTiming, recordResourceTimingTao, recordResourceTimingForWindowFull } from "./performance_impl.cp";
 import { privateNetworkRefusal } from "../../net/private_network.cp";
 import {
     JSRuntime,
@@ -167,6 +167,8 @@ pub struct FetchAsyncState {
     settled: bool,
     from_cache: bool,
     tao_allowed: bool,
+    body_size: usize,
+    is_sw_response: bool,
     start_mono_ns: u64,
     sw_wid: i32,
     sw_ctrl_win: JSValue,
@@ -1441,7 +1443,8 @@ fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
     st.settled = true;
     if (!st.is_navigation && !st.from_cache) {
         const init_type = if (st.initiator_type.len > 0) st.initiator_type else "fetch";
-        recordResourceTimingForWindowTao(ctx, st.sw_ctrl_win, st.url, init_type, st.start_mono_ns, st.tao_allowed);
+        const next_hop_proto: []const u8 = if (st.is_sw_response) "" else "http/1.1";
+        recordResourceTimingForWindowFull(ctx, st.sw_ctrl_win, st.url, init_type, st.start_mono_ns, st.tao_allowed, st.body_size, next_hop_proto);
     } else if (std.mem.eql(u8, st.initiator_type, "iframe") || std.mem.eql(u8, st.initiator_type, "document")) {
         if (st.url.len > 0 && !std.ascii.startsWithIgnoreCase(st.url, "about:") && !std.ascii.startsWithIgnoreCase(st.url, "data:")) {
             recordResourceTimingTao(ctx, st.url, "iframe", st.tao_allowed);
@@ -2135,6 +2138,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                                 dec_buf.len = dec_len;
                                 dec_buf.items = dec_buf.buf[0..dec_len];
                                 std.base64.standard.Decoder.decode(dec_buf.asMutSlice(), b64_s) catch {};
+                                st.body_size = dec_len;
                                 body_js = JS_NewUint8ArrayCopy(ctx, dec_buf.asSlice().ptr, dec_len);
                             } else {
                                 body_js = JS_NewUint8ArrayCopy(ctx, g_empty_u8[0..0].ptr, 0);
@@ -2203,6 +2207,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
             * = unsafe { JS_SetPropertyStr(ctx, hdrs_obj, "content-type", jsNewString(ctx, st.mime_type)) };
         }
         const body_js = if (std.mem.eql(u8, st.method, "HEAD")) jsNull() else jsNewString(ctx, raw_s);
+        st.body_size = if (std.mem.eql(u8, st.method, "HEAD")) 0 else raw_s.len;
         const resp = fcMakeFetchedResponse(ctx, body_js, 200, "OK", st.url, "basic", st.redirected, hdrs_obj);
         JS_FreeValue(ctx, body_js);
         JS_FreeValue(ctx, hdrs_obj);
@@ -2293,6 +2298,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                     JS_FreeValue(ctx, status_v);
                     const raw_resp = unsafe { JS_GetPropertyStr(ctx, res, "response") };
                     if (raw_resp.tag == JS_TAG_OBJECT) {
+                        st.is_sw_response = true;
                         fcResolveFetchState(ctx, st, raw_resp);
                         return jsUndefined();
                     }
@@ -2383,6 +2389,11 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                         }
                         * = unsafe { JS_SetPropertyStr(ctx, init_obj, "_allowAnyStatus", jsBool(true)) };
                         const body_arg = if (is_sw_opaque_redirect || status_num == 204.0 || status_num == 205.0 || status_num == 304.0 || jsIsUndefined(body_v)) jsNull() else body_v;
+                        if (!is_sw_opaque_redirect && status_num != 204.0 && status_num != 205.0 && status_num != 304.0 && body_v.tag == JS_TAG_STRING) {
+                            const sw_b_s = fcJsStrDup(ctx, body_v, alloc);
+                            st.body_size = sw_b_s.len;
+                            fcFreeSlice(alloc, sw_b_s);
+                        }
                         let rargs: [2]JSValue = [body_arg, init_obj];
                         const built = unsafe { JS_CallConstructor(ctx, resp_ctor, 2, @ptrCast(&rargs[0])) };
                         JS_FreeValue(ctx, body_v);
@@ -2411,6 +2422,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                             }
                         }
                         JS_FreeValue(ctx, body_err_v);
+                        st.is_sw_response = true;
                         fcResolveFetchState(ctx, st, built);
                         return jsUndefined();
                     }
@@ -2485,6 +2497,7 @@ fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncStat
     let name_zbuf: [256]u8 = [0; 256];
     for (entry of st.headers_list.items) {
         if (entry.name.len == 0 || entry.name.len >= name_zbuf.len) continue;
+        if (std.ascii.eqlIgnoreCase(entry.name, "accept-encoding")) continue;
         std.mem.copyForwards(u8, name_zbuf[0..entry.name.len], entry.name);
         name_zbuf[entry.name.len] = 0;
         * = unsafe { JS_SetPropertyStr(ctx, hdrs_obj, @ptrCast(&name_zbuf[0]), jsNewString(ctx, entry.value)) };
@@ -2791,6 +2804,8 @@ fn fcExecuteHttpFetch(
         settled: false,
         from_cache: false,
         tao_allowed: false,
+        body_size: 0,
+        is_sw_response: false,
         start_mono_ns: perfMonotonicNs(),
         sw_wid: sw_wid,
         sw_ctrl_win: JS_DupValue(ctx, ctrl_win),

@@ -934,6 +934,30 @@ pub fn setNavigationTimingSizes(ctx: *JSContext, body_size: usize) {
     }
 }
 
+pub fn setNavigationTimingSizesForWindow(ctx: *JSContext, win: JSValue, encoded: usize, decoded: usize) {
+    let pdata_opt: (*PerfData)? = null;
+    if (win.tag == JS_TAG_OBJECT && !jsIsNull(win)) {
+        const perf_val = unsafe { JS_GetPropertyStr(ctx, win, "performance") };
+        if (jsIsException(perf_val)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            if (perf_val.tag == JS_TAG_OBJECT && !jsIsNull(perf_val)) {
+                pdata_opt = getPerfPtr(ctx, perf_val);
+            }
+            JS_FreeValue(ctx, perf_val);
+        }
+    }
+    const pdata = pdata_opt ?? return;
+    if (pdata.entries.len == 0) return;
+    if (d := getNavTimingPtr(ctx, pdata.entries[0])) {
+        const enc_f = @as(f64, @floatFromInt(encoded));
+        const dec_f = @as(f64, @floatFromInt(decoded));
+        d.encoded_body_size = enc_f;
+        d.decoded_body_size = dec_f;
+        d.transfer_size = if (encoded > 0) enc_f + 300.0 else 0.0;
+    }
+}
+
 pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: []const u8) {
     recordResourceTimingWithBlocking(ctx, name, initiator_type, false);
 }
@@ -941,7 +965,7 @@ pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: [
 pub fn recordResourceTimingTao(ctx: *JSContext, name: []const u8, initiator_type: []const u8, tao_allowed: bool) {
     if (name.len == 0) return;
     const pdata = getGlobalPerfData(ctx) ?? return;
-    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, false, 0, 0, tao_allowed);
+    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, false, 0, 0, tao_allowed, "");
 }
 
 pub fn recordResourceTimingForWindow(
@@ -962,6 +986,19 @@ pub fn recordResourceTimingForWindowTao(
     start_mono_ns: u64,
     tao_allowed: bool,
 ) {
+    recordResourceTimingForWindowFull(ctx, owner_win, name, initiator_type, start_mono_ns, tao_allowed, 0, "");
+}
+
+pub fn recordResourceTimingForWindowFull(
+    ctx: *JSContext,
+    owner_win: JSValue,
+    name: []const u8,
+    initiator_type: []const u8,
+    start_mono_ns: u64,
+    tao_allowed: bool,
+    body_size: usize,
+    next_hop_protocol: []const u8,
+) {
     if (name.len == 0) return;
     let pdata_opt: (*PerfData)? = null;
     if (owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) {
@@ -976,13 +1013,13 @@ pub fn recordResourceTimingForWindowTao(
         }
     }
     const pdata = pdata_opt ?? getGlobalPerfData(ctx) ?? return;
-    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, false, start_mono_ns, 0, tao_allowed);
+    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, false, start_mono_ns, body_size, tao_allowed, next_hop_protocol);
 }
 
 pub fn recordResourceTimingWithBlocking(ctx: *JSContext, name: []const u8, initiator_type: []const u8, render_blocking: bool) {
     if (name.len == 0) return;
     const pdata = getGlobalPerfData(ctx) ?? return;
-    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0, 0, false);
+    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0, 0, false, "");
 }
 
 fn perfHexVal(b: u8): u8? {
@@ -1102,7 +1139,7 @@ pub fn recordResourceTimingWithSizes(
     if (name.len == 0) return;
     const pdata = getGlobalPerfData(ctx) ?? return;
     const tao_allowed = perfUrlPipeAllowsTimingOrigin(ctx, name);
-    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0, body_size, tao_allowed);
+    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0, body_size, tao_allowed, "");
 }
 
 fn recordResourceTimingIntoPerf(
@@ -1114,6 +1151,7 @@ fn recordResourceTimingIntoPerf(
     start_mono_ns: u64,
     body_size: usize,
     tao_allowed: bool,
+    next_hop_protocol: []const u8,
 ) {
     const data = allocPerfEntryData() ?? return;
     const obj = JS_NewObjectClass(ctx, g_perf_resource_class_id);
@@ -1143,6 +1181,9 @@ fn recordResourceTimingIntoPerf(
     data.duration = dur_ms;
     data.fetch_start = start_ms;
     if (same_origin || tao_allowed) {
+        if (next_hop_protocol.len > 0) {
+            data.next_hop_protocol = dupeBytesC(next_hop_protocol);
+        }
         data.domain_lookup_start = start_ms;
         data.domain_lookup_end = start_ms;
         data.connect_start = start_ms;

@@ -2284,7 +2284,13 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
             * = JS_SetPropertyStr(ctx, st, "_error", createMediaError(ctx, 4, ""));
         }
     }
-    dispatchSimpleEvent(ctx, el, if (ok) "loadeddata" else "error", false, false, false);
+    if (ok) {
+        dispatchSimpleEvent(ctx, el, "loadeddata", false, false, false);
+        dispatchSimpleEvent(ctx, el, "canplay", false, false, false);
+        dispatchSimpleEvent(ctx, el, "canplaythrough", false, false, false);
+    } else {
+        dispatchSimpleEvent(ctx, el, "error", false, false, false);
+    }
     const cb = if (ok) unsafe { JS_GetPropertyStr(ctx, el, "onload") } else unsafe { JS_GetPropertyStr(ctx, el, "onerror") };
     defer JS_FreeValue(ctx, cb);
     if (JS_IsFunction(ctx, cb)) {

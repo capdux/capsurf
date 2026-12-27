@@ -3121,7 +3121,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.colorSpace = 'srgb';\n" ++
     "  }\n" ++
     "  g.ImageData = ImageData;\n" ++
-    "  var _workerId = 0, _scriptUrl = '', _scriptSrc = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _isServiceWorker = false, _swScope = '', _swState = 'installing', _swEvalDone = false, _swActivatePromise = null, _sharedPort = null;\n" ++
+    "  var _workerId = 0, _scriptUrl = '', _scriptSrc = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _isServiceWorker = false, _swScope = '', _swState = 'installing', _skipWaitingRequested = false, _swEvalDone = false, _swActivatePromise = null, _sharedPort = null;\n" ++
     "  var _listeners = new Map(), _handlers = new Map();\n" ++
     "  var _timers = [], _nextTimerId = 1;\n" ++
     "  var _startHr = g.__capsurf_hr_now(), _timeOrigin = Date.now();\n" ++
@@ -4343,6 +4343,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      _swWrapClientFn = _wrapClient;\n" ++
     "      g.skipWaiting = function() {\n" ++
     "        var res = Promise.resolve(undefined);\n" ++
+    "        if (!_closing) _skipWaitingRequested = true;\n" ++
     "        if (_swState === 'installed' && !_closing) {\n" ++
     "          _swState = 'activating';\n" ++
     "          if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'activating');\n" ++
@@ -5033,9 +5034,12 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      dispatchOnScope('install', ie);\n" ++
     "      return _waitAll(ie).then(function() {\n" ++
     "        if (_closing) return;\n" ++
-    "        if (waitForActive) {\n" ++
+    "        if (waitForActive && !_skipWaitingRequested) {\n" ++
     "          _swState = 'installed';\n" ++
     "          return;\n" ++
+    "        }\n" ++
+    "        if (_skipWaitingRequested && typeof g.__capsurf_sw_skip_waiting === 'function') {\n" ++
+    "          g.__capsurf_sw_skip_waiting(_workerId, _swScope);\n" ++
     "        }\n" ++
     "        _swState = 'activating';\n" ++
     "        if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'activating');\n" ++
