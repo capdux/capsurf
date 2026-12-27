@@ -4285,22 +4285,43 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          }\n" ++
     "          var ae = new ExtendableEvent('activate', { _trusted: true });\n" ++
     "          dispatchOnScope('activate', ae);\n" ++
-    "          function _waitSkip(ev) {\n" ++
-    "            if (!ev._waitPromises || ev._waitPromises.length === 0) return Promise.resolve();\n" ++
+    "          function _waitSkip(ev, hasRejected, firstReason) {\n" ++
+    "            if (!ev._waitPromises || ev._waitPromises.length === 0) {\n" ++
+    "              return hasRejected ? Promise.reject(firstReason) : Promise.resolve();\n" ++
+    "            }\n" ++
     "            var batch = ev._waitPromises.slice();\n" ++
     "            ev._waitPromises.length = 0;\n" ++
-    "            return Promise.all(batch).then(function() { return _waitSkip(ev); });\n" ++
+    "            var settleFn = (typeof Promise.allSettled === 'function')\n" ++
+    "              ? Promise.allSettled(batch)\n" ++
+    "              : Promise.all(batch.map(function(p) {\n" ++
+    "                  return Promise.resolve(p).then(\n" ++
+    "                    function(v) { return { status: 'fulfilled', value: v }; },\n" ++
+    "                    function(r) { return { status: 'rejected', reason: r }; }\n" ++
+    "                  );\n" ++
+    "                }));\n" ++
+    "            return settleFn.then(function(results) {\n" ++
+    "              var rej = Boolean(hasRejected);\n" ++
+    "              var reason = firstReason;\n" ++
+    "              for (var i = 0; i < results.length; i++) {\n" ++
+    "                if (results[i] && results[i].status === 'rejected' && !rej) {\n" ++
+    "                  rej = true;\n" ++
+    "                  reason = results[i].reason;\n" ++
+    "                }\n" ++
+    "              }\n" ++
+    "              return _waitSkip(ev, rej, reason);\n" ++
+    "            });\n" ++
     "          }\n" ++
-    "          _swActivatePromise = res.then(function() {\n" ++
-    "            return _waitSkip(ae);\n" ++
-    "          }).then(function() {\n" ++
+    "          function _onSkipActivateSettled() {\n" ++
     "            if (!_closing) {\n" ++
     "              _swState = 'activated';\n" ++
     "              if (regObj.active) regObj.active.state = 'activated';\n" ++
     "              if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'activated');\n" ++
     "            }\n" ++
     "            _swActivatePromise = null;\n" ++
-    "          });\n" ++
+    "          }\n" ++
+    "          _swActivatePromise = res.then(function() {\n" ++
+    "            return _waitSkip(ae);\n" ++
+    "          }).then(_onSkipActivateSettled, _onSkipActivateSettled);\n" ++
     "        }\n" ++
     "        return res;\n" ++
     "      };\n" ++
@@ -4909,11 +4930,31 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  g.__capsurf_sw_lifecycle = function(waitForActive) {\n" ++
     "    _swEvalDone = true;\n" ++
     "    if (!_isServiceWorker || _closing) return;\n" ++
-    "    function _waitAll(ev) {\n" ++
-    "      if (!ev._waitPromises || ev._waitPromises.length === 0) return Promise.resolve();\n" ++
+    "    function _waitAll(ev, hasRejected, firstReason) {\n" ++
+    "      if (!ev._waitPromises || ev._waitPromises.length === 0) {\n" ++
+    "        return hasRejected ? Promise.reject(firstReason) : Promise.resolve();\n" ++
+    "      }\n" ++
     "      var batch = ev._waitPromises.slice();\n" ++
     "      ev._waitPromises.length = 0;\n" ++
-    "      return Promise.all(batch).then(function() { return _waitAll(ev); });\n" ++
+    "      var settleFn = (typeof Promise.allSettled === 'function')\n" ++
+    "        ? Promise.allSettled(batch)\n" ++
+    "        : Promise.all(batch.map(function(p) {\n" ++
+    "            return Promise.resolve(p).then(\n" ++
+    "              function(v) { return { status: 'fulfilled', value: v }; },\n" ++
+    "              function(r) { return { status: 'rejected', reason: r }; }\n" ++
+    "            );\n" ++
+    "          }));\n" ++
+    "      return settleFn.then(function(results) {\n" ++
+    "        var rej = Boolean(hasRejected);\n" ++
+    "        var reason = firstReason;\n" ++
+    "        for (var i = 0; i < results.length; i++) {\n" ++
+    "          if (results[i] && results[i].status === 'rejected' && !rej) {\n" ++
+    "            rej = true;\n" ++
+    "            reason = results[i].reason;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        return _waitAll(ev, rej, reason);\n" ++
+    "      });\n" ++
     "    }\n" ++
     "    Promise.resolve().then(function() {\n" ++
     "      if (_closing) return;\n" ++
@@ -4930,13 +4971,14 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'activating');\n" ++
     "        var ae = new ExtendableEvent('activate', { _trusted: true });\n" ++
     "        dispatchOnScope('activate', ae);\n" ++
-    "        _swActivatePromise = _waitAll(ae).then(function() {\n" ++
+    "        function _onActivateSettled() {\n" ++
     "          if (!_closing) {\n" ++
     "            _swState = 'activated';\n" ++
     "            if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'activated');\n" ++
     "          }\n" ++
     "          _swActivatePromise = null;\n" ++
-    "        });\n" ++
+    "        }\n" ++
+    "        _swActivatePromise = _waitAll(ae).then(_onActivateSettled, _onActivateSettled);\n" ++
     "        return _swActivatePromise;\n" ++
     "      }, function() {\n" ++
     "        _swState = 'redundant';\n" ++

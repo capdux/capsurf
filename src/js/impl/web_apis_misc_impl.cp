@@ -1559,22 +1559,41 @@ fn swGetOrCreateRealmReg(ctx: *JSContext, g: JSValue, owner_win: JSValue, doc_ge
         defer JS_FreeValue(ctx, store);
         let key_buf: [512]u8 = [0; 512];
         const storage_key = computeWindowStorageKey(ctx, owner_win, key_buf[0..]);
+        let creator_origin_s: []const u8 = storage_key;
+        if (std.mem.startsWith(u8, storage_key, "opaque:")) {
+            creator_origin_s = "null";
+        } else if (pipe_idx := std.mem.indexOfScalar(u8, storage_key, '|')) {
+            creator_origin_s = storage_key[0..pipe_idx];
+        }
+        const base_href = swGetActiveBaseHref(ctx, this_val, g);
+        defer JS_FreeValue(ctx, base_href);
+        let match_url_v = jsUndefined();
+        if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] }) && !jsIsNull(unsafe { argv[0] })) {
+            match_url_v = swResolveUrlAbs(ctx, g, unsafe { argv[0] }, base_href);
+            if (jsIsUndefined(match_url_v) || jsIsNull(match_url_v)) {
+                JS_FreeValue(ctx, match_url_v);
+                match_url_v = JS_DupValue(ctx, unsafe { argv[0] });
+            }
+        } else {
+            match_url_v = JS_DupValue(ctx, base_href);
+        }
+        defer JS_FreeValue(ctx, match_url_v);
+
+        let orig_chk_len: usize = 0;
+        const orig_chk_ptr = wmToStringSlice(ctx, match_url_v, &orig_chk_len);
+        if (orig_chk_ptr != null) {
+            const orig_chk_s = unsafe { orig_chk_ptr.?[0..orig_chk_len] };
+            const same_orig = swUrlHasMatchingOrigin(orig_chk_s, creator_origin_s);
+            JS_FreeCString(ctx, orig_chk_ptr);
+            if (!same_orig) {
+                * = webidlThrowDOMException(ctx, "Failed to execute 'getRegistration' on 'ServiceWorkerContainer': The origin of the provided documentURL does not match the current origin.", "SecurityError");
+                return swRejectCurrentException(ctx);
+            }
+        }
+
         const regs = unsafe { JS_GetPropertyStr(ctx, store, "_sw_regs") };
         if (!jsIsException(regs) && regs.tag == JS_TAG_OBJECT && !jsIsNull(regs)) {
             defer JS_FreeValue(ctx, regs);
-            const base_href = swGetActiveBaseHref(ctx, this_val, g);
-            defer JS_FreeValue(ctx, base_href);
-            let match_url_v = jsUndefined();
-            if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] }) && !jsIsNull(unsafe { argv[0] })) {
-                match_url_v = swResolveUrlAbs(ctx, g, unsafe { argv[0] }, base_href);
-                if (jsIsUndefined(match_url_v) || jsIsNull(match_url_v)) {
-                    JS_FreeValue(ctx, match_url_v);
-                    match_url_v = JS_DupValue(ctx, unsafe { argv[0] });
-                }
-            } else {
-                match_url_v = JS_DupValue(ctx, base_href);
-            }
-            defer JS_FreeValue(ctx, match_url_v);
 
             // 1. Exact scope-keyed lookup
             const exact_key_v = swBuildRegKey(ctx, storage_key, match_url_v);

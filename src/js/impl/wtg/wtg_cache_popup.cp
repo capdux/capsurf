@@ -3067,6 +3067,7 @@ fn wtgResetFocusedWindow(ctx: *JSContext, global: JSValue, target_win: JSValue) 
                         * = JS_SetPropertyStr(ctx, popup_doc, "_mutable", jsBool(true));
                         * = JS_SetPropertyStr(ctx, popup_doc, "_url", JS_DupValue(ctx, full_url));
                         * = JS_SetPropertyStr(ctx, popup_doc, "_documentURI", JS_DupValue(ctx, full_url));
+                        * = JS_DefinePropertyValueStr(ctx, popup_doc, "documentURI", JS_DupValue(ctx, full_url), JS_PROP_CONFIGURABLE);
                         * = JS_SetPropertyStr(ctx, popup_doc, "baseURI", JS_DupValue(ctx, full_url));
                         * = JS_SetPropertyStr(ctx, popup_doc, "title", jsNewString(ctx, ""));
                     }
@@ -3089,6 +3090,7 @@ fn wtgResetFocusedWindow(ctx: *JSContext, global: JSValue, target_win: JSValue) 
         unsafe {
             * = JS_SetPropertyStr(ctx, popup_doc, "title", jsNewString(ctx, ""));
             * = JS_SetPropertyStr(ctx, popup_doc, "URL", JS_DupValue(ctx, full_url));
+            * = JS_SetPropertyStr(ctx, popup_doc, "documentURI", JS_DupValue(ctx, full_url));
         }
     }
     defer JS_FreeValue(ctx, popup_doc);

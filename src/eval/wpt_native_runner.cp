@@ -3859,13 +3859,53 @@ const WPT_SHIM_P6: []const u8 =
     "            }\n" ++
     "          }\n" ++
     "          if (pop.style) pop.style.display = 'none';\n" ++
-    "          pop.src = u;\n" ++
+    "          var uTrimLow = String(u || '').trim().toLowerCase();\n" ++
+    "          var isLocalOrJs = (uTrimLow === 'about:blank' || uTrimLow.indexOf('about:blank#') === 0 || uTrimLow.indexOf('javascript:') === 0 || uTrimLow.indexOf('data:') === 0 || uTrimLow.indexOf('blob:') === 0);\n" ++
+    "          var hasSbParamChk = false;\n" ++
+    "          try {\n" ++
+    "            var popBaseChk = (callerDoc && callerDoc.baseURI && callerDoc.baseURI !== 'about:blank') ? callerDoc.baseURI : ((typeof location !== 'undefined' && location.href) || 'http://localhost/');\n" ++
+    "            var popParsedChk = new URL(u, popBaseChk);\n" ++
+    "            if (popParsedChk.searchParams && popParsedChk.searchParams.get('sandbox') !== null) hasSbParamChk = true;\n" ++
+    "          } catch (_eChkSb) {}\n" ++
+    "          var deferPopupNav = (!isLocalOrJs && !hasSbParamChk && !isNoopener);\n" ++
+    "          pop.src = deferPopupNav ? 'about:blank' : u;\n" ++
     "          var host = document.body || document.documentElement;\n" ++
     "          if (host && typeof host.appendChild === 'function') host.appendChild(pop);\n" ++
     "          if (!pop._contentWindow && typeof root.__capsurf_on_iframe_connected === 'function') {\n" ++
     "            try { root.__capsurf_on_iframe_connected(pop); } catch (_eConn) {}\n" ++
     "          }\n" ++
     "          if (isNoopener) return null;\n" ++
+    "          if (deferPopupNav) {\n" ++
+    "            var cwDef = pop._contentWindow || pop.contentWindow || null;\n" ++
+    "            if (cwDef) {\n" ++
+    "              pop._pendingPopupNavUrl = u;\n" ++
+    "              pop._pendingPopupNavStopped = false;\n" ++
+    "              var origCwStop = cwDef.stop;\n" ++
+    "              cwDef.stop = function() {\n" ++
+    "                pop._pendingPopupNavStopped = true;\n" ++
+    "                pop._pendingPopupNavUrl = null;\n" ++
+    "                if (cwDef._pendingPopupNavTimer !== undefined && cwDef._pendingPopupNavTimer !== null && typeof root.clearTimeout === 'function') {\n" ++
+    "                  try { root.clearTimeout(cwDef._pendingPopupNavTimer); } catch (_eCt) {}\n" ++
+    "                  cwDef._pendingPopupNavTimer = null;\n" ++
+    "                }\n" ++
+    "                if (typeof origCwStop === 'function') {\n" ++
+    "                  try { return origCwStop.apply(this, arguments); } catch (_eSt) {}\n" ++
+    "                }\n" ++
+    "              };\n" ++
+    "              if (typeof root.setTimeout === 'function') {\n" ++
+    "                cwDef._pendingPopupNavTimer = root.setTimeout(function() {\n" ++
+    "                  cwDef._pendingPopupNavTimer = null;\n" ++
+    "                  if (pop._pendingPopupNavStopped || !pop._pendingPopupNavUrl) return;\n" ++
+    "                  if (pop.isConnected === false || cwDef.closed) return;\n" ++
+    "                  var nextPopUrl = pop._pendingPopupNavUrl;\n" ++
+    "                  pop._pendingPopupNavUrl = null;\n" ++
+    "                  try {\n" ++
+    "                    pop.src = nextPopUrl;\n" ++
+    "                  } catch (_eNav) {}\n" ++
+    "                }, 0);\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "          }\n" ++
     "          try {\n" ++
     "            var popBase = (callerDoc && callerDoc.baseURI && callerDoc.baseURI !== 'about:blank') ? callerDoc.baseURI : ((typeof location !== 'undefined' && location.href) || 'http://localhost/');\n" ++
     "            var popParsed = new URL(u, popBase);\n" ++

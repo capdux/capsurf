@@ -2475,3 +2475,6 @@
 - **系统性清零 `JS_SetPropertyStr` 写只读 getter 属性**：`gdb` 捕获 `node_core_impl.cp` 中 `createTextNode`/`textContent` 写入只读 `nodeType`/`nodeName`/`ownerDocument` 泄漏 pending `TypeError: no setter for property`，连同 `html_shim_parser_impl.cp`、`dom_parser_impl.cp`、`fragment_shadow_impl.cp`、`html_image_iframe_impl.cp` 一并改为 `JS_DefinePropertyValueStr`。
 - **动态 `<script type="importmap">` + TT 校验打通**：暴露 `globalThis.__capsurf_process_importmap` 并在 `node_dom_core_impl.cp` 接通 `ttRequireScript`，一举拿下 `script-enforcement-006` **4/4** 与 `007` **4/4**（`trusted-types/` **`174/213 = 81.7%`**！）。
 - **免费收割**：`entries-after-navigations-in-multiple-windows` **1/1**（`navigation-api/` **`404/443 = 91.2%`**！）；**6/6 核心回归全绿**。
+
+### Phase 2992 (2026-12-28) — **🎉🎉 本会话累计达成 `+250 PASS` 里程碑！`wpt-tier1` 达 `1,648 / 1,933 (85.26%)`（总计 `13,345 / 13,734 = 97.17%`）**
+- **`service-workers/` `89/193 (46.1%)`**：`_waitAll` / `_waitSkip` 改为 `Promise.allSettled` 且 `activate` reject 后仍进入 `'activated'`（`extendable-event-waituntil.https.html` **6/6 满绿**）；`getregistration.https.html` `3/6 -> 4/6`；**6/6 核心回归全绿**。
