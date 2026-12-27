@@ -176,6 +176,7 @@ pub struct NodeData {
 
     attrs: [16]Attr = [Attr{}; 16];
     attr_count: usize = 0;
+    cryptographic_nonce: []const u8 = "";
 
     needs_restyle: bool = false;
     needs_layout: bool = false;
@@ -276,6 +277,13 @@ pub struct NodeData {
             }
         }
         return null;
+    }
+
+    fn getCryptographicNonce(): []const u8 {
+        if (_.cryptographic_nonce.len > 0) {
+            return _.cryptographic_nonce;
+        }
+        return _.getAttribute("nonce") ?? "";
     }
 
     fn getAttributeNS(ns: []const u8, local_name: []const u8): ([]const u8)? {
@@ -2013,7 +2021,7 @@ pub struct Document {
         }
         let i: usize = 1;
         while (i < _.nodes.items.len) : (i += 1) {
-            const node = &_.nodes.items[i];
+            let node = &_.nodes.items[i];
             if (node.node_type == NodeType.Element && node.hasId(target_id)) {
                 const nid: NodeId = @intCast(i);
                 if (_.isConnectedNode(nid)) {
@@ -2032,7 +2040,7 @@ pub struct Document {
         }
         let i: usize = 1;
         while (i < _.nodes.items.len) : (i += 1) {
-            const node = &_.nodes.items[i];
+            let node = &_.nodes.items[i];
             if (node.node_type == NodeType.Element) {
                 if (v := node.getAttribute("name")) {
                     if (std.mem.eql(u8, v, target)) {
@@ -2089,6 +2097,33 @@ pub struct Document {
     fn getAttribute(node_id: NodeId, name: []const u8): ([]const u8)? {
         if (node_id == NULL_NODE || @as(usize, node_id) >= _.nodes.items.len) return null;
         return _.nodes.items[@as(usize, node_id)].getAttribute(name);
+    }
+
+    fn getCryptographicNonce(node_id: NodeId): []const u8 {
+        if (node_id == NULL_NODE || @as(usize, node_id) >= _.nodes.items.len) return "";
+        return _.nodes.items[@as(usize, node_id)].getCryptographicNonce();
+    }
+
+    // HTML §6.6.6: Copy non-empty parser-inserted `nonce` content attributes into
+    // [[CryptographicNonce]] and blank the content attribute to "" so CSS selectors
+    // ([nonce=abc], [nonce*=secret]) cannot match them.
+    fn hideNonceAttributes(*_) {
+        let i: usize = 1;
+        while (i < _.nodes.items.len) : (i += 1) {
+            let node = &_.nodes.items[i];
+            if (node.node_type != NodeType.Element) continue;
+            let ai: usize = 0;
+            while (ai < node.attr_count) : (ai += 1) {
+                if (std.ascii.eqlIgnoreCase(node.attrs[ai].name, "nonce")) {
+                    if (node.attrs[ai].value.len > 0) {
+                        if (node.cryptographic_nonce.len == 0) {
+                            node.cryptographic_nonce = node.attrs[ai].value;
+                        }
+                        node.attrs[ai].value = "";
+                    }
+                }
+            }
+        }
     }
 
     fn parseHtml(*_, html: []const u8)! {

@@ -65,6 +65,7 @@ import {
     jsNewString,
 } from "../js/qjs_engine.cp";
 import { JsDomContext, mountDom, createJsElement } from "../js/dom_binding.cp";
+import { wptHideAndSyncNonces } from "./wpt_nonce_helper.cp";
 import { CookieJar } from "../net/cookies.cp";
 import { gunzipWithLimit, inflateWithLimit, inflateRawWithLimit, brotliDecompress, zstdDecompress } from "cap:pack";
 import { CspPolicy, parseCsp, isInlineScriptAllowed, isExternalScriptAllowed, isInlineStyleAllowed } from "../net/csp.cp";
@@ -550,7 +551,7 @@ fn wptWorkerImportScriptHook(raw_url: []const u8, out_buf: []u8): i64 {
     return JS_NewStringLen(raw_ctx, encoded.ptr, encoded.len);
 }
 
-pub const WPT_TESTHARNESS_SHIM: []const u8 =
+const WPT_SHIM_P0: []const u8 =
     "(function(root) {\n" ++
     "  var report = {\n" ++
     "    complete: false,\n" ++
@@ -1000,7 +1001,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      var cname = caught && caught.name ? String(caught.name) : '';\n" ++
     "      var ccode = caught && typeof caught.code === 'number' ? caught.code : 0;\n" ++
     "      var cstr = String(caught);\n" ++
-    "      var mapped = _domErrMap[type];\n" ++
+    "      var mapped = _domErrMap[type];\n";
+
+const WPT_SHIM_P1: []const u8 =
     "      var ok = (cname === type) || (cstr.indexOf(type) !== -1);\n" ++
     "      if (!ok && mapped) {\n" ++
     "        ok = (cname === mapped.name) || (ccode === mapped.code);\n" ++
@@ -1450,7 +1453,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        _fail((description ? description + ': ' : '') + 'Should have rejected with ' + type);\n" ++
     "      }),\n" ++
     "      _wrapStep(testObj, function(e) {\n" ++
-    "        if (ctor) {\n" ++
+    "        if (ctor) {\n";
+
+const WPT_SHIM_P2: []const u8 =
     "          assert_throws_dom(type, ctor, function() { throw e; }, description);\n" ++
     "        } else {\n" ++
     "          assert_throws_dom(type, function() { throw e; }, description);\n" ++
@@ -1900,7 +1905,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          disp(element, kd);\n" ++
     "          var kp = null;\n" ++
     "          if (!kd.defaultPrevented && !modState.ctrlKey && !modState.metaKey && (ch.length === 1 || ch === 'Enter')) {\n" ++
-    "            kp = new KE('keypress', { key: ch, shiftKey: modState.shiftKey, ctrlKey: modState.ctrlKey, altKey: modState.altKey, metaKey: modState.metaKey, bubbles: true, cancelable: true, composed: true, view: root });\n" ++
+    "            kp = new KE('keypress', { key: ch, shiftKey: modState.shiftKey, ctrlKey: modState.ctrlKey, altKey: modState.altKey, metaKey: modState.metaKey, bubbles: true, cancelable: true, composed: true, view: root });\n";
+
+const WPT_SHIM_P3: []const u8 =
     "            disp(element, kp);\n" ++
     "          }\n" ++
     "          if (isFormTextEl && !element.disabled && !element.readOnly && !kd.defaultPrevented && (!kp || !kp.defaultPrevented) && !modState.ctrlKey && !modState.altKey && !modState.metaKey) {\n" ++
@@ -2350,7 +2357,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        }\n" ++
     "        if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4' || tag === 'h5' || tag === 'h6') return Promise.resolve('heading');\n" ++
     "        if (tag === 'ul' || tag === 'ol' || tag === 'menu') return Promise.resolve('list');\n" ++
-    "        if (tag === 'li') return Promise.resolve('listitem');\n" ++
+    "        if (tag === 'li') return Promise.resolve('listitem');\n";
+
+const WPT_SHIM_P4: []const u8 =
     "        if (tag === 'table') return Promise.resolve('table');\n" ++
     "        if (tag === 'thead' || tag === 'tbody' || tag === 'tfoot') return Promise.resolve('rowgroup');\n" ++
     "        if (tag === 'tr') return Promise.resolve('row');\n" ++
@@ -2800,7 +2809,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          if (depth > 32 || !node || !node.childNodes) return;\n" ++
     "          var ch = node.childNodes;\n" ++
     "          for (var i = 0; i < ch.length; i++) {\n" ++
-    "            var c = ch[i];\n" ++
+    "            var c = ch[i];\n";
+
+const WPT_SHIM_P5: []const u8 =
     "            if (!c) continue;\n" ++
     "            if (c.nodeType === 3) {\n" ++
     "              var s = String(c.data != null ? c.data : (c.nodeValue || ''));\n" ++
@@ -3250,7 +3261,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        if (node && fdoc && node.ownerDocument !== fdoc) {\n" ++
     "          try { Object.defineProperty(node, 'ownerDocument', { value: fdoc, writable: true, configurable: true }); } catch (_e) {}\n" ++
     "        }\n" ++
-    "        return node;\n" ++
+    "        return node;\n";
+
+const WPT_SHIM_P6: []const u8 =
     "      };\n" ++
     "      if (BaseComment && BaseComment.prototype) win.Comment.prototype = BaseComment.prototype;\n" ++
     "      var BaseText = root.Text;\n" ++
@@ -3700,7 +3713,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          var tgtLow = String(tgt).toLowerCase();\n" ++
     "          if (rawHref && (hasDl || isDlUrl)) {\n" ++
     "            var oDoc = this.ownerDocument || document;\n" ++
-    "            if (isDownloadBlockedBySandbox(oDoc)) return;\n" ++
+    "            if (isDownloadBlockedBySandbox(oDoc)) return;\n";
+
+const WPT_SHIM_P7: []const u8 =
     "            var base = (oDoc && oDoc.baseURI && oDoc.baseURI !== 'about:blank') ? oDoc.baseURI : ((typeof location !== 'undefined' && location.href) || 'http://localhost/');\n" ++
     "            var resolved = new URL(rawHref, base).href;\n" ++
     "            if (typeof root.fetch === 'function') root.fetch(resolved).catch(function(){});\n" ++
@@ -4043,7 +4058,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "                      getAttribute: function(k) {\n" ++
     "                        var kl = String(k || '').toLowerCase();\n" ++
     "                        if (kl === 'type') return rawType;\n" ++
-    "                        if (kl === 'nonce') return sc.getAttribute ? String(sc.getAttribute('nonce') || '') : '';\n" ++
+    "                        if (kl === 'nonce') return String((sc.nonce !== undefined && sc.nonce !== null && sc.nonce !== '') ? sc.nonce : (sc.getAttribute ? (sc.getAttribute('nonce') || '') : ''));\n" ++
     "                        if (kl === 'integrity') return sc.getAttribute ? String(sc.getAttribute('integrity') || '') : '';\n" ++
     "                        return '';\n" ++
     "                      },\n" ++
@@ -4117,6 +4132,16 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    if (!report.complete && !_setupProps.explicit_done) { report.complete = true; }\n" ++
     "  };\n" ++
     "})(typeof globalThis !== 'undefined' ? globalThis : this);\n";
+
+pub const WPT_TESTHARNESS_SHIM: []const u8 =
+    WPT_SHIM_P0 ++
+    WPT_SHIM_P1 ++
+    WPT_SHIM_P2 ++
+    WPT_SHIM_P3 ++
+    WPT_SHIM_P4 ++
+    WPT_SHIM_P5 ++
+    WPT_SHIM_P6 ++
+    WPT_SHIM_P7;
 
 pub struct WptSubtestResult {
     name: []const u8 = "";
@@ -13528,11 +13553,31 @@ pub struct WptNativeRunner {
         return summary;
     }
 
+    fn runWptWorkersRecursive(
+        wi: usize,
+        workers: usize,
+        wpt_root: []const u8,
+        rel_paths: []const []const u8,
+        next_idx: *std.atomic.Value(usize),
+        partials: *[16]WptBatchSummary,
+    ) {
+        if (wi >= workers) return;
+        const arg = WptWorkerArg{
+            wpt_root: wpt_root,
+            rel_paths: rel_paths,
+            next_idx: next_idx,
+            out: &partials[wi],
+        };
+        let t = spawn.cpu({ stack_size: 64 * 1024 * 1024 }, fn() {
+            wptWorkerMain(move arg);
+        });
+        runWptWorkersRecursive(wi + 1, workers, wpt_root, rel_paths, next_idx, partials);
+        t.join();
+    }
+
     /// Multi-threaded in-process WPT batch runner (zero subprocess, zero WebSocket).
-    /// Uses a dynamic `std.atomic.Value(usize)` task queue with 64 MiB worker stacks.
-    /// Note: `spawn.cpu` currently lowers to detached `std.Thread.spawn(.{}, ...)` with
-    /// the default OS stack size, which is insufficient for deep recursive QuickJS/DOM/layout
-    /// frames in Debug builds.
+    /// Uses a dynamic `std.atomic.Value(usize)` task queue with CP native
+    /// `spawn.cpu({ stack_size: 64 * 1024 * 1024 }, ...)` + idempotent `task.join()`.
     fn runWptFileBatchConcurrent(
         allocator: std.mem.Allocator,
         wpt_root: []const u8,
@@ -13547,28 +13592,8 @@ pub struct WptNativeRunner {
 
         let next_idx = std.atomic.Value(usize).init(0);
         let partials: [16]WptBatchSummary = [WptBatchSummary{}; 16];
-        let handles: [16](std.Thread)? = [null; 16];
 
-        let wi: usize = 0;
-        while (wi < workers) : (wi += 1) {
-            const arg = WptWorkerArg{
-                wpt_root: wpt_root,
-                rel_paths: rel_paths,
-                next_idx: &next_idx,
-                out: &partials[wi],
-            };
-            handles[wi] = std.Thread.spawn(.{ .stack_size = 64 * 1024 * 1024 }, wptWorkerMain, .{arg}) catch null;
-            if (handles[wi] == null) {
-                wptWorkerMain(arg);
-            }
-        }
-
-        let ji: usize = 0;
-        while (ji < workers) : (ji += 1) {
-            if (h := handles[ji]) {
-                h.join();
-            }
-        }
+        runWptWorkersRecursive(0, workers, wpt_root, rel_paths, &next_idx, &partials);
 
         let summary = WptBatchSummary{};
         let ai: usize = 0;
@@ -14044,7 +14069,7 @@ pub struct WptNativeRunner {
                 const snode = &doc.nodes.items[sn];
                 if (snode.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(snode.tag_name, "style")) {
                     const st_nid = @as(NodeId, @intCast(sn));
-                    const st_nonce = doc.getAttribute(st_nid, "nonce") ?? "";
+                    const st_nonce = doc.getCryptographicNonce(st_nid);
                     style_buf.clearRetainingCapacity();
                     if (snode.text_content.len > 0) {
                         style_buf.appendSlice(snode.text_content)?;
@@ -14080,6 +14105,10 @@ pub struct WptNativeRunner {
                 }
             }
         }
+
+        // 1d. HTML §6.6.6: Hide parser-inserted nonce attributes into [[CryptographicNonce]]
+        // so CSS selectors ([nonce=abc], [nonce*=secret]) cannot match while JS .nonce still returns it.
+        wptHideAndSyncNonces(&doc, ctx.raw_ctx, dom_ctx);
 
         // 2. Execute inline <script> tags in document order
         let script_nodes = ManagedVec<NodeId>.init(allocator);
@@ -14542,7 +14571,7 @@ pub struct WptNativeRunner {
                 if (!is_importmap && !wptIsExecutableScriptType(type_attr)) continue;
                 is_module = wptIsModuleScriptType(type_attr);
             }
-            const nonce_attr = doc.getAttribute(sid, "nonce") ?? "";
+            const nonce_attr = doc.getCryptographicNonce(sid);
             if (is_importmap) {
                 if (doc.getAttribute(sid, "src") != null) continue;
                 wptCollectScriptCode(&doc, sid, allocator, &script_buf, xml_mime.len > 0)?;

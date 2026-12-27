@@ -4996,7 +4996,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\      var rawType = sc.getAttribute ? String(sc.getAttribute("type") || "").trim().toLowerCase() : "";
             \\      var isModule = rawType === "module";
             \\      if (rawType && rawType !== "module" && rawType !== "text/javascript" && rawType !== "application/javascript" && rawType !== "application/ecmascript" && rawType !== "text/ecmascript") return;
-            \\      var nonce = sc.getAttribute ? String(sc.getAttribute("nonce") || "") : "";
+            \\      var nonce = sc.nonce ? String(sc.nonce) : (sc.getAttribute ? String(sc.getAttribute("nonce") || "") : "");
             \\      var integrity = sc.getAttribute ? String(sc.getAttribute("integrity") || "") : "";
             \\      var hasCo = sc.hasAttribute && sc.hasAttribute("crossorigin") ? "1" : "0";
             \\      var rawSrc = sc.getAttribute ? String(sc.getAttribute("src") || "").trim() : "";

@@ -755,6 +755,18 @@ fn syncAttributesMap(ctx: *JSContext, el: JSValue) {
     JS_FreeValue(ctx, am);
 }
 
+pub fn ecSetRawAttrNoNonce(ctx: *JSContext, el: JSValue, name_js: JSValue, val_js: JSValue) {
+    if (core := getCoreState(ctx)) {
+        if (JS_IsFunction(ctx, core.orig_set_attribute)) {
+            let call_args: [2]JSValue = [name_js, val_js];
+            const res = unsafe { JS_Call(ctx, core.orig_set_attribute, el, 2, @ptrCast(&call_args[0])) };
+            if (jsIsException(res)) clearPendingException(ctx);
+            JS_FreeValue(ctx, res);
+        }
+    }
+    syncAttributesMap(ctx, el);
+}
+
 fn notifyAttrMutation(ctx: *JSContext, el: JSValue, attr_name_js: JSValue, attr_ns_js: JSValue, old_val_js: JSValue) {
     bumpGlobalEpoch(ctx, "__treeSeq");
     const global = JS_GetGlobalObject(ctx);
@@ -1224,6 +1236,10 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
                 * = JS_SetPropertyStr(ctx, this_val, "_selected", jsBool(false));
             }
         }
+    }
+
+    if (std.mem.eql(u8, key, "nonce")) {
+        * = JS_DefinePropertyValueStr(ctx, this_val, "_cryptographicNonce", jsNewString(ctx, ""), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
     }
 
     if (core := getCoreState(ctx)) {
@@ -1967,6 +1983,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     if (std.mem.eql(u8, loc_raw, "async")) {
         callGlobal1(ctx, "__capsurf_clearScriptForceAsync", this_val);
     }
+
     if (core := getCoreState(ctx)) {
         if (JS_IsFunction(ctx, core.orig_remove_attribute)) {
             let call_args: [1]JSValue = [rem_name_js];

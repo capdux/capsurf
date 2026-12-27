@@ -1851,6 +1851,7 @@ fn navEvGetProp(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8, fallback
     const opts = wmGetArg(argc, argv, 0);
     let handler_val = jsUndefined();
     defer JS_FreeValue(ctx, handler_val);
+    let focus_reset_manual: i32 = -1; // -1 = unset, 0 = after-transition, 1 = manual
     if (opts.tag == JS_TAG_OBJECT) {
         const fr = unsafe { JS_GetPropertyStr(ctx, opts, "focusReset") };
         if (jsIsException(fr)) return fr;
@@ -1860,11 +1861,13 @@ fn navEvGetProp(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8, fallback
             JS_FreeValue(ctx, fr);
             if (fr_ptr == null) return jsException();
             const fr_s = unsafe { fr_ptr.?[0..fr_len] };
-            const fr_ok = std.mem.eql(u8, fr_s, "after-transition") || std.mem.eql(u8, fr_s, "manual");
+            const is_after = std.mem.eql(u8, fr_s, "after-transition");
+            const is_manual = std.mem.eql(u8, fr_s, "manual");
             JS_FreeCString(ctx, fr_ptr);
-            if (!fr_ok) {
+            if (!is_after && !is_manual) {
                 return webidlThrowTypeError(ctx, "Failed to execute 'intercept' on 'NavigateEvent': Failed to read the 'focusReset' property from 'NavigationInterceptOptions': The provided value is not a valid enum value of type NavigationFocusReset.");
             }
+            focus_reset_manual = if (is_manual) 1 else 0;
         } else {
             JS_FreeValue(ctx, fr);
         }
@@ -1901,6 +1904,10 @@ fn navEvGetProp(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8, fallback
     JS_FreeValue(ctx, dp);
     if (def_p) return jsUndefined();
     unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "_intercepted", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    if (focus_reset_manual >= 0) {
+        const fr_val = if (focus_reset_manual == 1) jsNewString(ctx, "manual") else jsNewString(ctx, "after-transition");
+        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "_focusReset", fr_val, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    }
     if (JS_IsFunction(ctx, handler_val)) {
         const arr = unsafe { JS_GetPropertyStr(ctx, this_val, "_interceptHandlers") };
         const push_fn = unsafe { JS_GetPropertyStr(ctx, arr, "push") };
@@ -2375,6 +2382,73 @@ fn navDispatchCurrentEntryChange(ctx: *JSContext, nav_obj: JSValue, nav_type: JS
     JS_FreeValue(ctx, r);
 }
 
+fn navMaybeResetFocus(ctx: *JSContext, nav_obj: JSValue, state_obj: JSValue) {
+    const fr_v = unsafe { JS_GetPropertyStr(ctx, state_obj, "focusReset") };
+    let is_manual = false;
+    if (fr_v.tag == JS_TAG_STRING) {
+        let fr_len: usize = 0;
+        const fr_ptr = wmToStringSlice(ctx, fr_v, &fr_len);
+        if (fr_ptr != null) {
+            is_manual = std.mem.eql(u8, unsafe { fr_ptr.?[0..fr_len] }, "manual");
+            JS_FreeCString(ctx, fr_ptr);
+        }
+    }
+    JS_FreeValue(ctx, fr_v);
+    if (is_manual) return;
+
+    const realm_g = navGetRealmGlobal(ctx, nav_obj);
+    defer JS_FreeValue(ctx, realm_g);
+    const doc = unsafe { JS_GetPropertyStr(ctx, realm_g, "document") };
+    if (doc.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, doc);
+        return;
+    }
+    defer JS_FreeValue(ctx, doc);
+
+    let focused_autofocus = false;
+    const qsa = unsafe { JS_GetPropertyStr(ctx, doc, "querySelectorAll") };
+    if (JS_IsFunction(ctx, qsa)) {
+        const sel_js = jsNewString(ctx, "[autofocus]");
+        let qargs: [1]JSValue = [sel_js];
+        const list = unsafe { JS_Call(ctx, qsa, doc, 1, @ptrCast(&qargs[0])) };
+        JS_FreeValue(ctx, sel_js);
+        if (list.tag == JS_TAG_OBJECT) {
+            const len = navGetArrayLen(ctx, list);
+            let i: u32 = 0;
+            while (i < len) : (i += 1) {
+                const el = unsafe { JS_GetPropertyUint32(ctx, list, i) };
+                if (el.tag == JS_TAG_OBJECT) {
+                    const dis_v = unsafe { JS_GetPropertyStr(ctx, el, "disabled") };
+                    const is_dis = jsToBool(ctx, dis_v);
+                    JS_FreeValue(ctx, dis_v);
+                    if (!is_dis) {
+                        const focus_fn = unsafe { JS_GetPropertyStr(ctx, el, "focus") };
+                        if (JS_IsFunction(ctx, focus_fn)) {
+                            let fargs: [1]JSValue = [jsUndefined()];
+                            const fr = unsafe { JS_Call(ctx, focus_fn, el, 0, @ptrCast(&fargs[0])) };
+                            if (jsIsException(fr)) JS_FreeValue(ctx, JS_GetException(ctx));
+                            JS_FreeValue(ctx, fr);
+                            focused_autofocus = true;
+                        }
+                        JS_FreeValue(ctx, focus_fn);
+                        JS_FreeValue(ctx, el);
+                        break;
+                    }
+                }
+                JS_FreeValue(ctx, el);
+            }
+        } else if (jsIsException(list)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+        JS_FreeValue(ctx, list);
+    }
+    JS_FreeValue(ctx, qsa);
+
+    if (!focused_autofocus) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, doc, "_activeElement", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    }
+}
+
 @c fn qjs_nav_intercept_on_ok(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val; * = argc; * = argv; * = magic;
     const nav_obj = unsafe { func_data[0] };
@@ -2392,6 +2466,7 @@ fn navDispatchCurrentEntryChange(ctx: *JSContext, nav_obj: JSValue, nav_type: JS
     pending -= 1;
     unsafe { * = JS_SetPropertyStr(ctx, state_obj, "pending", jsInt(pending)); }
     if (pending <= 0) {
+        navMaybeResetFocus(ctx, nav_obj, state_obj);
         navDispatchSimpleEvent(ctx, nav_obj, "navigatesuccess");
         let a: [1]JSValue = [entry_val];
         const r = unsafe { JS_Call(ctx, resolve_fn, jsUndefined(), 1, @ptrCast(&a[0])) };
@@ -2412,6 +2487,7 @@ fn navDispatchCurrentEntryChange(ctx: *JSContext, nav_obj: JSValue, nav_type: JS
     if (failed) return jsUndefined();
     unsafe { * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(true)); }
     const err_val = wmGetArg(argc, argv, 0);
+    navMaybeResetFocus(ctx, nav_obj, state_obj);
     navDispatchErrorEvent(ctx, nav_obj, err_val);
     let a: [1]JSValue = [err_val];
     const r = unsafe { JS_Call(ctx, reject_fn, jsUndefined(), 1, @ptrCast(&a[0])) };
@@ -2680,9 +2756,16 @@ fn navPerformNavigation(
     let rf: [2]JSValue = [jsUndefined(), jsUndefined()];
     const finished_p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf[0])) };
     const state_obj = JS_NewObject(ctx);
+    const ev_fr = unsafe { JS_GetPropertyStr(ctx, ev, "_focusReset") };
     unsafe {
         * = JS_SetPropertyStr(ctx, state_obj, "pending", jsInt(0));
         * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(false));
+        if (ev_fr.tag == JS_TAG_STRING) {
+            * = JS_SetPropertyStr(ctx, state_obj, "focusReset", ev_fr);
+        } else {
+            JS_FreeValue(ctx, ev_fr);
+            * = JS_SetPropertyStr(ctx, state_obj, "focusReset", jsNewString(ctx, "after-transition"));
+        }
     }
     const p_ctor = unsafe { JS_GetPropertyStr(ctx, realm_g, "Promise") };
     const p_resolve_fn = if (JS_IsFunction(ctx, p_ctor)) unsafe { JS_GetPropertyStr(ctx, p_ctor, "resolve") } else jsUndefined();
@@ -2742,6 +2825,7 @@ fn navPerformNavigation(
 
     if (sync_failed) {
         unsafe { * = JS_SetPropertyStr(ctx, state_obj, "failed", jsBool(true)); }
+        navMaybeResetFocus(ctx, nav_obj, state_obj);
         navDispatchErrorEvent(ctx, nav_obj, sync_err);
         let a: [1]JSValue = [sync_err];
         const r = unsafe { JS_Call(ctx, rf[1], jsUndefined(), 1, @ptrCast(&a[0])) };
@@ -2749,6 +2833,7 @@ fn navPerformNavigation(
         JS_FreeValue(ctx, r);
         JS_FreeValue(ctx, sync_err);
     } else if (pending == 0) {
+        navMaybeResetFocus(ctx, nav_obj, state_obj);
         navDispatchSimpleEvent(ctx, nav_obj, "navigatesuccess");
         let a: [1]JSValue = [committed_entry];
         const r = unsafe { JS_Call(ctx, rf[0], jsUndefined(), 1, @ptrCast(&a[0])) };

@@ -4,10 +4,12 @@
 
 import { OwnedBytes, ManagedVec } from "cap:col";
 import { webidlBindReceiverRealmProto } from "./realm_proto_impl.cp";
+import { ecSetRawAttrNoNonce } from "./element_core_impl.cp";
 import {
     JSRuntime,
     JSContext,
     JSClassDef,
+    JSPropertyDescriptor,
     JSGCObjectHeader,
     JSValue,
     JS_TAG_OBJECT,
@@ -85,6 +87,7 @@ import {
 @c {
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
     fn JS_GetPrototype(ctx: *JSContext, val: JSValue): JSValue;
+    fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
 }
 
 const ELEMENT_NODE: i32 = 1;
@@ -1906,6 +1909,142 @@ fn ncInvalidateStyleSubtree(ctx: *JSContext, node: JSValue, depth: u32): bool {
     return found;
 }
 
+fn ncIsNullNamespace(ctx: *JSContext, ns_v: JSValue): bool {
+    if (jsIsNull(ns_v) || jsIsUndefined(ns_v)) return true;
+    if (ns_v.tag != JS_TAG_STRING) return false;
+    const alloc = std.heap.c_allocator;
+    const ob = jsStringOrEmpty(ctx, ns_v, alloc);
+    return ob.asSlice().len == 0;
+}
+
+fn ncNotifyCeAttrChanged(ctx: *JSContext, el: JSValue, name_js: JSValue, old_val_js: JSValue, new_val_js: JSValue, ns_js: JSValue) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const fn_val = JS_GetPropertyStr(ctx, global, "notifyCustomElementAttributeChanged");
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return;
+    let args: [5]JSValue = [el, name_js, old_val_js, new_val_js, ns_js];
+    const r = unsafe { JS_Call(ctx, fn_val, global, 5, @ptrCast(&args[0])) };
+    if (jsIsException(r)) clearPendingException(ctx);
+    JS_FreeValue(ctx, r);
+}
+
+fn ncHideNonceOnElement(ctx: *JSContext, el: JSValue) {
+    const alloc = std.heap.c_allocator;
+    const nonce_key_js = jsNewString(ctx, "nonce");
+    defer JS_FreeValue(ctx, nonce_key_js);
+    const empty_js = jsNewString(ctx, "");
+    defer JS_FreeValue(ctx, empty_js);
+
+    let old_val = jsNull();
+    let found = false;
+
+    const attr_list = JS_GetPropertyStr(ctx, el, "_attrList");
+    if (JS_IsArray(attr_list)) {
+        const len = getArrayLength(ctx, attr_list);
+        let i: i32 = 0;
+        while (i < len) : (i += 1) {
+            const item = JS_GetPropertyUint32(ctx, attr_list, @as(u32, @intCast(i)));
+            const item_name_v = JS_GetPropertyStr(ctx, item, "name");
+            const item_ns_v = JS_GetPropertyStr(ctx, item, "namespaceURI");
+            const name_ob = jsStringOrEmpty(ctx, item_name_v, alloc);
+            const name_s = name_ob.asSlice();
+            if (std.mem.eql(u8, name_s, "nonce") && ncIsNullNamespace(ctx, item_ns_v)) {
+                const cur_v = JS_GetPropertyStr(ctx, item, "value");
+                const cur_ob = jsStringOrEmpty(ctx, cur_v, alloc);
+                if (cur_ob.asSlice().len > 0) {
+                    if (!found) {
+                        old_val = JS_DupValue(ctx, cur_v);
+                        found = true;
+                    }
+                    * = JS_SetPropertyStr(ctx, item, "value", JS_DupValue(ctx, empty_js));
+                }
+                JS_FreeValue(ctx, cur_v);
+            }
+            JS_FreeValue(ctx, item_ns_v);
+            JS_FreeValue(ctx, item_name_v);
+            JS_FreeValue(ctx, item);
+        }
+    }
+    JS_FreeValue(ctx, attr_list);
+
+    const attrs = JS_GetPropertyStr(ctx, el, "_attrs");
+    if (attrs.tag == JS_TAG_OBJECT) {
+        const map_entry = callMethod1(ctx, attrs, "get", nonce_key_js);
+        if (map_entry.tag == JS_TAG_OBJECT) {
+            const entry_ns_v = JS_GetPropertyStr(ctx, map_entry, "namespaceURI");
+            if (ncIsNullNamespace(ctx, entry_ns_v)) {
+                const cur_v = JS_GetPropertyStr(ctx, map_entry, "value");
+                const cur_ob = jsStringOrEmpty(ctx, cur_v, alloc);
+                if (cur_ob.asSlice().len > 0) {
+                    if (!found) {
+                        old_val = JS_DupValue(ctx, cur_v);
+                        found = true;
+                    }
+                    * = JS_SetPropertyStr(ctx, map_entry, "value", JS_DupValue(ctx, empty_js));
+                }
+                JS_FreeValue(ctx, cur_v);
+            }
+            JS_FreeValue(ctx, entry_ns_v);
+        } else if (jsIsException(map_entry)) {
+            clearPendingException(ctx);
+        }
+        JS_FreeValue(ctx, map_entry);
+    }
+    JS_FreeValue(ctx, attrs);
+
+    if (!found) {
+        JS_FreeValue(ctx, old_val);
+        return;
+    }
+
+    let desc = JSPropertyDescriptor{ flags: 0, value: jsUndefined(), getter: jsUndefined(), setter: jsUndefined() };
+    const cn_atom = JS_NewAtom(ctx, "_cryptographicNonce");
+    const has_cn = unsafe { JS_GetOwnProperty(ctx, &desc, el, cn_atom) };
+    JS_FreeAtom(ctx, cn_atom);
+    let need_set_cn = true;
+    if (has_cn > 0) {
+        if (desc.value.tag == JS_TAG_STRING) {
+            const cn_ob = jsStringOrEmpty(ctx, desc.value, alloc);
+            if (cn_ob.asSlice().len > 0) {
+                need_set_cn = false;
+            }
+        }
+        JS_FreeValue(ctx, desc.value);
+        JS_FreeValue(ctx, desc.getter);
+        JS_FreeValue(ctx, desc.setter);
+    } else if (has_cn < 0) {
+        clearPendingException(ctx);
+    }
+    if (need_set_cn) {
+        * = JS_DefinePropertyValueStr(ctx, el, "_cryptographicNonce", JS_DupValue(ctx, old_val), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+    }
+
+    ecSetRawAttrNoNonce(ctx, el, nonce_key_js, empty_js);
+    bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
+    bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
+    ncNotifyCeAttrChanged(ctx, el, nonce_key_js, old_val, empty_js, jsNull());
+    JS_FreeValue(ctx, old_val);
+}
+
+fn ncHideNoncesInSubtree(ctx: *JSContext, node: JSValue, depth: u32) {
+    if (depth > 256 || node.tag != JS_TAG_OBJECT) return;
+    const nt = getNodeType(ctx, node);
+    if (nt != ELEMENT_NODE && nt != DOCUMENT_FRAGMENT_NODE) return;
+    if (nt == ELEMENT_NODE) {
+        ncHideNonceOnElement(ctx, node);
+    }
+    const kids = ensureChildren(ctx, node);
+    defer JS_FreeValue(ctx, kids);
+    const len = getArrayLength(ctx, kids);
+    let i: i32 = 0;
+    while (i < len) : (i += 1) {
+        const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
+        ncHideNoncesInSubtree(ctx, k, depth + 1);
+        JS_FreeValue(ctx, k);
+    }
+}
+
 fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connected: bool, will_be_connected: bool, doc_changed: bool) {
     const nt = getNodeType(ctx, child);
     const alloc = std.heap.c_allocator;
@@ -1934,6 +2073,9 @@ fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connect
         callGlobal1(ctx, "executeConnectedScripts", child);
         if (will_be_connected && (!was_connected || doc_changed)) {
             callGlobal1(ctx, "notifyConnectedCustomElements", child);
+        }
+        if (will_be_connected || nodeIsConnected(ctx, child)) {
+            ncHideNoncesInSubtree(ctx, child, 0);
         }
         if (nt == ELEMENT_NODE && nodeIsConnected(ctx, child)) {
             if (tag := getLowerTagName(ctx, child, alloc)) {
@@ -3721,6 +3863,23 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
             JS_FreeValue(ctx, aname);
             JS_FreeValue(ctx, aval);
             JS_FreeValue(ctx, at);
+        }
+
+        // Copy [[CryptographicNonce]] internal slot if present as an own string property.
+        let cn_desc = JSPropertyDescriptor{ flags: 0, value: jsUndefined(), getter: jsUndefined(), setter: jsUndefined() };
+        const cn_atom = JS_NewAtom(ctx, "_cryptographicNonce");
+        const has_cn = unsafe { JS_GetOwnProperty(ctx, &cn_desc, node, cn_atom) };
+        JS_FreeAtom(ctx, cn_atom);
+        if (has_cn > 0) {
+            if (cn_desc.value.tag == JS_TAG_STRING) {
+                * = JS_DefinePropertyValueStr(ctx, clone, "_cryptographicNonce", cn_desc.value, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+            } else {
+                JS_FreeValue(ctx, cn_desc.value);
+            }
+            JS_FreeValue(ctx, cn_desc.getter);
+            JS_FreeValue(ctx, cn_desc.setter);
+        } else if (has_cn < 0) {
+            clearPendingException(ctx);
         }
 
         // Clone clonable ShadowRoot (even on shallow clone, per DOM spec)
