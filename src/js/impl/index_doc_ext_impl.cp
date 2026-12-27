@@ -2515,11 +2515,27 @@ fn deFlushWrittenQueue(ctx: *JSContext, global: JSValue, state: JSValue) {
         JS_FreeValue(ctx, it);
     }
 
+    const doc = JS_GetPropertyStr(ctx, global, "document");
+    const has_doc = deIsObj(doc);
+    const prev_script = if (has_doc) JS_GetPropertyStr(ctx, doc, "_currentScript") else jsNull();
+    const script_el = JS_GetPropertyStr(ctx, head, "scriptEl");
+    if (has_doc) {
+        * = JS_SetPropertyStr(ctx, doc, "_currentScript", if (deIsObj(script_el)) JS_DupValue(ctx, script_el) else jsNull());
+    }
+    JS_FreeValue(ctx, script_el);
+
     const code = JS_GetPropertyStr(ctx, head, "code");
     if (jsToBool(ctx, code)) {
         deIndirectEval(ctx, global, code);
     }
     JS_FreeValue(ctx, code);
+
+    if (has_doc) {
+        * = JS_SetPropertyStr(ctx, doc, "_currentScript", prev_script);
+    } else {
+        JS_FreeValue(ctx, prev_script);
+    }
+    JS_FreeValue(ctx, doc);
 
     const slen = deGetArrayLen(ctx, saved);
     let si: i32 = 0;
@@ -2604,6 +2620,25 @@ fn deExtractAttrValue(attrs: []const u8, attr_name: []const u8): ([]const u8)? {
     return null;
 }
 
+fn deCheckScriptCsp(ctx: *JSContext, global: JSValue, is_inline: bool, target_or_code: JSValue, nonce_v: JSValue, integrity_v: JSValue, is_parser_inserted: bool, target_el: JSValue): bool {
+    let csp_fn = JS_GetPropertyStr(ctx, global, "__capsurf_native_check_script_csp");
+    if (!JS_IsFunction(ctx, csp_fn)) {
+        JS_FreeValue(ctx, csp_fn);
+        csp_fn = deGetGlobalOrFallback(ctx, global, "__capsurf_native_check_script_csp");
+    }
+    if (!JS_IsFunction(ctx, csp_fn)) {
+        JS_FreeValue(ctx, csp_fn);
+        return true;
+    }
+    defer JS_FreeValue(ctx, csp_fn);
+    let cargs: [6]JSValue = [jsBool(is_inline), target_or_code, nonce_v, integrity_v, jsBool(is_parser_inserted), target_el];
+    const cr = deClearException(ctx, JS_Call(ctx, csp_fn, global, 6, &cargs));
+    if (jsIsUndefined(cr)) return true;
+    const allowed = jsToBool(ctx, cr);
+    JS_FreeValue(ctx, cr);
+    return allowed;
+}
+
 fn deEnqueueWrittenScripts(ctx: *JSContext, global: JSValue, state: JSValue, markup: []const u8): bool {
     const queue = JS_GetPropertyStr(ctx, state, "queue");
     defer JS_FreeValue(ctx, queue);
@@ -2645,21 +2680,32 @@ fn deEnqueueWrittenScripts(ctx: *JSContext, global: JSValue, state: JSValue, mar
         const cp = close_pos.?;
         const body = markup[body_start..cp];
 
+        const nonce_val = deExtractAttrValue(attrs, "nonce") ?? "";
+        const integrity_val = deExtractAttrValue(attrs, "integrity") ?? "";
+        const id_val = deExtractAttrValue(attrs, "id") ?? "";
+        const src_trimmed = deTrimAscii(deExtractAttrValue(attrs, "src") ?? "");
+
         const item = JS_NewObject(ctx);
-        if (src := deExtractAttrValue(attrs, "src")) {
-            if (src.len > 0) {
-                * = JS_SetPropertyStr(ctx, item, "kind", jsNewString(ctx, "external"));
-                * = JS_SetPropertyStr(ctx, item, "src", jsNewString(ctx, src));
-                * = JS_SetPropertyStr(ctx, item, "ready", jsBool(false));
-                * = JS_SetPropertyStr(ctx, item, "code", jsNewString(ctx, ""));
-            } else {
-                * = JS_SetPropertyStr(ctx, item, "kind", jsNewString(ctx, "inline"));
-                * = JS_SetPropertyStr(ctx, item, "code", jsNewString(ctx, body));
-            }
+        const script_el = JS_NewObject(ctx);
+        * = JS_SetPropertyStr(ctx, script_el, "tagName", jsNewString(ctx, "SCRIPT"));
+        * = JS_SetPropertyStr(ctx, script_el, "nodeName", jsNewString(ctx, "SCRIPT"));
+        * = JS_SetPropertyStr(ctx, script_el, "id", jsNewString(ctx, id_val));
+        * = JS_SetPropertyStr(ctx, script_el, "nonce", jsNewString(ctx, nonce_val));
+        * = JS_SetPropertyStr(ctx, script_el, "integrity", jsNewString(ctx, integrity_val));
+        if (src_trimmed.len > 0) {
+            * = JS_SetPropertyStr(ctx, script_el, "src", jsNewString(ctx, src_trimmed));
+            * = JS_SetPropertyStr(ctx, item, "kind", jsNewString(ctx, "external"));
+            * = JS_SetPropertyStr(ctx, item, "src", jsNewString(ctx, src_trimmed));
+            * = JS_SetPropertyStr(ctx, item, "ready", jsBool(false));
+            * = JS_SetPropertyStr(ctx, item, "code", jsNewString(ctx, ""));
         } else {
             * = JS_SetPropertyStr(ctx, item, "kind", jsNewString(ctx, "inline"));
             * = JS_SetPropertyStr(ctx, item, "code", jsNewString(ctx, body));
         }
+        * = JS_SetPropertyStr(ctx, item, "nonce", jsNewString(ctx, nonce_val));
+        * = JS_SetPropertyStr(ctx, item, "integrity", jsNewString(ctx, integrity_val));
+        * = JS_SetPropertyStr(ctx, item, "id", jsNewString(ctx, id_val));
+        * = JS_SetPropertyStr(ctx, item, "scriptEl", script_el);
         * = JS_SetPropertyUint32(ctx, items, @as(u32, items_count), item);
         items_count += 1;
         pos = cp + 9;
@@ -2689,12 +2735,58 @@ fn deEnqueueWrittenScripts(ctx: *JSContext, global: JSValue, state: JSValue, mar
         const is_ext = std.mem.eql(u8, kind_s, "external");
         if (kind_s.len > 0) unsafe { arena.free(kind_s); }
 
+        if (is_ext) {
+            const src_v = JS_GetPropertyStr(ctx, item, "src");
+            const nonce_v = JS_GetPropertyStr(ctx, item, "nonce");
+            const integrity_v = JS_GetPropertyStr(ctx, item, "integrity");
+            const script_el = JS_GetPropertyStr(ctx, item, "scriptEl");
+            const allowed = deCheckScriptCsp(ctx, global, false, src_v, nonce_v, integrity_v, true, script_el);
+            JS_FreeValue(ctx, script_el);
+            JS_FreeValue(ctx, integrity_v);
+            JS_FreeValue(ctx, nonce_v);
+            JS_FreeValue(ctx, src_v);
+            if (!allowed) {
+                JS_FreeValue(ctx, item);
+                continue;
+            }
+        } else if (is_inl) {
+            const code_v = JS_GetPropertyStr(ctx, item, "code");
+            const nonce_v = JS_GetPropertyStr(ctx, item, "nonce");
+            const empty_int = jsNewString(ctx, "");
+            const script_el = JS_GetPropertyStr(ctx, item, "scriptEl");
+            const allowed = deCheckScriptCsp(ctx, global, true, code_v, nonce_v, empty_int, true, script_el);
+            JS_FreeValue(ctx, script_el);
+            JS_FreeValue(ctx, empty_int);
+            JS_FreeValue(ctx, nonce_v);
+            JS_FreeValue(ctx, code_v);
+            if (!allowed) {
+                JS_FreeValue(ctx, item);
+                continue;
+            }
+        }
+
         if (is_inl && deGetArrayLen(ctx, queue) == 0) {
+            const doc = JS_GetPropertyStr(ctx, global, "document");
+            const has_doc = deIsObj(doc);
+            const prev_script = if (has_doc) JS_GetPropertyStr(ctx, doc, "_currentScript") else jsNull();
+            const script_el = JS_GetPropertyStr(ctx, item, "scriptEl");
+            if (has_doc) {
+                * = JS_SetPropertyStr(ctx, doc, "_currentScript", if (deIsObj(script_el)) JS_DupValue(ctx, script_el) else jsNull());
+            }
+            JS_FreeValue(ctx, script_el);
+
             const code = JS_GetPropertyStr(ctx, item, "code");
             if (jsToBool(ctx, code)) {
                 deIndirectEval(ctx, global, code);
             }
             JS_FreeValue(ctx, code);
+
+            if (has_doc) {
+                * = JS_SetPropertyStr(ctx, doc, "_currentScript", prev_script);
+            } else {
+                JS_FreeValue(ctx, prev_script);
+            }
+            JS_FreeValue(ctx, doc);
         } else {
             deArrayPush(ctx, queue, item);
             * = JS_SetPropertyStr(ctx, global, "__capsurf_written_script_queue_pending", jsBool(true));

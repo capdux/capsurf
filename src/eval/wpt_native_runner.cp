@@ -11056,6 +11056,37 @@ fn wptMakeHttpMetaJson(
     return jsBool(allowed);
 }
 
+@c fn wptNativeCheckScriptAttrCsp(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (g_wpt_csp_count == 0 && g_wpt_csp_ro_count == 0) return jsBool(true);
+    if (argc < 1) return jsBool(true);
+    let a_len: usize = 0;
+    const a_ptr = JS_ToCStringLen2(raw_ctx, &a_len, unsafe { argv[0] }, 0);
+    if (a_ptr == null) return jsBool(true);
+    defer JS_FreeCString(raw_ctx, a_ptr);
+    const attr_val = unsafe { a_ptr.?[0..a_len] };
+    const target_el: JSValue = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+
+    let allowed = true;
+    let pi: usize = 0;
+    while (pi < g_wpt_csp_count) : (pi += 1) {
+        if (!isInlineEventHandlerAllowed(&g_wpt_csp_policies[pi])) {
+            allowed = false;
+            const samp: []const u8 = if (std.mem.indexOf(u8, g_wpt_csp_policies[pi].raw_text, "report-sample") != null) attr_val else "";
+            wptDispatchCspViolationWithTarget(raw_ctx, "inline", "script-src-attr", "script-src-attr", samp, g_wpt_csp_policies[pi].raw_text, false, 0, 0, target_el);
+        }
+    }
+
+    let rpi: usize = 0;
+    while (rpi < g_wpt_csp_ro_count) : (rpi += 1) {
+        if (!isInlineEventHandlerAllowed(&g_wpt_csp_ro_policies[rpi])) {
+            const samp: []const u8 = if (std.mem.indexOf(u8, g_wpt_csp_ro_policies[rpi].raw_text, "report-sample") != null) attr_val else "";
+            wptDispatchCspViolationWithTarget(raw_ctx, "inline", "script-src-attr", "script-src-attr", samp, g_wpt_csp_ro_policies[rpi].raw_text, true, 0, 0, target_el);
+        }
+    }
+    return jsBool(allowed);
+}
+
 @c fn wptNativeCheckWorkerCsp(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (g_wpt_csp_count == 0) return jsBool(true);
@@ -17822,6 +17853,8 @@ pub struct WptNativeRunner {
             defer ctx.freeValue(g_csp_hooks);
             const script_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckScriptCsp, "__capsurf_native_check_script_csp", 5, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_hooks, "__capsurf_native_check_script_csp", script_csp_fn);
+            const script_attr_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckScriptAttrCsp, "__capsurf_native_check_script_attr_csp", 2, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_hooks, "__capsurf_native_check_script_attr_csp", script_attr_csp_fn);
             const link_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckLinkCsp, "__capsurf_native_check_link_csp", 3, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_hooks, "__capsurf_native_check_link_csp", link_csp_fn);
             const worker_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckWorkerCsp, "__capsurf_native_check_worker_csp", 1, JS_CFUNC_generic, 0);

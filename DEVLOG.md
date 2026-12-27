@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3063 (2026-12-28) — **`strict_dynamic_parser_inserted` `8/10` & 4 个 `TT` CSP-policy 全线解封（`CSP` `478/567`）**
+- 补齐 `document.write`/`writeln` 外链与内联 `<script>` CSP 检查及 `document._currentScript`（`0/10 -> 8/10`）；`pipe=header(...)` 退出 fixture 快路径彻底打通 66 子测试的 CSP 响应头透传。
+
 ### Phase 3062 (2026-12-28) — **CE `parser` 同步 `Construct(C)` 上线（`7/7 PASS`, `26/26` 子测试！）**
 - 区分同步创建 `Construct(C)` 与原地 `upgradeCustomElement`，支持构造函数重入与返回不同实例并自动重映射后续 `deferred_nodes` 父节点，一次收官 **`parser-uses-constructed-element.html` `2/2 PASS`**（`wpt-tier1` **`1,725 / 1,935, 89.15%`**）。
 

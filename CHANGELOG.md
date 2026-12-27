@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3063 (2026-12-28) — 🏆 **`CSP strict_dynamic_parser_inserted` `0/10 -> 8/10` + 全部 4 个 `TT` CSP-policy（66 子测试）解除 `promise did not settle`！**
+- `src/js/impl/index_doc_ext_impl.cp`：`deEnqueueWrittenScripts` 提取 `nonce`/`integrity`/`id` 并在 `native_fetch` 前调用 `__capsurf_native_check_script_csp`（`is_parser_inserted = true`），`deFlushWrittenQueue` 维护 `document._currentScript`；**`content-security-policy/script-src/script-src-strict_dynamic_parser_inserted.html`** **`0/10 -> 8/10`**！
+- `src/js/impl/html_image_iframe_impl.cp`：`__capsurf_native_load_fixture` 快路径排除 `pipe=header(...)`，彻底解除 `should-trusted-type-policy-creation-be-blocked-by-csp-00{1,2,3}.html` 与 `should-sink-type-mismatch-violation-be-blocked-by-csp-001.html`（共 **66 子测试**）的 `promise did not settle` 阻塞！
+- `src/eval/wpt_native_runner.cp`：注册 `__capsurf_native_check_script_attr_csp(attr_val, target_el)` 供动态 `innerHTML`/`insertAdjacentHTML` 接入。
+- `test/stats.db`：`wpt-tier1` **1,725 / 1,935 (89.15%)** | 子测试 **`7,715 / 9,085` (84.92%)** | `content-security-policy` **219 / 245 (89.39%, 478/567)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3062 (2026-12-28) — 🏆 **七连满贯（`7/7 PASS`, `26/26` 子测试）！`CE` `parser` 同步 `Construct(C)` 全面收官！**
 - `src/eval/wpt_native_runner.cp`：`wptUpgradeParserCustomElement` 新增 `remaining_deferred` 参数并在 `construct_before_append` 场景实现独立 synchronous `Construct(C)` 分支（不压入 `_constructionStacks`、不设 `HTMLElement._upgradeTarget`、支持返回不同元素实例并重映射后续 `deferred_nodes` 父节点，失败回退 `HTMLUnknownElement.prototype`）；**`custom-elements/parser/parser-uses-constructed-element.html`** **`0/2 -> 2/2 PASS`**！
 - 6/6 核心 CE `parser` 回归全绿零回归（`parser-fallsback-to-unknown-element` **4/4**、`parser-sets-attributes-and-children` **5/5**、`parser-constructs-custom-elements` **2/2**、`parser-constructs-custom-element-synchronously` **1/1**、`parser-constructs-custom-element-in-document-write` **2/2**、`parser-uses-registry-of-owner-document` **10/10**）。
