@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3042 (2026-12-28) — 🏆 **`fetch-request-redirect` `27/35 -> 32/35`（Cache API 全部 `6/6` 转绿！）**
+- `src/cdp/session_hooks.cp`：将 `CacheStorageEntry.cache_buf` 从 `[128]u8` 扩至 `[1024]u8`、`url_buf` 从 `[512]u8` 扩至 `[2048]u8`，根治 214 字节 `cacheName` 静默截断导致的全部 `cache.match()` miss。
+- `src/js/impl/wtg/wtg_cache_popup.cp`：新增 `wtgCacheDecodeBase64ToUint8Array` 与 `wtgCacheApplyOpaqueProps`，在 `cache.put()` -> `cache.match()` 往返中完整保留 `opaque` 隐藏属性（`_capsurf_opaque_body_b64` / `_capsurf_opaque_body` / `_capsurf_opaque_headers`）并支持 `bodyBase64` 二进制响应重建；**`service-workers/service-worker/fetch-request-redirect.https.html`** 升至 **`32/35`**（全部 6 个 Cache API 子测试 100% 通过！）。
+- `test/stats.db`：`wpt-tier1` **1,699 / 1,935** | 子测试 **`7,225 / 9,058`**（含补入 `cache-put`/`cache-match`）| `service-workers` **101 / 193 (413/706)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3041 (2026-12-28) — 🏆 **`parser-constructs-custom-element-synchronously` `1/1 PASS` + `Document.html` `11/12`！`wpt-tier1` `1,699 / 1,933`（距 `1,700` 仅差 1！）**
 - `src/eval/wpt_native_runner.cp`：新增 `wptHasCustomElementTagAfter`，在非 module `<script>` 执行前按需激活 `mo_stream_active` 摘除后续 `deferred_nodes`；`wptUpgradeParserCustomElement` 改为构造前先 `ctx.drainJobs()`、先构造再 `appendChild` 后触发 `connectedCallback`；**`custom-elements/parser/parser-constructs-custom-element-synchronously.html`** **`0/1 -> 1/1 PASS`**！
 - `src/js/impl/index_doc_ext_impl.cp`：`qjs_de_doc_open` 补齐 `deNotifyAndClearChildren`（`head` / `body`）；**`custom-elements/reactions/Document.html`** **`10/12 -> 11/12`**（`open()` 断开回调转绿）。

@@ -22,6 +22,7 @@ import {
     JS_NewArray,
     JS_NewCFunction2,
     JS_NewCFunctionData2,
+    JS_NewUint8ArrayCopy,
     JS_CFUNC_generic,
     JS_SetConstructor,
     JS_Call,
@@ -179,6 +180,58 @@ fn wtgCacheKeyAtom(ctx: *JSContext, origin: JSValue, name: JSValue): u32 {
     return unsafe { JS_NewAtomLen(ctx, buf.ptr, buf.len) };
 }
 
+fn wtgCacheDecodeBase64ToUint8Array(ctx: *JSContext, b64_val: JSValue): JSValue {
+    if (b64_val.tag != JS_TAG_STRING) return jsUndefined();
+    let blen: usize = 0;
+    const bptr = JS_ToCStringLen2(ctx, &blen, b64_val, 0);
+    if (bptr == null) {
+        wtgClearExc(ctx);
+        return jsUndefined();
+    }
+    defer JS_FreeCString(ctx, bptr);
+    const b64_s = unsafe { bptr.?[0..blen] };
+    if (blen == 0) {
+        const empty: [0]u8 = [];
+        return unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(&empty), 0) };
+    }
+    const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64_s) catch return jsUndefined();
+    if (dec_len == 0) {
+        const empty: [0]u8 = [];
+        return unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(&empty), 0) };
+    }
+    let dec_buf = OwnedBytes.init(std.heap.c_allocator);
+    defer dec_buf.deinit();
+    dec_buf.reserve(dec_len) catch return jsUndefined();
+    if (dec_buf.capacity() < dec_len) return jsUndefined();
+    dec_buf.len = dec_len;
+    dec_buf.items = dec_buf.buf[0..dec_len];
+    std.base64.standard.Decoder.decode(dec_buf.asMutSlice(), b64_s) catch return jsUndefined();
+    const slice = dec_buf.asSlice();
+    return unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(slice.ptr), slice.len) };
+}
+
+fn wtgCacheApplyOpaqueProps(ctx: *JSContext, resp: JSValue, parsed: JSValue) {
+    if (!wtgIsObj(resp) || !wtgIsObj(parsed)) return;
+    const ob64 = unsafe { JS_GetPropertyStr(ctx, parsed, "_capsurf_opaque_body_b64") };
+    if (!jsIsUndefined(ob64)) {
+        unsafe { * = JS_SetPropertyStr(ctx, resp, "_capsurf_opaque_body_b64", ob64); }
+    } else {
+        JS_FreeValue(ctx, ob64);
+    }
+    const obody = unsafe { JS_GetPropertyStr(ctx, parsed, "_capsurf_opaque_body") };
+    if (!jsIsUndefined(obody)) {
+        unsafe { * = JS_SetPropertyStr(ctx, resp, "_capsurf_opaque_body", obody); }
+    } else {
+        JS_FreeValue(ctx, obody);
+    }
+    const ohdrs = unsafe { JS_GetPropertyStr(ctx, parsed, "_capsurf_opaque_headers") };
+    if (!jsIsUndefined(ohdrs)) {
+        unsafe { * = JS_SetPropertyStr(ctx, resp, "_capsurf_opaque_headers", ohdrs); }
+    } else {
+        JS_FreeValue(ctx, ohdrs);
+    }
+}
+
 fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValue, full_url: JSValue): JSValue {
     let rs_len: usize = 0;
     const rs_ptr = JS_ToCStringLen2(ctx, &rs_len, raw_json, 0);
@@ -196,6 +249,8 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
 
     const p_body = unsafe { JS_GetPropertyStr(ctx, parsed, "body") };
     defer JS_FreeValue(ctx, p_body);
+    const p_body_b64 = unsafe { JS_GetPropertyStr(ctx, parsed, "bodyBase64") };
+    defer JS_FreeValue(ctx, p_body_b64);
     let p_status = unsafe { JS_GetPropertyStr(ctx, parsed, "status") };
     if (p_status.tag != JS_TAG_INT && p_status.tag != JS_TAG_FLOAT64) {
         JS_FreeValue(ctx, p_status);
@@ -204,7 +259,20 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
     defer JS_FreeValue(ctx, p_status);
     let status_num: i32 = 200;
     * = JS_ToInt32(ctx, &status_num, p_status);
-    const ctor_body = if (status_num == 204 || status_num == 205 || status_num == 304) jsNull() else p_body;
+    let decoded_body = jsUndefined();
+    defer JS_FreeValue(ctx, decoded_body);
+    let has_decoded_body = false;
+    if (status_num != 204 && status_num != 205 && status_num != 304 && p_body_b64.tag == JS_TAG_STRING) {
+        const dec_v = wtgCacheDecodeBase64ToUint8Array(ctx, p_body_b64);
+        if (!jsIsUndefined(dec_v) && !jsIsException(dec_v)) {
+            decoded_body = dec_v;
+            has_decoded_body = true;
+        } else {
+            if (jsIsException(dec_v)) wtgClearExc(ctx);
+            JS_FreeValue(ctx, dec_v);
+        }
+    }
+    const ctor_body = if (status_num == 204 || status_num == 205 || status_num == 304) jsNull() else if (has_decoded_body) decoded_body else p_body;
     let p_st_text = unsafe { JS_GetPropertyStr(ctx, parsed, "statusText") };
     if (p_st_text.tag != JS_TAG_STRING) {
         JS_FreeValue(ctx, p_st_text);
@@ -245,7 +313,10 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
     if (JS_IsFunction(ctx, resp_ctor)) {
         const args: [2]JSValue = [ ctor_body, init_obj ];
         const r = unsafe { JS_CallConstructor(ctx, resp_ctor, 2, @ptrCast(&args[0])) };
-        if (!jsIsException(r)) return r;
+        if (!jsIsException(r)) {
+            wtgCacheApplyOpaqueProps(ctx, r, parsed);
+            return r;
+        }
         wtgClearExc(ctx);
         return jsUndefined();
     }
@@ -258,7 +329,10 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
     if (JS_IsFunction(ctx, mfr_fn)) {
         const args: [2]JSValue = [ ctor_body, init_obj ];
         const r = unsafe { JS_Call(ctx, mfr_fn, jsUndefined(), 2, @ptrCast(&args[0])) };
-        if (!jsIsException(r)) return r;
+        if (!jsIsException(r)) {
+            wtgCacheApplyOpaqueProps(ctx, r, parsed);
+            return r;
+        }
         wtgClearExc(ctx);
         return jsUndefined();
     }
@@ -269,10 +343,11 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
         * = JS_SetPropertyStr(ctx, fallback, "statusText", JS_DupValue(ctx, p_st_text));
         * = JS_SetPropertyStr(ctx, fallback, "url", JS_DupValue(ctx, if (has_url) p_url else full_url));
         * = JS_SetPropertyStr(ctx, fallback, "headers", JS_DupValue(ctx, p_headers));
-        * = JS_SetPropertyStr(ctx, fallback, "_body", JS_DupValue(ctx, p_body));
+        * = JS_SetPropertyStr(ctx, fallback, "_body", JS_DupValue(ctx, if (has_decoded_body) decoded_body else p_body));
         if (has_redirected) * = JS_SetPropertyStr(ctx, fallback, "redirected", jsBool(jsToBool(ctx, p_redirected)));
         if (has_type) * = JS_SetPropertyStr(ctx, fallback, "type", JS_DupValue(ctx, p_type));
     }
+    wtgCacheApplyOpaqueProps(ctx, fallback, parsed);
     return fallback;
 }
 
@@ -361,6 +436,12 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
     let has_type = false;
     let res_url = jsUndefined();
     let has_url = false;
+    let opaque_b64 = jsUndefined();
+    let has_opaque_b64 = false;
+    let opaque_body = jsUndefined();
+    let has_opaque_body = false;
+    let opaque_headers = jsUndefined();
+    let has_opaque_headers = false;
     if (wtgIsObj(res)) {
         const rs = unsafe { JS_GetPropertyStr(ctx, res, "status") };
         if (rs.tag == JS_TAG_INT || rs.tag == JS_TAG_FLOAT64) {
@@ -408,6 +489,27 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
             }
         }
         JS_FreeValue(ctx, ru);
+        const ob64 = unsafe { JS_GetPropertyStr(ctx, res, "_capsurf_opaque_body_b64") };
+        if (!jsIsUndefined(ob64)) {
+            opaque_b64 = ob64;
+            has_opaque_b64 = true;
+        } else {
+            JS_FreeValue(ctx, ob64);
+        }
+        const obody = unsafe { JS_GetPropertyStr(ctx, res, "_capsurf_opaque_body") };
+        if (!jsIsUndefined(obody)) {
+            opaque_body = obody;
+            has_opaque_body = true;
+        } else {
+            JS_FreeValue(ctx, obody);
+        }
+        const ohdrs = unsafe { JS_GetPropertyStr(ctx, res, "_capsurf_opaque_headers") };
+        if (!jsIsUndefined(ohdrs)) {
+            opaque_headers = ohdrs;
+            has_opaque_headers = true;
+        } else {
+            JS_FreeValue(ctx, ohdrs);
+        }
     }
 
     let body_str = jsNewString(ctx, "");
@@ -430,6 +532,9 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
         if (has_redirected) * = JS_SetPropertyStr(ctx, payload_obj, "redirected", res_redirected);
         if (has_type) * = JS_SetPropertyStr(ctx, payload_obj, "type", res_type);
         if (has_url) * = JS_SetPropertyStr(ctx, payload_obj, "url", res_url);
+        if (has_opaque_b64) * = JS_SetPropertyStr(ctx, payload_obj, "_capsurf_opaque_body_b64", opaque_b64);
+        if (has_opaque_body) * = JS_SetPropertyStr(ctx, payload_obj, "_capsurf_opaque_body", opaque_body);
+        if (has_opaque_headers) * = JS_SetPropertyStr(ctx, payload_obj, "_capsurf_opaque_headers", opaque_headers);
     }
     const payload = JS_JSONStringify(ctx, payload_obj, jsUndefined(), jsUndefined());
     JS_FreeValue(ctx, payload_obj);

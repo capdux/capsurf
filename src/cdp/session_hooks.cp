@@ -1551,9 +1551,9 @@ pub fn isModuleUrlAllowedByCsp(doc_origin: []const u8, doc_csp: []const u8, targ
 pub struct CacheStorageEntry {
     origin_buf: [256]u8 = [0; 256],
     origin_len: usize = 0,
-    cache_buf: [128]u8 = [0; 128],
+    cache_buf: [1024]u8 = [0; 1024],
     cache_len: usize = 0,
-    url_buf: [512]u8 = [0; 512],
+    url_buf: [2048]u8 = [0; 2048],
     url_len: usize = 0,
     payload: []u8 = [],
     active: bool = false,

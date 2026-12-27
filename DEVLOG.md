@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3042 (2026-12-28) — **`fetch-request-redirect` `32/35`（Cache API 全线打通）**
+- 扩充 `CacheStorageEntry` 键名/URL 缓冲（`128->1024`, `512->2048`）并完整保留 `opaque` 隐藏属性与 `bodyBase64` 二进制响应，一次收复全部 5 个 SW Cache API 失败子测试（`27/35 -> 32/35`）。
+
 ### Phase 3041 (2026-12-28) — **`parser-constructs-custom-element-synchronously` `1/1 PASS` & `Document.html` `11/12`（`wpt-tier1` 1,699/1,933）**
 - 脚本执行前预摘除含自定义元素标签的后续 `deferred_nodes`，并在挂树前同步构造自定义元素，确保构造期间 `parent.childNodes.length === 3`；`10/10` 核心 CE 回归零回归。
 - `qjs_de_doc_open` 补齐 `deNotifyAndClearChildren`，收复 `Document.html` 的 `open()` 断开反应。
