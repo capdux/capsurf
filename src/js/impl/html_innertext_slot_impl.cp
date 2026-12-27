@@ -513,6 +513,22 @@ fn itsGetDocumentObj(ctx: *JSContext, doc_opt: JSValue): JSValue {
 // 2. HTMLElement Constructor & _upgradeTarget
 // ============================================================================
 
+const ITS_ALREADY_CONSTRUCTED_SENTINEL = "__CAPSURF_ALREADY_CONSTRUCTED__";
+
+fn itsIsAlreadyConstructedSentinel(ctx: *JSContext, val: JSValue): bool {
+    if (val.tag != JS_TAG_STRING) return false;
+    let len: usize = 0;
+    const cstr_opt = unsafe { JS_ToCStringLen2(ctx, &len, val, 0) };
+    if (cstr_opt == null) {
+        itsClearException(ctx);
+        return false;
+    }
+    const cstr = cstr_opt.?;
+    defer JS_FreeCString(ctx, cstr);
+    const s = unsafe { cstr[0..len] };
+    return std.mem.eql(u8, s, ITS_ALREADY_CONSTRUCTED_SENTINEL);
+}
+
 @c fn qjs_its_html_element_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -527,20 +543,29 @@ fn itsGetDocumentObj(ctx: *JSContext, doc_opt: JSValue): JSValue {
         defer JS_FreeValue(ctx, stack);
         if (jsIsException(stack)) {
             itsClearException(ctx);
-        } else if (itsIsObject(stack) && itsGetArrayLength(ctx, stack) > 0) {
-            const el = itsCallMethod0(ctx, stack, "pop");
-            if (!jsIsException(el)) {
-                const idx_v = itsCallMethod1(ctx, state.upgrade_targets, "indexOf", el);
-                defer JS_FreeValue(ctx, idx_v);
-                let u_idx: i32 = -1;
-                if (!jsIsException(idx_v) && JS_ToInt32(ctx, &u_idx, idx_v) == 0 && u_idx != -1) {
-                    const sp = itsCallMethod2(ctx, state.upgrade_targets, "splice", jsInt(u_idx), jsInt(1));
-                    JS_FreeValue(ctx, sp);
+        } else if (itsIsObject(stack)) {
+            const slen = itsGetArrayLength(ctx, stack);
+            if (slen > 0) {
+                const top_idx = @as(u32, @intCast(slen - 1));
+                const el = JS_GetPropertyUint32(ctx, stack, top_idx);
+                if (!jsIsException(el)) {
+                    if (itsIsAlreadyConstructedSentinel(ctx, el)) {
+                        JS_FreeValue(ctx, el);
+                        return webidlThrowTypeError(ctx, "The result must not have attributes or already be constructed");
+                    }
+                    * = JS_SetPropertyUint32(ctx, stack, top_idx, jsNewString(ctx, ITS_ALREADY_CONSTRUCTED_SENTINEL));
+                    const idx_v = itsCallMethod1(ctx, state.upgrade_targets, "indexOf", el);
+                    defer JS_FreeValue(ctx, idx_v);
+                    let u_idx: i32 = -1;
+                    if (!jsIsException(idx_v) && JS_ToInt32(ctx, &u_idx, idx_v) == 0 && u_idx != -1) {
+                        const sp = itsCallMethod2(ctx, state.upgrade_targets, "splice", jsInt(u_idx), jsInt(1));
+                        JS_FreeValue(ctx, sp);
+                    }
+                    return el;
                 }
-                return el;
+                itsClearException(ctx);
+                JS_FreeValue(ctx, el);
             }
-            itsClearException(ctx);
-            JS_FreeValue(ctx, el);
         }
     }
 

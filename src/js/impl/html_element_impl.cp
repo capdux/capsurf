@@ -1440,6 +1440,23 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
         JS_FreeValue(ctx, unk_ctor);
         reportUpgradeError(ctx, exc, tag_name_buf);
         JS_FreeValue(ctx, exc);
+    } else if (!jsIsUndefined(ctor_res) && !jsSameObj(ctor_res, element)) {
+        JS_FreeValue(ctx, ctor_res);
+        constructed = false;
+        unsafe { * = JS_SetPropertyStr(ctx, element, "_customElementState", jsNewString(ctx, "failed")); }
+        const unk_ctor = unsafe { JS_GetPropertyStr(ctx, g, "HTMLUnknownElement") };
+        if (isObjectOrFunction(unk_ctor)) {
+            const unk_proto = unsafe { JS_GetPropertyStr(ctx, unk_ctor, "prototype") };
+            if (isObjectOrFunction(unk_proto)) {
+                * = JS_SetPrototype(ctx, element, unk_proto);
+            }
+            JS_FreeValue(ctx, unk_proto);
+        }
+        JS_FreeValue(ctx, unk_ctor);
+        * = webidlThrowTypeError(ctx, "Custom element constructor returned a different object");
+        const type_err = JS_GetException(ctx);
+        reportUpgradeError(ctx, type_err, tag_name_buf);
+        JS_FreeValue(ctx, type_err);
     } else {
         JS_FreeValue(ctx, ctor_res);
     }
@@ -1450,7 +1467,16 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
     unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth", jsInt(restored_depth)); }
 
     if (isObjectOrFunction(stack)) {
-        removeFromJsArray(ctx, stack, element);
+        const pop_fn = unsafe { JS_GetPropertyStr(ctx, stack, "pop") };
+        if (JS_IsFunction(ctx, pop_fn)) {
+            const popped = jsCall0(ctx, pop_fn, stack);
+            if (jsIsException(popped)) {
+                const ex = JS_GetException(ctx);
+                JS_FreeValue(ctx, ex);
+            }
+            JS_FreeValue(ctx, popped);
+        }
+        JS_FreeValue(ctx, pop_fn);
     }
     JS_FreeValue(ctx, stack);
     if (isObjectOrFunction(upgrade_targets)) {
@@ -1633,41 +1659,41 @@ fn createCustomElementRegistryInstance(ctx: *JSContext, existing_state_holder: J
                 * = JS_ToInt32(ctx, &slen, len_v);
                 JS_FreeValue(ctx, len_v);
                 if (slen > 0) {
-                    const pop_fn = unsafe { JS_GetPropertyStr(ctx, stack, "pop") };
-                    defer JS_FreeValue(ctx, pop_fn);
-                    if (JS_IsFunction(ctx, pop_fn)) {
-                        let dummy: [1]JSValue = [jsUndefined()];
-                        const el = unsafe { JS_Call(ctx, pop_fn, stack, 0, @ptrCast(&dummy[0])) };
-                        if (jsIsException(el)) {
-                            JS_FreeValue(ctx, JS_GetException(ctx));
-                            JS_FreeValue(ctx, el);
-                        } else {
-                            const up_targets = unsafe { JS_GetPropertyStr(ctx, g, "_upgradeTargets") };
-                            defer JS_FreeValue(ctx, up_targets);
-                            if (isObjectOrFunction(up_targets)) {
-                                const idx_fn = unsafe { JS_GetPropertyStr(ctx, up_targets, "indexOf") };
-                                defer JS_FreeValue(ctx, idx_fn);
-                                if (JS_IsFunction(ctx, idx_fn)) {
-                                    let iargs: [1]JSValue = [el];
-                                    const idx_v = unsafe { JS_Call(ctx, idx_fn, up_targets, 1, @ptrCast(&iargs[0])) };
-                                    let uidx: i32 = -1;
-                                    if (!jsIsException(idx_v) && JS_ToInt32(ctx, &uidx, idx_v) == 0 && uidx >= 0) {
-                                        const sp_fn = unsafe { JS_GetPropertyStr(ctx, up_targets, "splice") };
-                                        if (JS_IsFunction(ctx, sp_fn)) {
-                                            let sargs: [2]JSValue = [jsInt(uidx), jsInt(1)];
-                                            const sr = unsafe { JS_Call(ctx, sp_fn, up_targets, 2, @ptrCast(&sargs[0])) };
-                                            if (jsIsException(sr)) JS_FreeValue(ctx, JS_GetException(ctx));
-                                            JS_FreeValue(ctx, sr);
-                                        }
-                                        JS_FreeValue(ctx, sp_fn);
-                                    } else if (jsIsException(idx_v)) {
-                                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    const top_idx = @as(u32, @intCast(slen - 1));
+                    const el = JS_GetPropertyUint32(ctx, stack, top_idx);
+                    if (jsIsException(el)) {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                        JS_FreeValue(ctx, el);
+                    } else if (isAlreadyConstructedSentinel(ctx, el)) {
+                        JS_FreeValue(ctx, el);
+                        return webidlThrowTypeError(ctx, "The result must not have attributes or already be constructed");
+                    } else {
+                        * = JS_SetPropertyUint32(ctx, stack, top_idx, jsNewString(ctx, ALREADY_CONSTRUCTED_SENTINEL));
+                        const up_targets = unsafe { JS_GetPropertyStr(ctx, g, "_upgradeTargets") };
+                        defer JS_FreeValue(ctx, up_targets);
+                        if (isObjectOrFunction(up_targets)) {
+                            const idx_fn = unsafe { JS_GetPropertyStr(ctx, up_targets, "indexOf") };
+                            defer JS_FreeValue(ctx, idx_fn);
+                            if (JS_IsFunction(ctx, idx_fn)) {
+                                let iargs: [1]JSValue = [el];
+                                const idx_v = unsafe { JS_Call(ctx, idx_fn, up_targets, 1, @ptrCast(&iargs[0])) };
+                                let uidx: i32 = -1;
+                                if (!jsIsException(idx_v) && JS_ToInt32(ctx, &uidx, idx_v) == 0 && uidx >= 0) {
+                                    const sp_fn = unsafe { JS_GetPropertyStr(ctx, up_targets, "splice") };
+                                    if (JS_IsFunction(ctx, sp_fn)) {
+                                        let sargs: [2]JSValue = [jsInt(uidx), jsInt(1)];
+                                        const sr = unsafe { JS_Call(ctx, sp_fn, up_targets, 2, @ptrCast(&sargs[0])) };
+                                        if (jsIsException(sr)) JS_FreeValue(ctx, JS_GetException(ctx));
+                                        JS_FreeValue(ctx, sr);
                                     }
-                                    JS_FreeValue(ctx, idx_v);
+                                    JS_FreeValue(ctx, sp_fn);
+                                } else if (jsIsException(idx_v)) {
+                                    JS_FreeValue(ctx, JS_GetException(ctx));
                                 }
+                                JS_FreeValue(ctx, idx_v);
                             }
-                            return el;
                         }
+                        return el;
                     }
                 }
             }
@@ -2367,6 +2393,23 @@ fn cerRejectPendingException(ctx: *JSContext): JSValue {
     JS_FreeValue(ctx, resolving[0]);
     jsCollSet(ctx, state.when_defined_promises, tag_name_js, promise);
     return promise;
+}
+
+const ALREADY_CONSTRUCTED_SENTINEL = "__CAPSURF_ALREADY_CONSTRUCTED__";
+
+fn isAlreadyConstructedSentinel(ctx: *JSContext, val: JSValue): bool {
+    if (val.tag != JS_TAG_STRING) return false;
+    let len: usize = 0;
+    const ptr = unsafe { JS_ToCStringLen2(ctx, &len, val, 0) };
+    if (ptr == null) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return false;
+    }
+    const p = ptr.?;
+    defer JS_FreeCString(ctx, p);
+    const s = unsafe { p[0..len] };
+    return std.mem.eql(u8, s, ALREADY_CONSTRUCTED_SENTINEL);
 }
 
 fn jsSameObj(a: JSValue, b: JSValue): bool {

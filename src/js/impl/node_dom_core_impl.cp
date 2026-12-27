@@ -1451,6 +1451,7 @@ fn ndcScriptTextSink(ctx: *JSContext, node: JSValue): []const u8 {
     if (still_disabled) return jsUndefined();
 
     let is_err = false;
+    let is_stylesheet = false;
     {
         const rel_v = nodeGetAttr(ctx, node, "rel");
         defer JS_FreeValue(ctx, rel_v);
@@ -1466,7 +1467,6 @@ fn ndcScriptTextSink(ctx: *JSContext, node: JSValue): []const u8 {
 
         let is_modulepreload = false;
         let is_prefetch = false;
-        let is_stylesheet = false;
         let has_alternate_rel = false;
         if (!jsIsNull(rel_v) && !jsIsUndefined(rel_v)) {
             if (rel_s := jsValToAllocSlice(ctx, rel_v, alloc)) {
@@ -1843,6 +1843,18 @@ fn ndcScriptTextSink(ctx: *JSContext, node: JSValue): []const u8 {
             }
         }
         JS_FreeValue(ctx, sync_fn);
+        if (is_stylesheet && !is_err) {
+            const load_fn = JS_GetPropertyStr(ctx, sh, "_loadLinkSheet");
+            if (jsIsException(load_fn)) {
+                clearExc(ctx);
+            } else {
+                if (JS_IsFunction(ctx, load_fn)) {
+                    const lr = callMethod0(ctx, sh, "_loadLinkSheet");
+                    if (jsIsException(lr)) clearExc(ctx) else JS_FreeValue(ctx, lr);
+                }
+                JS_FreeValue(ctx, load_fn);
+            }
+        }
     } else if (jsIsException(sh)) {
         clearExc(ctx);
     }

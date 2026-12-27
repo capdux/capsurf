@@ -2492,3 +2492,6 @@
 
 ### Phase 2998-2999 (2026-12-28) — **🎉🎉 `+2 PASS / 0 回归`，`wpt-tier1` 达 `1,657 / 1,933 (85.72%)`、功能点 `6,719 / 8,950 (75.07%)`（总计 `13,354 / 13,734 = 97.23%`）**
 - **`clients-matchall-blob-url-worker.https.html` `2/2`**（iframe 断开清理 DedicatedWorker）、**`entries-after-javascript-url-navigation.html` `1/1`**（清理陈旧 `__nav_act_pending_url`）、**`detached-context.https.html` `1/4 -> 3/4`**（3 处 `navIsDetached` -> `swIsOwnerWindowDetached`）；**6/6 核心回归全绿**。
+
+### Phase 3002-3003 (2026-12-28) — **🎉🎉 `custom-elements/` 突破 `70.2%` (`113/161`)！`wpt-tier1` 达 `1,659 / 1,933 (85.83%)`、功能点 `6,732 / 8,950 (75.22%)`**
+- 免费收割 `reactions/Element.html` **`47/47`**；补齐 `SameValue(ctor_res, element)` + `AlreadyConstructed` 哨兵抛 `TypeError`（**`upgrading-parser-created-element.html` 1/6 -> 6/6 满绿**！）；`qjs_ndc_link_load_cb` 主动调 `sh._loadLinkSheet()`；**5/5 核心回归全绿**。

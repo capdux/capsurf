@@ -4065,3 +4065,9 @@
   - `qjs_sw_post_message` / `qjs_sw_reg_unregister` / `qjs_sw_reg_update` 三处误调的 `navIsDetached` 修正为 `swIsOwnerWindowDetached`（`detached-context.https.html` **`1/4 -> 3/4`**！）；
   - 保留 SW `opaque` 响应内部不可枚举 `_capsurf_opaque_body`/`_capsurf_opaque_headers` 并放开 `sheetTryLoadViaServiceWorker` 对 opaque CSS 的解析。
 - **兄弟回归（6/6 全绿）**：`clients-get-client-types` **1/1**、`clients-matchall-include-uncontrolled` **2/2**、`fetch-cors-xhr` **41/41**、`fetch-event` **43/43**、`entries-across-origins` **1/1**、`traverseTo-after-data-url` **1/1**。
+
+## Phase 3002-3003 (2026-12-28) — **🎉🎉 `custom-elements/` 正式突破 `70.0%`（`113/161 = 70.2%`）！`wpt-tier1` 达 `1,659 / 1,933 (85.83%)`、功能点 `6,732 / 8,950 (75.22%)`！**
+- **免费收割（+1 PASS）**：`custom-elements/reactions/Element.html` **`41/47 -> 47/47 PASS`**！
+- [html_element_impl.cp](file:///data/dev/capsurf/src/js/impl/html_element_impl.cp) + [html_innertext_slot_impl.cp](file:///data/dev/capsurf/src/js/impl/html_innertext_slot_impl.cp)：`upgradeCustomElementInternal` 补齐 `SameValue(ctor_res, element)` 校验；`qjs_builtin_html_element_ctor` / `qjs_its_html_element_ctor` 实现 `AlreadyConstructed` 哨兵抛 `TypeError` 并以 `stack.pop()` 清理（**`custom-elements/upgrading/upgrading-parser-created-element.html` 1/6 -> 6/6 满绿**！`custom-elements/` 突破 **`113/161 = 70.2%`**！）。
+- [node_dom_core_impl.cp](file:///data/dev/capsurf/src/js/impl/node_dom_core_impl.cp)：`qjs_ndc_link_load_cb` 在 `sh._syncFromOwner()` 后主动调用 `sh._loadLinkSheet()`。
+- **兄弟回归（5/5 全绿）**：`reactions/Element` **47/47**、`reactions/Range` **10/10**、`reactions/Node` **14/14**、`fetch-event` **43/43**、`fetch-cors-xhr` **41/41**。
