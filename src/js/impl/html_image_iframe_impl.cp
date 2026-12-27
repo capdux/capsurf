@@ -4255,6 +4255,62 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\          return;
             \\        }
             \\        if (entry.docNav && fe && typeof globalThis.__capsurf_navigate_iframe === "function") {
+            \\          if (win.navigation && typeof win.navigation.dispatchEvent === "function") {
+            \\            var NavEvCtor = (win.NavigateEvent && typeof win.NavigateEvent === "function")
+            \\              ? win.NavigateEvent
+            \\              : (typeof pageGlobal.NavigateEvent === "function" ? pageGlobal.NavigateEvent : (typeof globalThis.NavigateEvent === "function" ? globalThis.NavigateEvent : null));
+            \\            if (NavEvCtor) {
+            \\              var navEntryKey = "";
+            \\              var navEntryId = "";
+            \\              try {
+            \\                if (typeof win.navigation.entries === "function") {
+            \\                  var _navEnts = win.navigation.entries();
+            \\                  if (_navEnts && _navEnts[nextIdx]) {
+            \\                    navEntryKey = _navEnts[nextIdx].key ? String(_navEnts[nextIdx].key) : "";
+            \\                    navEntryId = _navEnts[nextIdx].id ? String(_navEnts[nextIdx].id) : "";
+            \\                  }
+            \\                }
+            \\              } catch (_eTrEnt) {}
+            \\              var nev = null;
+            \\              try {
+            \\                var navAc = (typeof win.AbortController === "function")
+            \\                  ? new win.AbortController()
+            \\                  : (typeof pageGlobal.AbortController === "function" ? new pageGlobal.AbortController() : (typeof AbortController === "function" ? new AbortController() : null));
+            \\                nev = new NavEvCtor("navigate", {
+            \\                  navigationType: "traverse",
+            \\                  cancelable: false,
+            \\                  canIntercept: false,
+            \\                  userInitiated: false,
+            \\                  hashChange: false,
+            \\                  signal: navAc ? navAc.signal : { aborted: false, reason: undefined, addEventListener: function () {}, removeEventListener: function () {} },
+            \\                  downloadRequest: null,
+            \\                  formData: null,
+            \\                  info: undefined,
+            \\                  sourceElement: null,
+            \\                  destination: {
+            \\                    url: entry.url,
+            \\                    sameDocument: false,
+            \\                    key: navEntryKey,
+            \\                    id: navEntryId,
+            \\                    index: nextIdx,
+            \\                    getState: function () { return undefined; }
+            \\                  }
+            \\                });
+            \\                if (navAc) Object.defineProperty(nev, "__ne_abort_controller", { value: navAc, configurable: true, writable: true });
+            \\                Object.defineProperty(nev, "__nav_trusted", { value: true, configurable: true, writable: true });
+            \\                Object.defineProperty(nev, "__nav_owner", { value: win.navigation, configurable: true, writable: true });
+            \\                Object.defineProperty(nev, "__nav_dispatching", { value: true, configurable: true, writable: true });
+            \\              } catch (_eTrNew) { nev = null; }
+            \\              if (nev) {
+            \\                try {
+            \\                  win.navigation.dispatchEvent(nev);
+            \\                } catch (_eTrDisp) {}
+            \\                finally {
+            \\                  try { Object.defineProperty(nev, "__nav_dispatching", { value: false, configurable: true, writable: true }); } catch (_eTrDispF) {}
+            \\                }
+            \\              }
+            \\            }
+            \\          }
             \\          var bfOpts = { type: "back_forward", isHistoryNavigation: true };
             \\          if (entry.method && entry.method !== "GET") bfOpts.method = entry.method;
             \\          if (entry.body !== undefined) bfOpts.body = entry.body;
@@ -7713,6 +7769,14 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\          }
             \\        } catch (_eSbSw) {}
             \\      }
+            \\      var _preCurNavEnt = null;
+            \\      var _hasPreCurNavEnt = false;
+            \\      if (iframeEl._hasLoadedDocument && opts.navType !== "back_forward" && opts.navType !== "reload" && iframeEl._contentWindow.navigation) {
+            \\        try {
+            \\          _preCurNavEnt = iframeEl._contentWindow.navigation.currentEntry;
+            \\          _hasPreCurNavEnt = true;
+            \\        } catch (_ePreCurNav) {}
+            \\      }
             \\      iframeEl._contentWindow.document = newDoc;
             \\      if (iframeEl._hasLoadedDocument && opts.navType !== "back_forward" && opts.navType !== "reload" && iframeEl._contentWindow.navigation && typeof globalThis.__capsurf_nav_sync_history === "function") {
             \\        try {
@@ -7720,7 +7784,7 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\          var _navSyncMode = (opts.navType === "replace") ? "replace" : "push";
             \\          var _navSyncSeq = iframeEl._navSeq || 0;
             \\          if (!(_navSyncSeq > 0 && iframeEl._lastNavSyncSeq === _navSyncSeq)) {
-            \\            var _curNavEnt = iframeEl._contentWindow.navigation.currentEntry;
+            \\            var _curNavEnt = _hasPreCurNavEnt ? _preCurNavEnt : iframeEl._contentWindow.navigation.currentEntry;
             \\            if (_navSyncMode !== "push" || !_curNavEnt || String(_curNavEnt.url || "") !== _navSyncUrl) {
             \\              iframeEl._lastNavSyncSeq = _navSyncSeq;
             \\              var _navObjSync = iframeEl._contentWindow.navigation;

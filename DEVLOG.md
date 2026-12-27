@@ -2454,3 +2454,6 @@
 
 ### Phase 2982 (2026-12-28) — **🚀 `+1 PASS / 0 回归`，`navigation-api/` 达 `398/443 (89.8%)`，`wpt-tier1` 达 `1,632 / 1,933 (84.43%)`**
 - `iiFireIframeLoadEvent` 对 `__capsurf_deferred_iframe_loads` 去重（**`document-open-after-replaceState.html` 1/1 PASS**！）；**7/7 兄弟回归全绿**（含 4/4 `focus/` 用例）。
+
+### Phase 2983 (2026-12-28) — **🎉🎉 `navigation-api/` 正式突破 `90.0%`（`399/443 = 90.07%`），总计 `13,330 / 13,734 (97.06%)`！**
+- `win.history.go(delta)` 跨文档 `entry.docNav` 派发 `NavigateEvent("navigate", { navigationType: "traverse" })`（**`navigate-history-back-cross-document.html` 1/1 PASS**！）；**6/6 核心 NavAPI 回归全绿**。
