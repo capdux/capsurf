@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3035 (2026-12-28) — **`customelementregistry` 属性全栈打通 (`23/23 PASS`, `11/11` 零回归)**
+- **三入口齐发**：一次性补齐 `innerHTML`/`setHTMLUnsafe`、主文档初始解析（`dom_binding.cp` + `wpt_native_runner.cp`）、`iframe.srcdoc` 的 `customelementregistry` 属性传播，**+16 子测试** 全满贯拿下 `scoped-custom-element-registry-customelementregistry-attribute.html` **23/23 PASS**！
+
 ### Phase 3034 (2026-12-28) — `reactions/Range.html` `10/10` 恢复（`CE` **125/161**, `9/9 PASS`）
 - **1 词恢复零回归**：`notifyConnectedCustomElementsHelper` 把 `else if (has_cer)` 放宽为 `else`，同时保留“无 registry 不做全局升级”与“已升级元素仍触发 `connectedCallback`”，`P3032-P3034` 累计净收 **+5 `CE` 满分** 且零回归。
 

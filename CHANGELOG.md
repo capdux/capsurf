@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3035 (2026-12-28) — 🏆 **`11/11 PASS`（0 回归）！`customelementregistry` 属性 `7/23 -> 23/23 PASS`（+16 子测试）！`CE` `126 / 161 (78.3%)`！**
+- `src/js/impl/node_dom_core_impl.cp`：`stampNullCerAttrSubtree` 为 `innerHTML` / `setHTMLUnsafe` 解析出的带 `customelementregistry` 元素及后代打标 `null` registry，`upgradeTreeOnInnerHtml` 跳过 `null` registry 节点。
+- `src/js/dom_binding.cp`, `src/eval/wpt_native_runner.cp`, `src/js/impl/html_image_iframe_impl.cp`：`createJsElement` 沿 `parent` 链继承 `customelementregistry` 打标、`wptUpgradeParserCustomElement` 跳过升级、`iiApplyLoadedIframeHtml` 对 `iframe.srcdoc` 执行 DFS 打标。
+- 实测：**`custom-elements/registries/scoped-custom-element-registry-customelementregistry-attribute.html`** **`7/23 -> 23/23 PASS`**（全部 10/10 核心 CE/RT/SW 回归零回归）！
+- `test/stats.db`：`wpt-tier1` **1,692 / 1,933 (87.53%)** | 子测试 **`7,151 / 9,000` (79.46%)** | `custom-elements` **126 / 161 (78.3%)**（子测试 **`3,638 / 4,307`**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3034 (2026-12-28) — 🏆 **`9/9 PASS`（0 回归）！`reactions/Range.html` 恢复 `10/10 PASS`！`CE` `125 / 161 (77.6%)` | `wpt-tier1` `1,691 / 1,933 (87.48%)`！**
 - `src/js/impl/node_dom_core_impl.cp`：`notifyConnectedCustomElementsHelper` 尾部兜底由 `else if (has_cer)` 放宽为 `else`（凡 `_customElementState == "custom"` 的已升级元素跨文档插入无 `defaultView` 文档时仍派发 `connectedCallback`，仅跳过全局升级）；**`custom-elements/reactions/Range.html`** **`8/10 -> 10/10 PASS`**（全部 8/8 其他核心 CE 回归零回归）。
 - `test/stats.db`：`wpt-tier1` **1,691 / 1,933 (87.48%)** | 子测试 **7,135 / 9,000 (79.28%)** | `custom-elements` **125 / 161 (77.6%)**（子测试 **3,622 / 4,307**）| `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。

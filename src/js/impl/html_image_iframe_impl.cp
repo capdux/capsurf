@@ -7819,6 +7819,31 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\            try { newDoc.documentElement.appendChild(newDoc.createElement("body")); } catch (_eBody) {}
             \\          }
             \\        }
+            \\        if (parseType === "text/html" && newDoc.documentElement) {
+            \\          var _ceStack = [{ el: newDoc.documentElement, inheritedNull: false }];
+            \\          var _ceVisited = (typeof Set !== "undefined") ? new Set() : null;
+            \\          while (_ceStack.length > 0) {
+            \\            var _ceItem = _ceStack.pop();
+            \\            var _ceEl = _ceItem.el;
+            \\            if (!_ceEl || _ceEl.nodeType !== 1) continue;
+            \\            if (_ceVisited) {
+            \\              if (_ceVisited.has(_ceEl)) continue;
+            \\              _ceVisited.add(_ceEl);
+            \\            }
+            \\            var _ceHasOwn = (typeof _ceEl.hasAttribute === "function" && _ceEl.hasAttribute("customelementregistry"));
+            \\            var _ceIsNull = _ceItem.inheritedNull || _ceHasOwn;
+            \\            if (_ceIsNull && !_ceEl._hasCustomElementRegistry) {
+            \\              try { Object.defineProperty(_ceEl, "_hasCustomElementRegistry", { value: true, configurable: true, writable: true }); } catch (_eCe1) {}
+            \\              try { Object.defineProperty(_ceEl, "_customElementRegistry", { value: null, configurable: true, writable: true }); } catch (_eCe2) {}
+            \\            }
+            \\            var _ceKids = _ceEl.children || _ceEl.childNodes || _ceEl._children;
+            \\            if (_ceKids && _ceKids.length) {
+            \\              for (var _ceKi = _ceKids.length - 1; _ceKi >= 0; _ceKi--) {
+            \\                _ceStack.push({ el: _ceKids[_ceKi], inheritedNull: _ceIsNull });
+            \\              }
+            \\            }
+            \\          }
+            \\        }
             \\        var embedderBase = (typeof document !== "undefined" && document.baseURI)
             \\          ? document.baseURI
             \\          : (globalThis.location ? globalThis.location.href : "about:blank");

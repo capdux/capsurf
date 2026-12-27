@@ -3869,6 +3869,23 @@ fn fixSvgForeignObjectTree(ctx: *JSContext, parent: JSValue, doc: JSValue) {
 
 fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrade_fn: JSValue, g: JSValue, reg: JSValue) {
     if (el.tag != JS_TAG_OBJECT || getNodeType(ctx, el) != 1) return;
+    let skip_null_cer = false;
+    const has_cer_v = JS_GetPropertyStr(ctx, el, "_hasCustomElementRegistry");
+    const has_cer = !jsIsException(has_cer_v) && jsToBool(ctx, has_cer_v);
+    if (jsIsException(has_cer_v)) clearExc(ctx) else JS_FreeValue(ctx, has_cer_v);
+    if (has_cer) {
+        const cer_v = JS_GetPropertyStr(ctx, el, "_customElementRegistry");
+        if (jsIsException(cer_v)) {
+            clearExc(ctx);
+            skip_null_cer = true;
+        } else if (jsIsNull(cer_v) || jsIsUndefined(cer_v)) {
+            JS_FreeValue(ctx, cer_v);
+            skip_null_cer = true;
+        } else {
+            JS_FreeValue(ctx, cer_v);
+        }
+    }
+    if (skip_null_cer) return;
     const alloc = std.heap.c_allocator;
     let ns_v = JS_GetPropertyStr(ctx, el, "_namespaceURI");
     if (jsIsUndefined(ns_v)) {
@@ -3978,6 +3995,41 @@ fn stampCeRegistryOnSubtree(ctx: *JSContext, node: JSValue, reg: JSValue) {
     while (i < len) : (i += 1) {
         const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
         stampCeRegistryOnSubtree(ctx, k, reg);
+        JS_FreeValue(ctx, k);
+    }
+}
+
+fn stampNullCerAttrSubtree(ctx: *JSContext, node: JSValue, inherited_null: bool) {
+    if (node.tag != JS_TAG_OBJECT) return;
+    let cur_null = inherited_null;
+    if (getNodeType(ctx, node) == ELEMENT_NODE) {
+        const has_v = JS_GetPropertyStr(ctx, node, "_hasCustomElementRegistry");
+        const already = !jsIsException(has_v) && jsToBool(ctx, has_v);
+        if (jsIsException(has_v)) clearExc(ctx) else JS_FreeValue(ctx, has_v);
+        if (!cur_null && nodeHasAttr(ctx, node, "customelementregistry")) {
+            cur_null = true;
+        }
+        if (cur_null && !already) {
+            if (JS_DefinePropertyValueStr(ctx, node, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) < 0) clearExc(ctx);
+            if (JS_DefinePropertyValueStr(ctx, node, "_customElementRegistry", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) < 0) clearExc(ctx);
+        }
+    }
+    let kids = JS_GetPropertyStr(ctx, node, "childNodes");
+    if (!jsToBool(ctx, kids) || getArrayLen(ctx, kids) == 0) {
+        const alt_kids = JS_GetPropertyStr(ctx, node, "_children");
+        if (alt_kids.tag == JS_TAG_OBJECT && getArrayLen(ctx, alt_kids) > 0) {
+            JS_FreeValue(ctx, kids);
+            kids = alt_kids;
+        } else {
+            JS_FreeValue(ctx, alt_kids);
+        }
+    }
+    defer JS_FreeValue(ctx, kids);
+    const len = getArrayLen(ctx, kids);
+    let i: i32 = 0;
+    while (i < len) : (i += 1) {
+        const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
+        stampNullCerAttrSubtree(ctx, k, cur_null);
         JS_FreeValue(ctx, k);
     }
 }
@@ -4175,6 +4227,12 @@ fn stampCeRegistryOnSubtree(ctx: *JSContext, node: JSValue, reg: JSValue) {
                 JS_FreeValue(ctx, nk);
             }
         } else {
+            let si: i32 = 0;
+            while (si < new_len) : (si += 1) {
+                const nk = JS_GetPropertyUint32(ctx, new_kids, @as(u32, @intCast(si)));
+                stampNullCerAttrSubtree(ctx, nk, false);
+                JS_FreeValue(ctx, nk);
+            }
             reg = getCeRegistryForDoc(ctx, od);
         }
         if (reg.tag == JS_TAG_OBJECT && JS_IsFunction(ctx, upgrade_fn) && JS_IsFunction(ctx, get_def)) {

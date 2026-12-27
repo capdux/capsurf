@@ -15170,6 +15170,18 @@ fn wptUpgradeParserCustomElement(ctx: *JsContext, dc: *JsDomContext, doc: *const
     const node = &doc.nodes.items[ni];
     if (node.node_type != NodeType.Element) return;
     if (std.mem.indexOfScalar(u8, node.tag_name, '-') == null) return;
+    // Skip parser-time upgrade if this element or any ancestor has the customelementregistry attribute.
+    let cur_nid: NodeId = nid;
+    let ce_depth: usize = 0;
+    while (cur_nid != NULL_NODE && ce_depth < 128) : (ce_depth += 1) {
+        const cur_ni = @as(usize, cur_nid);
+        if (cur_ni >= doc.nodes.items.len) break;
+        const cur_node = &doc.nodes.items[cur_ni];
+        if (cur_node.node_type == NodeType.Element) {
+            if (cur_node.getAttribute("customelementregistry") != null) return;
+        }
+        cur_nid = cur_node.parent;
+    }
     let tag_buf: [256]u8 = undefined;
     if (node.tag_name.len == 0 || node.tag_name.len > tag_buf.len) return;
     let ti: usize = 0;

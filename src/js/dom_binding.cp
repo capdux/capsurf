@@ -945,6 +945,20 @@ pub fn createJsElement(ctx: *JSContext, dom_ctx: *JsDomContext, node_id: NodeId)
             }
             * = JS_SetPropertyStr(ctx, el_val, "_namespaceURI", jsNewString(ctx, inferred_ns));
         }
+        if (node_ref.node_type == NodeType.Element) {
+            let cer_nid = node_id;
+            let cer_depth: usize = 0;
+            while (cer_nid != NULL_NODE && @as(usize, cer_nid) < dom_ctx.doc.nodes.items.len && cer_depth < 128) : (cer_depth += 1) {
+                const cn = &dom_ctx.doc.nodes.items[@as(usize, cer_nid)];
+                if (cn.node_type == NodeType.Element && cn.getAttribute("customelementregistry") != null) {
+                    * = JS_DefinePropertyValueStr(ctx, el_val, "_hasCustomElementRegistry", jsBool(true), 3);
+                    * = JS_DefinePropertyValueStr(ctx, el_val, "_customElementRegistry", jsNull(), 3);
+                    break;
+                }
+                if (cn.parent == cer_nid) break;
+                cer_nid = cn.parent;
+            }
+        }
     }
     if (@as(usize, node_id) < dom_ctx.doc.nodes.items.len &&
         dom_ctx.doc.nodes.items[@as(usize, node_id)].node_type == NodeType.DocumentFragment)
