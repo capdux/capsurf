@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3045 (2026-12-28) — 🏆 **`ServiceWorkerGlobalScope/unregister` `0/4 -> 3/4` + `getregistration` `4/6 -> 5/6`！SW 子测试破 `420`（`422/707`）！**
+- `src/cdp/session_hooks.cp`：补齐 `g.__capsurf_sw_host_unregister`、`js_capsurf_sw_reg_unregister` 并接入 `ServiceWorkerGlobalScope.registration.unregister()`（支持 `?evaluation` 阶段 `__capsurf_sw_pending_unregister[wid]` 延迟注销）。
+- `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_reg_unregister` 支持跨 realm clone 按 `_sw_reg_key` 校验同一注册并置 `_sw_unregistered = true` 后删除；`qjs_sw_container_register` 写入 `_sw_regs` 后消费 `__capsurf_sw_pending_unregister[wid]`。
+- **`service-workers/service-worker/ServiceWorkerGlobalScope/unregister.https.html`** **`0/4 -> 3/4`**、**`getregistration.https.html`** **`4/6 -> 5/6`**；5/5 SW 核心回归零回归。
+- （另记 `P3044` 零重编复测免费收割：`navigation-redirect-resolution.https.html` **`3/3 PASS`**、`redirected-response.https.html` **`2/26`**。）
+- `test/stats.db`：`wpt-tier1` **1,701 / 1,935 (87.91%)** | 子测试 **`7,236 / 9,059` (79.88%)** | `service-workers` **102 / 193 (52.85%, 422/707)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3043 (2026-12-28) — 🏆 **里程碑！`wpt-tier1` 突破 `1,700` 文件（`1,700 / 1,935`）！`Document-importNode-customized-builtins` `2/2 PASS` + `fetch-request-css-base-url` `3/5`！**
 - `src/js/impl/node_core_impl.cp`：新增 `ncNodeHasIsValueRec` 并在 `ncImportElementWithTargetDoc` 中复制 `_isValue`；当 `target_ce` 有效且源节点为源文档全局 registry 时采用 `target_ce`（保留 scoped registry）；**`custom-elements/upgrading/Document-importNode-customized-builtins.html`** **`0/2 -> 2/2 PASS`**（`registries/Document-importNode.html` 保持 **`20/20 PASS`** 零回归）！
 - `src/js/impl/cssom_rules_impl.cp`：`sheetTryLoadViaServiceWorker` 按 `ownerNode.ownerDocument.compatMode === "BackCompat"` 在 quirks mode 下放行同源非 `nosniff` CSS 响应 MIME；`sheetLoadLinkIfNeeded` 同步 XHR 兜底分支对跨域/重定向 CSS 也触发 `sheetTriggerCssSubresourceFetches`；**`service-workers/service-worker/fetch-request-css-base-url.https.html`** **`2/5 -> 3/5`**（`new Response()` 子测试转绿）。

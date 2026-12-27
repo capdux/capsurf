@@ -1263,8 +1263,17 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
                 if (!jsIsException(rk) && rk.tag == JS_TAG_STRING) {
                     const rk_atom = JS_ValueToAtom(ctx, rk);
                     const cur_rk = JS_GetProperty(ctx, regs, rk_atom);
-                    if (!jsIsException(cur_rk) && cur_rk.tag == JS_TAG_OBJECT && cur_rk.u.uint64 == this_val.u.uint64) {
-                        * = JS_DeleteProperty(ctx, regs, rk_atom, 0);
+                    if (!jsIsException(cur_rk) && cur_rk.tag == JS_TAG_OBJECT) {
+                        let same_reg = (cur_rk.u.uint64 == this_val.u.uint64);
+                        if (!same_reg) {
+                            const cur_key = unsafe { JS_GetPropertyStr(ctx, cur_rk, "_sw_reg_key") };
+                            same_reg = swSameStringVal(ctx, cur_key, rk);
+                            if (jsIsException(cur_key)) swClearExc(ctx) else JS_FreeValue(ctx, cur_key);
+                        }
+                        if (same_reg) {
+                            * = unsafe { JS_SetPropertyStr(ctx, cur_rk, "_sw_unregistered", jsBool(true)) };
+                            * = JS_DeleteProperty(ctx, regs, rk_atom, 0);
+                        }
                     }
                     if (jsIsException(cur_rk)) swClearExc(ctx) else JS_FreeValue(ctx, cur_rk);
                     JS_FreeAtom(ctx, rk_atom);
@@ -1272,8 +1281,17 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
                 if (!jsIsException(sk) && sk.tag == JS_TAG_STRING) {
                     const atom = JS_ValueToAtom(ctx, sk);
                     const cur = JS_GetProperty(ctx, regs, atom);
-                    if (!jsIsException(cur) && cur.tag == JS_TAG_OBJECT && cur.u.uint64 == this_val.u.uint64) {
-                        * = JS_DeleteProperty(ctx, regs, atom, 0);
+                    if (!jsIsException(cur) && cur.tag == JS_TAG_OBJECT) {
+                        let same_reg = (cur.u.uint64 == this_val.u.uint64);
+                        if (!same_reg && !jsIsException(rk) && rk.tag == JS_TAG_STRING) {
+                            const cur_key = unsafe { JS_GetPropertyStr(ctx, cur, "_sw_reg_key") };
+                            same_reg = swSameStringVal(ctx, cur_key, rk);
+                            if (jsIsException(cur_key)) swClearExc(ctx) else JS_FreeValue(ctx, cur_key);
+                        }
+                        if (same_reg) {
+                            * = unsafe { JS_SetPropertyStr(ctx, cur, "_sw_unregistered", jsBool(true)) };
+                            * = JS_DeleteProperty(ctx, regs, atom, 0);
+                        }
                     }
                     if (jsIsException(cur)) swClearExc(ctx) else JS_FreeValue(ctx, cur);
                     JS_FreeAtom(ctx, atom);
@@ -2621,7 +2639,37 @@ fn swUrlHasMatchingOrigin(url_s: []const u8, creator_origin: []const u8): bool {
     }
 
     swNotifyWorkerUpdateFoundOnce(ctx, reg, sw);
-    swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 0);
+    let pending_unreg = false;
+    const sw_wid = swGetGenProp(ctx, sw, "_sw_worker_id");
+    if (sw_wid > 0) {
+        const g_pu = JS_GetGlobalObject(ctx);
+        const pu_map = unsafe { JS_GetPropertyStr(ctx, g_pu, "__capsurf_sw_pending_unregister") };
+        if (!jsIsException(pu_map) && pu_map.tag == JS_TAG_OBJECT && !jsIsNull(pu_map)) {
+            const wid_v = JS_GetPropertyUint32(ctx, pu_map, @intCast(sw_wid));
+            if (!jsIsException(wid_v) && jsToBool(ctx, wid_v)) {
+                pending_unreg = true;
+                const wid_key = jsInt(sw_wid);
+                const wid_atom = JS_ValueToAtom(ctx, wid_key);
+                * = JS_DeleteProperty(ctx, pu_map, wid_atom, 0);
+                JS_FreeAtom(ctx, wid_atom);
+                JS_FreeValue(ctx, wid_key);
+            }
+            if (jsIsException(wid_v)) swClearExc(ctx) else JS_FreeValue(ctx, wid_v);
+        }
+        if (jsIsException(pu_map)) swClearExc(ctx) else JS_FreeValue(ctx, pu_map);
+        JS_FreeValue(ctx, g_pu);
+    }
+    if (pending_unreg) {
+        const unreg_fn = unsafe { JS_GetPropertyStr(ctx, reg, "unregister") };
+        if (JS_IsFunction(ctx, unreg_fn)) {
+            let empty: [1]JSValue = [jsUndefined()];
+            const ur = JS_Call(ctx, unreg_fn, reg, 0, unsafe { @ptrCast(&empty[0]) });
+            if (jsIsException(ur)) swClearExc(ctx) else JS_FreeValue(ctx, ur);
+        }
+        JS_FreeValue(ctx, unreg_fn);
+    } else {
+        swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 0);
+    }
     JS_FreeValue(ctx, sw);
 
     const prom = csResolveValue(ctx, reg);

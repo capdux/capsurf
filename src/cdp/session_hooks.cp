@@ -4090,7 +4090,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          return Promise.reject(new TypeError('Failed to fetch: CORS header missing'));\n" ++
     "        }\n" ++
     "      }\n" ++
-    "      return Promise.resolve({\n" ++
+    "      var _resp = {\n" ++
     "        ok: st >= 200 && st < 300,\n" ++
     "        status: st,\n" ++
     "        statusText: stText,\n" ++
@@ -4107,7 +4107,11 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        json: function() { this.bodyUsed = true; return Promise.resolve(JSON.parse(mtxt)); },\n" ++
     "        arrayBuffer: function() { this.bodyUsed = true; return Promise.resolve(u8.slice(0).buffer); },\n" ++
     "        blob: function() { this.bodyUsed = true; return Promise.resolve(typeof Blob !== 'undefined' ? new Blob([u8.slice(0)], { type: hdrMap['content-type'] || '' }) : { size: u8.length, type: hdrMap['content-type'] || '', text: function() { return Promise.resolve(mtxt); } }); }\n" ++
-    "      });\n" ++
+    "      };\n" ++
+    "      if (meta && typeof meta.bodyBase64 === 'string' && meta.bodyBase64.length > 0) {\n" ++
+    "        Object.defineProperty(_resp, '_capsurf_body_b64', { value: meta.bodyBase64, enumerable: false, configurable: false, writable: false });\n" ++
+    "      }\n" ++
+    "      return Promise.resolve(_resp);\n" ++
     "    }\n" ++
     "    var body = rawResp;\n" ++
     "    if (body === null || body === undefined) {\n" ++
@@ -4488,7 +4492,12 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "            }, 0);\n" ++
     "          }\n" ++
     "        },\n" ++
-    "        unregister: function() { if (typeof g._swClose === 'function') g._swClose(); return Promise.resolve(true); },\n" ++
+    "        unregister: function() {\n" ++
+    "          if (typeof g.__capsurf_sw_reg_unregister === 'function') {\n" ++
+    "            g.__capsurf_sw_reg_unregister(_workerId, _swScope || loc.href);\n" ++
+    "          }\n" ++
+    "          return Promise.resolve(true);\n" ++
+    "        },\n" ++
     "        update: function() {\n" ++
     "          if (!_swEvalDone) return Promise.resolve(regObj);\n" ++
     "          if (typeof g.__capsurf_sw_reg_update === 'function') {\n" ++
@@ -5015,6 +5024,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      }\n" ++
     "      var _ct = String(hdrs['content-type'] || '').toLowerCase();\n" ++
     "      var _isBin = (_ct.indexOf('image/') === 0 || _ct.indexOf('audio/') === 0 || _ct.indexOf('video/') === 0 || _ct.indexOf('font/') === 0 || _ct.indexOf('application/octet-stream') === 0 || _ct.indexOf('application/wasm') === 0);\n" ++
+    "      if (_isBin && typeof resp._capsurf_body_b64 === 'string' && resp._capsurf_body_b64.length > 0) {\n" ++
+    "        return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null, bodyBase64: resp._capsurf_body_b64 };\n" ++
+    "      }\n" ++
     "      if (_isBin && typeof resp.arrayBuffer === 'function' && typeof btoa === 'function') {\n" ++
     "        return resp.arrayBuffer().then(function(ab) {\n" ++
     "          var u8 = new Uint8Array(ab || 0);\n" ++
@@ -5662,6 +5674,32 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    try { found.reg.update(); } catch (e) {}\n" ++
     "    return 'OK';\n" ++
     "  };\n" ++
+    "  g.__capsurf_sw_host_unregister = function(wid, swScope) {\n" ++
+    "    var found = _findSwReg(wid);\n" ++
+    "    if (!found && swScope) {\n" ++
+    "      var stores = [];\n" ++
+    "      if (g.__capsurf_service_worker_instance) stores.push(g.__capsurf_service_worker_instance);\n" ++
+    "      if (g.navigator && g.navigator.serviceWorker && g.navigator.serviceWorker !== g.__capsurf_service_worker_instance) stores.push(g.navigator.serviceWorker);\n" ++
+    "      for (var s = 0; s < stores.length && !found; s++) {\n" ++
+    "        var regs = stores[s]._sw_regs;\n" ++
+    "        if (!regs || typeof regs !== 'object') continue;\n" ++
+    "        var ks = Object.keys(regs);\n" ++
+    "        for (var k = 0; k < ks.length; k++) {\n" ++
+    "          var r = regs[ks[k]];\n" ++
+    "          if (r && !r._sw_unregistered && String(r.scope || '') === String(swScope)) {\n" ++
+    "            found = { reg: r, sw: r.active || r.waiting || r.installing, scope: r.scope || '' };\n" ++
+    "            break;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    if (!found || !found.reg || typeof found.reg.unregister !== 'function') {\n" ++
+    "      if (!g.__capsurf_sw_pending_unregister) g.__capsurf_sw_pending_unregister = Object.create(null);\n" ++
+    "      g.__capsurf_sw_pending_unregister[wid] = true;\n" ++
+    "      return 'PENDING';\n" ++
+    "    }\n" ++
+    "    try { return found.reg.unregister(); } catch (e) { return 'ERR'; }\n" ++
+    "  };\n" ++
     "  g.__capsurf_sw_host_set_state = function(wid, newState) {\n" ++
     "    var st = String(newState || '');\n" ++
     "    if (st === 'activating') {\n" ++
@@ -5966,6 +6004,45 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     }
     JS_FreeValue(creator_ctx, r);
     return jsUndefined();
+}
+
+@c fn js_capsurf_sw_reg_unregister(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    const creator_ctx = findCreatorCtxForWorker(ctx) orelse return jsUndefined();
+    ensureSwClientHost(creator_ctx);
+
+    let wid: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+    let scope_len: usize = 0;
+    const scope_ptr = JS_ToCStringLen2(ctx, &scope_len, unsafe { argv[1] }, 0);
+    defer if (scope_ptr != null) JS_FreeCString(ctx, scope_ptr);
+    const scope_s = if (scope_ptr != null) unsafe { scope_ptr.?[0..scope_len] } else "";
+
+    const host_fn = getGlobalProp(creator_ctx, "__capsurf_sw_host_unregister");
+    defer JS_FreeValue(creator_ctx, host_fn);
+    if (!JS_IsFunction(creator_ctx, host_fn)) return jsUndefined();
+    const pg = JS_GetGlobalObject(creator_ctx);
+    defer JS_FreeValue(creator_ctx, pg);
+    let hargs: [2]JSValue = [jsInt(wid), jsNewString(creator_ctx, scope_s)];
+    const r = JS_Call(creator_ctx, host_fn, pg, 2, &hargs);
+    JS_FreeValue(creator_ctx, hargs[1]);
+    if (jsIsException(r)) {
+        const exc = JS_GetException(creator_ctx);
+        JS_FreeValue(creator_ctx, exc);
+        return jsNewString(ctx, "ERR");
+    }
+    defer JS_FreeValue(creator_ctx, r);
+    if (r.tag == JS_TAG_STRING) {
+        let rlen: usize = 0;
+        const rptr = JS_ToCStringLen2(creator_ctx, &rlen, r, 0);
+        if (rptr != null) {
+            defer JS_FreeCString(creator_ctx, rptr);
+            const rs = unsafe { rptr.?[0..rlen] };
+            return jsNewString(ctx, rs);
+        }
+    }
+    return jsNewString(ctx, "OK");
 }
 
 @c fn js_capsurf_sw_host_dispatch_updatefound(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -6465,6 +6542,7 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     defineMethod(w_ctx, wg, "__capsurf_sw_clients_claim", js_capsurf_sw_clients_claim, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_skip_waiting", js_capsurf_sw_skip_waiting, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_reg_update", js_capsurf_sw_reg_update, 2);
+    defineMethod(w_ctx, wg, "__capsurf_sw_reg_unregister", js_capsurf_sw_reg_unregister, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_client_post_message", js_capsurf_sw_client_post_message, 4);
     defineMethod(w_ctx, wg, "__capsurf_blob_read", js_capsurf_blob_read, 1);
     registerCryptoClasses(w_ctx, JS_GetRuntime(w_ctx), wg);

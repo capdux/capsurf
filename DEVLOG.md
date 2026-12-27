@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3045 (2026-12-28) — **SW `unregister` `3/4` & `getregistration` `5/6`（`service-workers` 子测试 `422/707`）**
+- 镜像 `update` 桥接补齐 `ServiceWorkerGlobalScope.registration.unregister()` -> 宿主 `reg.unregister()`，并修复跨 realm clone `_sw_reg_key` 删除校验（`unregister` `0/4 -> 3/4`、`getregistration` `4/6 -> 5/6`）。
+
 ### Phase 3043 (2026-12-28) — **`wpt-tier1` 突破 `1,700 / 1,935`：`Document-importNode-customized-builtins` `2/2 PASS` & `css-base-url` `3/5`**
 - `ncImportElementWithTargetDoc` 补齐 `_isValue` 复制并区分全局 vs scoped registry 继承，收复 customized built-in `importNode` 全满分（`Document-importNode` 保持 `20/20`）；`sheetTryLoadViaServiceWorker` 改查 `ownerNode.ownerDocument.compatMode` 准确识别 iframe quirks mode。
 
