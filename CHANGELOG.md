@@ -3711,3 +3711,9 @@
 - [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp) + [history_location_impl.cp](file:///data/dev/capsurf/src/js/impl/history_location_impl.cp)：新增 `navIsSameDocument`、`replace` 分支失效旧条目 `__nhe_index = -1`、同步调用 intercept handler、同文档 hash 导航补调 `hlSyncNavigationApi` 与 `__capsurf_skip_nav_sync` 防重入（`anchor-click.html`、`location-api.html`、`navigation-navigate-replace-same-doc.html` 转绿，**`+3 PASS`**）。
 - [element_core_impl.cp](file:///data/dev/capsurf/src/js/impl/element_core_impl.cp) + [fragment_shadow_impl.cp](file:///data/dev/capsurf/src/js/impl/fragment_shadow_impl.cp) + [element_ext_impl.cp](file:///data/dev/capsurf/src/js/impl/element_ext_impl.cp)：实现 `attachShadow({ customElementRegistry })` 校验与存储及 `ShadowRoot`/`Element.customElementRegistry` getter（`ShadowRoot-init-customElementRegistry.html` **`2/13 -> 11/13`, `+9` subtests**）。
 - **回归门禁（`temp/wpt_dbg_p2878`, `WPT_THREADS=16`, `4.46s`）**：`72/72 = 1,525/1,525` 零回归；注：`navigation-navigate-intercept.html` 与 `navigation-reload-intercept.html` 仍待下一波复核（`intercept` 标志时机）。
+
+## Phase 2879 (2026-12-27) — **`navigation-api/` `canIntercept` 同源修复（`+1 PASS`, 恢复 2 例 `intercept`），`wpt-tier1` 达 `948 / 1,933 = 49.04%`**
+- [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp#L2542-L2565)：`canIntercept` 放开为同源或 `reload`（`navigation-navigate-replace-intercept.html` 转绿，`navigation-navigate-intercept.html` 与 `navigation-reload-intercept.html` 均恢复 `PASS`）。
+- [idb_impl.cp](file:///data/dev/capsurf/src/js/impl/idb_impl.cp#L3092-L3114)：`upgradeneeded` 后延迟 `"success"` 至微任务派发。
+- [performance_impl.cp](file:///data/dev/capsurf/src/js/impl/performance_impl.cp#L1057-L1062)：`navigation` 条目填充 `next_hop_protocol = "http/1.1"`（`nav2-test-attributes-values.html` 已越过 `nextHopProtocol` 检查）。
+- **回归门禁（`temp/wpt_dbg_p2879`, `WPT_THREADS=16`, `4.35s`）**：`72/72 = 1,525/1,525` 零回归；同时修复 `temp/fast_build.sh` 内 `ulimit -s 65536` → `262144` 防 `cpc-main` 栈溢出。

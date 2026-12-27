@@ -2281,3 +2281,7 @@
 ### Phase 2877–2878 (2026-12-27) — **`wpt-tier1` 逼近半程 `947 / 1,933 (48.99%)`**
 - `navigation-api/currententrychange-event/` 拿下 `anchor-click`、`location-api`、`navigation-navigate-replace-same-doc`（`+3 PASS`）；`ShadowRoot-init-customElementRegistry.html` 升至 `11/13`（`+9` subtests）。
 - 已知待跟进：`navigation-navigate-intercept.html` / `navigation-reload-intercept.html`（`intercepted` 字段检查时机）与 `navigation-*-cross-doc.html`（`same_doc`）。
+
+### Phase 2879 (2026-12-27) — **`canIntercept` 同源修复 + `fast_build.sh` 栈上限修复（`wpt-tier1` `948 / 1,933 = 49.04%`）**
+- `web_apis_misc_impl.cp` 按同源或 `reload` 判定 `canIntercept`，一次性恢复 `navigation-navigate-intercept.html` / `navigation-reload-intercept.html` 并新拿 `navigation-navigate-replace-intercept.html`（`+1 PASS`，`focus-reset/change-focus-*.html` 亦已全绿 `4/4`）。
+- 修复 `temp/fast_build.sh:3` 硬编码 `ulimit -s 65536` 覆盖外层导致 `cpc-main` 栈溢出（提升至 `262144` + `RUST_MIN_STACK=268435456`）。

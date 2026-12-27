@@ -1057,6 +1057,7 @@ fn makeNavigationTimingInstance(ctx: *JSContext, name: []const u8, nav_type: []c
     data.name = dupeBytesC(name);
     data.entry_type = dupeBytesC("navigation");
     data.initiator_type = dupeBytesC("navigation");
+    data.next_hop_protocol = dupeBytesC("http/1.1");
     data.nav_type = dupeBytesC(nav_type);
     * = JS_SetOpaque(obj, data);
     return obj;

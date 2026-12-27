@@ -2541,11 +2541,34 @@ fn navPerformNavigation(
 
     const init_obj = JS_NewObject(ctx);
     const nt_val = jsNewString(ctx, std.mem.span(nav_type_str));
+    let can_intercept = same_doc || std.mem.eql(u8, std.mem.span(nav_type_str), "reload");
+    if (!can_intercept) {
+        let cur_l: usize = 0;
+        let tgt_l: usize = 0;
+        const cur_p = wmToStringSlice(ctx, cur_url, &cur_l);
+        const tgt_p = wmToStringSlice(ctx, target_url_val, &tgt_l);
+        if (cur_p != null && tgt_p != null) {
+            const cs = unsafe { cur_p.?[0..cur_l] };
+            const ts = unsafe { tgt_p.?[0..tgt_l] };
+            if (c_sep := std.mem.indexOf(u8, cs, "://")) {
+                if (t_sep := std.mem.indexOf(u8, ts, "://")) {
+                    const c_rest = cs[c_sep + 3 ..];
+                    const t_rest = ts[t_sep + 3 ..];
+                    const c_end = std.mem.indexOfAny(u8, c_rest, "/?#") orelse c_rest.len;
+                    const t_end = std.mem.indexOfAny(u8, t_rest, "/?#") orelse t_rest.len;
+                    can_intercept = std.ascii.eqlIgnoreCase(cs[0..c_sep], ts[0..t_sep]) &&
+                        std.ascii.eqlIgnoreCase(c_rest[0..c_end], t_rest[0..t_end]);
+                }
+            }
+        }
+        if (cur_p != null) JS_FreeCString(ctx, cur_p);
+        if (tgt_p != null) JS_FreeCString(ctx, tgt_p);
+    }
     unsafe {
         * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(true));
         * = JS_SetPropertyStr(ctx, init_obj, "navigationType", JS_DupValue(ctx, nt_val));
         * = JS_SetPropertyStr(ctx, init_obj, "destination", dest);
-        * = JS_SetPropertyStr(ctx, init_obj, "canIntercept", jsBool(same_doc));
+        * = JS_SetPropertyStr(ctx, init_obj, "canIntercept", jsBool(can_intercept));
         * = JS_SetPropertyStr(ctx, init_obj, "userInitiated", jsBool(false));
         * = JS_SetPropertyStr(ctx, init_obj, "hashChange", jsBool(hash_change));
         * = JS_SetPropertyStr(ctx, init_obj, "info", JS_DupValue(ctx, info_val));

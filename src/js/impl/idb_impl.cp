@@ -3093,12 +3093,27 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
         const ev = createVersionChangeEvent(ctx, "upgradeneeded", old_ver, entry.db.getVersion(), true, req_obj);
         dispatchEventOnObj(ctx, req_obj, req_data.listeners, ev);
         JS_FreeValue(ctx, ev);
+        // Defer 'success' to a microtask so any versionchange autocommit job queued in upgradeneeded commits first.
+        let sargs: [1]JSValue = [req_obj];
+        * = unsafe { JS_EnqueueJob(ctx, qjs_idb_open_success_job, 1, @ptrCast(&sargs[0])) };
+        JS_FreeValue(ctx, db_js);
+        return jsUndefined();
     }
 
     const sev = createIdbEvent(ctx, "success", req_obj);
     dispatchEventOnObj(ctx, req_obj, req_data.listeners, sev);
     JS_FreeValue(ctx, sev);
     JS_FreeValue(ctx, db_js);
+    return jsUndefined();
+}
+
+@c fn qjs_idb_open_success_job(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsUndefined();
+    const req_obj = unsafe { argv[0] };
+    const req_data = getRequestData(ctx, req_obj) ?? return jsUndefined();
+    const sev = createIdbEvent(ctx, "success", req_obj);
+    dispatchEventOnObj(ctx, req_obj, req_data.listeners, sev);
+    JS_FreeValue(ctx, sev);
     return jsUndefined();
 }
 
