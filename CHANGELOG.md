@@ -3601,3 +3601,9 @@
 ## Phase 2843 (2026-12-27) — 🛠️ **1 行修复根治全部 `6` 条 `custom-elements/` `SIGABRT` 堆损坏（`CRASH_-6: 6 -> 0`）**
 - [src/js/impl/node_core_impl.cp](file:///data/dev/capsurf/src/js/impl/node_core_impl.cp#L3911-L3913)：删除 `cloneNodeImpl` `DOCUMENT_NODE` 分支中对 `OwnedBytes` 借用视图 `orig_ct_s_ob.asSlice()` 的多余 `defer alloc_doc.free(orig_ct_s);`（双重释放破坏 glibc tcache）。
 - 实测验收：原 `6` 条 `SIGABRT` 全部正常退出（**`CRASH_-6: 6 -> 0`**），其中 `custom-elements/connected-callbacks-html-fragment-parsing.html` 直接 **`8/8 PASS`**（`wpt-tier1` **`831 / 1,933 = 43.0%`**，较首扫 `+57 PASS`）；回归门禁 `WPT_THREADS=4` **`18/18 = 956/956`（1.25s）零回归**。
+
+## Phase 2844 (2026-12-27) — 🚀 **单批 `+15 PASS`（`9.2s` 并发复测，`wpt-tier1` 达 `846 / 1,933 = 43.77%`），`74/74 = 878/878` 零回归**
+- **`preload/` `10 -> 18/27`（`66.7%`, `+8`）**：[html_classes_batch2_impl.cp](file:///data/dev/capsurf/src/js/impl/html_classes_batch2_impl.cp)（`LINK_AS_DESTS` 补齐 `"text"`）+ [node_dom_core_impl.cp](file:///data/dev/capsurf/src/js/impl/node_dom_core_impl.cp)（6 类 `rel=preload` 目标调度资源计时与 `load`/`error` 事件）。
+- **`navigation-timing/` `18 -> 24/39`（`61.5%`, `+6`）**：[performance_impl.cp](file:///data/dev/capsurf/src/js/impl/performance_impl.cp)（`initiatorType = "navigation"` 与 `OBS_TYPE_NAVIGATION` buffered 投递）。
+- **`IndexedDB/` `431 -> 432/442`（`97.7%`, `+1`）**：[idb_impl.cp](file:///data/dev/capsurf/src/js/impl/idb_impl.cp)（opaque origin `SecurityError` 校验）+ [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)（`contentWindow` 透传 `indexedDB` 与 10 个 `IDB*` 构造器）。
+- **回归门禁**：`performance-timeline/` (`21/21 = 101/101`)、`user-timing/` (`36/36 = 629/629`)、`custom-elements/` (`17/17 = 148/148`)，合计 **`74/74 = 878/878` 零回归**；全部 5 个修改文件通过 `cpc brief --strict-raii`（`raw_alloc: 0, zig_unmanaged: 0`）。

@@ -3122,9 +3122,99 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
     return jsUndefined();
 }
 
+fn idbClearExc(ctx: *JSContext) {
+    const exc = JS_GetException(ctx);
+    JS_FreeValue(ctx, exc);
+}
+
+fn idbObjIsOpaque(ctx: *JSContext, obj: JSValue): bool {
+    if (obj.tag != JS_TAG_OBJECT) return false;
+    const osb = unsafe { JS_GetPropertyStr(ctx, obj, "_opaqueSandbox") };
+    if (jsIsException(osb)) {
+        idbClearExc(ctx);
+    } else {
+        const flag = JS_ToBool(ctx, osb) > 0;
+        JS_FreeValue(ctx, osb);
+        if (flag) return true;
+    }
+    const fe = unsafe { JS_GetPropertyStr(ctx, obj, "_frameElement") };
+    if (jsIsException(fe)) {
+        idbClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, fe);
+    if (fe.tag != JS_TAG_OBJECT) return false;
+    const fosb = unsafe { JS_GetPropertyStr(ctx, fe, "_opaqueSandbox") };
+    if (jsIsException(fosb)) {
+        idbClearExc(ctx);
+        return false;
+    }
+    const fflag = JS_ToBool(ctx, fosb) > 0;
+    JS_FreeValue(ctx, fosb);
+    return fflag;
+}
+
+fn idbIsOpaqueOrigin(ctx: *JSContext): bool {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const stk = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_active_window_stack") };
+    if (jsIsException(stk)) {
+        idbClearExc(ctx);
+    } else {
+        defer JS_FreeValue(ctx, stk);
+        if (JS_IsArray(stk)) {
+            const len_v = unsafe { JS_GetPropertyStr(ctx, stk, "length") };
+            if (jsIsException(len_v)) {
+                idbClearExc(ctx);
+            } else {
+                let len_i: i32 = 0;
+                * = JS_ToInt32(ctx, &len_i, len_v);
+                JS_FreeValue(ctx, len_v);
+                if (len_i > 0) {
+                    const top_win = JS_GetPropertyUint32(ctx, stk, @intCast(len_i - 1));
+                    if (jsIsException(top_win)) {
+                        idbClearExc(ctx);
+                    } else {
+                        defer JS_FreeValue(ctx, top_win);
+                        return idbObjIsOpaque(ctx, top_win);
+                    }
+                }
+            }
+        }
+    }
+
+    if (idbObjIsOpaque(ctx, global)) return true;
+
+    const loc = unsafe { JS_GetPropertyStr(ctx, global, "location") };
+    if (jsIsException(loc)) {
+        idbClearExc(ctx);
+    } else {
+        defer JS_FreeValue(ctx, loc);
+        if (loc.tag == JS_TAG_OBJECT) {
+            const href = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
+            if (jsIsException(href)) {
+                idbClearExc(ctx);
+            } else {
+                defer JS_FreeValue(ctx, href);
+                if (href.tag == JS_TAG_STRING) {
+                    if (hs := jsValToSlice(ctx, href)) {
+                        defer unsafe { JS_FreeCString(ctx, @ptrCast(hs.ptr)); }
+                        if (hs.len >= 5 && std.mem.eql(u8, hs[0..5], "data:")) return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
 @c fn qjs_idb_factory_open(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (!webidlRequireArgc(ctx, argc, 1, "IDBFactory", "open")) return jsException();
+    if (idbIsOpaqueOrigin(ctx)) {
+        return webidlThrowDOMException(ctx, "The user denied permission to access the database.", "SecurityError");
+    }
     if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] })) {
         let vf: f64 = 0.0;
         if (JS_ToFloat64(ctx, &vf, unsafe { argv[1] }) < 0) return jsException();
@@ -3144,6 +3234,9 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
 @c fn qjs_idb_factory_delete_db(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (!webidlRequireArgc(ctx, argc, 1, "IDBFactory", "deleteDatabase")) return jsException();
+    if (idbIsOpaqueOrigin(ctx)) {
+        return webidlThrowDOMException(ctx, "The user denied permission to access the database.", "SecurityError");
+    }
     const req = createRequestObject(ctx, true, jsNull(), jsNull());
     if (jsIsException(req)) return jsException();
 
@@ -3157,6 +3250,17 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
     let resolving: [2]JSValue = [jsUndefined(), jsUndefined()];
     const promise = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&resolving)) };
     if (jsIsException(promise)) return jsException();
+
+    if (idbIsOpaqueOrigin(ctx)) {
+        const sec_err = createDomExceptionVal(ctx, "The user denied permission to access the database.", "SecurityError");
+        let rej_args: [1]JSValue = [sec_err];
+        const rres = unsafe { JS_Call(ctx, resolving[1], jsUndefined(), 1, @ptrCast(&rej_args)) };
+        JS_FreeValue(ctx, rres);
+        JS_FreeValue(ctx, sec_err);
+        JS_FreeValue(ctx, resolving[0]);
+        JS_FreeValue(ctx, resolving[1]);
+        return promise;
+    }
 
     const arr = JS_NewArray(ctx);
     let idx: u32 = 0;

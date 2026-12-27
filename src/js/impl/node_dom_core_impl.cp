@@ -1759,16 +1759,36 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
             const rel_s = jsValToAllocSlice(ctx, rel_val, alloc);
             JS_FreeValue(ctx, rel_val);
             let has_stylesheet = false;
+            let has_preload = false;
             if (rs := rel_s) {
                 asciiLowerInPlace(rs);
                 let it = std.mem.tokenizeAny(u8, rs, " \t\n\r\x0c");
                 while (tok := it.next()) {
                     if (std.mem.eql(u8, tok, "stylesheet")) {
                         has_stylesheet = true;
-                        break;
+                    } else if (std.mem.eql(u8, tok, "preload")) {
+                        has_preload = true;
                     }
                 }
                 unsafe { alloc.free(rs); }
+            }
+            let has_supported_preload = false;
+            if (has_preload && !has_stylesheet) {
+                const as_val = nodeGetAttr(ctx, node, "as");
+                defer JS_FreeValue(ctx, as_val);
+                if (as_s := jsValToAllocSlice(ctx, as_val, alloc)) {
+                    defer unsafe { alloc.free(as_s); }
+                    asciiLowerInPlace(as_s);
+                    if (std.mem.eql(u8, as_s, "image") ||
+                        std.mem.eql(u8, as_s, "fetch") ||
+                        std.mem.eql(u8, as_s, "font") ||
+                        std.mem.eql(u8, as_s, "script") ||
+                        std.mem.eql(u8, as_s, "style") ||
+                        std.mem.eql(u8, as_s, "track"))
+                    {
+                        has_supported_preload = true;
+                    }
+                }
             }
             let href_val = nodeGetAttr(ctx, node, "href");
             if (jsIsNull(href_val) || jsIsUndefined(href_val)) {
@@ -1778,7 +1798,7 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
             const has_href = jsToBool(ctx, href_val);
             JS_FreeValue(ctx, href_val);
             const is_disabled = nodeHasAttr(ctx, node, "disabled") || getPropBool(ctx, node, "disabled");
-            if (has_stylesheet && has_href && !is_disabled) {
+            if ((has_stylesheet || has_supported_preload) && has_href && !is_disabled) {
                 * = JS_SetPropertyStr(ctx, node, "_linkLoadDispatched", jsBool(true));
                 let fdata: [1]JSValue = [node];
                 const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_ndc_link_load_cb, "linkLoad", 0, 0, 1, @ptrCast(&fdata[0])) };

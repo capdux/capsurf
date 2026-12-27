@@ -2210,3 +2210,6 @@
 
 ### Phase 2843 (2026-12-27) — **1 行根治 `wpt-tier1` 全部 6 条 `SIGABRT`（`OwnedBytes` 双重释放）**
 - `node_core_impl.cp:3913` 在 `OwnedBytes.asSlice()` 借用视图上多余调用 `defer alloc_doc.free(orig_ct_s)`，Debug allocator 写入 `0xaa` 绕过 glibc tcache 双重释放检测，最终在 `createJsElement` 处爆出 `malloc(): unaligned tcache chunk detected`。删除 1 行后 `6/6` 崩溃全部清零，并免费收获 `connected-callbacks-html-fragment-parsing.html` `8/8 PASS`。
+
+### Phase 2844 (2026-12-27) — **`preload/` +8、`navigation-timing/` +6、`IndexedDB/` +1（`wpt-tier1` `846 / 1,933 = 43.77%`）**
+- 3 路正交并行 + `WPT_THREADS=4` 动态队列，`49` 个目标用例复测仅耗时 `9.2s` 净增 `+15 PASS`，`74/74 = 878/878` 回归全绿（`10.3s`）。

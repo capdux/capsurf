@@ -3051,10 +3051,10 @@ fn getSheetForElement(ctx: *JSContext, el: JSValue): JSValue {
     return htmlReflectSetStr(ctx, this_val, "fetchpriority", v);
 }
 
-const LINK_AS_DESTS: [23][]const u8 = [
+const LINK_AS_DESTS: [24][]const u8 = [
     "audio", "audioworklet", "document", "embed", "fetch", "font", "frame",
     "iframe", "image", "json", "manifest", "object", "paintworklet", "report",
-    "script", "serviceworker", "sharedworker", "style", "track", "video",
+    "script", "serviceworker", "sharedworker", "style", "text", "track", "video",
     "webidentity", "worker", "xslt",
 ];
 

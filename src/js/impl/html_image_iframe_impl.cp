@@ -6175,6 +6175,16 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      return (typeof window !== "undefined" ? window : g).sessionStorage;
             \\    }
             \\  });
+            \\  try {
+            \\    var idbRoot = (typeof window !== "undefined" ? window : g);
+            \\    var idbNames = ["indexedDB", "IDBFactory", "IDBDatabase", "IDBTransaction", "IDBRequest", "IDBOpenDBRequest", "IDBObjectStore", "IDBIndex", "IDBCursor", "IDBCursorWithValue", "IDBKeyRange"];
+            \\    for (var idbI = 0; idbI < idbNames.length; idbI++) {
+            \\      var idbN = idbNames[idbI];
+            \\      if (idbRoot[idbN] !== undefined && contentWindow[idbN] === undefined) {
+            \\        contentWindow[idbN] = idbRoot[idbN];
+            \\      }
+            \\    }
+            \\  } catch (_eIdb) {}
             \\  contentWindow.self = contentWindow;
             \\  contentWindow.window = contentWindow;
             \\  try {

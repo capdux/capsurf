@@ -908,6 +908,7 @@ fn makeNavigationTimingInstance(ctx: *JSContext, name: []const u8, nav_type: []c
     }
     data.name = dupeBytesC(name);
     data.entry_type = dupeBytesC("navigation");
+    data.initiator_type = dupeBytesC("navigation");
     data.nav_type = dupeBytesC(nav_type);
     * = JS_SetOpaque(obj, data);
     return obj;
@@ -926,6 +927,9 @@ fn makeNavigationTimingInstance(ctx: *JSContext, name: []const u8, nav_type: []c
     initResourceDataFromOpts(ctx, data, name_val, opts_val);
     freeBytesC(data.entry_type);
     data.entry_type = dupeBytesC("navigation");
+    if (data.initiator_type.len == 0) {
+        data.initiator_type = dupeBytesC("navigation");
+    }
     if (opts_val.tag == JS_TAG_OBJECT) {
         const type_val = unsafe { JS_GetPropertyStr(ctx, opts_val, "type") };
         if (!jsIsUndefined(type_val) && !jsIsNull(type_val) && !jsIsException(type_val)) {
@@ -1729,6 +1733,19 @@ fn notifyPerfObservers(ctx: *JSContext, perf_data: *PerfData, mask: u8, entry_va
             JS_FreeValue(ctx, item);
             data.type_mask |= entryTypeToMask(s);
             freeBytesC(s);
+        }
+        if ((data.type_mask & OBS_TYPE_NAVIGATION) != 0) {
+            if (pdata := getGlobalPerfData(ctx)) {
+                for (entry_item of pdata.entries) {
+                    const et_prop = unsafe { JS_GetPropertyStr(ctx, entry_item, "entryType") };
+                    const et_s = jsValToCAllocString(ctx, et_prop);
+                    JS_FreeValue(ctx, et_prop);
+                    if (std.mem.eql(u8, et_s, "navigation")) {
+                        data.records = pushJsValList(data.records, &data.records_cap, JS_DupValue(ctx, entry_item));
+                    }
+                    freeBytesC(et_s);
+                }
+            }
         }
     } else {
         const s = jsValToCAllocString(ctx, t_val);
