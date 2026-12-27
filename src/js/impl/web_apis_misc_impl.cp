@@ -2681,6 +2681,15 @@ fn navAbortOngoing(ctx: *JSContext, nav_obj: JSValue) {
 
     if (!jsIsException(old_state) && old_state.tag == JS_TAG_OBJECT) {
         unsafe { * = JS_SetPropertyStr(ctx, old_state, "failed", jsBool(true)); }
+        const old_ctrl = unsafe { JS_GetPropertyStr(ctx, old_state, "controller") };
+        if (jsIsException(old_ctrl)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            if (old_ctrl.tag == JS_TAG_OBJECT) {
+                unsafe { * = JS_SetPropertyStr(ctx, old_ctrl, "_npc_finished", jsBool(true)); }
+            }
+            JS_FreeValue(ctx, old_ctrl);
+        }
     }
 
     const realm_g = navGetRealmGlobal(ctx, nav_obj);
@@ -2692,6 +2701,21 @@ fn navAbortOngoing(ctx: *JSContext, nav_obj: JSValue) {
     navDispatchErrorEvent(ctx, nav_obj, abort_err);
     navRunDeferRestoreCallbacks(ctx, old_ev);
     navClearTransition(ctx, nav_obj);
+
+    if (!jsIsException(old_state) && old_state.tag == JS_TAG_OBJECT) {
+        const old_rej_c = unsafe { JS_GetPropertyStr(ctx, old_state, "rej_c") };
+        if (jsIsException(old_rej_c)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            if (JS_IsFunction(ctx, old_rej_c)) {
+                let ac: [1]JSValue = [abort_err];
+                const rc = unsafe { JS_Call(ctx, old_rej_c, jsUndefined(), 1, @ptrCast(&ac[0])) };
+                if (jsIsException(rc)) JS_FreeValue(ctx, JS_GetException(ctx));
+                JS_FreeValue(ctx, rc);
+            }
+            JS_FreeValue(ctx, old_rej_c);
+        }
+    }
 
     if (!jsIsException(old_reject_fin) && JS_IsFunction(ctx, old_reject_fin)) {
         let a: [1]JSValue = [abort_err];
@@ -3720,12 +3744,68 @@ fn navCommitDeferredSwap(
     return jsUndefined();
 }
 
-@c fn qjs_nav_precommit_redirect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val; * = magic;
+fn navIsSameOriginUrl(ctx: *JSContext, a_val: JSValue, b_val: JSValue): bool {
+    let a_l: usize = 0;
+    let b_l: usize = 0;
+    const a_p = wmToStringSlice(ctx, a_val, &a_l);
+    const b_p = wmToStringSlice(ctx, b_val, &b_l);
+    defer {
+        if (a_p != null) JS_FreeCString(ctx, a_p);
+        if (b_p != null) JS_FreeCString(ctx, b_p);
+    }
+    if (a_p == null || b_p == null) return false;
+    const as_ = unsafe { a_p.?[0..a_l] };
+    const bs_ = unsafe { b_p.?[0..b_l] };
+    if (a_sep := std.mem.indexOf(u8, as_, "://")) {
+        if (b_sep := std.mem.indexOf(u8, bs_, "://")) {
+            const a_rest = as_[a_sep + 3 ..];
+            const b_rest = bs_[b_sep + 3 ..];
+            const a_end = std.mem.indexOfAny(u8, a_rest, "/?#") orelse a_rest.len;
+            const b_end = std.mem.indexOfAny(u8, b_rest, "/?#") orelse b_rest.len;
+            return std.ascii.eqlIgnoreCase(as_[0..a_sep], bs_[0..b_sep]) &&
+                std.ascii.eqlIgnoreCase(a_rest[0..a_end], b_rest[0..b_end]);
+        }
+        return false;
+    }
+    if (std.mem.indexOf(u8, bs_, "://") != null) return false;
+    return true;
+}
+
+fn navPrecommitSetCtrlFlag(ctx: *JSContext, pstate: JSValue, flag: [*:0]const u8) {
+    const ctrl = unsafe { JS_GetPropertyStr(ctx, pstate, "controller") };
+    if (jsIsException(ctrl)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    if (ctrl.tag == JS_TAG_OBJECT) {
+        unsafe { * = JS_SetPropertyStr(ctx, ctrl, flag, jsBool(true)); }
+    }
+    JS_FreeValue(ctx, ctrl);
+}
+
+fn navPrecommitRedirectImpl(ctx: *JSContext, ctrl: JSValue, pstate: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'redirect' on 'NavigationPrecommitController': 1 argument required, but only 0 present.");
     }
-    const pstate = unsafe { func_data[0] };
+    if (ctrl.tag == JS_TAG_OBJECT && navPrecommitIsClosed(ctx, ctrl)) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'redirect' on 'NavigationPrecommitController': Cannot call redirect() after the navigation has committed or finished.", "InvalidStateError");
+    }
+    if (pstate.tag != JS_TAG_OBJECT || navStateIsFailed(ctx, pstate)) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'redirect' on 'NavigationPrecommitController': Cannot call redirect() after the navigation has committed or finished.", "InvalidStateError");
+    }
+
+    const nt_val = unsafe { JS_GetPropertyStr(ctx, pstate, "nt_val") };
+    if (jsIsException(nt_val)) return nt_val;
+    let nt_len: usize = 0;
+    const nt_ptr = wmToStringSlice(ctx, nt_val, &nt_len);
+    const nt_slice = if (nt_ptr != null) unsafe { nt_ptr.?[0..nt_len] } else "";
+    const nt_disallowed = std.mem.eql(u8, nt_slice, "reload") || std.mem.eql(u8, nt_slice, "traverse");
+    if (nt_ptr != null) JS_FreeCString(ctx, nt_ptr);
+    JS_FreeValue(ctx, nt_val);
+    if (nt_disallowed) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'redirect' on 'NavigationPrecommitController': Cannot redirect a reload or traverse navigation.", "InvalidStateError");
+    }
+
     const nav_obj = unsafe { JS_GetPropertyStr(ctx, pstate, "nav_obj") };
     const ev = unsafe { JS_GetPropertyStr(ctx, pstate, "ev") };
     defer {
@@ -3736,27 +3816,118 @@ fn navCommitDeferredSwap(
     defer JS_FreeValue(ctx, realm_g);
     const base_url = navGetWindowBaseUrl(ctx, realm_g);
     defer JS_FreeValue(ctx, base_url);
+
     const url_arg = wmGetArg(argc, argv, 0);
-    const resolved_url = navResolveUrl(ctx, url_arg, base_url);
-    if (jsIsException(resolved_url)) return resolved_url;
+    const resolved_url = navTryResolveUrl(ctx, url_arg, base_url);
+    if (jsIsException(resolved_url)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return webidlThrowDOMException(ctx, "Failed to execute 'redirect' on 'NavigationPrecommitController': Invalid URL.", "SyntaxError");
+    }
+    defer JS_FreeValue(ctx, resolved_url);
+
+    if (!navIsSameOriginUrl(ctx, base_url, resolved_url)) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'redirect' on 'NavigationPrecommitController': Cannot redirect to a cross-origin URL.", "SecurityError");
+    }
+
+    let has_new_history = false;
+    let new_history = jsUndefined();
+    let has_new_info = false;
+    let new_info = jsUndefined();
+    let has_new_state = false;
+    let cloned_state = jsUndefined();
+    defer {
+        JS_FreeValue(ctx, new_history);
+        JS_FreeValue(ctx, new_info);
+        JS_FreeValue(ctx, cloned_state);
+    }
+
+    if (argc >= 2) {
+        const opts = wmGetArg(argc, argv, 1);
+        if (!jsIsUndefined(opts) && !jsIsNull(opts)) {
+            if (opts.tag != JS_TAG_OBJECT) {
+                return webidlThrowTypeError(ctx, "Failed to execute 'redirect' on 'NavigationPrecommitController': The provided value is not of type 'NavigationInterceptOptions'.");
+            }
+            const hist_v = unsafe { JS_GetPropertyStr(ctx, opts, "history") };
+            if (jsIsException(hist_v)) return hist_v;
+            if (!jsIsUndefined(hist_v)) {
+                let hl: usize = 0;
+                const hp = wmToStringSlice(ctx, hist_v, &hl);
+                const hs = if (hp != null) unsafe { hp.?[0..hl] } else "";
+                if (std.mem.eql(u8, hs, "push")) {
+                    has_new_history = true;
+                    new_history = jsNewString(ctx, "push");
+                } else if (std.mem.eql(u8, hs, "replace")) {
+                    has_new_history = true;
+                    new_history = jsNewString(ctx, "replace");
+                }
+                if (hp != null) JS_FreeCString(ctx, hp);
+            }
+            JS_FreeValue(ctx, hist_v);
+
+            const info_v = unsafe { JS_GetPropertyStr(ctx, opts, "info") };
+            if (jsIsException(info_v)) return info_v;
+            if (!jsIsUndefined(info_v)) {
+                has_new_info = true;
+                new_info = info_v;
+            } else {
+                JS_FreeValue(ctx, info_v);
+            }
+
+            const state_v = unsafe { JS_GetPropertyStr(ctx, opts, "state") };
+            if (jsIsException(state_v)) return state_v;
+            if (!jsIsUndefined(state_v)) {
+                const cs = navCloneState(ctx, state_v);
+                JS_FreeValue(ctx, state_v);
+                if (jsIsException(cs)) return cs;
+                has_new_state = true;
+                cloned_state = cs;
+            } else {
+                JS_FreeValue(ctx, state_v);
+            }
+        }
+    }
 
     unsafe {
         * = JS_SetPropertyStr(ctx, pstate, "redirect_url", JS_DupValue(ctx, resolved_url));
     }
+    if (has_new_history) {
+        unsafe { * = JS_SetPropertyStr(ctx, pstate, "nt_val", JS_DupValue(ctx, new_history)); }
+    }
+    if (has_new_info && ev.tag == JS_TAG_OBJECT) {
+        unsafe {
+            * = JS_DefinePropertyValueStr(ctx, ev, "__ne_info", JS_DupValue(ctx, new_info), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        }
+    }
+    if (has_new_state) {
+        unsafe {
+            * = JS_SetPropertyStr(ctx, pstate, "state_val", JS_DupValue(ctx, cloned_state));
+            * = JS_SetPropertyStr(ctx, pstate, "has_state", jsBool(true));
+        }
+    }
+
     const dest = unsafe { JS_GetPropertyStr(ctx, ev, "__ne_destination") };
     if (dest.tag == JS_TAG_OBJECT) {
         unsafe {
             * = JS_DefinePropertyValueStr(ctx, dest, "__nd_url", JS_DupValue(ctx, resolved_url), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            if (has_new_state) {
+                * = JS_DefinePropertyValueStr(ctx, dest, "__nd_state", JS_DupValue(ctx, cloned_state), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            }
         }
     }
     JS_FreeValue(ctx, dest);
-    JS_FreeValue(ctx, resolved_url);
     return jsUndefined();
+}
+
+@c fn qjs_nav_precommit_redirect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const pstate = unsafe { func_data[0] };
+    return navPrecommitRedirectImpl(ctx, this_val, pstate, argc, argv);
 }
 
 fn navPrecommitFail(ctx: *JSContext, pstate: JSValue, err_val: JSValue) {
     if (navStateIsFailed(ctx, pstate)) return;
     unsafe { * = JS_SetPropertyStr(ctx, pstate, "failed", jsBool(true)); }
+    navPrecommitSetCtrlFlag(ctx, pstate, "_npc_finished");
     const nav_obj = unsafe { JS_GetPropertyStr(ctx, pstate, "nav_obj") };
     const ev = unsafe { JS_GetPropertyStr(ctx, pstate, "ev") };
     const rej_c = unsafe { JS_GetPropertyStr(ctx, pstate, "rej_c") };
@@ -3789,6 +3960,7 @@ fn navPrecommitFail(ctx: *JSContext, pstate: JSValue, err_val: JSValue) {
 
 fn navPrecommitCommit(ctx: *JSContext, pstate: JSValue) {
     if (navStateIsFailed(ctx, pstate)) return;
+    navPrecommitSetCtrlFlag(ctx, pstate, "_npc_committed");
     const nav_obj = unsafe { JS_GetPropertyStr(ctx, pstate, "nav_obj") };
     const ev = unsafe { JS_GetPropertyStr(ctx, pstate, "ev") };
     const nt_val = unsafe { JS_GetPropertyStr(ctx, pstate, "nt_val") };
@@ -4166,11 +4338,20 @@ fn navStartPrecommit(
     }
     navSetOngoing(ctx, nav_obj, ev, pstate, rej_f);
 
-    const controller = JS_NewObject(ctx);
+    const controller = JS_NewObjectClass(ctx, g_nav_precommit_ctrl_class_id);
+    if (jsIsException(controller)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
     defer JS_FreeValue(ctx, controller);
-    let rdata: [1]JSValue = [pstate];
-    const redir_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_nav_precommit_redirect, "redirect", 1, 0, 1, @ptrCast(&rdata[0])) };
-    unsafe { * = JS_SetPropertyStr(ctx, controller, "redirect", redir_fn); }
+    unsafe {
+        JS_SetOpaque(controller, @ptrFromInt(1));
+        * = JS_DefinePropertyValueStr(ctx, controller, "_pstate", JS_DupValue(ctx, pstate), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, controller, "_npc_committed", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, controller, "_npc_finished", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, controller, "_npc_detached", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_SetPropertyStr(ctx, pstate, "controller", JS_DupValue(ctx, controller));
+    }
 
     const pc_handlers = unsafe { JS_GetPropertyStr(ctx, ev, "_precommitHandlers") };
     defer JS_FreeValue(ctx, pc_handlers);
@@ -6675,21 +6856,42 @@ fn navPrecommitIsClosed(ctx: *JSContext, ctrl: JSValue): bool {
 }
 
 @c fn qjs_nav_precommit_ctrl_redirect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = argv;
     if (webidlCheckBrand(ctx, this_val, g_nav_precommit_ctrl_class_id) == null) return jsException();
     if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'redirect' on 'NavigationPrecommitController': 1 argument required, but only 0 present.");
     if (navPrecommitIsClosed(ctx, this_val)) {
         return webidlThrowDOMException(ctx, "Failed to execute 'redirect' on 'NavigationPrecommitController': Cannot call redirect() after the navigation has committed or finished.", "InvalidStateError");
     }
-    return jsUndefined();
+    const pstate = unsafe { JS_GetPropertyStr(ctx, this_val, "_pstate") };
+    if (jsIsException(pstate)) return pstate;
+    defer JS_FreeValue(ctx, pstate);
+    return navPrecommitRedirectImpl(ctx, this_val, pstate, argc, argv);
 }
 
 @c fn qjs_nav_precommit_ctrl_add_handler(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = argv;
     if (webidlCheckBrand(ctx, this_val, g_nav_precommit_ctrl_class_id) == null) return jsException();
     if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'addHandler' on 'NavigationPrecommitController': 1 argument required, but only 0 present.");
+    const handler = wmGetArg(argc, argv, 0);
+    if (!JS_IsFunction(ctx, handler)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'addHandler' on 'NavigationPrecommitController': The callback provided as parameter 1 is not a function.");
+    }
     if (navPrecommitIsClosed(ctx, this_val)) {
         return webidlThrowDOMException(ctx, "Failed to execute 'addHandler' on 'NavigationPrecommitController': Cannot call addHandler() after the navigation has committed or finished.", "InvalidStateError");
+    }
+    const pstate = unsafe { JS_GetPropertyStr(ctx, this_val, "_pstate") };
+    if (jsIsException(pstate)) return pstate;
+    defer JS_FreeValue(ctx, pstate);
+    if (pstate.tag != JS_TAG_OBJECT || navStateIsFailed(ctx, pstate)) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'addHandler' on 'NavigationPrecommitController': Cannot call addHandler() after the navigation has failed.", "InvalidStateError");
+    }
+    const ev = unsafe { JS_GetPropertyStr(ctx, pstate, "ev") };
+    if (jsIsException(ev)) return ev;
+    defer JS_FreeValue(ctx, ev);
+    if (ev.tag == JS_TAG_OBJECT) {
+        const handlers = unsafe { JS_GetPropertyStr(ctx, ev, "_interceptHandlers") };
+        if (jsIsException(handlers)) return handlers;
+        defer JS_FreeValue(ctx, handlers);
+        const h_len = navGetArrayLen(ctx, handlers);
+        unsafe { * = JS_SetPropertyUint32(ctx, handlers, h_len, JS_DupValue(ctx, handler)); }
     }
     return jsUndefined();
 }
