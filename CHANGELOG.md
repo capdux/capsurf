@@ -2,6 +2,18 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3070 (2026-12-28) — 🏆 **4/5 满贯！`trusted-types` 破 `90.0%` (`192/213`, `92.63%` 子测试)！`wpt-tier1` `1,735 / 1,935 (89.66%)`！**
+- `src/js/impl/trusted_types_impl.cp`：过滤含非 ASCII 字节（`b > 0x7F`）的 CSP 指令（避免 `"política"` 等无效策略名误触发）。
+- `src/js/impl/html_image_iframe_impl.cp`：`hdrCsp` / `hdrCspRo` 变量提升至 `meta.headers` 分支外初始化为 `null`，稳定透传 iframe CSP/CSP-RO 响应头。
+- `src/js/impl/web_apis_misc_impl.cp`：`navIsOpaqueOrigin`（`data:` / `_opaqueSandbox`）收紧 `entries`/`currentEntry`/`canGoBack`/`canGoForward`；`navIsDetached` 补置 `ev._canceled = true`。
+- `src/eval/wpt_native_runner.cp`：补齐 `204-205-download-on-second-visit.py` handler（供 `back-204-205-download.html` 后续收敛）。
+- **`trusted-types/should-trusted-type-policy-creation-be-blocked-by-csp-002.html`**：`18/21 -> 21/21 PASS`！
+- **`trusted-types/should-sink-type-mismatch-violation-be-blocked-by-csp-001.html`**：`6/15 -> 15/15 PASS`！
+- **`navigation-api/navigation-history-entry/opaque-origin-data-url.html`**：`0/1 -> 1/1 PASS`！
+- **`navigation-api/navigate-event/traverseTo-detach.html`**：`0/1 -> 1/1 PASS`！
+- 3/3 回归全绿（`policy-creation-001` **24/24**、`policy-creation-003` **6/6**、`navigate-204-205-download` **3/3**）。
+- `test/stats.db`：`wpt-tier1` **1,735 / 1,935 (89.66%)** | 子测试 **`7,828 / 9,085` (86.16%)** | `trusted-types` **192 / 213 (90.14%, 2,161/2,333)** | `navigation-api` **414 / 443 (93.45%, 469/493)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3069 (2026-12-28) — 🏆 **`NavAPI navigate-204-205-download` `0/3 -> 3/3 PASS`！`wpt-tier1` `1,731 / 1,935 (89.46%)`！**
 - `src/js/impl/html_image_iframe_impl.cp`：fixture 快路径排除 `pipe=status(204|205)`；`processNavRes` 与 `__capsurf_http_request` 兜底路径识别 `204`/`205`/`Content-Disposition: attachment` 返回 `{ ignore: true }`，在 `loadPromise.then` 入口短路保持原 `location.href` 不变；**`navigation-api/navigation-methods/return-value/navigate-204-205-download.html`** **`0/3 -> 3/3 PASS`**！
 - 3/3 核心回归全绿（`precommitHandler-traverse` **3/3**、`nested-context-navigations-iframe` **9/9**、`policy-creation-001` **24/24**）。

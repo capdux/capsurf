@@ -9389,6 +9389,8 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\          var hdrCharset = null;
             \\          var hdrMime = null;
             \\          var hdrRefPol = null;
+            \\          var hdrCsp = null;
+            \\          var hdrCspRo = null;
             \\          var hdrFinalUrl = resolvedUrl;
             \\          if (typeof body === "string" && body.length > 0 && body.charAt(0) === "{") {
             \\            try {
@@ -9402,6 +9404,8 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\                  var ct2 = meta.headers["content-type"] || meta.headers["Content-Type"];
             \\                  var rp2 = meta.headers["referrer-policy"] || meta.headers["Referrer-Policy"];
             \\                  if (rp2) hdrRefPol = String(rp2).trim();
+            \\                  hdrCsp = meta.headers["content-security-policy"] || meta.headers["Content-Security-Policy"] || null;
+            \\                  hdrCspRo = meta.headers["content-security-policy-report-only"] || meta.headers["Content-Security-Policy-Report-Only"] || null;
             \\                  if (ct2) {
             \\                    hdrMime = String(ct2).split(";")[0].trim().toLowerCase();
             \\                    if (typeof globalThis.__capsurf_extractCharsetFromContentType === "function") {
@@ -9435,7 +9439,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\              }
             \\            } catch (e) {}
             \\          }
-            \\          return { html: htmlStr, charset: hdrCharset, mimeType: hdrMime, referrerPolicy: hdrRefPol, finalUrl: hdrFinalUrl };
+            \\          return { html: htmlStr, charset: hdrCharset, mimeType: hdrMime, referrerPolicy: hdrRefPol, cspHeader: hdrCsp, cspRoHeader: hdrCspRo, finalUrl: hdrFinalUrl };
             \\        }
             \\        throw err;
             \\      });

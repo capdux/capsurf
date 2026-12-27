@@ -4429,6 +4429,34 @@ fn navIsDetached(ctx: *JSContext, nav_obj: JSValue): bool {
     return false;
 }
 
+fn navIsOpaqueOrigin(ctx: *JSContext, nav_obj: JSValue): bool {
+    if (nav_obj.tag != JS_TAG_OBJECT) return false;
+    const rg = navGetRealmGlobal(ctx, nav_obj);
+    defer JS_FreeValue(ctx, rg);
+    if (rg.tag == JS_TAG_OBJECT) {
+        const op = unsafe { JS_GetPropertyStr(ctx, rg, "_opaqueSandbox") };
+        if (jsIsException(op)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            const res = jsToBool(ctx, op);
+            JS_FreeValue(ctx, op);
+            if (res) return true;
+        }
+    }
+    const href = navGetLocationHrefForNav(ctx, nav_obj);
+    if (jsIsException(href)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    defer JS_FreeValue(ctx, href);
+    let h_len: usize = 0;
+    const h_ptr = wmToStringSlice(ctx, href, &h_len);
+    if (h_ptr == null) return false;
+    defer JS_FreeCString(ctx, h_ptr);
+    const hs = unsafe { h_ptr.?[0..h_len] };
+    return hs.len >= 5 && std.ascii.eqlIgnoreCase(hs[0..5], "data:");
+}
+
 fn navIsUnloading(ctx: *JSContext, nav_obj: JSValue): bool {
     if (nav_obj.tag != JS_TAG_OBJECT) return false;
     const rg = navGetRealmGlobal(ctx, nav_obj);
@@ -6819,6 +6847,7 @@ fn navPerformNavigationWithCaps(
             JS_FreeValue(ctx, pdr);
         }
         JS_FreeValue(ctx, pd_fn);
+        unsafe { * = JS_SetPropertyStr(ctx, ev, "_canceled", jsBool(true)); }
         navAbortEventSignal(ctx, ev, abort_exc);
         if (has_outer) {
             let a1: [1]JSValue = [abort_exc];
@@ -7560,7 +7589,7 @@ fn navMakeResult(ctx: *JSContext): JSValue {
 @c fn qjs_navigation_entries(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (webidlCheckBrand(ctx, this_val, g_navigation_class_id) == null) return jsException();
-    if (navIsDetached(ctx, this_val)) return JS_NewArray(ctx);
+    if (navIsDetached(ctx, this_val) || navIsOpaqueOrigin(ctx, this_val)) return JS_NewArray(ctx);
     const entries = navEnsureEntries(ctx, this_val);
     if (jsIsException(entries)) return entries;
     defer JS_FreeValue(ctx, entries);
@@ -7577,7 +7606,7 @@ fn navMakeResult(ctx: *JSContext): JSValue {
 @c fn qjs_navigation_get_current_entry(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (webidlCheckBrand(ctx, this_val, g_navigation_class_id) == null) return jsException();
-    if (navIsDetached(ctx, this_val)) return jsNull();
+    if (navIsDetached(ctx, this_val) || navIsOpaqueOrigin(ctx, this_val)) return jsNull();
     const entries = navEnsureEntries(ctx, this_val);
     if (jsIsException(entries)) return entries;
     defer JS_FreeValue(ctx, entries);
@@ -7590,7 +7619,7 @@ fn navMakeResult(ctx: *JSContext): JSValue {
 @c fn qjs_navigation_get_can_go_back(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (webidlCheckBrand(ctx, this_val, g_navigation_class_id) == null) return jsException();
-    if (navIsDetached(ctx, this_val)) return jsBool(false);
+    if (navIsDetached(ctx, this_val) || navIsOpaqueOrigin(ctx, this_val)) return jsBool(false);
     const entries = navEnsureEntries(ctx, this_val);
     if (jsIsException(entries)) return entries;
     JS_FreeValue(ctx, entries);
@@ -7600,7 +7629,7 @@ fn navMakeResult(ctx: *JSContext): JSValue {
 @c fn qjs_navigation_get_can_go_forward(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (webidlCheckBrand(ctx, this_val, g_navigation_class_id) == null) return jsException();
-    if (navIsDetached(ctx, this_val)) return jsBool(false);
+    if (navIsDetached(ctx, this_val) || navIsOpaqueOrigin(ctx, this_val)) return jsBool(false);
     const entries = navEnsureEntries(ctx, this_val);
     if (jsIsException(entries)) return entries;
     defer JS_FreeValue(ctx, entries);

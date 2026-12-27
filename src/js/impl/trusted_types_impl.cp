@@ -2017,6 +2017,14 @@ fn ttParseCspPolicyIntoState(csp: *TrustedTypesCspState, policy_text: []const u8
             const dir_raw = ttTrimAsciiWhitespace(policy_text[dir_start..i]);
             dir_start = i + 1;
             if (dir_raw.len == 0) continue;
+            let has_non_ascii = false;
+            for (b of dir_raw) {
+                if (b > 0x7F) {
+                    has_non_ascii = true;
+                    break;
+                }
+            }
+            if (has_non_ascii) continue;
 
             let name_end: usize = 0;
             while (name_end < dir_raw.len && !ttIsAsciiWhitespace(dir_raw[name_end])) : (name_end += 1) {}

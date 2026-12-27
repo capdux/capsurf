@@ -13817,6 +13817,56 @@ fn wptDispatchRawHttpRequest(
         body_buf.appendSlice(nl_val) catch {};
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, body_buf.items);
     }
+    // /navigation-api/navigation-methods/return-value/resources/204-205-download-on-second-visit.py
+    if (std.mem.eql(u8, rel, "navigation-api/navigation-methods/return-value/resources/204-205-download-on-second-visit.py")) {
+        const id_opt = wptQueryParamAlloc(alloc, query, "id");
+        defer if (iv := id_opt) unsafe { alloc.free(iv); }
+        const id_val = id_opt ?? "";
+        if (id_val.len == 0) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "[]", "");
+        }
+        let stash_key_buf = OwnedBytes.init(alloc);
+        defer stash_key_buf.deinit();
+        stash_key_buf.appendSlice("nav204:") catch {};
+        stash_key_buf.appendSlice(id_val) catch {};
+
+        if (std.ascii.eqlIgnoreCase(req_method_s, "POST")) {
+            const action_opt = wptQueryParamAlloc(alloc, query, "action");
+            defer if (av := action_opt) unsafe { alloc.free(av); }
+            const action_val = action_opt ?? "";
+            if (action_val.len == 0) {
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "[]", "");
+            }
+            wptStashSetStr(alloc, stash_key_buf.items, action_val);
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 204, "No Content", raw_url, "[]", "");
+        }
+        if (std.ascii.eqlIgnoreCase(req_method_s, "GET")) {
+            const action_opt = wptStashTakeStr(alloc, stash_key_buf.items);
+            defer if (av := action_opt) unsafe { alloc.free(av); }
+            if (action_val := action_opt) {
+                if (std.mem.eql(u8, action_val, "204")) {
+                    return wptMakeHttpMetaJson(raw_ctx, alloc, 204, "No Content", raw_url, "[]", "");
+                }
+                if (std.mem.eql(u8, action_val, "205")) {
+                    return wptMakeHttpMetaJson(raw_ctx, alloc, 205, "Reset Content", raw_url, "[]", "");
+                }
+                if (std.mem.eql(u8, action_val, "download")) {
+                    let dl_hdr = OwnedBytes.init(alloc);
+                    defer dl_hdr.deinit();
+                    wptAppendJsonHdr(alloc, &dl_hdr, "content-type", "text/plain");
+                    wptAppendJsonHdr(alloc, &dl_hdr, "content-disposition", "attachment");
+                    return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, dl_hdr.items, "some text to download");
+                }
+            } else {
+                let init_hdr = OwnedBytes.init(alloc);
+                defer init_hdr.deinit();
+                wptAppendJsonHdr(alloc, &init_hdr, "content-type", "text/html");
+                wptAppendJsonHdr(alloc, &init_hdr, "cache-control", "no-store");
+                return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, init_hdr.items, "initial page");
+            }
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "[]", "");
+    }
     if (rel.len == 0 || wptEndsWithIgnoreCase(rel, ".py")) return jsNull();
     if (wptIsTestDriverVendorPath(rel)) {
         let vendor_hdr = OwnedBytes.init(alloc);
