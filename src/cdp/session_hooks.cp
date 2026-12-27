@@ -4201,11 +4201,13 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          this.integrity = opts.integrity !== undefined ? String(opts.integrity) : (isReq && input.integrity !== undefined ? String(input.integrity) : '');\n" ++
     "          this.keepalive = opts.keepalive !== undefined ? Boolean(opts.keepalive) : (isReq ? Boolean(input.keepalive) : false);\n" ++
     "          this.destination = (isReq && input.destination !== undefined) ? String(input.destination) : '';\n" ++
+    "          this.isReloadNavigation = (isReq && input.isReloadNavigation !== undefined) ? Boolean(input.isReloadNavigation) : false;\n" ++
+    "          this.isHistoryNavigation = (isReq && input.isHistoryNavigation !== undefined) ? Boolean(input.isHistoryNavigation) : false;\n" ++
     "          this._body = opts.body !== undefined ? opts.body : (isReq ? (input._body !== undefined ? input._body : (input.body !== undefined ? input.body : null)) : null);\n" ++
     "          this.bodyUsed = false;\n" ++
     "        };\n" ++
     "        g.Request.prototype.clone = function() {\n" ++
-    "          return new g.Request(this.url, {\n" ++
+    "          var r = new g.Request(this.url, {\n" ++
     "            method: this.method,\n" ++
     "            headers: this.headers,\n" ++
     "            mode: this.mode,\n" ++
@@ -4218,6 +4220,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "            keepalive: this.keepalive,\n" ++
     "            body: this._body\n" ++
     "          });\n" ++
+    "          r.isReloadNavigation = this.isReloadNavigation;\n" ++
+    "          r.isHistoryNavigation = this.isHistoryNavigation;\n" ++
+    "          return r;\n" ++
     "        };\n" ++
     "        g.Request.prototype.text = function() { this.bodyUsed = true; return Promise.resolve(this._body === null || this._body === undefined ? '' : String(this._body)); };\n" ++
     "        g.Request.prototype.json = function() { return this.text().then(function(t) { return JSON.parse(t); }); };\n" ++
@@ -4427,6 +4432,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var req = (reqObj && typeof reqObj === 'object') ? reqObj : { url: String(reqObj || ''), method: 'GET', headers: {} };\n" ++
     "    var clientId = (req && req.clientId !== undefined) ? String(req.clientId) : '';\n" ++
     "    var resultingClientId = (req && req.resultingClientId !== undefined) ? String(req.resultingClientId) : '';\n" ++
+    "    if (req && req.mode === 'navigate') clientId = '';\n" ++
     "    if (typeof g.Request === 'function' && !(req instanceof g.Request)) {\n" ++
     "      req = new g.Request(req);\n" ++
     "    }\n" ++
@@ -4835,17 +4841,22 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    if (!found || !found.sw) return;\n" ++
     "    var st = String(newState || '');\n" ++
     "    if (st === 'redundant' && found.sw.state !== 'redundant') {\n" ++
-    "      found.sw.state = 'redundant';\n" ++
-    "      if (found.reg) {\n" ++
-    "        if (found.reg.installing === found.sw) found.reg.installing = null;\n" ++
-    "        if (found.reg.waiting === found.sw) found.reg.waiting = null;\n" ++
-    "        if (found.reg.active === found.sw) found.reg.active = null;\n" ++
-    "      }\n" ++
-    "      if (typeof found.sw.dispatchEvent === 'function') {\n" ++
-    "        var EvCtor = (typeof g.Event === 'function') ? g.Event : null;\n" ++
-    "        var ev = EvCtor ? new EvCtor('statechange') : { type: 'statechange' };\n" ++
-    "        try { found.sw.dispatchEvent(ev); } catch (e) {}\n" ++
-    "      }\n" ++
+    "      var applyRedundant = function() {\n" ++
+    "        if (found.sw.state === 'redundant') return;\n" ++
+    "        found.sw.state = 'redundant';\n" ++
+    "        if (found.reg) {\n" ++
+    "          if (found.reg.installing === found.sw) found.reg.installing = null;\n" ++
+    "          if (found.reg.waiting === found.sw) found.reg.waiting = null;\n" ++
+    "          if (found.reg.active === found.sw) found.reg.active = null;\n" ++
+    "        }\n" ++
+    "        if (typeof found.sw.dispatchEvent === 'function') {\n" ++
+    "          var EvCtor = (typeof g.Event === 'function') ? g.Event : null;\n" ++
+    "          var ev = EvCtor ? new EvCtor('statechange') : { type: 'statechange' };\n" ++
+    "          try { found.sw.dispatchEvent(ev); } catch (e) {}\n" ++
+    "        }\n" ++
+    "      };\n" ++
+    "      if (typeof g.setTimeout === 'function') g.setTimeout(applyRedundant, 0);\n" ++
+    "      else Promise.resolve().then(applyRedundant);\n" ++
     "    }\n" ++
     "  };\n" ++
     "  g.__capsurf_sw_host_client_post_message = function(wid, clientId, payload) {\n" ++

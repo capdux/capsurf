@@ -4894,6 +4894,23 @@ fn navGetWindowBaseUrl(ctx: *JSContext, win_obj: JSValue): JSValue {
     if (win_obj.tag != JS_TAG_OBJECT) return jsUndefined();
     const doc = unsafe { JS_GetPropertyStr(ctx, win_obj, "document") };
     if (!jsIsException(doc) && doc.tag == JS_TAG_OBJECT) {
+        const g = JS_GetGlobalObject(ctx);
+        const comp_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_computeDocumentBaseURI") };
+        JS_FreeValue(ctx, g);
+        if (!jsIsException(comp_fn) && JS_IsFunction(ctx, comp_fn)) {
+            let cargs: [1]JSValue = [doc];
+            const cb = unsafe { JS_Call(ctx, comp_fn, jsUndefined(), 1, @ptrCast(&cargs[0])) };
+            JS_FreeValue(ctx, comp_fn);
+            if (!jsIsException(cb) && navIsUsableBaseUrl(ctx, cb)) {
+                JS_FreeValue(ctx, doc);
+                return cb;
+            }
+            if (jsIsException(cb)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, cb);
+        } else {
+            if (jsIsException(comp_fn)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, comp_fn);
+        }
         const b = unsafe { JS_GetPropertyStr(ctx, doc, "baseURI") };
         if (!jsIsException(b) && navIsUsableBaseUrl(ctx, b)) {
             JS_FreeValue(ctx, doc);
@@ -5710,6 +5727,7 @@ fn navPerformNavigationWithCaps(
             }
             navMaybeNavigateIframe(ctx, g, realm_g, target_url_val, nt_slice);
             if (has_outer) return jsUndefined();
+            navSetOngoing(ctx, nav_obj, ev, jsNull(), jsNull());
             const pending_committed = navMakePendingPromiseInRealm(ctx, realm_g);
             const pending_finished = navMakePendingPromiseInRealm(ctx, realm_g);
             return navMakeResultPair(ctx, realm_g, pending_committed, pending_finished);
@@ -8112,6 +8130,26 @@ fn navPrecommitIsClosed(ctx: *JSContext, ctrl: JSValue): bool {
 // Registration
 // ============================================================================
 
+fn navCopyGlobalCtorToRealm(ctx: *JSContext, top_g: JSValue, realm_val: JSValue, name: [*:0]const u8) {
+    const existing = unsafe { JS_GetPropertyStr(ctx, realm_val, name) };
+    if (jsIsException(existing)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    if (!jsIsUndefined(existing)) {
+        JS_FreeValue(ctx, existing);
+        return;
+    }
+    JS_FreeValue(ctx, existing);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, top_g, name) };
+    if (!jsIsException(ctor) && !jsIsUndefined(ctor)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, realm_val, name, ctor, JS_PROP_C_W_E); }
+    } else {
+        if (jsIsException(ctor)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, ctor);
+    }
+}
+
 @c fn qjs_capsurf_create_navigation(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (g_navigation_class_id == 0) return jsNull();
@@ -8125,6 +8163,16 @@ fn navPrecommitIsClosed(ctx: *JSContext, ctrl: JSValue): bool {
         const realm_val = unsafe { argv[0] };
         if (realm_val.tag == JS_TAG_OBJECT && !jsIsNull(realm_val)) {
             unsafe { * = JS_SetPropertyStr(ctx, nav_inst, "__nav_realm", JS_DupValue(ctx, realm_val)); }
+            navCopyGlobalCtorToRealm(ctx, g, realm_val, "Navigation");
+            navCopyGlobalCtorToRealm(ctx, g, realm_val, "NavigationTransition");
+            navCopyGlobalCtorToRealm(ctx, g, realm_val, "NavigationHistoryEntry");
+            navCopyGlobalCtorToRealm(ctx, g, realm_val, "NavigationDestination");
+            navCopyGlobalCtorToRealm(ctx, g, realm_val, "NavigationActivation");
+            navCopyGlobalCtorToRealm(ctx, g, realm_val, "NavigationPrecommitController");
+            navCopyGlobalCtorToRealm(ctx, g, realm_val, "NavigateEvent");
+            navCopyGlobalCtorToRealm(ctx, g, realm_val, "NavigationCurrentEntryChangeEvent");
+            navCopyGlobalCtorToRealm(ctx, g, realm_val, "PageSwapEvent");
+            navCopyGlobalCtorToRealm(ctx, g, realm_val, "PageRevealEvent");
         }
     }
     return nav_inst;

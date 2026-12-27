@@ -5001,7 +5001,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\            : "";
             \\          if (lexDecls.length > 0) {
             \\            exportTail += (exportTail ? "" : "\n") + lexDecls.map(function (n) {
-            \\              return "try{if(typeof " + n + "!=='undefined')__capsurf_lex_env." + n + "=" + n + ";}catch(_){}";
+            \\              return "try{Object.defineProperty(__capsurf_lex_env,'" + n + "',{get:function(){return " + n + ";},set:function(_v){" + n + "=_v;},enumerable:true,configurable:true});}catch(_){}";
             \\            }).join("");
             \\          }
             \\          var winCheckedBindSet = {
@@ -6722,11 +6722,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      if (oDoc && typeof oDoc === "object") {
             \\        try { oDoc._activeElement = iframeEl; } catch (_) {}
             \\      }
-            \\    }
-            \\    if (typeof g.__capsurf_switchFocusedWindow === "function") {
-            \\      g.__capsurf_switchFocusedWindow(contentWindow);
-            \\    }
-            \\    if (iframeEl && !iframeEl._isTopLevelPopup) {
+            \\      g.__capsurf_focused_window = contentWindow;
             \\      var stFn = (typeof g.setTimeout === "function") ? g.setTimeout : null;
             \\      if (stFn) {
             \\        stFn(function () {
@@ -6738,17 +6734,19 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\              if (typeof FeCtor === "function") {
             \\                var fev = new FeCtor("focus", { bubbles: false, cancelable: false });
             \\                iBody.dispatchEvent(fev);
-            \\                if (!fev._handledByOnProp && typeof iBody.onfocus === "function") {
-            \\                  iBody.onfocus(fev);
-            \\                }
             \\              }
             \\            }
             \\          } catch (_) {}
             \\        }, 0);
             \\      }
+            \\      return;
+            \\    }
+            \\    if (typeof g.__capsurf_switchFocusedWindow === "function") {
+            \\      g.__capsurf_switchFocusedWindow(contentWindow);
             \\    }
             \\  };
             \\  contentWindow.blur = function () {
+            \\    if (iframeEl && !iframeEl._isTopLevelPopup) return;
             \\    if (typeof g.__capsurf_switchFocusedWindow === "function") {
             \\      var topWin = contentWindow.top || g.window || g;
             \\      if (topWin !== contentWindow) g.__capsurf_switchFocusedWindow(topWin);
