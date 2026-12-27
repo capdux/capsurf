@@ -2242,3 +2242,8 @@
 ### Phase 2856 (2026-12-27) — 🚀 **`frame-ancestors/` `29/30 (96.7%)` + `DOMParser` null（`wpt-tier1` `890 / 1,933 = 46.04%`）**
 - `strace` 实锤 `html_image_iframe_impl.cp:7452` 快路径直接绕过 `nativeFetch` 与 `.sub.headers`；排除 `/content-security-policy/` 并让 `fetch_core_impl.cp` 对 `st.is_navigation` 保留 `basic` 响应头，一举翻盘 `17` 个 `frame-ancestors/` 用例（`29/30`, 0 回归，并触发 `content-security-policy/` 其他子目录连锁转绿）。
 - `dom_parser_impl.cp` 按 WebIDL 将 `null` 转为 `"null"`，`DOMParser-parseFromString.html` 转绿（`trusted-types/` `99/213`）。
+
+### Phase 2860 (2026-12-27) — 🚀 **`customized-builtins` `28/28` + `trusted-types` 破百 `103/213` + `nav-api` `+7`（`wpt-tier1` `915 / 1,933 = 47.34%`）**
+- 定位 `shim_boot_bridges_impl.cp:528/532` 启动顺序把 13 个内置构造器覆盖回 `Illegal constructor`，在注册完成后重调 `__capsurf_wrap_builtin_html_ctors` 一次性清零全部 12 个 FAIL（`28/28 = 203/203`）。
+- 用 `_capsurf_tt_script_trusted_text` 精确比对 `TrustedScript` 文本未被后续 DOM 操作篡改，避免误拦 `script-messages.js` 的 `"DONE"` 哨兵脚本，`script-enforcement-012~015.html` 全绿且 `001.html` 跃升至 `32/35`。
+- `web_apis_misc_impl.cp` 修复 `navIsDetached` 读 `realm._detached` 与 `navEnsureEntries` 读所属 realm 的 `location.href`，连过 7 个 detached/initial-about-blank 用例。

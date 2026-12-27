@@ -90,7 +90,7 @@ import {
     elementNativeRemoveAttr,
     elementNativeHasAttr,
 } from "./element_core_impl.cp";
-import { ttRequireAttrValue } from "./trusted_types_impl.cp";
+import { ttRequireAttrValue, ttRequireScript, ttIsTrustedScript } from "./trusted_types_impl.cp";
 
 @c {
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
@@ -1566,7 +1566,25 @@ fn b2SetInterestForElement(ctx: *JSContext, this_val: JSValue, argc: i32, argv: 
 }
 @c fn qjs_script_text_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");
-    return qjs_anchor_text_set(ctx, this_val, argc, argv);
+    const raw_v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const checked_v = ttRequireScript(ctx, raw_v, "HTMLScriptElement text");
+    if (jsIsException(checked_v)) return jsException();
+    defer JS_FreeValue(ctx, checked_v);
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, checked_v, 0);
+    if (ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    const text_js = jsNewString(ctx, s);
+    unsafe {
+        if (ttIsTrustedScript(ctx, raw_v)) {
+            * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", JS_DupValue(ctx, text_js));
+        } else {
+            * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", jsNull());
+        }
+        * = JS_SetPropertyStr(ctx, this_val, "textContent", text_js);
+    }
+    return jsUndefined();
 }
 @c fn qjs_script_referrer_policy_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");

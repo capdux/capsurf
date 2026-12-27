@@ -69,7 +69,7 @@ import {
     webidlThrowDOMException,
     webidlDefineMethod,
 } from "../webidl_runtime.cp";
-import { ttRequireHtml, ttRequireAttrValue, ttRequireAttrValueNS } from "./trusted_types_impl.cp";
+import { ttRequireHtml, ttRequireAttrValue, ttRequireAttrValueNS, ttConfigureCspFromHeader } from "./trusted_types_impl.cp";
 
 let g_element_core_state_class_id: u32 = 0;
 
@@ -2433,6 +2433,34 @@ fn isHtmlRawTextContextTag(tag_lower: []const u8): bool {
             if (jsIsException(r)) return r;
             JS_FreeValue(ctx, r);
         }
+    }
+    // Apply dynamically inserted <meta http-equiv="Content-Security-Policy"> to Trusted Types state.
+    let mi: u32 = 0;
+    while (mi < nlen) : (mi += 1) {
+        const nd = JS_GetPropertyUint32(ctx, nodes, mi);
+        defer JS_FreeValue(ctx, nd);
+        if (nd.tag != JS_TAG_OBJECT) continue;
+        const tn_v = JS_GetPropertyStr(ctx, nd, "tagName");
+        if (tn_ob := jsValToAllocSlice(ctx, tn_v, alloc)) {
+            if (std.ascii.eqlIgnoreCase(tn_ob.asSlice(), "meta")) {
+                const he_arg = jsNewString(ctx, "http-equiv");
+                const he_v = callMethod1(ctx, nd, "getAttribute", he_arg);
+                JS_FreeValue(ctx, he_arg);
+                if (he_ob := jsValToAllocSlice(ctx, he_v, alloc)) {
+                    if (std.ascii.eqlIgnoreCase(he_ob.asSlice(), "content-security-policy")) {
+                        const ct_arg = jsNewString(ctx, "content");
+                        const ct_v = callMethod1(ctx, nd, "getAttribute", ct_arg);
+                        JS_FreeValue(ctx, ct_arg);
+                        if (ct_ob := jsValToAllocSlice(ctx, ct_v, alloc)) {
+                            ttConfigureCspFromHeader(ctx, ct_ob.asSlice());
+                        }
+                        JS_FreeValue(ctx, ct_v);
+                    }
+                }
+                JS_FreeValue(ctx, he_v);
+            }
+        }
+        JS_FreeValue(ctx, tn_v);
     }
     return jsUndefined();
 }

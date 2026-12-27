@@ -1474,6 +1474,34 @@ fn createCustomElementRegistryInstance(ctx: *JSContext, existing_state_holder: J
     return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
+@c fn qjs_helper_wrap_builtin_html_ctors(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    wrapBuiltinHtmlCtors(ctx, g);
+    return jsUndefined();
+}
+
+fn wrapBuiltinHtmlCtors(ctx: *JSContext, global_obj: JSValue) {
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLDetailsElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLLIElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLAudioElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLVideoElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLMetaElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLMeterElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLModElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLOListElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLParamElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLProgressElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLQuoteElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLSlotElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLTableCellElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLTableColElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLTimeElement");
+}
+
 fn wrapBuiltinHtmlCtor(ctx: *JSContext, global_obj: JSValue, name: [*:0]const u8) {
     const orig_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, name) };
     if (!JS_IsFunction(ctx, orig_ctor)) {
@@ -3021,27 +3049,14 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_ce_realm_state", state_holder, 0); }
 
     // 5b. Allow customized built-in HTML element constructors to be subclassed via super()
-    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLDetailsElement");
-    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLLIElement");
-    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLAudioElement");
-    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLVideoElement");
-    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLMetaElement");
-    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLMeterElement");
-    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLModElement");
-    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLOListElement");
-    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLParamElement");
-    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLProgressElement");
-    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLQuoteElement");
-    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLSlotElement");
-    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLTableCellElement");
-    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLTableColElement");
-    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLTimeElement");
+    wrapBuiltinHtmlCtors(ctx, global_obj);
 
     // 6. Define globalThis.customElements and __capsurf_* helpers
     webidlDefineGetterSetter(ctx, global_obj, "customElements", qjs_get_custom_elements, null);
     unsafe {
         * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_upgradedCustomNodeIds", JS_DupValue(ctx, upgraded_nids), JS_PROP_C_W_E);
     }
+    webidlDefineMethod(ctx, global_obj, "__capsurf_wrap_builtin_html_ctors", qjs_helper_wrap_builtin_html_ctors, 0);
     webidlDefineMethod(ctx, global_obj, "__capsurf_isElementDefined", qjs_helper_is_element_defined, 1);
     webidlDefineMethod(ctx, global_obj, "__capsurf_isValidCustomElementName", qjs_helper_is_valid_ce_name, 1);
     webidlDefineMethod(ctx, global_obj, "__capsurf_hasDisabledFeature", qjs_helper_has_disabled_feature, 2);

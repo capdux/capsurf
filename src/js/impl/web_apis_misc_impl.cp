@@ -1885,6 +1885,22 @@ fn navNextUid(prefix: []const u8, buf: []u8): []const u8 {
     return std.fmt.bufPrint(buf, "{s}-{d}", .{ prefix, uid }) catch prefix;
 }
 
+fn navGetLocationHrefForNav(ctx: *JSContext, nav_obj: JSValue): JSValue {
+    const g = navGetRealmGlobal(ctx, nav_obj);
+    defer JS_FreeValue(ctx, g);
+    const loc = unsafe { JS_GetPropertyStr(ctx, g, "location") };
+    defer JS_FreeValue(ctx, loc);
+    if (loc.tag == JS_TAG_OBJECT) {
+        const href = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
+        if (!jsIsException(href) && !jsIsUndefined(href) && !jsIsNull(href)) {
+            return href;
+        }
+        if (jsIsException(href)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, href);
+    }
+    return jsNewString(ctx, "");
+}
+
 fn navGetLocationHref(ctx: *JSContext): JSValue {
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
@@ -1957,7 +1973,7 @@ fn navEnsureEntries(ctx: *JSContext, nav_obj: JSValue): JSValue {
 
     const arr = JS_NewArray(ctx);
     if (jsIsException(arr)) return arr;
-    const href = navGetLocationHref(ctx);
+    const href = navGetLocationHrefForNav(ctx, nav_obj);
     let key_buf: [64]u8 = [0; 64];
     let id_buf: [64]u8 = [0; 64];
     const key_s = navNextUid("nav-key", key_buf[0..]);
@@ -2007,11 +2023,24 @@ fn navIsDetached(ctx: *JSContext, nav_obj: JSValue): bool {
     const dv = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_detached") };
     if (jsIsException(dv)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
-        return false;
+    } else {
+        const res = jsToBool(ctx, dv);
+        JS_FreeValue(ctx, dv);
+        if (res) return true;
     }
-    const res = jsToBool(ctx, dv);
-    JS_FreeValue(ctx, dv);
-    return res;
+    const rg = navGetRealmGlobal(ctx, nav_obj);
+    defer JS_FreeValue(ctx, rg);
+    if (rg.tag == JS_TAG_OBJECT) {
+        const rd = unsafe { JS_GetPropertyStr(ctx, rg, "_detached") };
+        if (jsIsException(rd)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            const res = jsToBool(ctx, rd);
+            JS_FreeValue(ctx, rd);
+            if (res) return true;
+        }
+    }
+    return false;
 }
 
 fn navIsInitialAboutBlank(ctx: *JSContext, cur_entry: JSValue): bool {

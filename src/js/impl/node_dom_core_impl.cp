@@ -78,7 +78,7 @@ import {
     webidlThrowDOMException,
     webidlDefineMethod,
 } from "../webidl_runtime.cp";
-import { ttRequireHtml } from "./trusted_types_impl.cp";
+import { ttRequireHtml, ttRequireScript } from "./trusted_types_impl.cp";
 import { recordResourceTiming } from "./performance_impl.cp";
 
 @c {
@@ -1291,7 +1291,33 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
         * = ndcEvalCodeInSubframe(ctx, g, doc_dv, doc, code_val);
     } else {
         const alloc = std.heap.c_allocator;
-        if (code_str := jsValToAllocSlice(ctx, code_val, alloc)) {
+        const tt_trusted_v = JS_GetPropertyStr(ctx, node, "_capsurf_tt_script_trusted_text");
+        let tt_is_trusted = false;
+        if (!jsIsNull(tt_trusted_v) && !jsIsUndefined(tt_trusted_v)) {
+            if (ts_cur := jsValToAllocSlice(ctx, code_val, alloc)) {
+                defer unsafe { alloc.free(ts_cur); }
+                if (ts_exp := jsValToAllocSlice(ctx, tt_trusted_v, alloc)) {
+                    defer unsafe { alloc.free(ts_exp); }
+                    tt_is_trusted = std.mem.eql(u8, ts_cur, ts_exp);
+                }
+            }
+        }
+        JS_FreeValue(ctx, tt_trusted_v);
+        let tt_checked_code = JS_DupValue(ctx, code_val);
+        let tt_blocked = false;
+        if (!tt_is_trusted) {
+            const req_r = ttRequireScript(ctx, code_val, "HTMLScriptElement text");
+            if (jsIsException(req_r)) {
+                clearExc(ctx);
+                tt_blocked = true;
+            } else {
+                JS_FreeValue(ctx, tt_checked_code);
+                tt_checked_code = req_r;
+            }
+        }
+        defer JS_FreeValue(ctx, tt_checked_code);
+        if (!tt_blocked) {
+        if (code_str := jsValToAllocSlice(ctx, tt_checked_code, alloc)) {
             defer unsafe { alloc.free(code_str); }
             const cstr = ndcDupeZ(alloc, code_str);
             if (cs := cstr) {
@@ -1319,6 +1345,7 @@ fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
                     JS_FreeValue(ctx, ev_r);
                 }
             }
+        }
         }
     }
 
@@ -1717,9 +1744,36 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                                 const is_subframe = has_doc && sub_dv.tag == JS_TAG_OBJECT && !jsSameObj(sub_dv, g);
                                 if (is_subframe) {
                                     * = ndcEvalCodeInSubframe(ctx, g, sub_dv, doc, code_val);
-                                } else if (cs := ndcDupeZ(alloc, code_str)) {
+                                } else {
+                                    const tt_trusted_v2 = JS_GetPropertyStr(ctx, node, "_capsurf_tt_script_trusted_text");
+                                    let tt_is_trusted2 = false;
+                                    if (!jsIsNull(tt_trusted_v2) && !jsIsUndefined(tt_trusted_v2)) {
+                                        if (ts_exp2 := jsValToAllocSlice(ctx, tt_trusted_v2, alloc)) {
+                                            defer unsafe { alloc.free(ts_exp2); }
+                                            tt_is_trusted2 = std.mem.eql(u8, code_str, ts_exp2);
+                                        }
+                                    }
+                                    JS_FreeValue(ctx, tt_trusted_v2);
+                                    let tt_checked_code2 = JS_DupValue(ctx, code_val);
+                                    let tt_blocked2 = false;
+                                    if (!tt_is_trusted2) {
+                                        const req_r2 = ttRequireScript(ctx, code_val, "HTMLScriptElement text");
+                                        if (jsIsException(req_r2)) {
+                                            clearExc(ctx);
+                                            tt_blocked2 = true;
+                                        } else {
+                                            JS_FreeValue(ctx, tt_checked_code2);
+                                            tt_checked_code2 = req_r2;
+                                        }
+                                    }
+                                    defer JS_FreeValue(ctx, tt_checked_code2);
+                                    if (!tt_blocked2) {
+                                        const eff_code_str = if (tt_is_trusted2) code_str else (jsValToAllocSlice(ctx, tt_checked_code2, alloc) ?? code_str);
+                                        const eff_need_free = !tt_is_trusted2 && eff_code_str.ptr != code_str.ptr;
+                                        defer if (eff_need_free) unsafe { alloc.free(eff_code_str); }
+                                        if (cs := ndcDupeZ(alloc, eff_code_str)) {
                                     defer unsafe { alloc.free(cs); }
-                                    const ev_r = JS_Eval(ctx, cs.ptr, code_str.len, "<script>", 0);
+                                    const ev_r = JS_Eval(ctx, cs.ptr, eff_code_str.len, "<script>", 0);
                                     if (jsIsException(ev_r)) {
                                         const exc = JS_GetException(ctx);
                                         const rep_fn = JS_GetPropertyStr(ctx, g, "reportError");
@@ -1742,6 +1796,8 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                                         JS_FreeValue(ctx, exc);
                                     } else {
                                         JS_FreeValue(ctx, ev_r);
+                                    }
+                                }
                                     }
                                 }
                                 JS_FreeValue(ctx, sub_dv);
