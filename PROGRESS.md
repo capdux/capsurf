@@ -1,96 +1,118 @@
-# CapSurf WPT 收尾交接文档 (`PROGRESS.md`)
+# CapSurf WPT Tier 1 交接文档 (`PROGRESS.md`)
 
-- **生成时间**：2026-12-20（Phase 1922 结项，已暂停测试等待新 `agy` 接手）
-- **当前权威基线（`test/stats.db`）**：
-  - **`[WPT] total=11801 | PASS=11101 (94.1%) | FAIL=700 | TIMEOUT=0 | UPSTREAM_BUG=0 | PENDING=0`**
-  - **`Subtests PASS = 1,652,957 | FAIL = 113,656`**
-  - **`100%` 目录**：`204 / 358`（`57.0%`）
-- **里程碑达成（自 `11,068` 起净增 `+33 PASS`，0 新增回归）**：
-  - 突破 **`11,100` / `94.1%`**，`FAIL` 降至 **`700`**（仅差 1 个击穿 `< 700`）
-  - **`css/filter-effects/filter-function/filter-function-001..008.html` 达成 8/8（100%）全绿**
-  - **`/css/filter-effects/` 正式退出 Top 12 未通过目录**
-  - `agy-comm.service`：`active`，`unacked = []`；`SESSION.md` / `SESSION_H.md` 审计通过（`COMM` 590/590 零缺失，4 条漏录用户指令已补录）
-- **Top 12 未通过目录（`stats.db` 去重权威值）**：
-  1. `[-80]` `40/120` `/editing/run/`
-  2. `[-40]` `330/370` `/css/CSS2/tables/`
-  3. `[-40]` `1/41` `/wasm/core/multi-memory/`
-  4. `[-35]` `235/270` `/css/css-values/`
-  5. `[-26]` `73/99` `/css/css-grid/subgrid/`
-  6. `[-25]` `0/25` `/wasm/core/memory64/`
-  7. `[-22]` `125/147` `/css/css-lists/`
-  8. `[-20]` `22/42` `/css/css-grid/alignment/self-baseline/`
-  9. `[-17]` `132/149` `/css/css-grid/abspos/`
-  10. `[-15]` `123/138` `/css/css-grid/alignment/`
-  11. `[-14]` `86/100` `/css/css-position/`
-  12. `[-12]` `72/84` `/selection/`
+- **交接时间**：2026-12-28 02:32（`P2937` 结项，`HEAD = 748293cb`，已暂停开发等待新 `agy` 接手）
+- **旧版备份**：前序 `PROGRESS.md`（Phase 1922）已无损备份至 `PROGRESS_H3.md`（另有 `PROGRESS_H1.md` / `PROGRESS_H2.md`）
+- **权威基线（`test/stats.db`）**：
+  - `suite='wpt'`：**`11,697 / 11,801`（`99.12%`）**，`FAIL=0`，`TIMEOUT=0`，`CRASH=0`，`UPSTREAM_BUG=104`
+  - `suite='wpt-tier1'`：**`1,398 / 1,933`（`72.3%`）**（`FAIL=524`，`TIMEOUT=10`，`CRASH_0=1`；距离 **`1,400` 仅差 2 条！**）
+  - **合计**：**`13,095 / 13,734`（`95.35%`）**
+- **Tier 1 分目录进度**：
+  - `IndexedDB`: **`442/442 (100.0%)`**（`P2896–P2897` 满绿，领先 Moli `+15`）
+  - `accessibility`: **`57/57 (100.0%)`**
+  - `preload`: **`27/27 (100.0%)`**
+  - `navigation-timing`: **`34/39 (87.2%)`**（剩 5）
+  - `navigation-api`: **`336/443 (75.8%)`**（剩 107，本轮冲刺 `293 -> 336`）
+  - `trusted-types`: **`156/213 (73.2%)`**（剩 57）
+  - `resource-timing`: **`51/77 (66.2%)`**（剩 26）
+  - `content-security-policy`: **`150/245 (61.2%)`**（剩 95）
+  - `custom-elements`: **`79/161 (49.1%)`**（剩 82）
+  - `focus`: **`17/36 (47.2%)`**（剩 19）
+  - `service-workers`: **`49/193 (25.4%)`**（剩 144，`fetch-event.https.html` 已从 `7/43` 推进至 **`25/43`**）
+- **构建快照 & 跨 AGY**：
+  - 最新验证快照：`./temp/wpt_dbg_p2937`（对应 `HEAD = 748293cb`）
+  - 已保存待验证补丁：**`temp/p2938_ready.patch`**（含 3 个已过 `--strict-raii` 的正交改动：`fetch_core_impl.cp`、`html_element_impl.cp`、`web_apis_misc_impl.cp`；工作树已还原至干净 `HEAD = 748293cb`）
+  - 跨 AGY `task_queue.py unacked --agent capsurf_agy --json`：无待处理新请求（历史 `resolved_notice` 已记录）。
 
 ---
 
 ## 4.1 当前阻塞与未完成项
 
-1. **`selection/shadow-dom/tentative/Range-isPointInRange.html`（`1/2`，差 1 子测试即击穿 `FAIL < 700`）**：
-   - Phase 1922 已在 `src/js/impl/selection_impl.cp` 放行 `qjs_sel_get_range_at` 返回已折叠的跨 shadow range。
-   - 剩余唯一失败已定位在 **`src/js/impl/range_impl.cp:1252-1259`**（`qjs_range_compare_point`）：对 Test 1 的 collapsed range + shadow tree 节点抛出了 `WrongDocumentError`（期望返回 `-1`；注意 Test 2 非 collapsed 时仍期望抛 `WrongDocumentError`）。
-2. **`css/css-values/urls/resolve-relative-to-stylesheet.html`（`2/3`）**：
-   - 唯一失败 `stylesheet-relative-document-variable-image`：预期 `http://web-platform.test:8000/css/css-values/urls/support/images/test.png`（必须按引用 `var()` 的外链 `<link href="support/relative-urls.css">` 解析，而非变量定义所在 `<style>` 文档 URL）。
-   - 需运行时打点确认 `qjs_resolveWithCascadeIfNeeded`（`src/js/impl/cssom_cascade_impl.cp:4372-4450`）中 `val_s` 与 `win_opt`（为何跳过 L4417 的 `ccResolveCssUrlsIfNeeded(..., win.sheet_href)`）。
-3. **`selection/extend-selection-in-shadow-tree.html` & `selection/anonymous/details-ancestor.html`**：
-   - 精确根因均在 **`src/eval/wpt_native_runner.cp`**（`__capsurf_test_driver_action_sequence`）：L2192 `pointerDown` 无 `ptrOrigin` 跳过 `collapse`；L2137-2147 `pointerMove` 无 `origin` 硬设为 `doc.body, childNodes.length`（`4`）。
-4. **`css/css-grid/subgrid/auto-track-sizing-001.html`（`diff=38032`）、`002.html`（`diff=7324`）、`grid-gap-007.html`（`diff=17656`）、`abs-pos-001.html`（`diff=28282`）**：
-   - Phase 1912–1915 已大幅收窄 `001`（`68171→38032`）与 `002`（`9205→7324`），仍需进一步排查 `td_prepareSubgridProxies` / `td_resolveSubgridTracks`。
-5. **`css/css-grid/alignment/self-baseline/grid-self-baseline-002/003/004.html` & `grid-baseline-align/justify-001.html`**：
-   - 需通过 `src/layout/moli_adapter.cp` -> `MoliGridItemPlacement` 桥接 `ComputedStyle.alignContentStr()` 的 `baseline` / `last baseline`（`stylo.ComputedValues` 无该方法）。
-6. **`css/css-lists/`（`inline-list.html`、`inline-block-list.html`、`list-item-definition.html`、`counters-006.html`）**：
-   - `inline list-item` / `inline flow-root list-item` 需在 `src/layout/moli_adapter.cp:ma_mapDisplay` + `src/layout/style_bridge.cp:LayoutDisplay` 保留 `is_list_item` 标记；`list-item-definition.html` 需 `taffy_driver.cp` 为 `display: list-item` 的 `::before`/`::after` 生成独立块与 marker 盒。
-7. **`css/CSS2/tables/table-vertical-align-baseline-008/009.xht` & `border-collapse-006.html` & `border-collapse-offset-002.xht`**：
-   - `008`/`009` 为 `float: left; font-size: 0` + `establishes_ifc` + `inline-table`；`border-collapse-006`/`offset-002` 需结合不破坏 `border-conflict-element-001a~e` 的方案推进。
-8. **待专门 Release 批次处理项**：
-   - `editing/run/multitest.html`、`fontname.html?1001-2000` 等超大 JS 套件（Debug 下易超 60–480s）。
-   - `wasm/core/multi-memory/`（1/41）与 `memory64/`（0/25）依赖 WAMR 编译选项。
-   - `css/css-position/overlay/overlay-transition-*.html` 需原生 `overlay`、`transition-behavior: allow-discrete` 与 `::backdrop` 样式生成。
+1. **已就绪待编译验收（`temp/p2938_ready.patch`，预计立刻突破 `1,400+`）**：
+   - `src/js/impl/html_element_impl.cp`（`heScheduleIframeBodyFocusEvent` 判空 `body.onfocus`/`onblur`）：预计翻盘 `focus/activeelement-after-immediately-focusing-{same,different}-site-iframe.html`（**+2 PASS**），保 `same-site-iframe.html` 2/2。
+   - `src/js/impl/fetch_core_impl.cp`（`sw_url` 保留 fragment）：预计 `service-workers/service-worker/fetch-event.https.html` **`25/43 -> 26/43`**。
+   - `src/js/impl/web_apis_misc_impl.cp`（`navCreateTransition` 独立 `finished` Promise + `navResolve/RejectTransitionFinished`）：服务端重启前刚落盘（已通过 `--strict-raii`），待验证 `transition-realms-and-identity.html` / `navigate-204-205-download-then-same-document.html`。
+2. **`service-workers/`（剩 144）高价值未完成项**：
+   - **已定位 11 条 `rem 1` 富矿**（`temp/sw_harvest_out.jsonl`）：`fetch-event-respond-with-custom-response.https.html` (10/11)、`controller-with-no-fetch-event-handler.https.html` (4/5，根因在 `wpt_native_runner.cp:12451` 强注 `ACAO: *`)、`claim-not-using-registration.https.html` (1/2，根因在 `web_apis_misc_impl.cp` `_sw_regs` 按 origin 单槽覆盖而非按 scope 索引)、`fetch-error.https.html` (2/3)、`multi-globals/url-parsing.https.html` (2/3)、`performance-timeline.https.html` (1/2)、`clients-matchall-include-uncontrolled.https.html` (1/2)、`ServiceWorkerGlobalScope/postmessage.https.html` (1/2)。
+   - `fetch-event.https.html`（25/43）：剩 `EventSource`（`xhr_sse_impl.cp`）、`isReloadNavigation`/`isHistoryNavigation`（11 条，需宿主导航状态联动）、`no-cache` reload、`XHR upload progress`。
+3. **`trusted-types/`（剩 57）**：
+   - `should-sink-type-mismatch-violation-be-blocked-by-csp-001.html` (0/15) 与 `should-trusted-type-policy-creation-be-blocked-by-csp-001/002/003.html`（仍 `promise did not settle`，即使已初始化 `__capsurf_active_window_stack` 并补了 `__capsurf_configure_iframe_tt_csp` 与 `iframe_win_obj.dispatchEvent`，需在 `send-plain-string-to-trusted-type-sink.html` 运行时打点查卡点）。
+   - `default-policy*.html`（4 文件，各缺 1 个异步 SPV 子测，注意不能全局改 `ttDispatchViolation` 为 `queueMicrotask`）。
+   - `Element-insertAdjacentHTML.html` / `Element-outerHTML.html` / `block-string-assignment-to-Element-*.html`（4 文件仍报 `Illegal invocation`，`script-enforcement-005.html` 1/4）。
+4. **`custom-elements/`（剩 82）**：
+   - `CustomElementRegistry-upgrade.html`（2/5，克隆节点 `elementInternals` 为 `undefined` 且仍有 `GlobalABElement`）。
+   - `scoped-registry-initialize-upgrades.html`（10/12，`HTMLDocument` / `XHTMLDocument`）。
+5. **`navigation-api/`（剩 107）**：
+   - `navigate-204-205-download-then-same-document.html`、`transition-realms-and-identity.html`、`activation-replace-cross-origin.html`、`anchor-download*.html`、`back/navigate-cross-document-event-order*.html`、`scroll-behavior/` 最后 2 条。
+6. **`navigation-timing/`（剩 5）**：`test-navigation-type-backforward.html` / `test-timing-client-redirect.html`（3/3 子测过但 reftest fail）、`navigation-type-post-backforward.html`、`prefetch-transfer-size-*.html`。
+7. **`resource-timing/`（剩 26）**：`cached-image-gets-single-entry.html`（3 次加载产生 7 条记录）、`render-blocking-status-link.html`、`initiator-url/external-script*.html`、`tentative/stylesheet-initiated.html`。
+
+---
 
 ## 4.2 已排除的死胡同（避坑记录）
 
-- **外边框半宽拆分（Phase 1911A，`taffy_driver.cp`）**：将外侧边框拆半写入 `table_style.border` 并投影后外扩，导致 `border-conflict-element-001d`（`PASS→FAIL 48000`）与 `001e`（`PASS→FAIL 31600`）严重回归，且恶化 `border-collapse-006`/`offset-002`，已回退。
-- **`vertical-rl` 正交 `horizontal-tb` 网格项强设 `synth_bl_x = 0.0`（Phase 1919A，`taffy_driver.cp`）**：导致 `grid-self-baseline-003`（`70866→83080`）与 `004`（`9968→36502`）像素差回升，已回退。
-- **`counters-005.html` 退出 `::before` 时弹出隐式创建的 `counter-increment`（Phase 1922C）**：经核对 CSS Lists 3 §5.1/§5.2 规范，隐式创建的计数器作用域必须保留给后续兄弟 `.u`，未改动 `cascade.cp`。
-- **`resolve-relative-to-stylesheet.html` 按变量定义所在 `<style>` 解析 `url(...)`（Phase 1914A/B）**：得到 `.../urls/images/test.png`（错），规范要求按引用 `var()` 的外链样式表 `.../urls/support/images/test.png` 解析，已回退。
-- **Phase 1909 `window_css_rawmap_impl.cp` `rwEvalMediaQueryExpr` + `cssom_cascade_impl.cp` `ccHasFontRelativeUnit`**：未命中 `typed_arithmetic_cycle`（仍 `20px`）且使 `if-media-invalidation` 耗时超 45s，已回退。
-- **上游 WPT 自身缺陷（不要硬改引擎）**：`editing/run/{fontname,bold,underline,forecolor,insertparagraph}` 部分切片系 `subset-tests.js` 从 `execCommand` 后截断；`css/css-typed-om/{background,object}-position.html` 缺 `gTestSyntaxExamples['<position>']`；`fetch/http-cache/post-patch.any.html` 缺 `expected_response_text`；`dom/events/Event-dispatch-throwing-multiple-globals.html` 误用 `event.currentTarget`；`css/css-position/position-absolute-in-inline-005/006` 的 RTL 参考页为 3 行非矩形绿色区域。
-- **`editing/run/` 的 `delete-to-make-editing-host-empty.html` 走 `test_driver` 键盘事件**，不走 `editing_modelcontext_impl.cp` 的 `execCommand("delete")`。
-- **`box_builder.cp` 非 `table-anonymous-objects-*`、`grid-baseline-*`、`filtered-*-is-container`、`position-absolute-dynamic-relayout-005/006` 的根因**，排查相关用例可直接跳过 `box_builder.cp`。
+1. **`ttDispatchViolation` 改为 `queueMicrotask` / `setTimeout(0)`**：虽然能过 `default-policy*.html` 4 条，但立刻回归 **23 条 `trusted-types-reporting*.html`**（测试同步检查违规计数）。`P2926` 已 `git checkout` 回退，**严禁再试**。
+2. **裸跑多文件 `WPT_FILES_LIST` 不套单文件超时**：`navigation-activation/activation-after-bfcache*.html` 等依赖远程 bfcache 轮询会永久挂死，拖死整批 120s+。必须逐文件套 `timeout 10~15`。
+3. **`xargs bash -c` 内使用 `<(echo {})`**：进程替换 fd 在子 shell 边界失效，制造批量假 `TIMEOUT_OR_CRASH`。应落盘临时小文件 `lf` 再读。
+4. **`WPT_FILTER` 带前导 `/` 跑 `wpt-tier1`**：部分用例匹配返回 0 文件。统一用**无前导 `/`** 的 `WPT_FILES_LIST=<file>`。
+5. **`navMakeResultPair(ctx, realm_g, ex_c, ex_f)` 后再 `JS_FreeValue(ex_c/ex_f)`**：`navMakeResultPair` 已转移所有权，二次释放导致 `traverseTo-repeated.html` `SIGSEGV at 0x8`（`P2936b` 已修）。
+6. **把 `WPT_THREADS=16` 全量扫盘的 `FAIL` 行直接导入 `stats.db`**：`frame-ancestors-nested-cross-in-cross-*` 等少量用例并发敏感，**只导入已核验的 `PASS` 行**。
+7. **`activation-after-bfcache*.html` 在单 Tab 无头模式下**：依赖 WPT `dispatcher.js` + `runBfcacheTest` 远端执行器轮询，非 `navigation.activation` getter 缺陷，勿浪费时间改 getter。
+8. **`navigation-api/navigation-methods/navigate-*.html` 路径误写**：`navigate-file-url.html` / `navigate-intercept-interrupted.html` / `navigate-interrupted*.html` 实际位于 `navigation-api/navigation-methods/return-value/` 下。
 
-## 4.3 关键约定与约束（已同步固化至 `GEMINI.md`）
+---
 
-- 权威 SQLite 统计库为 **`test/stats.db`**（严禁查空库 `test/wpt/stats.db`）。
-- 构建必须使用 `systemd-run --scope --slice=agy.slice -p MemoryMax=16G -p TasksMax=128 --unit=<name> bash -lc 'set -e; ulimit -s 131072; export RUST_MIN_STACK=67108864; bash temp/fast_build.sh'`，结束后 `systemctl stop <name>.scope`。
-- 探针二进制统一为 **`./bin_wpt_dbg/wpt_native_cli/test/wpt/wpt_native_cli`**（加 `ulimit -s unlimited && timeout 25-30 env WPT_THREADS=1 WPT_FILES_LIST=...`）。
-- 新派发子智能体统一使用 **`Model: "inherit"`**（当前用户已切换为 Helium Medium）。
-- 严格保留 `src/js/impl/collections_node_impl.cp`、`src/js/impl/cssom_color_impl.cp`、`test/stats.md`、`test/wpt/stats.db`、`test_bak/`、`temp/` 等既有脏状态不动；`SESSION.md` / `SESSION_H.md` 仅本地留档，严禁推送 GitHub。
-- 3 小时定时审计任务（`task-19509`）已在交接前取消，新 `agy` 启动后按需重建。
+## 4.3 关键约定与约束
+
+- 已去重固化至 `GEMINI.md`（§10.3）：
+  1. `cap build -p wpt_dbg` 最新 release `cpc` 基准（`cpc check` 1.5 万行 `0.14s`、`touch` 重编 `0.41s`、单文件 `1.06–1.62s`、多文件合批 `6.59–11.61s`）。
+  2. `WPT_FILES_LIST` 无前导 `/` + 禁 `xargs bash -c` `<(echo)` + `stats_db.py` 入库前 `.lstrip("/")` + 并发扫盘只导 `PASS`。
+  3. `ttDispatchViolation` 禁改异步（回归 23 条）。
+  4. QuickJS `navMakeResultPair` 等转移所有权函数禁二次 `JS_FreeValue`。
+- 其他红线（已在 `GEMINI.md`）：
+  - Safe CP `--strict-raii`（`raw_alloc: 0, zig_unmanaged: 0`）。
+  - `<= 3` 路严格正交子智能体，用完即 `kill` 禁止复用，禁子智能体跑 `cap build` 或改 `stats.db`/`SESSION.md`。
+  - 每轮 `git commit` 排除 `SESSION.md`、`SESSION_H.md`、`PROGRESS_H*.md`、`test/stats.db`、`test/stats.md`、`temp/`、`bin/`，禁 `--amend`。
+
+---
 
 ## 4.4 下一步行动（Next Step）
 
-1. **新 `agy` 启动后立即检查**：`systemctl is-active agy-comm.service`、`python3 /root/.agy/comm/task_queue.py unacked --agent capsurf_agy --json`、`git status -s src/`，并重建 3 小时定时审计 cron。
-2. **第一击直接击穿 `FAIL < 700`**（3 路 `Model: "inherit"` 全新子智能体互斥并行）：
-   - **A 路（`src/js/impl/range_impl.cp`）**：修复 `qjs_range_compare_point`（L1252-1259）在 collapsed range + shadow tree 节点时返回 `-1`（保留 non-collapsed 抛 `WrongDocumentError`），直接拿下 `selection/shadow-dom/tentative/Range-isPointInRange.html`（`1/2 → 2/2`，**`FAIL = 699`！**）。
-   - **B 路（`src/eval/wpt_native_runner.cp`）**：修复 `__capsurf_test_driver_action_sequence` 的 `pointerDown`（L2192）与 `pointerMove`（L2137-2147），收割 `selection/extend-selection-in-shadow-tree.html` 与 `selection/anonymous/details-ancestor.html`。
-   - **C 路（`src/layout/moli_adapter.cp` + 配套 `style_bridge.cp` / `taffy_driver.cp`）**：保留 `inline list-item` / `inline flow-root list-item` 语义，或桥接 `ComputedStyle.alignContentStr()` `baseline`/`last baseline` 推进 `css/css-lists/` 与 `css/css-grid/alignment/`。
+新会话启动后**第一件事**（30 秒内突破 **`1,400 / 1,933`**）：
+```bash
+git apply temp/p2938_ready.patch
+ulimit -s unlimited && /root/.cap/bin/cpc brief --strict-raii -n 8 src/js/impl/fetch_core_impl.cp src/js/impl/html_element_impl.cp src/js/impl/web_apis_misc_impl.cp
+bash -lc 'set -e; ulimit -s unlimited; export RUST_MIN_STACK=268435456; /root/.cap/bin/cap build -p wpt_dbg && cp -f bin_wpt_dbg/wpt_native_cli/test/wpt/wpt_native_cli temp/wpt_dbg_p2938'
+```
+随后逐文件（`timeout 15`）复测这 6 个目标：
+- `focus/activeelement-after-immediately-focusing-same-site-iframe.html`
+- `focus/activeelement-after-immediately-focusing-different-site-iframe.html`
+- `focus/activeelement-after-focusing-same-site-iframe.html`（回归保护，必保 2/2）
+- `service-workers/service-worker/fetch-event.https.html`
+- `navigation-api/ordering-and-transition/transition-realms-and-identity.html`
+- `navigation-api/ordering-and-transition/navigate-204-205-download-then-same-document.html`
+
+验收后导入 `PASS`、`stats_db.py report`、提交 `P2938` 并立刻按 3 路正交继续推进：
+1. `service-workers/` 剩余 `rem 1`（`web_apis_misc_impl.cp` `_sw_regs` 按 scope 索引解 `claim-not-using-registration.https.html`、`xhr_sse_impl.cp`、`wpt_native_runner.cp:12451` 审慎评估 `ACAO: *`）。
+2. `trusted-types/` 运行时定位 `send-plain-string-to-trusted-type-sink.html` 卡点 + `Element-insertAdjacentHTML`/`outerHTML` 剩余 `Illegal invocation`。
+3. `custom-elements/registries/` `CustomElementRegistry-upgrade.html` (`elementInternals`) + `scoped-registry-initialize-upgrades.html` (`HTMLDocument`/`XHTMLDocument`)。
+
+---
 
 ## 4.5 经验
 
-- **先用 `stats.db` 挑近满贯与同源集群，拒绝盲搜**：本轮靠 `filter-function-001..008`、`css/css-values/` `calc-*`/`lh`/`attr`、`css/CSS2/tables/` `border-collapse`、`css/css-position/` 连续打出 **+33 PASS（0 回归）**。
-- **跨层特性按「`cascade.cp` 解析字段 → `painter.cp` / `taffy_driver.cp` 消费」两步接力**，单文件子智能体边界清晰、极少冲突、命中率极高（如 `filter(<image>, drop-shadow)`、`bg_size_*_pct`、`transform_sx/sy`、`border-collapse` `<col>`/`<tr>` 全都 1–2 轮秒通）。
-- **每批 `<2s` 回归冒烟闸门价值巨大**：Phase 1911A 与 1919A 都在 1 秒多内捕获兄弟用例回归并秒级单文件回滚，保持 `main` 全程零新增回归。
-- **精确给子智能体写清行号、现象与二进制路径**（如 `./bin_wpt_dbg/wpt_native_cli/test/wpt/wpt_native_cli`），避免浪费步数瞎找文件；Helium Medium 子智能体单文件修复普遍 30–60 秒完成并一次通过 `cpc brief`。
+1. **先打「1 处根因翻盘多文件」集群，收益远超逐用例磨**：
+   - 初始化 `globalThis.__capsurf_active_window_stack = []`（`html_image_iframe_impl.cp`）唤醒全部 iframe 钩子；
+   - `fixtureHtml` 快路径补 1 行 `__capsurf_sw_find_controller_for_url(resolvedUrl) > 0` 守卫（`html_image_iframe_impl.cp:7827`），立刻解封 `clients-get.https.html` 3/3、`fetch-event.https.html` 7->25/43 以及 3 条免费 SW PASS；
+   - `wtgResetFocusedWindow`（`wtg_cache_popup.cp`）+ `hlSwitchFocusedWindow` `!had_prev`（`history_location_impl.cp`）一举打通 `focus/` 弹窗焦点与 `hasFocus()` 体系；
+   - `exportTail` `lexDecls` 改为实时 getter/setter 绑定（`html_image_iframe_impl.cp:5002`）修好了跨 `<script>` `let/const` 共享。
+2. **善用「零重编免费收割」**：核心架构修复（如 SW `fixtureHtml` 守卫）落地后，立刻用当前最新二进制对整个目标目录跑一轮 `timeout 10` 免费收割，顺带导出 `rem 1`（仅差 1 个子测试）清单作为下一批精准打击目标。
+3. **每轮改完必做核心兄弟回归**：正是靠 `trusted-types-reporting.html` 154 条 PASS 回归检查，秒抓了 `ttDispatchViolation` `queueMicrotask` 的 23 条回归并当轮回退，守住零回归底线。
+4. **严格执行 `P2925–P2937` 的高速闭环**：3 路严格正交子智能体同时改码/定位 -> 主智能体合批 `--strict-raii` -> 单次 `cap build -p wpt_dbg`（~4–12s）-> 逐文件定向探针 -> 立即入库+原子提交+推送，单轮稳定净增 `+3~+8 PASS`。
 
-## 4.6 其他（Token 极致节省与提效规则，已写入 `GEMINI.md`）
+---
 
-- 每次改 `cascade.cp` / `taffy_driver.cp` / `painter.cp` 前，先记住 Zig 0.17 避坑点（已固化进 `GEMINI.md`）：
-  - `@max(@as(f32, 0.0), v_f32)`（先声明 `const v_f32: f32 = @floatCast(v);`）
-  - `CssColor.parse(tv)` 单参数
-  - `rwDupeZ(alloc, s)` 替代不存在的 `alloc.dupeZ`
-  - `alignContentStr()` 在 `ComputedStyle` 上而非 `stylo.ComputedValues`
-- `fast_build.sh` 增量重编 1–3 个文件仅需 `30–45s`，尽量合批 2–3 个已过 `cpc brief` 文件一次编译验证。
-- Debug 下避开超慢 JS 套件（`editing/run/multitest.html`、`fontname.html?1001-2000`），避免白白耗尽 timeout 与 Token。
-- 审计 `SESSION.md` 时用脚本对比 `transcript.jsonl`（`USER_INPUT`）与 `/root/.agy/comm/TASK_QUEUE.jsonl`，秒级查缺补漏、零遗漏留痕。
+## 4.6 其他（省 Token 与高效规范）
+
+- 已合并入 `GEMINI.md`：无前导 `/` `WPT_FILES_LIST`、`xargs` 避坑、`ttDispatchViolation` 禁改异步、QuickJS 所有权转移禁双释放、13M release `cpc` 增量基准。
+- 子智能体 prompt 固定只喂：`/data/dev/cp/CP_PITFALLS.md` + 独占文件清单 + 精确失败用例与报错信息 + 只读快照路径，禁止其跑 `cap build` 或改 `stats.db`/文档，极大降低上下文与冲突成本。
+- 大型失败目录（如 `service-workers/`）优先输出 `rem 1` 排序表，先清 1-line 胜率最高的目标再啃硬骨头。

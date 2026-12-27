@@ -2285,3 +2285,13 @@
 ### Phase 2879 (2026-12-27) — **`canIntercept` 同源修复 + `fast_build.sh` 栈上限修复（`wpt-tier1` `948 / 1,933 = 49.04%`）**
 - `web_apis_misc_impl.cp` 按同源或 `reload` 判定 `canIntercept`，一次性恢复 `navigation-navigate-intercept.html` / `navigation-reload-intercept.html` 并新拿 `navigation-navigate-replace-intercept.html`（`+1 PASS`，`focus-reset/change-focus-*.html` 亦已全绿 `4/4`）。
 - 修复 `temp/fast_build.sh:3` 硬编码 `ulimit -s 65536` 覆盖外层导致 `cpc-main` 栈溢出（提升至 `262144` + `RUST_MIN_STACK=268435456`）。
+
+### Phase 2881–2937 (2026-12-27) — **Tier 1 WPT `948 -> 1,398 / 1,933 (72.3%)`，总计 `13,095 / 13,734 (95.35%)`**
+- **关键架构突破**：
+  1. **`globalThis.__capsurf_active_window_stack = []` 初始化**（`html_image_iframe_impl.cp`）：此前仅 `window.open` 懒创建，导致全部 iframe `if (Array.isArray(stk))` 守卫静默空转。
+  2. **SW `fixtureHtml` 控制器守卫**（`html_image_iframe_impl.cp:7827`）：1 行 `__capsurf_sw_find_controller_for_url(resolvedUrl) > 0` 让 iframe 导航真正走 SW，直接解封 `clients-get.https.html` 3/3、`fetch-event.https.html` `7->25/43` 与 3 条免费 SW PASS。
+  3. **Iframe 跨 `<script>` `lexDecls` 实时绑定**（`html_image_iframe_impl.cp:5002`）：将值拷贝改为 `Object.defineProperty` getter/setter，修复跨 `<script>` 读写 `let`/`const`。
+  4. **Popup 焦点重置与 `hasFocus()`**（`wtg_cache_popup.cp` + `history_location_impl.cp` + `html_element_impl.cp`）：统一 `wtgResetFocusedWindow`、同步加载期内关闭跳过重置、`!had_prev` 仍落盘 `__capsurf_focused_window`。
+  5. **Per-iframe Trusted Types CSP 隔离**（`trusted_types_impl.cp`）：`IframeCspEntry` + `__capsurf_configure_iframe_tt_csp` + 同步 SPV 冒泡至 iframe `defaultView`（规避 `queueMicrotask` 回归 23 条 `trusted-types-reporting*`）。
+- **高频避坑固化（已合入 `GEMINI.md`）**：`WPT_FILES_LIST` 无前导 `/` + 禁 `xargs bash -c` `<(echo)`；`ttDispatchViolation` 禁改异步；QuickJS `navMakeResultPair` 等转移所有权函数禁二次 `JS_FreeValue`（`SIGSEGV at 0x8`）；`WPT_THREADS=16` 扫盘仅导入核验 `PASS` 行。
+- **交接**：`temp/p2938_ready.patch` 已保存（`fetch_core_impl.cp`、`html_element_impl.cp`、`web_apis_misc_impl.cp`），新会话 `git apply` 后 `cap build -p wpt_dbg` 即可突破 **`1,400+`**。

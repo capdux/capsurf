@@ -3717,3 +3717,15 @@
 - [idb_impl.cp](file:///data/dev/capsurf/src/js/impl/idb_impl.cp#L3092-L3114)：`upgradeneeded` 后延迟 `"success"` 至微任务派发。
 - [performance_impl.cp](file:///data/dev/capsurf/src/js/impl/performance_impl.cp#L1057-L1062)：`navigation` 条目填充 `next_hop_protocol = "http/1.1"`（`nav2-test-attributes-values.html` 已越过 `nextHopProtocol` 检查）。
 - **回归门禁（`temp/wpt_dbg_p2879`, `WPT_THREADS=16`, `4.35s`）**：`72/72 = 1,525/1,525` 零回归；同时修复 `temp/fast_build.sh` 内 `ulimit -s 65536` → `262144` 防 `cpc-main` 栈溢出。
+
+## Phase 2881–2937 (2026-12-27) — **Tier 1 WPT 大跃进：`948 -> 1,398 / 1,933 (72.3%, +450 PASS)`，`IndexedDB` 442/442 满绿，总计 `13,095 / 13,734 (95.35%)`**
+- **构建提速（`505fabdb` / `4d97a6a2`）**：切至常驻增量 `cap build -p wpt_dbg`（`cap __zigd` + 13M release `cpc`：`cpc check` 1.5 万行 `0.14s`、`touch` 重编 `0.41s`、单文件 `1.06–1.62s`、多文件合批 `6.59–11.61s`），停用旧 `temp/fast_build.sh`。
+- **`IndexedDB/`（`442/442 = 100.0%`）**：修复 sandbox opaque `e.source`、`computeActiveWindowStorageKey`、`data:` worker origin 与 `noopener=false`（领先 Moli `+15`）。
+- **`navigation-api/`（`88 -> 336/443 = 75.8%`）**：`defer/tentative/` **9/9 (100%)**、`scroll-behavior/` **23/25**、`precommit-handler/` **15/18**、`navigation.activation` 跨文档与初始 `about:blank`、`currententrychange` `isTrusted`/异步、`updateCurrentEntry` clone/流拒绝、`docId`/`sameDocument`/`no-referrer` 3/3/`dispose`/`popstate`/`transition.to`/`reload`/`traverseTo-repeated`/`baseURI`/iframe realms。
+- **`service-workers/`（`23 -> 49/193 = 25.4%`）**：`fixtureHtml` 控制器守卫解封 `clients-get.https.html` **3/3**、`fetch-event-redirect.https.html` **56/56**、`clients-get-resultingClientId.https.html` **6/6**、`fetch-event-async-respond-with.https.html` **4/4**、`oninstall-script-error.https.html` **6/6**、`active`/`registration-basic`/`unregister` 全绿，`fetch-event.https.html` `7 -> 25/43`（`Blob`/`ReadableStream` 请求体、`Headers` 迭代器、`integrity`/`keepalive`/`bodyUsed`、`clientId`）。
+- **`trusted-types/`（`156/213 = 73.2%`）**：`trusted-types-reporting.html` **8/8**、`sourceFile`/`lineNumber`/`columnNumber` 栈解析、per-iframe TT CSP 隔离（`__capsurf_configure_iframe_tt_csp`）、iframe window SPV 冒泡。
+- **`custom-elements/`（`79/161 = 49.1%`）**：`ShadowRoot-init-customElementRegistry.html` **13/13**、`CustomElementRegistry-initialize.html` **13/13**、`Document-createElement.html` **10/10**、`upgrade.html` **5/5**、`cloneNode` scoped/null registry 保留、`createElementNS` 透传、禁止 scoped 污染全局 `upgraded_node_ids`。
+- **`focus/`（`8 -> 17/36 = 47.2%`）**：`focus-reset` **7/7 (100%)**、`hasfocus-{same,different}-site.html`、`focus-event-after-focusing-iframes.html`、`focus-event-after-iframe-gets-focus.html`、`activeelement-after-focusing-*-iframe*.html`、iframe 实时 `lexDecls` accessor 绑定。
+- **`navigation-timing/`（`34/39 = 87.2%`）**：补齐 `PerformanceNavigationTiming` 相对时序字段与 iframe 404 commit（`nav2-test-attributes-values.html`、`nav2-test-navigate-iframe.html` 全绿）。
+- **其他**：`content-security-policy/` `150/245 (61.2%)`、`resource-timing/` `51/77 (66.2%)`、`accessibility/` `57/57 (100%)`、`preload/` `27/27 (100%)`。
+- **交接状态**：`P2938` 三个已过 `--strict-raii` 补丁已存 `temp/p2938_ready.patch`，工作树保持干净 `HEAD = 748293cb`；详见 `PROGRESS.md`。

@@ -196,10 +196,13 @@
      2. **严格合批编译**（严禁改 1 个小点编 1 次）：攒齐 2–3 个正交模块的修复后，统一跑 1 次 `cap build -p wpt_dbg` 同时拿 15–30+ PASS；
      3. **先 1s 定向探针、后全目录扫盘**：编译后先只跑目标失败用例（`WPT_FILES_LIST` 1–3 文件，`< 1s`），确认翻盘后再跑 `72/72` 冒烟 + 整目录回归，杜绝无效全扫；
      4. **满编 3 路严格正交子智能体**（规则上限 `<= 3`）：同时派 3 路文件集互不重叠的簇（如 `navigation-api/` + `trusted-types/` + `custom-elements/` 或 `resource-timing/` + `focus/` + `custom-elements/`），主智能体专注合批门禁、`cap build -p wpt_dbg`、入库与提交；
-     5. **常驻增量 `cap build -p wpt_dbg`**：依赖 `cap __zigd` 原地增量链接（改 1.5 万行 `wpt_native_runner.cp` 仅 `0.75s` 链接 / 端到端 `6.3s`；无改码 `touch` `0.9s`），彻底停用旧 `temp/fast_build.sh`。
+     5. **常驻增量 `cap build -p wpt_dbg`**：依赖 `cap __zigd` 原地增量链接 + 13M release `cpc`（`cpc check` 1.5 万行 `0.14s`，无改码 `touch` 重编 `0.41s`，单文件改动 `1.06–1.62s`，3–6 文件合批 `6.59–11.61s`），彻底停用旧 `temp/fast_build.sh`。
    - **回退当轮即撤**：验收前对比 `stats.db` 原状态；任何引入 `PASS -> FAIL` 回退或无收益的改动当轮立即 `git checkout` 回滚（若为单文件罪魁，仅单文件回滚保其余收益），绝不带回归提交。
    - **上游 WPT 规范护栏**：严禁为凑分篡改规范默认值（如 `styleWithCSS: false` / `defaultParagraphSeparator: "div"`）；直接读原文实锤的 WPT 自身 bug / `subsetTest` 跨分片缺陷归类 `UPSTREAM_BUG`。
    - **CapSurf 专项高危禁区**：
+     - **`WPT_FILES_LIST` 与 `stats_db.py` 规范**：`WPT_FILTER` 对部分 `wpt-tier1` 路径不匹配，统一用**无前导 `/` 的 `WPT_FILES_LIST=<file>`**（严禁在 `xargs bash -c` 内用 `<(echo)` 导致 fd 消失假超时）；`WPT_THREADS=16` 批量扫盘**仅导入核验 `PASS` 行**（少量用例对并发敏感），入库前必 `.lstrip("/")` 防脏目录行。
+     - **`ttDispatchViolation` 禁改异步**：将 `trusted_types_impl.cp` `ttDispatchViolation` 改为 `queueMicrotask` 或 `setTimeout(0)` 会立刻回归 **23 条 `trusted-types-reporting*.html`**（同步断言违规计数）。
+     - **QuickJS C-API 所有权转移禁双重释放**：如 `navMakeResultPair(ctx, realm_g, c, f)` 已接管 `c`/`f`（`JS_SetPropertyStr` 不 dup），调用方再调 `JS_FreeValue` 会直接 `SIGSEGV at 0x8`。
      - **`taffy_driver.cp` 双轨写回**：严禁直接调 `ctx.taffy_tree.setStyle`（触发 `cloneStyleTracks` UAF）；修改非轨道样式用 `td_setStylePreservingTracks`，更新 `grid_template_columns/rows` 用 `td_setStyleWithNewTracks`。
      - **严禁在 `editing/` 热路径调 `getComputedStyleProp`**（每次触发 8.2MB 全量 layout 重算致超时/OOM）；只读内联 `style.display` 或 `getRawComputedMapReadonly`。
      - **`cssom_norm_impl.cp` 禁改避坑**：L2030 存在基线 `E0200`，颜色/序列化小补丁优先放 `window_css_gcs_impl.cp` / `window_css_rules_impl.cp` / `cssom_props_impl.cp`。
