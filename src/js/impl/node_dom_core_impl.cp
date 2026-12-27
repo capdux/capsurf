@@ -79,7 +79,7 @@ import {
     webidlDefineMethod,
 } from "../webidl_runtime.cp";
 import { ttRequireHtml, ttRequireScript } from "./trusted_types_impl.cp";
-import { recordResourceTiming, recordResourceTimingWithBlocking, recordResourceTimingWithSizes } from "./performance_impl.cp";
+import { recordResourceTimingForWindow, recordResourceTimingWithBlocking, recordResourceTimingWithSizes } from "./performance_impl.cp";
 
 @c {
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
@@ -1168,6 +1168,22 @@ fn ndcEvalCodeInSubframe(ctx: *JSContext, g: JSValue, win: JSValue, doc: JSValue
     return true;
 }
 
+fn ndcRecordScriptResourceTiming(ctx: *JSContext, node: JSValue, rt_s: []const u8) {
+    if (rt_s.len == 0) return;
+    let owner_win = jsUndefined();
+    const owner_doc = JS_GetPropertyStr(ctx, node, "ownerDocument");
+    if (owner_doc.tag == JS_TAG_OBJECT) {
+        owner_win = JS_GetPropertyStr(ctx, owner_doc, "defaultView");
+    }
+    JS_FreeValue(ctx, owner_doc);
+    if (owner_win.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, owner_win);
+        owner_win = JS_GetGlobalObject(ctx);
+    }
+    recordResourceTimingForWindow(ctx, owner_win, rt_s, "script", 0);
+    JS_FreeValue(ctx, owner_win);
+}
+
 @c fn qjs_ndc_fixture_script_load_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val; * = argc; * = argv; * = magic;
     const node = unsafe { func_data[0] };
@@ -1183,7 +1199,7 @@ fn ndcEvalCodeInSubframe(ctx: *JSContext, g: JSValue, win: JSValue, doc: JSValue
             const rt_alloc = std.heap.c_allocator;
             if (rt_s := jsValToAllocSlice(ctx, src_val, rt_alloc)) {
                 defer unsafe { rt_alloc.free(rt_s); }
-                if (rt_s.len > 0) recordResourceTiming(ctx, rt_s, "script");
+                if (rt_s.len > 0) ndcRecordScriptResourceTiming(ctx, node, rt_s);
             }
             let cb_args: [1]JSValue = [body_v];
             let fdata: [2]JSValue = [node, src_val];
@@ -1201,7 +1217,7 @@ fn ndcEvalCodeInSubframe(ctx: *JSContext, g: JSValue, win: JSValue, doc: JSValue
         const rt_alloc = std.heap.c_allocator;
         if (rt_s := jsValToAllocSlice(ctx, src_val, rt_alloc)) {
             defer unsafe { rt_alloc.free(rt_s); }
-            if (rt_s.len > 0) recordResourceTiming(ctx, rt_s, "script");
+            if (rt_s.len > 0) ndcRecordScriptResourceTiming(ctx, node, rt_s);
         }
     }
     const evt = createSimpleEvent(ctx, "error");
@@ -1664,13 +1680,55 @@ fn ndcScriptTextSink(ctx: *JSContext, node: JSValue): []const u8 {
                         if (doc_pi.tag == JS_TAG_OBJECT) {
                             const pb_map = JS_GetPropertyStr(ctx, doc_pi, "_capsurf_parser_blocking_links");
                             if (pb_map.tag == JS_TAG_OBJECT) {
-                                if (pb_key_z := ndcDupeZ(alloc, timing_url)) {
+                                const t_trim = std.mem.trim(u8, timing_url, " \t\r\n");
+                                if (pb_key_z := ndcDupeZ(alloc, t_trim)) {
                                     defer unsafe { alloc.free(pb_key_z); }
                                     const pb_val = JS_GetPropertyStr(ctx, pb_map, pb_key_z.ptr);
                                     if (jsToBool(ctx, pb_val)) {
                                         is_parser_inserted = true;
                                     }
                                     JS_FreeValue(ctx, pb_val);
+                                }
+                                if (!is_parser_inserted) {
+                                    const h_trim = std.mem.trim(u8, href_s, " \t\r\n");
+                                    if (h_trim.len > 0 && !std.mem.eql(u8, h_trim, t_trim)) {
+                                        if (pb_href_z := ndcDupeZ(alloc, h_trim)) {
+                                            defer unsafe { alloc.free(pb_href_z); }
+                                            const pb_val = JS_GetPropertyStr(ctx, pb_map, pb_href_z.ptr);
+                                            if (jsToBool(ctx, pb_val)) {
+                                                is_parser_inserted = true;
+                                            }
+                                            JS_FreeValue(ctx, pb_val);
+                                        }
+                                    }
+                                    if (!is_parser_inserted && h_trim.len > 0 && std.mem.indexOf(u8, h_trim, "://") == null && h_trim[0] != '/') {
+                                        const loc_pi = JS_GetPropertyStr(ctx, doc_pi, "location");
+                                        if (loc_pi.tag == JS_TAG_OBJECT) {
+                                            const lhref_v = JS_GetPropertyStr(ctx, loc_pi, "href");
+                                            if (lhref_s := jsValToAllocSlice(ctx, lhref_v, alloc)) {
+                                                defer unsafe { alloc.free(lhref_s); }
+                                                let base_part = lhref_s;
+                                                if (qi_b := std.mem.indexOfAny(u8, base_part, "?#")) base_part = base_part[0..qi_b];
+                                                if (sl_b := std.mem.lastIndexOfScalar(u8, base_part, '/')) {
+                                                    const dir_part = base_part[0 .. sl_b + 1];
+                                                    let res_buf: [2049]u8 = undefined;
+                                                    const total_len = dir_part.len + h_trim.len;
+                                                    if (total_len < res_buf.len) {
+                                                        @memcpy(res_buf[0..dir_part.len], dir_part);
+                                                        @memcpy(res_buf[dir_part.len..total_len], h_trim);
+                                                        res_buf[total_len] = 0;
+                                                        const pb_val = JS_GetPropertyStr(ctx, pb_map, res_buf[0..total_len :0].ptr);
+                                                        if (jsToBool(ctx, pb_val)) {
+                                                            is_parser_inserted = true;
+                                                        }
+                                                        JS_FreeValue(ctx, pb_val);
+                                                    }
+                                                }
+                                            }
+                                            JS_FreeValue(ctx, lhref_v);
+                                        }
+                                        JS_FreeValue(ctx, loc_pi);
+                                    }
                                 }
                             }
                             JS_FreeValue(ctx, pb_map);
@@ -1952,8 +2010,22 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                     defer JS_FreeValue(ctx, code_val);
 
                     if (!jsToBool(ctx, src_val) && !jsToBool(ctx, code_val)) {
-                        * = JS_SetPropertyStr(ctx, node, "_alreadyStarted", jsBool(false));
-                        return;
+                        let has_tt_default_pol = false;
+                        const g_tt = JS_GetGlobalObject(ctx);
+                        const tt_obj = unsafe { JS_GetPropertyStr(ctx, g_tt, "trustedTypes") };
+                        if (!jsIsException(tt_obj) && tt_obj.tag == JS_TAG_OBJECT && !jsIsNull(tt_obj)) {
+                            const dp_v = unsafe { JS_GetPropertyStr(ctx, tt_obj, "defaultPolicy") };
+                            if (!jsIsException(dp_v) && dp_v.tag == JS_TAG_OBJECT && !jsIsNull(dp_v)) {
+                                has_tt_default_pol = true;
+                            }
+                            if (jsIsException(dp_v)) clearExc(ctx) else JS_FreeValue(ctx, dp_v);
+                        }
+                        if (jsIsException(tt_obj)) clearExc(ctx) else JS_FreeValue(ctx, tt_obj);
+                        JS_FreeValue(ctx, g_tt);
+                        if (!has_tt_default_pol) {
+                            * = JS_SetPropertyStr(ctx, node, "_alreadyStarted", jsBool(false));
+                            return;
+                        }
                     }
                     if (!is_module && has_nomodule) return;
 
@@ -2059,9 +2131,44 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                         * = JS_SetPropertyStr(ctx, node, "_capsurf_script_executed", jsBool(true));
                         if (code_str := jsValToAllocSlice(ctx, code_val, alloc)) {
                             defer unsafe { alloc.free(code_str); }
-                            if (code_str.len > 0) {
-                                const g = JS_GetGlobalObject(ctx);
-                                defer JS_FreeValue(ctx, g);
+                            const g = JS_GetGlobalObject(ctx);
+                            defer JS_FreeValue(ctx, g);
+                            let doc = JS_GetPropertyStr(ctx, node, "ownerDocument");
+                            if (jsIsNull(doc) || jsIsUndefined(doc)) {
+                                JS_FreeValue(ctx, doc);
+                                doc = JS_GetPropertyStr(ctx, g, "document");
+                            }
+                            defer JS_FreeValue(ctx, doc);
+                            const has_doc = doc.tag == JS_TAG_OBJECT;
+                            let sub_dv = if (has_doc) JS_GetPropertyStr(ctx, doc, "defaultView") else jsUndefined();
+                            defer JS_FreeValue(ctx, sub_dv);
+                            const is_subframe = has_doc && sub_dv.tag == JS_TAG_OBJECT && !jsSameObj(sub_dv, g);
+                            const tt_trusted_v2 = JS_GetPropertyStr(ctx, node, "_capsurf_tt_script_trusted_text");
+                            let tt_is_trusted2 = false;
+                            if (!jsIsNull(tt_trusted_v2) && !jsIsUndefined(tt_trusted_v2)) {
+                                if (ts_exp2 := jsValToAllocSlice(ctx, tt_trusted_v2, alloc)) {
+                                    defer unsafe { alloc.free(ts_exp2); }
+                                    tt_is_trusted2 = std.mem.eql(u8, code_str, ts_exp2);
+                                }
+                            }
+                            JS_FreeValue(ctx, tt_trusted_v2);
+                            let tt_checked_code2 = JS_DupValue(ctx, code_val);
+                            let tt_blocked2 = false;
+                            if (!is_subframe && !tt_is_trusted2) {
+                                const req_r2 = ttRequireScript(ctx, code_val, ndcScriptTextSink(ctx, node));
+                                if (jsIsException(req_r2)) {
+                                    clearExc(ctx);
+                                    tt_blocked2 = true;
+                                } else {
+                                    JS_FreeValue(ctx, tt_checked_code2);
+                                    tt_checked_code2 = req_r2;
+                                }
+                            }
+                            defer JS_FreeValue(ctx, tt_checked_code2);
+                            const eff_code_str = if (is_subframe || tt_is_trusted2) code_str else (jsValToAllocSlice(ctx, tt_checked_code2, alloc) ?? code_str);
+                            const eff_need_free = !(is_subframe || tt_is_trusted2) && eff_code_str.ptr != code_str.ptr;
+                            defer if (eff_need_free) unsafe { alloc.free(eff_code_str); }
+                            if (!tt_blocked2 && eff_code_str.len > 0) {
                                 const csp_inl_fn = JS_GetPropertyStr(ctx, g, "__capsurf_native_check_script_csp");
                                 if (JS_IsFunction(ctx, csp_inl_fn)) {
                                     let n_val = JS_GetPropertyStr(ctx, node, "nonce");
@@ -2086,87 +2193,51 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                                     }
                                 }
                                 JS_FreeValue(ctx, csp_inl_fn);
-                                let doc = JS_GetPropertyStr(ctx, node, "ownerDocument");
-                                if (jsIsNull(doc) || jsIsUndefined(doc)) {
-                                    JS_FreeValue(ctx, doc);
-                                    doc = JS_GetPropertyStr(ctx, g, "document");
-                                }
-                                const has_doc = doc.tag == JS_TAG_OBJECT;
                                 const in_shadow = ndcIsInShadowTree(ctx, node);
                                 const prev_script = if (has_doc) JS_GetPropertyStr(ctx, doc, "_currentScript") else jsNull();
                                 if (has_doc) {
                                     * = JS_SetPropertyStr(ctx, doc, "_currentScript", if (in_shadow) jsNull() else JS_DupValue(ctx, node));
                                 }
-                                let sub_dv = if (has_doc) JS_GetPropertyStr(ctx, doc, "defaultView") else jsUndefined();
-                                const is_subframe = has_doc && sub_dv.tag == JS_TAG_OBJECT && !jsSameObj(sub_dv, g);
                                 if (is_subframe) {
                                     * = ndcEvalCodeInSubframe(ctx, g, sub_dv, doc, code_val);
                                 } else {
-                                    const tt_trusted_v2 = JS_GetPropertyStr(ctx, node, "_capsurf_tt_script_trusted_text");
-                                    let tt_is_trusted2 = false;
-                                    if (!jsIsNull(tt_trusted_v2) && !jsIsUndefined(tt_trusted_v2)) {
-                                        if (ts_exp2 := jsValToAllocSlice(ctx, tt_trusted_v2, alloc)) {
-                                            defer unsafe { alloc.free(ts_exp2); }
-                                            tt_is_trusted2 = std.mem.eql(u8, code_str, ts_exp2);
-                                        }
-                                    }
-                                    JS_FreeValue(ctx, tt_trusted_v2);
-                                    let tt_checked_code2 = JS_DupValue(ctx, code_val);
-                                    let tt_blocked2 = false;
-                                    if (!tt_is_trusted2) {
-                                        const req_r2 = ttRequireScript(ctx, code_val, ndcScriptTextSink(ctx, node));
-                                        if (jsIsException(req_r2)) {
-                                            clearExc(ctx);
-                                            tt_blocked2 = true;
-                                        } else {
-                                            JS_FreeValue(ctx, tt_checked_code2);
-                                            tt_checked_code2 = req_r2;
-                                        }
-                                    }
-                                    defer JS_FreeValue(ctx, tt_checked_code2);
-                                    if (!tt_blocked2) {
-                                        const eff_code_str = if (tt_is_trusted2) code_str else (jsValToAllocSlice(ctx, tt_checked_code2, alloc) ?? code_str);
-                                        const eff_need_free = !tt_is_trusted2 && eff_code_str.ptr != code_str.ptr;
-                                        defer if (eff_need_free) unsafe { alloc.free(eff_code_str); }
-                                        if (cs := ndcDupeZ(alloc, eff_code_str)) {
-                                    defer unsafe { alloc.free(cs); }
-                                    let is_mod_eval2 = false;
-                                    const mt_v2 = nodeGetAttr(ctx, node, "type");
-                                    if (!jsIsNull(mt_v2) && !jsIsUndefined(mt_v2)) {
-                                        if (mt_s2 := jsValToAllocSlice(ctx, mt_v2, alloc)) {
-                                            is_mod_eval2 = std.ascii.eqlIgnoreCase(trimAscii(mt_s2), "module");
-                                            unsafe { alloc.free(mt_s2); }
-                                        }
-                                    }
-                                    JS_FreeValue(ctx, mt_v2);
-                                    const ev_r = JS_Eval(ctx, cs.ptr, eff_code_str.len, if (is_mod_eval2) "<module>" else "<script>", if (is_mod_eval2) 1 else 0);
-                                    if (jsIsException(ev_r)) {
-                                        const exc = JS_GetException(ctx);
-                                        const rep_fn = JS_GetPropertyStr(ctx, g, "reportError");
-                                        if (JS_IsFunction(ctx, rep_fn)) {
-                                            let rargs: [1]JSValue = [exc];
-                                            const rr = unsafe { JS_Call(ctx, rep_fn, g, 1, @ptrCast(&rargs[0])) };
-                                            if (jsIsException(rr)) clearExc(ctx) else JS_FreeValue(ctx, rr);
-                                        } else {
-                                            const cons = JS_GetPropertyStr(ctx, g, "console");
-                                            const ce = JS_GetPropertyStr(ctx, cons, "error");
-                                            if (JS_IsFunction(ctx, ce)) {
-                                                let rargs: [1]JSValue = [exc];
-                                                const rr = unsafe { JS_Call(ctx, ce, cons, 1, @ptrCast(&rargs[0])) };
-                                                if (jsIsException(rr)) clearExc(ctx) else JS_FreeValue(ctx, rr);
+                                    if (cs := ndcDupeZ(alloc, eff_code_str)) {
+                                        defer unsafe { alloc.free(cs); }
+                                        let is_mod_eval2 = false;
+                                        const mt_v2 = nodeGetAttr(ctx, node, "type");
+                                        if (!jsIsNull(mt_v2) && !jsIsUndefined(mt_v2)) {
+                                            if (mt_s2 := jsValToAllocSlice(ctx, mt_v2, alloc)) {
+                                                is_mod_eval2 = std.ascii.eqlIgnoreCase(trimAscii(mt_s2), "module");
+                                                unsafe { alloc.free(mt_s2); }
                                             }
-                                            JS_FreeValue(ctx, ce);
-                                            JS_FreeValue(ctx, cons);
                                         }
-                                        JS_FreeValue(ctx, rep_fn);
-                                        JS_FreeValue(ctx, exc);
-                                    } else {
-                                        JS_FreeValue(ctx, ev_r);
+                                        JS_FreeValue(ctx, mt_v2);
+                                        const ev_r = JS_Eval(ctx, cs.ptr, eff_code_str.len, if (is_mod_eval2) "<module>" else "<script>", if (is_mod_eval2) 1 else 0);
+                                        if (jsIsException(ev_r)) {
+                                            const exc = JS_GetException(ctx);
+                                            const rep_fn = JS_GetPropertyStr(ctx, g, "reportError");
+                                            if (JS_IsFunction(ctx, rep_fn)) {
+                                                let rargs: [1]JSValue = [exc];
+                                                const rr = unsafe { JS_Call(ctx, rep_fn, g, 1, @ptrCast(&rargs[0])) };
+                                                if (jsIsException(rr)) clearExc(ctx) else JS_FreeValue(ctx, rr);
+                                            } else {
+                                                const cons = JS_GetPropertyStr(ctx, g, "console");
+                                                const ce = JS_GetPropertyStr(ctx, cons, "error");
+                                                if (JS_IsFunction(ctx, ce)) {
+                                                    let rargs: [1]JSValue = [exc];
+                                                    const rr = unsafe { JS_Call(ctx, ce, cons, 1, @ptrCast(&rargs[0])) };
+                                                    if (jsIsException(rr)) clearExc(ctx) else JS_FreeValue(ctx, rr);
+                                                }
+                                                JS_FreeValue(ctx, ce);
+                                                JS_FreeValue(ctx, cons);
+                                            }
+                                            JS_FreeValue(ctx, rep_fn);
+                                            JS_FreeValue(ctx, exc);
+                                        } else {
+                                            JS_FreeValue(ctx, ev_r);
+                                        }
                                     }
                                 }
-                                    }
-                                }
-                                JS_FreeValue(ctx, sub_dv);
                                 if (has_doc) {
                                     const cur = JS_GetPropertyStr(ctx, doc, "_currentScript");
                                     const eq = if (in_shadow) jsIsNull(cur) else jsSameObj(cur, node);
@@ -2176,7 +2247,6 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                                     }
                                 }
                                 JS_FreeValue(ctx, prev_script);
-                                JS_FreeValue(ctx, doc);
                             }
                         }
                     }

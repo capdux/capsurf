@@ -3974,3 +3974,15 @@
   - `wptUpgradeParserCustomElement` 降级后同步删除 `g.__capsurf_upgradedCustomNodeIds` 残留项（**`microtasks-and-constructors.html` 5/5 PASS**！`custom-elements/` 达 **`107/161 = 66.5%`**！）。
 - [performance_impl.cp](file:///data/dev/capsurf/src/js/impl/performance_impl.cp)：`syncNavTimingWorkerStart` 补充 `__capsurf_sw_find_controller_for_url(d.name)` 兜底。
 - **兄弟回归（6/6 全绿）**：`state-css-selector-shadow-dom` **3/3**、`postmessage` **5/5**、`unregister-controller` **3/3**、`fetch-event` **43/43**、`navigate-cross-document-event-order` **1/1**、`navigate-multiple-location` **1/1**。
+
+## Phase 2980-2981 (2026-12-28) — **🚀 `+4 PASS / 0 回归`！`wpt-tier1` 达 `1,631 / 1,933 (84.38%)`，总计 `13,328 / 13,734 (97.04%)`！**
+- [node_dom_core_impl.cp](file:///data/dev/capsurf/src/js/impl/node_dom_core_impl.cp) + [performance_impl.cp](file:///data/dev/capsurf/src/js/impl/performance_impl.cp)：内联空 `<script>` 在存在 `trustedTypes.defaultPolicy` 时继续走 `ttRequireScript`（**`trusted-types/script-enforcement-005.html` 2/4 -> 4/4 满绿**！`trusted-types/` 达 **`172/213 = 80.8%`**！）；`ndcRecordScriptResourceTiming` 改调 `recordResourceTimingForWindow` 并支持内存缓存 `transferSize = 0`；`pb_map` 多格式 URL 匹配。
+- [element_ext_impl.cp](file:///data/dev/capsurf/src/js/impl/element_ext_impl.cp) + [node_core_impl.cp](file:///data/dev/capsurf/src/js/impl/node_core_impl.cp) + [index_doc_ext_impl.cp](file:///data/dev/capsurf/src/js/impl/index_doc_ext_impl.cp)：
+  - `qjs_element_set_class_name` / `qjs_element_set_id` 补调 `extNotifyCeAttrChanged`（**`custom-elements/reactions/Node.html` 13/14 -> 14/14 满绿**！）；
+  - `qjs_nc_doc_import_node` 改用目标文档 `customElementRegistry` 并避免源 Realm 提前升级（**`custom-elements/upgrading/Document-importNode.html` 1/2 -> 2/2 满绿**！`custom-elements/` 达 **`109/161 = 67.7%`**！）；
+  - `qjs_de_doc_write_impl` / `qjs_de_doc_close` 同步 iframe `[id]` 命名全局属性（`Element-customElementRegistry-exceptions` 推进至 `expected undefined but got null`）。
+- [session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp) + [window_hit_pointer_impl.cp](file:///data/dev/capsurf/src/js/impl/window_hit_pointer_impl.cp) + [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp) + [wpt_native_runner.cp](file:///data/dev/capsurf/src/eval/wpt_native_runner.cp)：
+  - 打通 `clients.matchAll({ type: 'sharedworker' })` 全链路（`_wrapClient` / `matchAll` / `__capsurf_sw_host_match_all` / `whpSharedWorkerCtorFn` 记录 `client_id`/`url`/`controller_wid`）（**`service-workers/service-worker/clients-matchall-include-uncontrolled.https.html` 1/2 -> 2/2 满绿**！`service-workers/` 达 **`86/193 = 44.6%`**！）；
+  - `qjs_sw_reg_update` 改为异步 `swScheduleStateAdvance(..., 0)` 并增加 `js_capsurf_sw_host_dispatch_updatefound` 转发（`update.https.html` 突破 `promise did not settle` 推进至仅缺 `events_seen` 中 `updatefound`）；
+  - 新增 `/service-workers/service-worker/resources/fetch-access-control.py` 原生 mock handler。
+- **兄弟回归（5/5 全绿）**：`fetch-event` **43/43**、`postmessage` **5/5**、`unregister-controller` **3/3**、`state-css-selector` **10/10**、`navigate-meta-refresh` **1/1**。

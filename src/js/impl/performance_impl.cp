@@ -1152,13 +1152,50 @@ fn recordResourceTimingIntoPerf(
         }
         data.request_start = start_ms;
         data.response_start = now_ms;
+        let is_mem_cache_hit = false;
+        let ei: usize = 0;
+        while (ei < pdata.entries.len) : (ei += 1) {
+            if (prev := getResourcePtr(ctx, pdata.entries[ei])) {
+                if (std.mem.eql(u8, prev.entry_type, "resource") &&
+                    std.mem.eql(u8, prev.initiator_type, initiator_type) &&
+                    std.mem.eql(u8, prev.name, name)) {
+                    is_mem_cache_hit = true;
+                    break;
+                }
+            }
+        }
+        if (std.mem.eql(u8, initiator_type, "script")) {
+            let kbuf: [2049]u8 = undefined;
+            if (name.len < kbuf.len) {
+                @memcpy(kbuf[0..name.len], name);
+                kbuf[name.len] = 0;
+                const g_mc = JS_GetGlobalObject(ctx);
+                defer JS_FreeValue(ctx, g_mc);
+                let mc_map = unsafe { JS_GetPropertyStr(ctx, g_mc, "_capsurf_script_mem_cache") };
+                if (mc_map.tag != JS_TAG_OBJECT) {
+                    JS_FreeValue(ctx, mc_map);
+                    mc_map = JS_NewObject(ctx);
+                    * = unsafe { JS_SetPropertyStr(ctx, g_mc, "_capsurf_script_mem_cache", JS_DupValue(ctx, mc_map)) };
+                }
+                if (mc_map.tag == JS_TAG_OBJECT) {
+                    const prev_mc = unsafe { JS_GetPropertyStr(ctx, mc_map, kbuf[0..name.len :0].ptr) };
+                    if (jsToBool(ctx, prev_mc)) {
+                        is_mem_cache_hit = true;
+                    } else {
+                        * = unsafe { JS_SetPropertyStr(ctx, mc_map, kbuf[0..name.len :0].ptr, jsBool(true)) };
+                    }
+                    JS_FreeValue(ctx, prev_mc);
+                }
+                JS_FreeValue(ctx, mc_map);
+            }
+        }
         if (body_size > 0) {
             const size_f = @as(f64, @floatFromInt(body_size));
             data.encoded_body_size = size_f;
             data.decoded_body_size = size_f;
-            data.transfer_size = size_f + 300.0;
+            data.transfer_size = if (is_mem_cache_hit) 0.0 else size_f + 300.0;
         } else {
-            data.transfer_size = 300.0;
+            data.transfer_size = if (is_mem_cache_hit) 0.0 else 300.0;
         }
     }
     data.response_end = now_ms;

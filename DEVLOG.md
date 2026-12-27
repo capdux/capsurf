@@ -2445,3 +2445,9 @@
 - **`navigation-api/` +5 PASS（`397/443 = 89.6%`）**：`qjs_capsurf_nav_sync_history` 补 `navAbortOngoing`（`replaceState-inside-back-handler` 1/1）、meta refresh 纯延迟与 `NavigateEvent`（`navigate-meta-refresh` 1/1）、srcdoc `NavigateEvent`（`navigate-to-srcdoc` 1/1）+ 免费收割 2 项（`signal-abort-window-stop-in-onnavigate`、`navigation-back-cross-document-preventDefault`）。
 - **`custom-elements/` +4 PASS（`107/161 = 66.5%`）**：`has_anim_css` 补 `:state(` 退回 `rawmap`（`state-css-selector` 10/10、`state-css-selector-nth-of` 3/3）、改读 `"delegatesFocus"` getter（`disabled-delegatesFocus` 1/1）、`wptUpgradeParserCustomElement` 降级删除 `__capsurf_upgradedCustomNodeIds` 残留（`microtasks-and-constructors` 5/5）。
 - **6/6 核心回归全绿**（含 `state-css-selector-shadow-dom` 3/3、`postmessage` 5/5、`unregister-controller` 3/3、`fetch-event` 43/43）。
+
+### Phase 2980-2981 (2026-12-28) — **🚀 `+4 PASS / 0 回归`，`wpt-tier1` 达 `1,631 / 1,933 (84.38%)`，总计 `13,328 / 13,734 (97.04%)`！**
+- `trusted-types/script-enforcement-005.html` **4/4 PASS**（`node_dom_core_impl.cp:2012` 在存在 `defaultPolicy` 时跳过空脚本早退）。
+- `custom-elements/reactions/Node.html` **14/14 PASS**（`set_class_name`/`set_id` 补调 `extNotifyCeAttrChanged`）+ `upgrading/Document-importNode.html` **2/2 PASS**（目标文档 `customElementRegistry` 隔离导入升级）。
+- `service-workers/service-worker/clients-matchall-include-uncontrolled.https.html` **2/2 PASS**（SharedWorker 全链路 `clients.matchAll` 打通）；`update.https.html` 突破 `promise did not settle`；新增 `fetch-access-control.py` 原生 mock handler。
+- **5/5 核心回归全绿**。

@@ -3866,6 +3866,8 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     defer JS_FreeValue(ctx, ws);
     if (whpIsObj(ws)) {
         unsafe { * = JS_SetPropertyStr(ctx, ws, "is_shared", jsBool(true)); }
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
         // Partition SharedWorker registration key by (StorageKey, url, name)
         {
             let arena_sk = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -3877,6 +3879,40 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
             const pk_s = whpToStr(ctx, alloc_sk, pk_v);
             const hu_s = whpToStr(ctx, alloc_sk, hu_v);
             const wn_s = whpToStr(ctx, alloc_sk, wn_v);
+            const wstate_sw = unsafe { func_data[0] };
+            // Record unique client_id, absolute url, and matching SW controller_wid
+            const next_cid_v = unsafe { JS_GetPropertyStr(ctx, wstate_sw, "next_shared_cid") };
+            let cid_num: i32 = 1;
+            if (!jsIsException(next_cid_v) && !jsIsUndefined(next_cid_v) && !jsIsNull(next_cid_v)) {
+                * = JS_ToInt32(ctx, &cid_num, next_cid_v);
+                if (cid_num <= 0) cid_num = 1;
+            } else if (jsIsException(next_cid_v)) {
+                whpClearExc(ctx);
+            }
+            JS_FreeValue(ctx, next_cid_v);
+            unsafe { * = JS_SetPropertyStr(ctx, wstate_sw, "next_shared_cid", jsInt(cid_num + 1)); }
+            const cid_s = std.fmt.allocPrint(alloc_sk, "sw-shared-{d}", .{ cid_num }) catch "sw-shared-1";
+            unsafe {
+                * = JS_SetPropertyStr(ctx, ws, "client_id", jsNewString(ctx, cid_s));
+                * = JS_SetPropertyStr(ctx, ws, "url", JS_DupValue(ctx, hu_v));
+            }
+            let ctrl_wid: i32 = 0;
+            const find_ctrl_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_find_controller_for_url") };
+            if (JS_IsFunction(ctx, find_ctrl_fn)) {
+                const cargs_sw: [1]JSValue = [ hu_v ];
+                const cr_v = unsafe { JS_Call(ctx, find_ctrl_fn, global, 1, @ptrCast(&cargs_sw[0])) };
+                if (jsIsException(cr_v)) {
+                    whpClearExc(ctx);
+                } else {
+                    * = JS_ToInt32(ctx, &ctrl_wid, cr_v);
+                    JS_FreeValue(ctx, cr_v);
+                }
+            } else if (jsIsException(find_ctrl_fn)) {
+                whpClearExc(ctx);
+            }
+            JS_FreeValue(ctx, find_ctrl_fn);
+            unsafe { * = JS_SetPropertyStr(ctx, ws, "controller_wid", jsInt(ctrl_wid)); }
+
             JS_FreeValue(ctx, pk_v);
             JS_FreeValue(ctx, hu_v);
             JS_FreeValue(ctx, wn_v);
@@ -3884,7 +3920,6 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
             if (sk_s.len > 0) {
                 const sk_js = jsNewString(ctx, sk_s);
                 unsafe { * = JS_SetPropertyStr(ctx, ws, "shared_key", JS_DupValue(ctx, sk_js)); }
-                const wstate_sw = unsafe { func_data[0] };
                 const sw_map = unsafe { JS_GetPropertyStr(ctx, wstate_sw, "shared_workers") };
                 if (whpIsObj(sw_map)) {
                     const sk_atom = JS_ValueToAtom(ctx, sk_js);
@@ -3895,8 +3930,6 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
                 JS_FreeValue(ctx, sk_js);
             }
         }
-        const global = JS_GetGlobalObject(ctx);
-        defer JS_FreeValue(ctx, global);
         const mc_ctor = unsafe { JS_GetPropertyStr(ctx, global, "MessageChannel") };
         if (JS_IsFunction(ctx, mc_ctor)) {
             let empty: [0]JSValue = [];

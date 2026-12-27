@@ -2186,6 +2186,72 @@ fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
     return JS_DupValue(ctx, this_val);
 }
 
+fn deSyncIframeNamedGlobals(ctx: *JSContext, doc: JSValue) {
+    if (!deIsObj(doc)) return;
+    const iframe_el = JS_GetPropertyStr(ctx, doc, "_iframeElement");
+    defer JS_FreeValue(ctx, iframe_el);
+    if (!deIsObj(iframe_el)) return;
+    const nwin = JS_GetPropertyStr(ctx, iframe_el, "_contentWindow");
+    defer JS_FreeValue(ctx, nwin);
+    if (!deIsObj(nwin)) return;
+
+    const qsa = JS_GetPropertyStr(ctx, doc, "querySelectorAll");
+    defer JS_FreeValue(ctx, qsa);
+    if (!JS_IsFunction(ctx, qsa)) return;
+
+    const sel = jsNewString(ctx, "[id], embed[name], form[name], iframe[name], img[name], object[name]");
+    defer JS_FreeValue(ctx, sel);
+    let qargs: [1]JSValue = [sel];
+    const named_els = deClearException(ctx, JS_Call(ctx, qsa, doc, 1, &qargs));
+    defer JS_FreeValue(ctx, named_els);
+    if (!deIsObj(named_els)) return;
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const obj_ctor = JS_GetPropertyStr(ctx, global, "Object");
+    defer JS_FreeValue(ctx, obj_ctor);
+    const obj_proto = JS_GetPropertyStr(ctx, obj_ctor, "prototype");
+    defer JS_FreeValue(ctx, obj_proto);
+    const hop = JS_GetPropertyStr(ctx, obj_proto, "hasOwnProperty");
+    defer JS_FreeValue(ctx, hop);
+    const has_hop = JS_IsFunction(ctx, hop);
+
+    const len = deGetArrayLen(ctx, named_els);
+    let i: i32 = 0;
+    while (i < len) : (i += 1) {
+        const el = JS_GetPropertyUint32(ctx, named_els, @as(u32, @intCast(i)));
+        if (deIsObj(el)) {
+            const get_attr = JS_GetPropertyStr(ctx, el, "getAttribute");
+            if (JS_IsFunction(ctx, get_attr)) {
+                const id_k = jsNewString(ctx, "id");
+                let ia: [1]JSValue = [id_k];
+                const id_v = deClearException(ctx, JS_Call(ctx, get_attr, el, 1, &ia));
+                JS_FreeValue(ctx, id_k);
+                if (id_v.tag == JS_TAG_STRING) {
+                    let id_len: usize = 0;
+                    const id_cs = JS_ToCStringLen2(ctx, &id_len, id_v, 0);
+                    if (id_cs != null && id_len > 0) {
+                        let exists = false;
+                        if (has_hop) {
+                            let hargs: [1]JSValue = [id_v];
+                            const hr = deClearException(ctx, JS_Call(ctx, hop, nwin, 1, &hargs));
+                            exists = jsToBool(ctx, hr);
+                            JS_FreeValue(ctx, hr);
+                        }
+                        if (!exists) {
+                            * = JS_SetPropertyStr(ctx, nwin, unsafe { id_cs.? }, JS_DupValue(ctx, el));
+                        }
+                    }
+                    if (id_cs != null) JS_FreeCString(ctx, id_cs);
+                }
+                JS_FreeValue(ctx, id_v);
+            }
+            JS_FreeValue(ctx, get_attr);
+        }
+        JS_FreeValue(ctx, el);
+    }
+}
+
 @c fn qjs_de_doc_close(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -2207,8 +2273,11 @@ fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
     }
     const orig = unsafe { func_data[0] };
     if (JS_IsFunction(ctx, orig)) {
-        return JS_Call(ctx, orig, this_val, argc, argv);
+        const ret = JS_Call(ctx, orig, this_val, argc, argv);
+        if (!jsIsException(ret)) deSyncIframeNamedGlobals(ctx, this_val);
+        return ret;
     }
+    deSyncIframeNamedGlobals(ctx, this_val);
     return jsUndefined();
 }
 
@@ -3302,6 +3371,7 @@ fn deInsertParsedNode(ctx: *JSContext, parent: JSValue, before: JSValue, node: J
             }
             JS_FreeValue(ctx, ce);
         }
+        deSyncIframeNamedGlobals(ctx, this_val);
     }
     return jsUndefined();
 }

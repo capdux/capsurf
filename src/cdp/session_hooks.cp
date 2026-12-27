@@ -1782,6 +1782,7 @@ pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_post", js_capsurf_bc_post, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_close", js_capsurf_bc_close, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_fetch", js_capsurf_sw_host_fetch, 6);
+    defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_dispatch_updatefound", js_capsurf_sw_host_dispatch_updatefound, 1);
 }
 
 pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
@@ -4167,8 +4168,10 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        c.url = String(info.url || '');\n" ++
     "        c.type = info.type || 'window';\n" ++
     "        c.frameType = info.frameType || 'top-level';\n" ++
-    "        c.visibilityState = info.visibilityState || 'visible';\n" ++
-    "        c.focused = Boolean(info.focused);\n" ++
+    "        if (c.type === 'window') {\n" ++
+    "          c.visibilityState = info.visibilityState || 'visible';\n" ++
+    "          c.focused = Boolean(info.focused);\n" ++
+    "        }\n" ++
     "        c.lifecycleState = info.lifecycleState || 'active';\n" ++
     "        c.postMessage = function(msg, transferOrOpts) {\n" ++
     "          if (arguments.length === 0) throw new TypeError(\"Failed to execute 'postMessage' on 'Client': 1 argument required, but only 0 present.\");\n" ++
@@ -4274,7 +4277,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        matchAll: function(opts) {\n" ++
     "          var inc = Boolean(opts && opts.includeUncontrolled);\n" ++
     "          var tp = (opts && opts.type !== undefined) ? String(opts.type) : 'window';\n" ++
-    "          if (tp !== 'window' && tp !== 'all') return Promise.resolve([]);\n" ++
+    "          if (tp !== 'window' && tp !== 'sharedworker' && tp !== 'all') return Promise.resolve([]);\n" ++
     "          if (typeof g.__capsurf_sw_clients_match_all !== 'function') return Promise.resolve([]);\n" ++
     "          var raw = g.__capsurf_sw_clients_match_all(_workerId, _swScope, inc ? 1 : 0, tp);\n" ++
     "          if (!raw || typeof raw !== 'string') return Promise.resolve([]);\n" ++
@@ -5102,33 +5105,54 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    return (g.location && g.location.origin) ? String(g.location.origin) : 'null';\n" ++
     "  }\n" ++
     "  g.__capsurf_sw_host_match_all = function(wid, swScope, includeUncontrolled, typeFilter) {\n" ++
-    "    if (typeFilter && typeFilter !== 'window' && typeFilter !== 'all') return '[]';\n" ++
+    "    var tf = typeFilter || 'window';\n" ++
+    "    if (tf !== 'window' && tf !== 'sharedworker' && tf !== 'all') return '[]';\n" ++
     "    var swOrig = _swOrigin(wid, swScope);\n" ++
     "    var found = _findSwReg(wid);\n" ++
     "    var effScope = swScope || (found ? found.scope : '');\n" ++
-    "    var wins = _collectWindows(g);\n" ++
-    "    var matched = [];\n" ++
-    "    for (var i = 0; i < wins.length; i++) {\n" ++
-    "      var entry = wins[i];\n" ++
-    "      var w = entry.win;\n" ++
-    "      var url = _entryUrl(entry);\n" ++
-    "      if (swOrig !== 'null' && _originOf(url) !== swOrig) continue;\n" ++
-    "      if (!includeUncontrolled) {\n" ++
-    "        var isActiveForReg = Boolean(found && found.reg && found.reg.active && found.reg.active._sw_worker_id === wid);\n" ++
-    "        var cwid = w.__capsurf_sw_controller_wid || 0;\n" ++
-    "        var isCtrl = (cwid === wid) || (isActiveForReg && cwid === 0 && effScope && url.indexOf(effScope) === 0);\n" ++
-    "        if (!isCtrl) continue;\n" ++
-    "      }\n" ++
-    "      matched.push(entry);\n" ++
-    "    }\n" ++
-    "    matched.sort(function(a, b) {\n" ++
-    "      var fa = a.win.__capsurf_sw_focus_seq || 0;\n" ++
-    "      var fb = b.win.__capsurf_sw_focus_seq || 0;\n" ++
-    "      if (fa !== fb) return fb - fa;\n" ++
-    "      return a.order - b.order;\n" ++
-    "    });\n" ++
     "    var out = [];\n" ++
-    "    for (var j = 0; j < matched.length; j++) out.push(_winInfo(matched[j]));\n" ++
+    "    if (tf === 'window' || tf === 'all') {\n" ++
+    "      var wins = _collectWindows(g);\n" ++
+    "      var matched = [];\n" ++
+    "      for (var i = 0; i < wins.length; i++) {\n" ++
+    "        var entry = wins[i];\n" ++
+    "        var w = entry.win;\n" ++
+    "        var url = _entryUrl(entry);\n" ++
+    "        if (swOrig !== 'null' && _originOf(url) !== swOrig) continue;\n" ++
+    "        if (!includeUncontrolled) {\n" ++
+    "          var isActiveForReg = Boolean(found && found.reg && found.reg.active && found.reg.active._sw_worker_id === wid);\n" ++
+    "          var cwid = w.__capsurf_sw_controller_wid || 0;\n" ++
+    "          var isCtrl = (cwid === wid) || (isActiveForReg && cwid === 0 && effScope && url.indexOf(effScope) === 0);\n" ++
+    "          if (!isCtrl) continue;\n" ++
+    "        }\n" ++
+    "        matched.push(entry);\n" ++
+    "      }\n" ++
+    "      matched.sort(function(a, b) {\n" ++
+    "        var fa = a.win.__capsurf_sw_focus_seq || 0;\n" ++
+    "        var fb = b.win.__capsurf_sw_focus_seq || 0;\n" ++
+    "        if (fa !== fb) return fb - fa;\n" ++
+    "        return a.order - b.order;\n" ++
+    "      });\n" ++
+    "      for (var j = 0; j < matched.length; j++) out.push(_winInfo(matched[j]));\n" ++
+    "    }\n" ++
+    "    if (tf === 'sharedworker' || tf === 'all') {\n" ++
+    "      var swMap = g.__capsurf_worker_state && g.__capsurf_worker_state.shared_workers;\n" ++
+    "      if (swMap && typeof swMap === 'object') {\n" ++
+    "        var sks = Object.keys(swMap);\n" ++
+    "        for (var si = 0; si < sks.length; si++) {\n" ++
+    "          var swEntry = swMap[sks[si]];\n" ++
+    "          if (!swEntry || swEntry.done) continue;\n" ++
+    "          var swUrl = String(swEntry.url || swEntry.href || '');\n" ++
+    "          if (swOrig !== 'null' && _originOf(swUrl) !== swOrig) continue;\n" ++
+    "          if (!includeUncontrolled) {\n" ++
+    "            var swCtrlWid = swEntry.controller_wid || 0;\n" ++
+    "            if (swCtrlWid !== wid) continue;\n" ++
+    "          }\n" ++
+    "          var swCid = String(swEntry.client_id || ('sw-shared-' + (swEntry.id || si)));\n" ++
+    "          out.push({ id: swCid, url: swUrl, frameType: 'none', type: 'sharedworker', lifecycleState: 'active' });\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
     "    return JSON.stringify(out);\n" ++
     "  };\n" ++
     "  function _effectiveWinOrigin(entry, url) {\n" ++
@@ -5693,6 +5717,45 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
         JS_FreeValue(creator_ctx, exc);
     }
     JS_FreeValue(creator_ctx, r);
+    return jsUndefined();
+}
+
+@c fn js_capsurf_sw_host_dispatch_updatefound(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    let wid: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+    if (wid <= 0) return jsUndefined();
+    const w_ctx = getWorkerJsContext(@as(u32, @intCast(wid))) orelse return jsUndefined();
+    const wg = JS_GetGlobalObject(w_ctx);
+    defer JS_FreeValue(w_ctx, wg);
+    const reg_obj = unsafe { JS_GetPropertyStr(w_ctx, wg, "registration") };
+    defer JS_FreeValue(w_ctx, reg_obj);
+    if (reg_obj.tag != JS_TAG_OBJECT || jsIsNull(reg_obj)) return jsUndefined();
+    const disp_fn = unsafe { JS_GetPropertyStr(w_ctx, reg_obj, "dispatchEvent") };
+    defer JS_FreeValue(w_ctx, disp_fn);
+    if (!JS_IsFunction(w_ctx, disp_fn)) return jsUndefined();
+    let ev_val = JS_NewObject(w_ctx);
+    unsafe { * = JS_SetPropertyStr(w_ctx, ev_val, "type", jsNewString(w_ctx, "updatefound")); }
+    const make_ev_code = "(typeof Event === 'function') ? new Event('updatefound') : { type: 'updatefound' }";
+    const ev_eval = JS_Eval(w_ctx, make_ev_code.ptr, make_ev_code.len, "<sw-updatefound>", 0);
+    if (jsIsException(ev_eval)) {
+        const exc = JS_GetException(w_ctx);
+        JS_FreeValue(w_ctx, exc);
+    } else if (ev_eval.tag == JS_TAG_OBJECT && !jsIsNull(ev_eval)) {
+        JS_FreeValue(w_ctx, ev_val);
+        ev_val = ev_eval;
+    } else {
+        JS_FreeValue(w_ctx, ev_eval);
+    }
+    let dargs: [1]JSValue = [ev_val];
+    const dr = unsafe { JS_Call(w_ctx, disp_fn, reg_obj, 1, @ptrCast(&dargs[0])) };
+    if (jsIsException(dr)) {
+        const exc2 = JS_GetException(w_ctx);
+        JS_FreeValue(w_ctx, exc2);
+    }
+    JS_FreeValue(w_ctx, dr);
+    JS_FreeValue(w_ctx, ev_val);
     return jsUndefined();
 }
 

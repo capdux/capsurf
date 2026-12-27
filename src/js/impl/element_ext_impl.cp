@@ -2928,6 +2928,21 @@ fn extNotifyAttrMutation(ctx: *JSContext, el: JSValue, attr_name: []const u8, ol
     JS_FreeValue(ctx, rec);
 }
 
+fn extNotifyCeAttrChanged(ctx: *JSContext, el: JSValue, attr_name: []const u8, old_val: JSValue, new_val: JSValue) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const fn_val = JS_GetPropertyStr(ctx, global, "notifyCustomElementAttributeChanged");
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return;
+    const name_js = jsNewString(ctx, attr_name);
+    defer JS_FreeValue(ctx, name_js);
+    const ns_js = jsNull();
+    let args: [5]JSValue = [el, name_js, old_val, new_val, ns_js];
+    const r = unsafe { JS_Call(ctx, fn_val, global, 5, @ptrCast(&args[0])) };
+    if (jsIsException(r)) extClearExc(ctx);
+    JS_FreeValue(ctx, r);
+}
+
 @c fn qjs_element_get_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -2956,6 +2971,7 @@ fn extNotifyAttrMutation(ctx: *JSContext, el: JSValue, attr_name: []const u8, ol
     defer JS_FreeValue(ctx, str_val);
     extSyncAttrEntry(ctx, st, this_val, "id", str_val, false);
     extNotifyAttrMutation(ctx, this_val, "id", old_val);
+    extNotifyCeAttrChanged(ctx, this_val, "id", old_val, str_val);
 
     const ic = JS_GetPropertyStr(ctx, this_val, "isConnected");
     const is_conn = extIsTruthy(ctx, ic);
@@ -3112,6 +3128,7 @@ fn extNotifyAttrMutation(ctx: *JSContext, el: JSValue, attr_name: []const u8, ol
     defer JS_FreeValue(ctx, str_val);
     extSyncAttrEntry(ctx, st, this_val, "class", str_val, false);
     extNotifyAttrMutation(ctx, this_val, "class", old_val);
+    extNotifyCeAttrChanged(ctx, this_val, "class", old_val, str_val);
 
     const ncs = extCallGlobal1(ctx, "__capsurf_notifyCssStyleChange", this_val);
     if (jsIsException(ncs)) extClearExc(ctx);

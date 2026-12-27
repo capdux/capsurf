@@ -5866,6 +5866,120 @@ fn ncSetOwnerDocRec(ctx: *JSContext, g: JSValue, n: JSValue, target_doc: JSValue
     }
 }
 
+fn ncGetDocCustomElementRegistry(ctx: *JSContext, g: JSValue, doc: JSValue): JSValue {
+    if (doc.tag == JS_TAG_OBJECT && !jsIsNull(doc)) {
+        const cer = JS_GetPropertyStr(ctx, doc, "customElementRegistry");
+        if (!jsIsException(cer) && cer.tag == JS_TAG_OBJECT && !jsIsNull(cer)) return cer;
+        if (jsIsException(cer)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, cer);
+
+        const dv = JS_GetPropertyStr(ctx, doc, "defaultView");
+        if (!jsIsException(dv) && dv.tag == JS_TAG_OBJECT && !jsIsNull(dv)) {
+            const dce = JS_GetPropertyStr(ctx, dv, "customElements");
+            JS_FreeValue(ctx, dv);
+            if (!jsIsException(dce) && dce.tag == JS_TAG_OBJECT && !jsIsNull(dce)) return dce;
+            if (jsIsException(dce)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, dce);
+        } else {
+            if (jsIsException(dv)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, dv);
+        }
+    }
+    return JS_GetPropertyStr(ctx, g, "customElements");
+}
+
+fn ncImportElementWithTargetDoc(ctx: *JSContext, g: JSValue, target_doc: JSValue, target_ce: JSValue, node: JSValue, deep: bool): JSValue {
+    const alloc = std.heap.c_allocator;
+    const ns = JS_GetPropertyStr(ctx, node, "namespaceURI");
+    defer JS_FreeValue(ctx, ns);
+    const ns_str_ob = jsStringOrEmpty(ctx, ns, alloc);
+    const ns_str = ns_str_ob.asSlice();
+    const is_html_ns = jsIsNull(ns) || (ns.tag == JS_TAG_STRING && (ns_str.len == 0 || std.mem.eql(u8, ns_str, "http://www.w3.org/1999/xhtml")));
+    if (!is_html_ns) return jsUndefined();
+
+    const pfx_v = JS_GetPropertyStr(ctx, node, "prefix");
+    defer JS_FreeValue(ctx, pfx_v);
+    const pfx_ob = jsStringOrEmpty(ctx, pfx_v, alloc);
+    if (pfx_ob.asSlice().len > 0) return jsUndefined();
+
+    const loc_v = JS_GetPropertyStr(ctx, node, "localName");
+    defer JS_FreeValue(ctx, loc_v);
+    const loc_ob = jsStringOrEmpty(ctx, loc_v, alloc);
+    const loc_s = loc_ob.asSlice();
+    for (ch of loc_s) {
+        if (ch >= 'A' && ch <= 'Z') return jsUndefined();
+    }
+
+    const tag_opt = getLowerTagName(ctx, node, alloc);
+    const tag_val = if (t := tag_opt) jsNewString(ctx, t) else if (loc_v.tag == JS_TAG_STRING && loc_s.len > 0) JS_DupValue(ctx, loc_v) else return jsUndefined();
+    defer JS_FreeValue(ctx, tag_val);
+
+    // Create with null registry first so the source realm's registry cannot upgrade prematurely.
+    const ce_opts = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, ce_opts, "customElementRegistry", jsNull());
+    const cloned = callMethod2(ctx, target_doc, "createElement", tag_val, ce_opts);
+    JS_FreeValue(ctx, ce_opts);
+    if (jsIsException(cloned)) return cloned;
+    if (cloned.tag != JS_TAG_OBJECT || jsIsNull(cloned)) {
+        JS_FreeValue(ctx, cloned);
+        return jsUndefined();
+    }
+
+    // Copy attributes.
+    const attrs = JS_GetPropertyStr(ctx, node, "attributes");
+    const alen = getArrayLength(ctx, attrs);
+    let ai: i32 = 0;
+    while (ai < alen) : (ai += 1) {
+        const at = JS_GetPropertyUint32(ctx, attrs, @as(u32, @intCast(ai)));
+        const aname = JS_GetPropertyStr(ctx, at, "name");
+        const aval = JS_GetPropertyStr(ctx, at, "value");
+        const attr_ns = JS_GetPropertyStr(ctx, at, "namespaceURI");
+        const attr_ns_ob = jsStringOrEmpty(ctx, attr_ns, alloc);
+        if (attr_ns.tag == JS_TAG_STRING && attr_ns_ob.asSlice().len > 0) {
+            const sr = callMethod3(ctx, cloned, "setAttributeNS", attr_ns, aname, aval);
+            if (jsIsException(sr)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, sr);
+        } else {
+            const sr = callMethod2(ctx, cloned, "setAttribute", aname, aval);
+            if (jsIsException(sr)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, sr);
+        }
+        JS_FreeValue(ctx, attr_ns);
+        JS_FreeValue(ctx, aname);
+        JS_FreeValue(ctx, aval);
+        JS_FreeValue(ctx, at);
+    }
+    JS_FreeValue(ctx, attrs);
+
+    if (deep) {
+        const kids = ensureChildren(ctx, node);
+        const klen = getArrayLength(ctx, kids);
+        let ki: i32 = 0;
+        while (ki < klen) : (ki += 1) {
+            const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(ki)));
+            const ck = callMethod2(ctx, target_doc, "importNode", k, jsBool(true));
+            JS_FreeValue(ctx, k);
+            if (jsIsException(ck)) {
+                JS_FreeValue(ctx, kids);
+                JS_FreeValue(ctx, cloned);
+                return ck;
+            }
+            let aargs: [1]JSValue = [ck];
+            const ar = qjs_node_append_child(ctx, cloned, 1, unsafe { @ptrCast(&aargs[0]) });
+            JS_FreeValue(ctx, ck);
+            if (jsIsException(ar)) {
+                JS_FreeValue(ctx, kids);
+                JS_FreeValue(ctx, cloned);
+                return ar;
+            }
+            JS_FreeValue(ctx, ar);
+        }
+        JS_FreeValue(ctx, kids);
+    }
+
+    ncSetOwnerDocRec(ctx, g, cloned, target_doc);
+    if (target_ce.tag == JS_TAG_OBJECT && !jsIsNull(target_ce)) {
+        * = JS_DefinePropertyValueStr(ctx, cloned, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, cloned, "_customElementRegistry", JS_DupValue(ctx, target_ce), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    }
+    return cloned;
+}
+
 @c fn qjs_nc_doc_import_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!ncRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -5903,11 +6017,13 @@ fn ncSetOwnerDocRec(ctx: *JSContext, g: JSValue, n: JSValue, target_doc: JSValue
     JS_FreeValue(ctx, ipn_fn);
 
     let is_tmpl = false;
+    let is_cross_doc = false;
     const od = JS_GetPropertyStr(ctx, node, "ownerDocument");
     if (od.tag == JS_TAG_OBJECT && !jsIsNull(od)) {
         const td = JS_GetPropertyStr(ctx, od, "_isTemplateDoc");
         is_tmpl = jsToBool(ctx, td);
         JS_FreeValue(ctx, td);
+        if (!jsSameObject(od, this_val)) is_cross_doc = true;
     }
     JS_FreeValue(ctx, od);
 
@@ -5921,29 +6037,40 @@ fn ncSetOwnerDocRec(ctx: *JSContext, g: JSValue, n: JSValue, target_doc: JSValue
         if (jsIsException(nc)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, nc);
     }
 
-    const cn_fn = JS_GetPropertyStr(ctx, node, "cloneNode");
-    defer JS_FreeValue(ctx, cn_fn);
-    if (!JS_IsFunction(ctx, cn_fn)) return jsNull();
-    let cargs: [1]JSValue = [jsBool(deep)];
-    const cloned = unsafe { JS_Call(ctx, cn_fn, node, 1, @ptrCast(&cargs[0])) };
-    if (jsIsException(cloned)) return cloned;
-    ncSetOwnerDocRec(ctx, g, cloned, this_val);
-
     const it_doc = JS_GetPropertyStr(ctx, this_val, "_isInertTemplateDocument");
     const is_inert = jsToBool(ctx, it_doc);
     JS_FreeValue(ctx, it_doc);
-    if (!is_inert) {
-        const ce = JS_GetPropertyStr(ctx, g, "customElements");
-        if (ce.tag == JS_TAG_OBJECT && !jsIsNull(ce)) {
-            const up = JS_GetPropertyStr(ctx, ce, "upgrade");
-            if (JS_IsFunction(ctx, up)) {
-                let uargs: [1]JSValue = [cloned];
-                const ur = unsafe { JS_Call(ctx, up, ce, 1, @ptrCast(&uargs[0])) };
-                if (jsIsException(ur)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, ur);
-            }
-            JS_FreeValue(ctx, up);
+
+    const target_ce = if (!is_inert) ncGetDocCustomElementRegistry(ctx, g, this_val) else jsNull();
+    defer JS_FreeValue(ctx, target_ce);
+
+    let cloned = jsUndefined();
+    if (!is_inert && is_cross_doc && getNodeType(ctx, node) == ELEMENT_NODE) {
+        const imp_el = ncImportElementWithTargetDoc(ctx, g, this_val, target_ce, node, deep);
+        if (jsIsException(imp_el)) return imp_el;
+        if (!jsIsUndefined(imp_el)) {
+            cloned = imp_el;
         }
-        JS_FreeValue(ctx, ce);
+    }
+
+    if (jsIsUndefined(cloned)) {
+        const cn_fn = JS_GetPropertyStr(ctx, node, "cloneNode");
+        defer JS_FreeValue(ctx, cn_fn);
+        if (!JS_IsFunction(ctx, cn_fn)) return jsNull();
+        let cargs: [1]JSValue = [jsBool(deep)];
+        cloned = unsafe { JS_Call(ctx, cn_fn, node, 1, @ptrCast(&cargs[0])) };
+        if (jsIsException(cloned)) return cloned;
+        ncSetOwnerDocRec(ctx, g, cloned, this_val);
+    }
+
+    if (!is_inert && target_ce.tag == JS_TAG_OBJECT && !jsIsNull(target_ce)) {
+        const up = JS_GetPropertyStr(ctx, target_ce, "upgrade");
+        if (JS_IsFunction(ctx, up)) {
+            let uargs: [1]JSValue = [cloned];
+            const ur = unsafe { JS_Call(ctx, up, target_ce, 1, @ptrCast(&uargs[0])) };
+            if (jsIsException(ur)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, ur);
+        }
+        JS_FreeValue(ctx, up);
     }
     return cloned;
 }

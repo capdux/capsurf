@@ -12036,6 +12036,107 @@ fn wptDispatchRawHttpRequest(
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_json, "{ \"result\": \"success\" }");
     }
 
+    if (std.mem.endsWith(u8, path_no_q, "/service-workers/service-worker/resources/fetch-access-control.py")) {
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
+        wptAppendJsonHdr(alloc, &hdr_buf, "x-serviceworker-serverheader", "SetInTheServer");
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain; charset=utf-8");
+
+        let get_buf = OwnedBytes.init(alloc);
+        defer get_buf.deinit();
+        let get_first = true;
+        let dec_k = OwnedBytes.init(alloc);
+        defer dec_k.deinit();
+        let dec_v = OwnedBytes.init(alloc);
+        defer dec_v.deinit();
+
+        let q_it = std.mem.splitScalar(u8, query, '&');
+        while (part := q_it.next()) {
+            if (part.len == 0) continue;
+            let raw_k: []const u8 = part;
+            let raw_v: []const u8 = "";
+            if (eq := std.mem.indexOfScalar(u8, part, '=')) {
+                raw_k = part[0..eq];
+                raw_v = part[eq + 1 ..];
+            }
+            dec_k.items.len = 0;
+            dec_v.items.len = 0;
+            let ki: usize = 0;
+            while (ki < raw_k.len) {
+                if (raw_k[ki] == '%' && ki + 2 < raw_k.len) {
+                    const hi = std.fmt.charToDigit(raw_k[ki + 1], 16) catch null;
+                    const lo = std.fmt.charToDigit(raw_k[ki + 2], 16) catch null;
+                    if (hi != null && lo != null) {
+                        dec_k.appendByte((hi.? << 4) | lo.?) catch break;
+                        ki += 3;
+                        continue;
+                    }
+                } else if (raw_k[ki] == '+') {
+                    dec_k.appendByte(' ') catch break;
+                    ki += 1;
+                    continue;
+                }
+                dec_k.appendByte(raw_k[ki]) catch break;
+                ki += 1;
+            }
+            let vi: usize = 0;
+            while (vi < raw_v.len) {
+                if (raw_v[vi] == '%' && vi + 2 < raw_v.len) {
+                    const hi = std.fmt.charToDigit(raw_v[vi + 1], 16) catch null;
+                    const lo = std.fmt.charToDigit(raw_v[vi + 2], 16) catch null;
+                    if (hi != null && lo != null) {
+                        dec_v.appendByte((hi.? << 4) | lo.?) catch break;
+                        vi += 3;
+                        continue;
+                    }
+                } else if (raw_v[vi] == '+') {
+                    dec_v.appendByte(' ') catch break;
+                    vi += 1;
+                    continue;
+                }
+                dec_v.appendByte(raw_v[vi]) catch break;
+                vi += 1;
+            }
+            const dk = dec_k.items;
+            const dv = dec_v.items;
+            if (std.mem.eql(u8, dk, "ACAOrigin")) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", dv);
+            } else if (std.mem.eql(u8, dk, "ACAHeaders")) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-headers", dv);
+            } else if (std.mem.eql(u8, dk, "ACAMethods")) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-methods", dv);
+            } else if (std.mem.eql(u8, dk, "ACACredentials")) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-credentials", dv);
+            } else if (std.mem.eql(u8, dk, "ACEHeaders")) {
+                wptAppendJsonHdr(alloc, &hdr_buf, "access-control-expose-headers", dv);
+            }
+            if (!get_first) get_buf.appendByte(',') catch return jsNull();
+            get_first = false;
+            get_buf.appendByte('"') catch return jsNull();
+            wptAppendJsonEscaped(alloc, &get_buf, dk);
+            get_buf.appendSlice("\":\"") catch return jsNull();
+            wptAppendJsonEscaped(alloc, &get_buf, dv);
+            get_buf.appendByte('"') catch return jsNull();
+        }
+
+        const method_s: []const u8 = if (req_method_s.len > 0) req_method_s else "GET";
+        const hdrs_obj: []const u8 = if (headers_json.len >= 2 && headers_json[0] == '{') headers_json else "{}";
+
+        let body_buf = OwnedBytes.init(alloc);
+        defer body_buf.deinit();
+        body_buf.appendSlice("report( {\"jsonpResult\":\"success\",\"method\":\"") catch return jsNull();
+        wptAppendJsonEscaped(alloc, &body_buf, method_s);
+        body_buf.appendSlice("\",\"headers\":") catch return jsNull();
+        body_buf.appendSlice(hdrs_obj) catch return jsNull();
+        body_buf.appendSlice(",\"body\":\"") catch return jsNull();
+        wptAppendJsonEscaped(alloc, &body_buf, req_body_s);
+        body_buf.appendSlice("\",\"files\":[],\"GET\":{") catch return jsNull();
+        body_buf.appendSlice(get_buf.items) catch return jsNull();
+        body_buf.appendSlice("},\"POST\":{},\"username\":\"undefined\",\"password\":\"undefined\",\"cookie\":\"undefined\"} )") catch return jsNull();
+
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, body_buf.items);
+    }
+
     if (std.mem.endsWith(u8, path_no_q, "/common/slow.py")) {
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\"", "");
     }

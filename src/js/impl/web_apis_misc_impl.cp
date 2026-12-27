@@ -787,6 +787,34 @@ fn swBuildRegKey(ctx: *JSContext, storage_key: []const u8, scope_v: JSValue): JS
     return jsNewString(ctx, storage_key);
 }
 
+fn swNotifyWorkerUpdateFound(ctx: *JSContext, reg: JSValue) {
+    const act = unsafe { JS_GetPropertyStr(ctx, reg, "active") };
+    if (jsIsException(act)) {
+        swClearExc(ctx);
+        return;
+    }
+    defer JS_FreeValue(ctx, act);
+    if (act.tag != JS_TAG_OBJECT || jsIsNull(act)) return;
+    const act_wid = swGetGenProp(ctx, act, "_sw_worker_id");
+    if (act_wid <= 0) return;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const fn_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_host_dispatch_updatefound") };
+    if (jsIsException(fn_v)) {
+        swClearExc(ctx);
+        return;
+    }
+    defer JS_FreeValue(ctx, fn_v);
+    if (!JS_IsFunction(ctx, fn_v)) return;
+    let uargs: [1]JSValue = [jsInt(act_wid)];
+    const r = unsafe { JS_Call(ctx, fn_v, g, 1, @ptrCast(&uargs[0])) };
+    if (jsIsException(r)) {
+        swClearExc(ctx);
+    } else {
+        JS_FreeValue(ctx, r);
+    }
+}
+
 @c fn qjs_sw_state_advance_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = argc;
@@ -810,6 +838,7 @@ fn swBuildRegKey(ctx: *JSContext, storage_key: []const u8, scope_v: JSValue): JS
     if (magic == 0) {
         if (!swStrPropEquals(ctx, sw, "state", "installing")) return jsUndefined();
         * = cwDispatchEvent(ctx, reg, "updatefound", false);
+        swNotifyWorkerUpdateFound(ctx, reg);
         swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 1);
     } else if (magic == 1) {
         if (!swStrPropEquals(ctx, sw, "state", "installing")) return jsUndefined();
@@ -1300,8 +1329,7 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
         }
     }
 
-    * = cwDispatchEvent(ctx, this_val, "updatefound", false);
-    swScheduleStateAdvance(ctx, this_val, sw, eff_store, eff_sk_v, 1);
+    swScheduleStateAdvance(ctx, this_val, sw, eff_store, eff_sk_v, 0);
     JS_FreeValue(ctx, sw);
     return csResolveValue(ctx, this_val);
 }
