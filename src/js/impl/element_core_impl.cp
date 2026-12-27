@@ -69,6 +69,7 @@ import {
     webidlThrowDOMException,
     webidlDefineMethod,
 } from "../webidl_runtime.cp";
+import { ttRequireHtml } from "./trusted_types_impl.cp";
 
 let g_element_core_state_class_id: u32 = 0;
 
@@ -2192,7 +2193,10 @@ fn isHtmlRawTextContextTag(tag_lower: []const u8): bool {
     }
     const alloc = std.heap.c_allocator;
     const pos_arg = unsafe { argv[0] };
-    const text_arg = unsafe { argv[1] };
+    const raw_text_arg = unsafe { argv[1] };
+    const text_arg = ttRequireHtml(ctx, raw_text_arg, "Element insertAdjacentHTML");
+    if (jsIsException(text_arg)) return jsException();
+    defer JS_FreeValue(ctx, text_arg);
     const pos_ob = jsValToAllocSlice(ctx, pos_arg, alloc) orelse return jsException();
     const pos = pos_ob.asSlice();
     const is_bb = std.ascii.eqlIgnoreCase(pos, "beforebegin");

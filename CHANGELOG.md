@@ -3619,3 +3619,8 @@
 - **`preload/` `18 -> 21/27`（`77.8%`, `+3`）**：[node_dom_core_impl.cp](file:///data/dev/capsurf/src/js/impl/node_dom_core_impl.cp)（`qjs_ndc_link_load_cb` 使用解析后绝对 `href` 上报 `recordResourceTiming`）。
 - [html_element_impl.cp](file:///data/dev/capsurf/src/js/impl/html_element_impl.cp)：`blur()` 回调期间若已重设焦点，不再覆盖 `_activeElement`。
 - **回归门禁（`WPT_THREADS=4`, `4.1s`）**：`custom-elements/` (`17/17 = 148/148`)、`html/dom/idlharness.any.html` (`1/1 = 808/808`)、`performance-timeline/` (`21/21 = 101/101`)，合计 **`39/39 = 1,057/1,057` 零回归**。
+
+## Phase 2847 (2026-12-27) — **`trusted-types/` 突破 `86/213`（`40.4%`）+ `window.focus`/`blur` 事件派发（`wpt-tier1` `859 / 1,933 = 44.44%`）**
+- [element_core_impl.cp](file:///data/dev/capsurf/src/js/impl/element_core_impl.cp)、[fragment_shadow_impl.cp](file:///data/dev/capsurf/src/js/impl/fragment_shadow_impl.cp)、[dom_parser_impl.cp](file:///data/dev/capsurf/src/js/impl/dom_parser_impl.cp)：`insertAdjacentHTML`、`ShadowRoot.innerHTML`、`DOMParser.parseFromString` 接入 `ttRequireHtml`（`trusted-types/` **`85 -> 86/213`**）。
+- [history_location_impl.cp](file:///data/dev/capsurf/src/js/impl/history_location_impl.cp)、[web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp)：`window.focus()` / `window.blur()` 实现非冒泡 `FocusEvent` 派发与 iframe 父子窗口切换。
+- 回归门禁（`WPT_THREADS=4`, `2.1s`）：`domparsing/` (`33/33 = 468/468`)、`custom-elements/` (`17/17 = 148/148`)、`html/dom/idlharness.any.html` (`1/1 = 808/808`)，合计 **`51/51 = 1,424/1,424` 零回归**。

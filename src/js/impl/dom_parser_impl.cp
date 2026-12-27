@@ -61,6 +61,7 @@ import {
     webidlDefineMethod,
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
+import { ttRequireHtml } from "./trusted_types_impl.cp";
 
 pub let g_domparser_class_id: u32 = 0;
 pub let g_xmlserializer_class_id: u32 = 0;
@@ -2505,7 +2506,11 @@ fn getRealmHrefIfNotBlank(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): O
     if (webidlCheckBrand(ctx, this_val, g_domparser_class_id) == null) return jsException();
     if (!webidlRequireArgc(ctx, argc, 2, "DOMParser", "parseFromString")) return jsException();
 
-    const doc = parseDocumentNative(ctx, unsafe { argv[0] }, unsafe { argv[1] });
+    const html_val = ttRequireHtml(ctx, unsafe { argv[0] }, "DOMParser parseFromString");
+    if (jsIsException(html_val)) return jsException();
+    defer JS_FreeValue(ctx, html_val);
+
+    const doc = parseDocumentNative(ctx, html_val, unsafe { argv[1] });
     if (jsIsException(doc)) return doc;
 
     let realm_url: OwnedBytes? = null;

@@ -4696,10 +4696,50 @@ fn wmCallDialogOpen(ctx: *JSContext, kind: [*:0]const u8, msg_val: JSValue, def_
     return jsUndefined();
 }
 
+fn wmDispatchWindowFocusEvent(ctx: *JSContext, global: JSValue, target: JSValue, ev_name: []const u8) {
+    let ev_ctor = unsafe { JS_GetPropertyStr(ctx, global, "FocusEvent") };
+    if (!JS_IsFunction(ctx, ev_ctor)) {
+        JS_FreeValue(ctx, ev_ctor);
+        ev_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Event") };
+    }
+    defer JS_FreeValue(ctx, ev_ctor);
+    if (!JS_IsFunction(ctx, ev_ctor)) return;
+
+    const init_obj = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(false));
+        * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(false));
+    }
+    let ctor_args: [2]JSValue = [jsNewString(ctx, ev_name), init_obj];
+    const ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&ctor_args[0])) };
+    JS_FreeValue(ctx, ctor_args[0]);
+    JS_FreeValue(ctx, ctor_args[1]);
+    if (jsIsException(ev)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    defer JS_FreeValue(ctx, ev);
+
+    const dispatch_fn = unsafe { JS_GetPropertyStr(ctx, target, "dispatchEvent") };
+    defer JS_FreeValue(ctx, dispatch_fn);
+    if (!JS_IsFunction(ctx, dispatch_fn)) return;
+    let dargs: [1]JSValue = [ev];
+    const r = unsafe { JS_Call(ctx, dispatch_fn, target, 1, @ptrCast(&dargs[0])) };
+    if (jsIsException(r)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    JS_FreeValue(ctx, r);
+}
+
 @c fn qjs_window_blur(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     if (!wmCheckGlobalThis(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const target = if (jsIsNull(this_val) || jsIsUndefined(this_val)) g else this_val;
+    wmDispatchWindowFocusEvent(ctx, g, target, "blur");
     return jsUndefined();
 }
 

@@ -2219,3 +2219,6 @@
 
 ### Phase 2846 (2026-12-27) — **`trusted-types/` +8、`preload/` +3（`wpt-tier1` `858 / 1,933 = 44.39%`）**
 - 接入 `ttConfigureCspFromHeader` + `ttRequireHtml`（`innerHTML`）立即翻盘 `8` 个 `trusted-types/` 用例；`qjs_ndc_link_load_cb` 改用绝对 `href` 后 `preload/` 跃升至 **`21/27 (77.8%)`**。`39/39 = 1,057/1,057` 零回归。
+
+### Phase 2847 (2026-12-27) — **`trusted-types/` `86/213 (40.4%)` + `window.focus`/`blur`（`51/51 = 1,424/1,424` 零回归）**
+- 完成 `insertAdjacentHTML`/`ShadowRoot.innerHTML`/`DOMParser.parseFromString` 的 `ttRequireHtml` 接入与 `window.focus`/`blur` 非冒泡事件派发；`wpt-tier1` 推至 **`859 / 1,933 (44.44%)`**。

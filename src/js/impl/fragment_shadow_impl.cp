@@ -86,6 +86,7 @@ import {
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
+import { ttRequireHtml } from "./trusted_types_impl.cp";
 
 const ELEMENT_NODE: i32 = 1;
 const TEXT_NODE: i32 = 3;
@@ -2568,7 +2569,11 @@ fn fsCollectAncestorXmlns(ctx: *JSContext, host: JSValue, alloc: std.mem.Allocat
 
 @c fn qjs_sr_set_inner_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
-    const val = if (argc >= 1) unsafe { argv[0] } else jsNewString(ctx, "");
+    const raw_val = if (argc >= 1) unsafe { argv[0] } else jsNewString(ctx, "");
+    const val = ttRequireHtml(ctx, raw_val, "ShadowRoot innerHTML");
+    if (argc < 1) JS_FreeValue(ctx, raw_val);
+    if (jsIsException(val)) return jsException();
+    defer JS_FreeValue(ctx, val);
 
     const owner_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
     const doc = fsResolveDoc(ctx, owner_doc);

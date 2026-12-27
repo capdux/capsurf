@@ -1767,12 +1767,54 @@ fn hlHistoryGoDelta(ctx: *JSContext, nav: *NavState, delta: i32) {
     return jsUndefined();
 }
 
+fn hlDispatchWindowFocusEvent(ctx: *JSContext, global: JSValue, target: JSValue, ev_name: []const u8) {
+    let ev_ctor = hlGetPropStr(ctx, global, "FocusEvent");
+    if (!JS_IsFunction(ctx, ev_ctor)) {
+        JS_FreeValue(ctx, ev_ctor);
+        ev_ctor = hlGetPropStr(ctx, global, "Event");
+    }
+    defer JS_FreeValue(ctx, ev_ctor);
+    if (!JS_IsFunction(ctx, ev_ctor)) return;
+
+    const init_obj = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(false));
+    * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(false));
+    let ctor_args: [2]JSValue = [jsNewString(ctx, ev_name), init_obj];
+    defer {
+        JS_FreeValue(ctx, ctor_args[0]);
+        JS_FreeValue(ctx, ctor_args[1]);
+    }
+    const ev = hlClearException(ctx, JS_CallConstructor(ctx, ev_ctor, 2, unsafe { @ptrCast(&ctor_args[0]) }));
+    defer JS_FreeValue(ctx, ev);
+    if (jsIsUndefined(ev) || jsIsException(ev)) return;
+
+    const disp_fn = hlGetPropStr(ctx, target, "dispatchEvent");
+    defer JS_FreeValue(ctx, disp_fn);
+    if (JS_IsFunction(ctx, disp_fn)) {
+        let d_arg = JS_DupValue(ctx, ev);
+        defer JS_FreeValue(ctx, d_arg);
+        const res = hlClearException(ctx, JS_Call(ctx, disp_fn, target, 1, unsafe { @ptrCast(&d_arg) }));
+        JS_FreeValue(ctx, res);
+    }
+}
+
 @c fn qjs_window_focus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     if (!hlCheckGlobalThis(ctx, this_val, global)) return jsException();
+    const target = if (jsIsNull(this_val) || jsIsUndefined(this_val)) global else this_val;
+    const parent_val = hlGetPropStr(ctx, target, "parent");
+    defer JS_FreeValue(ctx, parent_val);
+    if (jsIsException(parent_val)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else if (!jsIsUndefined(parent_val) && !jsIsNull(parent_val) && parent_val.tag == JS_TAG_OBJECT) {
+        if (parent_val.u.uint64 != target.u.uint64 || parent_val.tag != target.tag) {
+            hlDispatchWindowFocusEvent(ctx, global, parent_val, "blur");
+        }
+    }
+    hlDispatchWindowFocusEvent(ctx, global, target, "focus");
     return jsUndefined();
 }
 
