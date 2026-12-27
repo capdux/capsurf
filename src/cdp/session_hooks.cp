@@ -5,6 +5,7 @@ import { JSRuntime, JSContext, JSModuleDef, JSValue, JS_Eval, JS_EvalFunction, J
 import { JsDomContext } from "../js/dom_binding.cp";
 import { registerCryptoClasses } from "../js/impl/crypto_impl.cp";
 import { registerIndexedDBClasses } from "../js/impl/idb_impl.cp";
+import { registerStreamsCoreClasses } from "../js/impl/streams_core_impl.cp";
 import { installWebAssemblyFallback, wasmModuleCloneId, wasmModuleFromCloneId } from "../js/impl/window_tail_globals_impl.cp";
 import { installCacheAndStorage } from "../js/impl/wtg/wtg_cache_popup.cp";
 import { encodeBlobToPayloadJS } from "../js/impl/blob_file_impl.cp";
@@ -4804,6 +4805,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "              parts.push('--' + boundary + '--\\r\\n');\n" ++
     "              this._body = parts.join('');\n" ++
     "              if (!hasCT) this.headers.set('content-type', 'multipart/form-data; boundary=' + boundary);\n" ++
+    "            } else if (typeof body === 'object' && typeof body.getReader === 'function') {\n" ++
+    "              this._body = body;\n" ++
+    "              this.body = body;\n" ++
     "            } else {\n" ++
     "              this._body = String(body);\n" ++
     "              if (!hasCT && typeof body === 'string') this.headers.set('content-type', 'text/plain;charset=UTF-8');\n" ++
@@ -4811,6 +4815,52 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          }\n" ++
     "          this.bodyUsed = false;\n" ++
     "        };\n" ++
+    "        function _swReadStreamChunks(stream) {\n" ++
+    "          var reader = stream.getReader();\n" ++
+    "          var chunks = [];\n" ++
+    "          function pump() {\n" ++
+    "            return Promise.resolve(reader.read()).then(function(res) {\n" ++
+    "              if (!res || res.done) return chunks;\n" ++
+    "              if (res.value !== undefined && res.value !== null) chunks.push(res.value);\n" ++
+    "              return pump();\n" ++
+    "            });\n" ++
+    "          }\n" ++
+    "          return pump();\n" ++
+    "        }\n" ++
+    "        function _swChunksToBytes(chunks) {\n" ++
+    "          var parts = [];\n" ++
+    "          var total = 0;\n" ++
+    "          var enc = (typeof g.TextEncoder === 'function') ? new g.TextEncoder() : null;\n" ++
+    "          for (var i = 0; i < chunks.length; i++) {\n" ++
+    "            var c = chunks[i];\n" ++
+    "            var u8;\n" ++
+    "            if (c instanceof Uint8Array) {\n" ++
+    "              u8 = c;\n" ++
+    "            } else if (c instanceof ArrayBuffer) {\n" ++
+    "              u8 = new Uint8Array(c);\n" ++
+    "            } else if (ArrayBuffer.isView(c)) {\n" ++
+    "              u8 = new Uint8Array(c.buffer, c.byteOffset, c.byteLength);\n" ++
+    "            } else {\n" ++
+    "              var s = String(c);\n" ++
+    "              if (enc) {\n" ++
+    "                try { u8 = enc.encode(s); } catch (e) { u8 = null; }\n" ++
+    "              }\n" ++
+    "              if (!u8) {\n" ++
+    "                u8 = new Uint8Array(s.length);\n" ++
+    "                for (var j = 0; j < s.length; j++) u8[j] = s.charCodeAt(j) & 0xff;\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "            parts.push(u8);\n" ++
+    "            total += u8.byteLength;\n" ++
+    "          }\n" ++
+    "          var merged = new Uint8Array(total);\n" ++
+    "          var offset = 0;\n" ++
+    "          for (var k = 0; k < parts.length; k++) {\n" ++
+    "            merged.set(parts[k], offset);\n" ++
+    "            offset += parts[k].byteLength;\n" ++
+    "          }\n" ++
+    "          return merged;\n" ++
+    "        }\n" ++
     "        g.Response.prototype.text = function() {\n" ++
     "          this.bodyUsed = true;\n" ++
     "          if (this._rawBytes) {\n" ++
@@ -4822,12 +4872,35 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "            return Promise.resolve(out);\n" ++
     "          }\n" ++
     "          if (this._rawBlob && typeof this._rawBlob.text === 'function') return this._rawBlob.text();\n" ++
+    "          var stream = (this.body && typeof this.body.getReader === 'function') ? this.body : ((this._body && typeof this._body.getReader === 'function') ? this._body : null);\n" ++
+    "          if (stream) {\n" ++
+    "            return _swReadStreamChunks(stream).then(function(chunks) {\n" ++
+    "              var allStr = true;\n" ++
+    "              for (var ci = 0; ci < chunks.length; ci++) {\n" ++
+    "                if (typeof chunks[ci] !== 'string') { allStr = false; break; }\n" ++
+    "              }\n" ++
+    "              if (allStr) return chunks.join('');\n" ++
+    "              var bytes = _swChunksToBytes(chunks);\n" ++
+    "              if (typeof g.TextDecoder === 'function') {\n" ++
+    "                try { return new g.TextDecoder().decode(bytes); } catch (e) {}\n" ++
+    "              }\n" ++
+    "              var sout = '';\n" ++
+    "              for (var si = 0; si < bytes.length; si++) sout += String.fromCharCode(bytes[si]);\n" ++
+    "              return sout;\n" ++
+    "            });\n" ++
+    "          }\n" ++
     "          return Promise.resolve(this._body === null ? '' : String(this._body));\n" ++
     "        };\n" ++
     "        g.Response.prototype.arrayBuffer = function() {\n" ++
     "          this.bodyUsed = true;\n" ++
     "          if (this._rawBytes) return Promise.resolve(this._rawBytes.slice().buffer);\n" ++
     "          if (this._rawBlob && typeof this._rawBlob.arrayBuffer === 'function') return this._rawBlob.arrayBuffer();\n" ++
+    "          var stream = (this.body && typeof this.body.getReader === 'function') ? this.body : ((this._body && typeof this._body.getReader === 'function') ? this._body : null);\n" ++
+    "          if (stream) {\n" ++
+    "            return _swReadStreamChunks(stream).then(function(chunks) {\n" ++
+    "              return _swChunksToBytes(chunks).buffer;\n" ++
+    "            });\n" ++
+    "          }\n" ++
     "          var s = this._body === null ? '' : String(this._body);\n" ++
     "          if (typeof g.TextEncoder === 'function') {\n" ++
     "            try { return Promise.resolve(new g.TextEncoder().encode(s).buffer); } catch (e) {}\n" ++
@@ -6547,6 +6620,7 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     defineMethod(w_ctx, wg, "__capsurf_blob_read", js_capsurf_blob_read, 1);
     registerCryptoClasses(w_ctx, JS_GetRuntime(w_ctx), wg);
     registerIndexedDBClasses(w_ctx, JS_GetRuntime(w_ctx), wg);
+    registerStreamsCoreClasses(w_ctx, JS_GetRuntime(w_ctx), wg);
     installWebAssemblyFallback(w_ctx, wg);
     installCacheAndStorage(w_ctx, wg);
     defineMethod(w_ctx, wg, "__capsurf_wasm_mod_encode", js_capsurf_wasm_mod_encode, 1);

@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3048 (2026-12-28) — **SW `Streams` 全面上线（`fetch-error` `3/3` + `readable-stream-chunk` `1/1`，`wpt-tier1` 破 `88.0%`！）**
+- 仅 `+2/-0` 行在 `js_capsurf_worker_spawn` 补齐 `registerStreamsCoreClasses`，叠加 `g.Response.prototype.text`/`arrayBuffer` 流式读取，一次收复 2 个 SW Streams 满分文件，推进 **`wpt-tier1` 1,704 / 1,935 (88.06%)**。
+
 ### Phase 3046 (2026-12-28) — **`fetch-request-redirect.https.html` `35/35 PASS`（`SW` 103/193, `wpt-tier1` 1,702/1,935）**
 - 为 Worker `g.fetch` 的 `basic` 二进制响应补齐 `_capsurf_body_b64` 零往返通道（对齐 `opaque` 分支），一次打通最后 3 个 `default` PNG `load_image` 子测试，**35/35 全满贯收官**！
 
