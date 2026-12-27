@@ -437,6 +437,12 @@ fn ttParseStackLoc(stack_s: []const u8): TtStackLoc {
         const line_s = rest1[c1 + 1 ..];
         const fname = rest1[0..c1];
         if (fname.len == 0 || fname[0] == '<') continue;
+        // Skip internal CapSurf wrapper/hook scripts so sourceFile reports the page script URL.
+        let base_name = fname;
+        if (slash_pos := std.mem.lastIndexOfScalar(u8, fname, '/')) {
+            base_name = fname[slash_pos + 1 ..];
+        }
+        if (std.mem.startsWith(u8, base_name, "capsurf_") && std.mem.endsWith(u8, base_name, ".js")) continue;
 
         const ln = std.fmt.parseInt(i32, line_s, 10) catch continue;
         const cn = std.fmt.parseInt(i32, col_s, 10) catch continue;

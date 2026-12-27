@@ -1645,6 +1645,38 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
     * = argc;
     * = argv;
     if (!extRequireChildNodeBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    let anchor_delta: f64 = 0.0;
+    let prev_scroll_y: f64 = 0.0;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    if (global.tag == JS_TAG_OBJECT) {
+        const sy_v = JS_GetPropertyStr(ctx, global, "scrollY");
+        let sy = if (extIsTruthy(ctx, sy_v)) extGetFloat64(ctx, sy_v) else 0.0;
+        JS_FreeValue(ctx, sy_v);
+        if (sy <= 0.0) {
+            const sy_raw_v = JS_GetPropertyStr(ctx, global, "_scrollY");
+            sy = if (extIsTruthy(ctx, sy_raw_v)) extGetFloat64(ctx, sy_raw_v) else 0.0;
+            JS_FreeValue(ctx, sy_raw_v);
+        }
+        if (extIsFinite(sy) && sy > 0.0) {
+            const rect = extCallMethod0(ctx, this_val, "getBoundingClientRect");
+            if (jsIsException(rect)) {
+                extClearExc(ctx);
+            } else if (rect.tag == JS_TAG_OBJECT) {
+                const h_v = JS_GetPropertyStr(ctx, rect, "height");
+                const b_v = JS_GetPropertyStr(ctx, rect, "bottom");
+                const h = extGetFloat64(ctx, h_v);
+                const b = extGetFloat64(ctx, b_v);
+                JS_FreeValue(ctx, h_v);
+                JS_FreeValue(ctx, b_v);
+                if (extIsFinite(h) && extIsFinite(b) && h > 0.0 && b <= 0.0) {
+                    anchor_delta = h;
+                    prev_scroll_y = sy;
+                }
+            }
+            JS_FreeValue(ctx, rect);
+        }
+    }
     * = JS_SetPropertyStr(ctx, this_val, "_capsurf_disconnected", jsBool(true));
     let tbuf: [64]u8 = [0; 64];
     let raw_buf: [64]u8 = [0; 64];
@@ -1659,10 +1691,38 @@ fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!
         parent = JS_GetPropertyStr(ctx, this_val, "parentNode");
     }
     defer JS_FreeValue(ctx, parent);
+    let removed = false;
     if (parent.tag == JS_TAG_OBJECT) {
         const res = extCallMethod1(ctx, parent, "removeChild", this_val);
         if (jsIsException(res)) return res;
         JS_FreeValue(ctx, res);
+        removed = true;
+    }
+    if (removed && anchor_delta > 0.0 && global.tag == JS_TAG_OBJECT) {
+        const new_sy = @max(0.0, prev_scroll_y - anchor_delta);
+        * = JS_SetPropertyStr(ctx, global, "_scrollY", jsFloat(new_sy));
+        * = JS_SetPropertyStr(ctx, global, "pageYOffset", jsFloat(new_sy));
+        const gt = JS_GetPropertyStr(ctx, global, "globalThis");
+        if (gt.tag == JS_TAG_OBJECT && !extIsSameObj(gt, global)) {
+            * = JS_SetPropertyStr(ctx, gt, "_scrollY", jsFloat(new_sy));
+            * = JS_SetPropertyStr(ctx, gt, "pageYOffset", jsFloat(new_sy));
+        }
+        JS_FreeValue(ctx, gt);
+        const win = JS_GetPropertyStr(ctx, global, "window");
+        if (win.tag == JS_TAG_OBJECT && !extIsSameObj(win, global)) {
+            * = JS_SetPropertyStr(ctx, win, "_scrollY", jsFloat(new_sy));
+            * = JS_SetPropertyStr(ctx, win, "pageYOffset", jsFloat(new_sy));
+        }
+        JS_FreeValue(ctx, win);
+        const doc = JS_GetPropertyStr(ctx, global, "document");
+        if (doc.tag == JS_TAG_OBJECT) {
+            const de = JS_GetPropertyStr(ctx, doc, "documentElement");
+            if (de.tag == JS_TAG_OBJECT) {
+                * = JS_SetPropertyStr(ctx, de, "_scrollTop", jsFloat(new_sy));
+            }
+            JS_FreeValue(ctx, de);
+        }
+        JS_FreeValue(ctx, doc);
     }
     return jsUndefined();
 }

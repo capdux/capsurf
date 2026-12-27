@@ -627,8 +627,8 @@ fn fsGetKidsArrayCopy(ctx: *JSContext, node: JSValue): JSValue {
         * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     }
 
-    * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(DOCUMENT_FRAGMENT_NODE));
-    * = JS_SetPropertyStr(ctx, obj, "nodeName", jsNewString(ctx, "#document-fragment"));
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeType", jsInt(DOCUMENT_FRAGMENT_NODE), JS_PROP_CONFIGURABLE);
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeName", jsNewString(ctx, "#document-fragment"), JS_PROP_CONFIGURABLE);
     const kids = JS_NewArray(ctx);
     fsSetHiddenProp(ctx, obj, "_children", kids);
     JS_FreeValue(ctx, kids);

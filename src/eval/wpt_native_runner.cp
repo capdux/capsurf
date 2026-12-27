@@ -8566,6 +8566,37 @@ fn wptProcessImportMap(raw_ctx: *JSContext, raw_json: []const u8, base_url: []co
     }
 }
 
+@c fn wptNativeProcessImportMap(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    let j_len: usize = 0;
+    const j_ptr = JS_ToCStringLen2(raw_ctx, &j_len, unsafe { argv[0] }, 0);
+    if (j_ptr == null) return jsUndefined();
+    defer JS_FreeCString(raw_ctx, j_ptr);
+    const raw_json = unsafe { j_ptr.?[0..j_len] };
+    if (raw_json.len == 0) return jsUndefined();
+
+    let base_buf: [2048]u8 = undefined;
+    let base_url: []const u8 = wptDocBaseUrl();
+    if (argc >= 2) {
+        const b_arg = unsafe { argv[1] };
+        if (!jsIsUndefined(b_arg) && !jsIsNull(b_arg)) {
+            let b_len: usize = 0;
+            const b_ptr = JS_ToCStringLen2(raw_ctx, &b_len, b_arg, 0);
+            if (b_ptr != null) {
+                defer JS_FreeCString(raw_ctx, b_ptr);
+                if (b_len > 0) {
+                    const copy_len = @min(b_len, base_buf.len);
+                    @memcpy(base_buf[0..copy_len], unsafe { b_ptr.?[0..copy_len] });
+                    base_url = base_buf[0..copy_len];
+                }
+            }
+        }
+    }
+    wptProcessImportMap(raw_ctx, raw_json, base_url);
+    return jsUndefined();
+}
+
 fn wptMatchImportEntries(entries: []const WptImEntry, spec: []const u8, norm_url: []const u8, out_buf: []u8): ([]const u8)? {
     for (e of entries) {
         if (std.mem.eql(u8, e.key, spec) || (norm_url.len > 0 && std.mem.eql(u8, e.key, norm_url))) {
@@ -17066,6 +17097,8 @@ pub struct WptNativeRunner {
             * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_native_check_js_url_csp", js_url_csp_uncond_fn);
             const script_gate_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeScriptGate, "__capsurf_wpt_script_gate", 7, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_wpt_script_gate", script_gate_fn);
+            const importmap_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeProcessImportMap, "__capsurf_process_importmap", 2, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_process_importmap", importmap_fn);
         }
         if (g_wpt_csp_count > 0 || g_wpt_csp_ro_count > 0) {
             const g_csp_hooks = ctx.getGlobal();

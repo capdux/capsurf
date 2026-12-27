@@ -40,6 +40,8 @@ import {
     JS_SetOpaque,
     JS_IsArray,
     JS_IsFunction,
+    JS_PROP_CONFIGURABLE,
+    JS_PROP_WRITABLE,
     JS_PROP_C_W_E,
     jsInt,
     jsBool,
@@ -2244,7 +2246,7 @@ fn parseDocumentNative(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): JS
                     * = JS_SetPropertyStr(ctx, pi_node, "data", JS_DupValue(ctx, dat_js));
                     * = JS_SetPropertyStr(ctx, pi_node, "textContent", JS_DupValue(ctx, dat_js));
                 }
-                * = JS_SetPropertyStr(ctx, pi_node, "ownerDocument", JS_DupValue(ctx, doc));
+                * = JS_DefinePropertyValueStr(ctx, pi_node, "ownerDocument", JS_DupValue(ctx, doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                 appendXmlChild(ctx, doc, &stack, pi_node);
                 JS_FreeValue(ctx, pi_node);
             }

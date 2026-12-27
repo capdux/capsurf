@@ -2470,3 +2470,8 @@
 - **`service-workers/` +2 满绿（`88/193 = 45.6%`）**：`qjs_sw_container_register` 同源/scheme 校验 reject `SecurityError`（`rejections.https.html` **1/1**）；Worker 全局 5 层不可变原型链（`immutable-prototype-serviceworker.https.html` **1/1**）。
 - **`content-security-policy/` +2 满绿（`218/245 = 89.0%`）**：`performFormSubmission` `target="_blank"` 走 `__capsurf_open_popup`（`form-action-self-allowed-target-blank` **1/1**）；`_commitSrcdoc` 记录 `about:srcdoc` 历史条目（`iframe-srcdoc-history-inheritance` **1/1**）。
 - **7/7 核心回归全绿**。
+
+### Phase 2988-2991 (2026-12-28) — **🎉🎉 `script-enforcement-006/007` 双满绿 + 全仓清零 `no setter for property`！`wpt-tier1` 达 `1,647 / 1,933 (85.20%)`（总计 `13,344 / 13,734 = 97.16%`）**
+- **系统性清零 `JS_SetPropertyStr` 写只读 getter 属性**：`gdb` 捕获 `node_core_impl.cp` 中 `createTextNode`/`textContent` 写入只读 `nodeType`/`nodeName`/`ownerDocument` 泄漏 pending `TypeError: no setter for property`，连同 `html_shim_parser_impl.cp`、`dom_parser_impl.cp`、`fragment_shadow_impl.cp`、`html_image_iframe_impl.cp` 一并改为 `JS_DefinePropertyValueStr`。
+- **动态 `<script type="importmap">` + TT 校验打通**：暴露 `globalThis.__capsurf_process_importmap` 并在 `node_dom_core_impl.cp` 接通 `ttRequireScript`，一举拿下 `script-enforcement-006` **4/4** 与 `007` **4/4**（`trusted-types/` **`174/213 = 81.7%`**！）。
+- **免费收割**：`entries-after-navigations-in-multiple-windows` **1/1**（`navigation-api/` **`404/443 = 91.2%`**！）；**6/6 核心回归全绿**。

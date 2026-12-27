@@ -26,6 +26,10 @@ import {
     JS_SetClassProto,
     JS_SetConstructor,
     JS_GetGlobalObject,
+    JS_GetRuntime,
+    JS_ExecutePendingJob,
+    JS_PromiseState,
+    JS_PromiseResult,
     JS_GetProperty,
     JS_GetPropertyStr,
     JS_GetPropertyUint32,
@@ -6097,6 +6101,180 @@ fn crPercentDecodeAlloc(alloc: std.mem.Allocator, s: []const u8): []u8 {
     return out.toOwnedSlice() catch { return unsafe { alloc.alloc(u8, 0) } catch unreachable; };
 }
 
+fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetData, href_s: []const u8): bool {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const find_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_find_controller_for_url") };
+    defer JS_FreeValue(ctx, find_fn);
+    if (!JS_IsFunction(ctx, find_fn)) return false;
+
+    let fargs: [1]JSValue = [jsNewString(ctx, href_s)];
+    const wid_v = unsafe { JS_Call(ctx, find_fn, g, 1, @ptrCast(&fargs[0])) };
+    JS_FreeValue(ctx, fargs[0]);
+    if (jsIsException(wid_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    let sw_wid: i32 = 0;
+    * = JS_ToInt32(ctx, &sw_wid, wid_v);
+    JS_FreeValue(ctx, wid_v);
+    if (sw_wid <= 0) return false;
+
+    const sw_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_host_fetch") };
+    defer JS_FreeValue(ctx, sw_fn);
+    if (!JS_IsFunction(ctx, sw_fn)) return false;
+
+    let has_co = false;
+    const ha_fn = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "hasAttribute") };
+    if (JS_IsFunction(ctx, ha_fn)) {
+        let ha_args: [1]JSValue = [jsNewString(ctx, "crossorigin")];
+        const ha_res = unsafe { JS_Call(ctx, ha_fn, data.owner_node, 1, @ptrCast(&ha_args[0])) };
+        JS_FreeValue(ctx, ha_args[0]);
+        if (jsIsException(ha_res)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            has_co = jsToBool(ctx, ha_res);
+            JS_FreeValue(ctx, ha_res);
+        }
+    }
+    JS_FreeValue(ctx, ha_fn);
+
+    let cid_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_client_id") };
+    if (jsIsException(cid_v) || cid_v.tag != JS_TAG_STRING) {
+        if (jsIsException(cid_v)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, cid_v);
+        cid_v = jsNewString(ctx, "");
+    }
+    const mode_json: []const u8 = if (has_co) "{\"mode\":\"cors\"}" else "{\"mode\":\"no-cors\"}";
+    const url_v = jsNewString(ctx, href_s);
+    const method_v = jsNewString(ctx, "GET");
+    const hdrs_v = jsNewString(ctx, "{}");
+    const opts_v = jsNewString(ctx, mode_json);
+    let sw_args: [6]JSValue = [jsInt(sw_wid), url_v, method_v, hdrs_v, cid_v, opts_v];
+    const sw_prom = unsafe { JS_Call(ctx, sw_fn, g, 6, @ptrCast(&sw_args[0])) };
+    JS_FreeValue(ctx, url_v);
+    JS_FreeValue(ctx, method_v);
+    JS_FreeValue(ctx, hdrs_v);
+    JS_FreeValue(ctx, cid_v);
+    JS_FreeValue(ctx, opts_v);
+    if (jsIsException(sw_prom)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    if (sw_prom.tag != JS_TAG_OBJECT || jsIsNull(sw_prom)) {
+        JS_FreeValue(ctx, sw_prom);
+        return false;
+    }
+    defer JS_FreeValue(ctx, sw_prom);
+
+    const rt = JS_GetRuntime(ctx);
+    let limit: i32 = 200;
+    while (JS_PromiseState(ctx, sw_prom) == 0 && limit > 0) : (limit -= 1) {
+        let pctx: (*JSContext)? = null;
+        const rc = JS_ExecutePendingJob(rt, &pctx);
+        if (rc < 0) {
+            if (pc := pctx) {
+                JS_FreeValue(pc, JS_GetException(pc));
+            }
+            break;
+        }
+        if (rc == 0) break;
+    }
+    if (JS_PromiseState(ctx, sw_prom) != 1) return false;
+
+    const res = JS_PromiseResult(ctx, sw_prom);
+    defer JS_FreeValue(ctx, res);
+    if (res.tag != JS_TAG_OBJECT || jsIsNull(res)) return false;
+
+    const resp_v = unsafe { JS_GetPropertyStr(ctx, res, "responded") };
+    const responded = jsToBool(ctx, resp_v);
+    JS_FreeValue(ctx, resp_v);
+    if (!responded) return false;
+
+    const err_v = unsafe { JS_GetPropertyStr(ctx, res, "error") };
+    const has_err = (err_v.tag == JS_TAG_STRING);
+    JS_FreeValue(ctx, err_v);
+    if (has_err) {
+        data.origin_clean = false;
+        return true;
+    }
+
+    const rtype_v = unsafe { JS_GetPropertyStr(ctx, res, "type") };
+    if (rtype_v.tag == JS_TAG_STRING) {
+        * = unsafe { JS_SetPropertyStr(ctx, sheet_val, "_responseType", JS_DupValue(ctx, rtype_v)) };
+        if (rtype_s := jsValToSliceAlloc(ctx, rtype_v)) {
+            const is_opaque = std.mem.eql(u8, rtype_s, "opaque") || std.mem.eql(u8, rtype_s, "opaqueredirect");
+            freeSliceAlloc(rtype_s);
+            if (is_opaque) {
+                JS_FreeValue(ctx, rtype_v);
+                data.origin_clean = false;
+                return true;
+            }
+        }
+    }
+    JS_FreeValue(ctx, rtype_v);
+
+    let status_i: i32 = 0;
+    const st_v = unsafe { JS_GetPropertyStr(ctx, res, "status") };
+    * = JS_ToInt32(ctx, &status_i, st_v);
+    JS_FreeValue(ctx, st_v);
+    if (status_i == 0) {
+        data.origin_clean = false;
+        return true;
+    }
+
+    const rurl_v = unsafe { JS_GetPropertyStr(ctx, res, "url") };
+    if (rurl_v.tag == JS_TAG_STRING) {
+        if (rurl_s := jsValToSliceAlloc(ctx, rurl_v)) {
+            if (rurl_s.len > 0) {
+                setOptSlice(&data.final_url, rurl_s);
+            }
+            freeSliceAlloc(rurl_s);
+        }
+    }
+    JS_FreeValue(ctx, rurl_v);
+
+    sheetRefreshOriginClean(ctx, sheet_val, data);
+    if (!data.origin_clean) return true;
+
+    if (status_i >= 200 && status_i < 300) {
+        let mime_ok = true;
+        const hdrs_v2 = unsafe { JS_GetPropertyStr(ctx, res, "headers") };
+        if (hdrs_v2.tag == JS_TAG_OBJECT && !jsIsNull(hdrs_v2)) {
+            const ct_v = unsafe { JS_GetPropertyStr(ctx, hdrs_v2, "content-type") };
+            if (ct_v.tag == JS_TAG_STRING) {
+                if (ct_s := jsValToSliceAlloc(ctx, ct_v)) {
+                    const ct_trim = std.mem.trim(u8, ct_s, " \t\r\n");
+                    if (ct_trim.len > 0 && !crContainsIgnoreCase(ct_trim, "text/css")) {
+                        mime_ok = false;
+                    }
+                    freeSliceAlloc(ct_s);
+                }
+            }
+            JS_FreeValue(ctx, ct_v);
+        }
+        JS_FreeValue(ctx, hdrs_v2);
+        if (!mime_ok) return true;
+
+        if (data.base_url == null) {
+            if (fu := data.final_url) {
+                setOptSlice(&data.base_url, fu);
+            } else {
+                setOptSlice(&data.base_url, href_s);
+            }
+        }
+        const body_v = unsafe { JS_GetPropertyStr(ctx, res, "body") };
+        defer JS_FreeValue(ctx, body_v);
+        if (body_v.tag == JS_TAG_STRING) {
+            if (body_s := jsValToSliceAlloc(ctx, body_v)) {
+                defer freeSliceAlloc(body_s);
+                sheetReparseText(ctx, sheet_val, data, body_s);
+            }
+        }
+    }
+    return true;
+}
+
 fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetData) {
     if (data.constructed || !sheetIsLinkElement(ctx, data.owner_node)) return;
     if (!data.origin_clean) return;
@@ -6188,6 +6366,10 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
     }
 
     if (!std.ascii.startsWithIgnoreCase(href_s, "http://") && !std.ascii.startsWithIgnoreCase(href_s, "https://")) {
+        return;
+    }
+
+    if (sheetTryLoadViaServiceWorker(ctx, sheet_val, data, href_s)) {
         return;
     }
 

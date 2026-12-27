@@ -1678,7 +1678,17 @@ fn ndcScriptTextSink(ctx: *JSContext, node: JSValue): []const u8 {
                             doc_pi = JS_GetPropertyStr(ctx, g_pi, "document");
                         }
                         if (doc_pi.tag == JS_TAG_OBJECT) {
-                            const pb_map = JS_GetPropertyStr(ctx, doc_pi, "_capsurf_parser_blocking_links");
+                            let pb_map = JS_GetPropertyStr(ctx, doc_pi, "_capsurf_parser_blocking_links");
+                            if (pb_map.tag != JS_TAG_OBJECT) {
+                                JS_FreeValue(ctx, pb_map);
+                                const g_doc_pi = JS_GetPropertyStr(ctx, g_pi, "document");
+                                if (g_doc_pi.tag == JS_TAG_OBJECT) {
+                                    pb_map = JS_GetPropertyStr(ctx, g_doc_pi, "_capsurf_parser_blocking_links");
+                                } else {
+                                    pb_map = jsUndefined();
+                                }
+                                JS_FreeValue(ctx, g_doc_pi);
+                            }
                             if (pb_map.tag == JS_TAG_OBJECT) {
                                 const t_trim = std.mem.trim(u8, timing_url, " \t\r\n");
                                 if (pb_key_z := ndcDupeZ(alloc, t_trim)) {
@@ -1959,14 +1969,56 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                 JS_FreeValue(ctx, type_val);
                 let is_module = false;
                 let is_js = false;
+                let is_importmap = false;
                 if (tr := type_raw) {
                     asciiLowerInPlace(tr);
                     const trimmed = trimAscii(tr);
                     is_module = std.mem.eql(u8, trimmed, "module");
+                    is_importmap = std.mem.eql(u8, trimmed, "importmap");
                     is_js = isJsMimeType(trimmed);
                     unsafe { alloc.free(tr); }
                 } else {
                     is_js = true;
+                }
+
+                if (is_importmap) {
+                    const has_src_attr = nodeHasAttr(ctx, node, "src");
+                    if (!has_src_attr) {
+                        let code_val = JS_GetPropertyStr(ctx, node, "text");
+                        if (!jsToBool(ctx, code_val)) {
+                            JS_FreeValue(ctx, code_val);
+                            code_val = JS_GetPropertyStr(ctx, node, "textContent");
+                        }
+                        defer JS_FreeValue(ctx, code_val);
+                        const req_r = ttRequireScript(ctx, code_val, ndcScriptTextSink(ctx, node));
+                        if (jsIsException(req_r)) {
+                            clearExc(ctx);
+                            return;
+                        }
+                        defer JS_FreeValue(ctx, req_r);
+                        const g = JS_GetGlobalObject(ctx);
+                        defer JS_FreeValue(ctx, g);
+                        const im_fn = JS_GetPropertyStr(ctx, g, "__capsurf_process_importmap");
+                        defer JS_FreeValue(ctx, im_fn);
+                        if (JS_IsFunction(ctx, im_fn)) {
+                            let base_url_val = jsUndefined();
+                            const o_doc = JS_GetPropertyStr(ctx, node, "ownerDocument");
+                            if (o_doc.tag == JS_TAG_OBJECT) {
+                                const bu = JS_GetPropertyStr(ctx, o_doc, "baseURI");
+                                if (!jsIsNull(bu) && !jsIsUndefined(bu)) {
+                                    base_url_val = bu;
+                                } else {
+                                    JS_FreeValue(ctx, bu);
+                                }
+                            }
+                            JS_FreeValue(ctx, o_doc);
+                            defer JS_FreeValue(ctx, base_url_val);
+                            let im_args: [2]JSValue = [req_r, base_url_val];
+                            const im_res = unsafe { JS_Call(ctx, im_fn, g, 2, @ptrCast(&im_args[0])) };
+                            if (jsIsException(im_res)) clearExc(ctx) else JS_FreeValue(ctx, im_res);
+                        }
+                    }
+                    return;
                 }
 
                 if (is_js) {

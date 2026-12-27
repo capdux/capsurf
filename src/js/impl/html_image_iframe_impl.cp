@@ -3646,7 +3646,7 @@ fn iiCreateIframePlaceholderDoc(ctx: *JSContext, doc_url: []const u8, iframe_el:
         const doc_el = unsafe { JS_GetPropertyStr(ctx, doc, "documentElement") };
         if (iiIsObjectOrFunction(doc_el)) {
             const kids_arr = JS_NewArray(ctx);
-            unsafe { * = JS_SetPropertyStr(ctx, doc_el, "ownerDocument", JS_DupValue(ctx, doc)); }
+            unsafe { * = JS_DefinePropertyValueStr(ctx, doc_el, "ownerDocument", JS_DupValue(ctx, doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
             unsafe { * = JS_DefinePropertyValueStr(ctx, doc_el, "_parentNode", JS_DupValue(ctx, doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
             unsafe { * = JS_SetPropertyUint32(ctx, kids_arr, 0, doc_el); }
             unsafe { * = JS_SetPropertyStr(ctx, doc, "_children", kids_arr); }

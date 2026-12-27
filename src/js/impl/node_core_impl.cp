@@ -4669,7 +4669,7 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *OwnedBytes, alloc: s
         if (new_text.tag == JS_TAG_OBJECT) {
             const owner_doc = getOwnerDocOrNull(ctx, this_val);
             * = JS_DefinePropertyValueStr(ctx, new_text, "_parentNode", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
-            * = JS_SetPropertyStr(ctx, new_text, "ownerDocument", if (owner_doc.tag == JS_TAG_OBJECT) owner_doc else JS_DupValue(ctx, this_val));
+            * = JS_DefinePropertyValueStr(ctx, new_text, "ownerDocument", if (owner_doc.tag == JS_TAG_OBJECT) owner_doc else JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
             if (owner_doc.tag != JS_TAG_OBJECT) JS_FreeValue(ctx, owner_doc);
             arrayPush(ctx, old_kids_arr, new_text);
         }
@@ -5128,7 +5128,7 @@ fn ncRequirePiBrand(ctx: *JSContext, this_val: JSValue): bool {
 
     if (new_node.tag == JS_TAG_OBJECT) {
         const owner_doc = getOwnerDocOrNull(ctx, this_val);
-        * = JS_SetPropertyStr(ctx, new_node, "ownerDocument", owner_doc);
+        * = JS_DefinePropertyValueStr(ctx, new_node, "ownerDocument", owner_doc, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         webidlBindReceiverRealmProto(ctx, new_node, this_val, "Text");
     }
 
@@ -6179,8 +6179,8 @@ fn ncImportElementWithTargetDoc(ctx: *JSContext, g: JSValue, target_doc: JSValue
     } else {
         * = JS_SetPropertyStr(ctx, obj, "_data", jsNewString(ctx, ""));
     }
-    * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(TEXT_NODE));
-    * = JS_SetPropertyStr(ctx, obj, "nodeName", jsNewString(ctx, "#text"));
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeType", jsInt(TEXT_NODE), JS_PROP_CONFIGURABLE);
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeName", jsNewString(ctx, "#text"), JS_PROP_CONFIGURABLE);
     * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     return obj;
 }
@@ -6221,8 +6221,8 @@ fn ncImportElementWithTargetDoc(ctx: *JSContext, g: JSValue, target_doc: JSValue
     } else {
         * = JS_SetPropertyStr(ctx, obj, "_data", jsNewString(ctx, ""));
     }
-    * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(COMMENT_NODE));
-    * = JS_SetPropertyStr(ctx, obj, "nodeName", jsNewString(ctx, "#comment"));
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeType", jsInt(COMMENT_NODE), JS_PROP_CONFIGURABLE);
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeName", jsNewString(ctx, "#comment"), JS_PROP_CONFIGURABLE);
     return obj;
 }
 
@@ -6250,8 +6250,8 @@ fn ncImportElementWithTargetDoc(ctx: *JSContext, g: JSValue, target_doc: JSValue
     JS_FreeValue(ctx, ctor);
     if (proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, obj, proto);
     JS_FreeValue(ctx, proto);
-    * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(4));
-    * = JS_SetPropertyStr(ctx, obj, "nodeName", jsNewString(ctx, "#cdata-section"));
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeType", jsInt(4), JS_PROP_CONFIGURABLE);
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeName", jsNewString(ctx, "#cdata-section"), JS_PROP_CONFIGURABLE);
     return obj;
 }
 
@@ -6293,7 +6293,7 @@ fn ncImportElementWithTargetDoc(ctx: *JSContext, g: JSValue, target_doc: JSValue
     } else {
         * = JS_SetPropertyStr(ctx, obj, "_target", jsNewString(ctx, ""));
     }
-    * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(7));
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeType", jsInt(7), JS_PROP_CONFIGURABLE);
     return obj;
 }
 

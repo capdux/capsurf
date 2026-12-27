@@ -1192,10 +1192,10 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
         owner_js = JS_DupValue(ctx, unsafe { argv[1] });
     }
 
-    * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(NODE_TEXT));
-    * = JS_SetPropertyStr(ctx, obj, "nodeName", jsNewString(ctx, "#text"));
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeType", jsInt(NODE_TEXT), JS_PROP_CONFIGURABLE);
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeName", jsNewString(ctx, "#text"), JS_PROP_CONFIGURABLE);
     * = JS_SetPropertyStr(ctx, obj, "data", data_js);
-    * = JS_SetPropertyStr(ctx, obj, "ownerDocument", owner_js);
+    * = JS_DefinePropertyValueStr(ctx, obj, "ownerDocument", owner_js, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     registerParsedNodeHelper(ctx, obj);
     return obj;
@@ -1218,10 +1218,10 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
         owner_js = JS_DupValue(ctx, unsafe { argv[1] });
     }
 
-    * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(NODE_COMMENT));
-    * = JS_SetPropertyStr(ctx, obj, "nodeName", jsNewString(ctx, "#comment"));
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeType", jsInt(NODE_COMMENT), JS_PROP_CONFIGURABLE);
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeName", jsNewString(ctx, "#comment"), JS_PROP_CONFIGURABLE);
     * = JS_SetPropertyStr(ctx, obj, "data", data_js);
-    * = JS_SetPropertyStr(ctx, obj, "ownerDocument", owner_js);
+    * = JS_DefinePropertyValueStr(ctx, obj, "ownerDocument", owner_js, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     registerParsedNodeHelper(ctx, obj);
     return obj;
@@ -1249,12 +1249,12 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     const sys_v = if (argc >= 3 && !jsIsUndefined(unsafe { argv[2] })) JS_DupValue(ctx, unsafe { argv[2] }) else jsNewString(ctx, "");
     const owner_v = if (argc >= 4 && jsToBool(ctx, unsafe { argv[3] })) JS_DupValue(ctx, unsafe { argv[3] }) else jsNull();
 
-    * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(NODE_DOCUMENT_TYPE));
-    * = JS_SetPropertyStr(ctx, obj, "nodeName", JS_DupValue(ctx, name_v));
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeType", jsInt(NODE_DOCUMENT_TYPE), JS_PROP_CONFIGURABLE);
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeName", JS_DupValue(ctx, name_v), JS_PROP_CONFIGURABLE);
     * = JS_SetPropertyStr(ctx, obj, "name", name_v);
     * = JS_SetPropertyStr(ctx, obj, "publicId", pub_v);
     * = JS_SetPropertyStr(ctx, obj, "systemId", sys_v);
-    * = JS_SetPropertyStr(ctx, obj, "ownerDocument", owner_v);
+    * = JS_DefinePropertyValueStr(ctx, obj, "ownerDocument", owner_v, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_SetPropertyStr(ctx, obj, "childNodes", newEmptyNodeList(ctx));
     registerParsedNodeHelper(ctx, obj);
@@ -1338,9 +1338,9 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     if (argc >= 1 && jsToBool(ctx, unsafe { argv[0] })) {
         owner_js = JS_DupValue(ctx, unsafe { argv[0] });
     }
-    * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(NODE_DOCUMENT_FRAGMENT));
-    * = JS_SetPropertyStr(ctx, obj, "nodeName", jsNewString(ctx, "#document-fragment"));
-    * = JS_SetPropertyStr(ctx, obj, "ownerDocument", owner_js);
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeType", jsInt(NODE_DOCUMENT_FRAGMENT), JS_PROP_CONFIGURABLE);
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeName", jsNewString(ctx, "#document-fragment"), JS_PROP_CONFIGURABLE);
+    * = JS_DefinePropertyValueStr(ctx, obj, "ownerDocument", owner_js, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_SetPropertyStr(ctx, obj, "_children", JS_NewArray(ctx));
     registerParsedNodeHelper(ctx, obj);
@@ -1446,16 +1446,16 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     * = JS_DefinePropertyValueStr(ctx, child, "_parentNode", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
     if (jsToBool(ctx, od)) {
-        * = JS_SetPropertyStr(ctx, child, "ownerDocument", od);
+        * = JS_DefinePropertyValueStr(ctx, child, "ownerDocument", od, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     } else {
         JS_FreeValue(ctx, od);
         if (getNodeTypeInt(ctx, this_val) == 9) {
-            * = JS_SetPropertyStr(ctx, child, "ownerDocument", JS_DupValue(ctx, this_val));
+            * = JS_DefinePropertyValueStr(ctx, child, "ownerDocument", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         } else {
             const g = JS_GetGlobalObject(ctx);
             const gdoc = JS_GetPropertyStr(ctx, g, "document");
             if (jsIsObject(gdoc)) {
-                * = JS_SetPropertyStr(ctx, child, "ownerDocument", gdoc);
+                * = JS_DefinePropertyValueStr(ctx, child, "ownerDocument", gdoc, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
             } else {
                 JS_FreeValue(ctx, gdoc);
             }
@@ -1525,7 +1525,7 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
     const is_html = getDocContentTypeIsHtml(ctx, owner_js);
     const has_ns_arg = argc >= 3 && !jsIsUndefined(unsafe { argv[2] });
 
-    * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(NODE_ELEMENT));
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeType", jsInt(NODE_ELEMENT), JS_PROP_CONFIGURABLE);
 
     if (is_html) {
         const loc = toLowerAlloc(alloc, raw_name) catch return jsException();
@@ -1576,7 +1576,7 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
         * = JS_SetPropertyStr(ctx, obj, "namespaceURI", ns_js);
     }
 
-    * = JS_SetPropertyStr(ctx, obj, "ownerDocument", owner_js);
+    * = JS_DefinePropertyValueStr(ctx, obj, "ownerDocument", owner_js, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_SetPropertyStr(ctx, obj, "_attrs", newJsMap(ctx));
     * = JS_SetPropertyStr(ctx, obj, "_attrCases", newJsMap(ctx));
@@ -4109,8 +4109,8 @@ fn hasScopePseudo(s: []const u8): bool {
     const ct = if (argc >= 1 && jsToBool(ctx, unsafe { argv[0] })) JS_DupValue(ctx, unsafe { argv[0] }) else jsNewString(ctx, "text/html");
     const cm = if (argc >= 2 && jsToBool(ctx, unsafe { argv[1] })) JS_DupValue(ctx, unsafe { argv[1] }) else jsNewString(ctx, "CSS1Compat");
 
-    * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(NODE_DOCUMENT));
-    * = JS_SetPropertyStr(ctx, obj, "nodeName", jsNewString(ctx, "#document"));
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeType", jsInt(NODE_DOCUMENT), JS_PROP_CONFIGURABLE);
+    * = JS_DefinePropertyValueStr(ctx, obj, "nodeName", jsNewString(ctx, "#document"), JS_PROP_CONFIGURABLE);
     * = JS_SetPropertyStr(ctx, obj, "_isJsDocument", jsBool(true));
     * = JS_SetPropertyStr(ctx, obj, "_contentType", JS_DupValue(ctx, ct));
     * = JS_DefinePropertyValueStr(ctx, obj, "contentType", ct, JS_PROP_C_W_E);
@@ -4125,7 +4125,7 @@ fn hasScopePseudo(s: []const u8): bool {
     * = JS_DefinePropertyValueStr(ctx, obj, "readyState", jsNewString(ctx, "complete"), JS_PROP_C_W_E);
     * = JS_SetPropertyStr(ctx, obj, "defaultView", jsNull());
     * = JS_SetPropertyStr(ctx, obj, "location", jsNull());
-    * = JS_SetPropertyStr(ctx, obj, "ownerDocument", jsNull());
+    * = JS_DefinePropertyValueStr(ctx, obj, "ownerDocument", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_DefinePropertyValueStr(ctx, obj, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     * = JS_SetPropertyStr(ctx, obj, "_children", JS_NewArray(ctx));
     * = JS_SetPropertyStr(ctx, obj, "documentElement", jsNull());
@@ -4390,7 +4390,7 @@ fn hasScopePseudo(s: []const u8): bool {
         let args: [1]JSValue = [s_js];
         const node = JS_Call(ctx, cd_factory, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
         if (jsIsException(node)) return node;
-        * = JS_SetPropertyStr(ctx, node, "ownerDocument", JS_DupValue(ctx, this_val));
+        * = JS_DefinePropertyValueStr(ctx, node, "ownerDocument", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, node, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         registerParsedNodeHelper(ctx, node);
         return node;
@@ -4400,8 +4400,8 @@ fn hasScopePseudo(s: []const u8): bool {
     let args: [2]JSValue = [s_js, this_val];
     const node = JS_CallConstructor(ctx, pt_ctor, 2, unsafe { @ptrCast(&args[0]) });
     if (jsIsException(node)) return node;
-    * = JS_SetPropertyStr(ctx, node, "nodeType", jsInt(NODE_CDATA_SECTION));
-    * = JS_SetPropertyStr(ctx, node, "nodeName", jsNewString(ctx, "#cdata-section"));
+    * = JS_DefinePropertyValueStr(ctx, node, "nodeType", jsInt(NODE_CDATA_SECTION), JS_PROP_CONFIGURABLE);
+    * = JS_DefinePropertyValueStr(ctx, node, "nodeName", jsNewString(ctx, "#cdata-section"), JS_PROP_CONFIGURABLE);
     return node;
 }
 
@@ -4441,7 +4441,7 @@ fn isValidXmlName(s: []const u8): bool {
         let args: [2]JSValue = [t_js, d_js];
         const node = JS_Call(ctx, pi_factory, jsUndefined(), 2, unsafe { @ptrCast(&args[0]) });
         if (jsIsException(node)) return node;
-        * = JS_SetPropertyStr(ctx, node, "ownerDocument", JS_DupValue(ctx, this_val));
+        * = JS_DefinePropertyValueStr(ctx, node, "ownerDocument", JS_DupValue(ctx, this_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, node, "_parentNode", jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         registerParsedNodeHelper(ctx, node);
         return node;
@@ -4451,8 +4451,8 @@ fn isValidXmlName(s: []const u8): bool {
     let args: [2]JSValue = [d_js, this_val];
     const node = JS_CallConstructor(ctx, pt_ctor, 2, unsafe { @ptrCast(&args[0]) });
     if (jsIsException(node)) return node;
-    * = JS_SetPropertyStr(ctx, node, "nodeType", jsInt(NODE_PROCESSING_INSTRUCTION));
-    * = JS_SetPropertyStr(ctx, node, "nodeName", JS_DupValue(ctx, t_js));
+    * = JS_DefinePropertyValueStr(ctx, node, "nodeType", jsInt(NODE_PROCESSING_INSTRUCTION), JS_PROP_CONFIGURABLE);
+    * = JS_DefinePropertyValueStr(ctx, node, "nodeName", JS_DupValue(ctx, t_js), JS_PROP_CONFIGURABLE);
     * = JS_SetPropertyStr(ctx, node, "target", JS_DupValue(ctx, t_js));
     return node;
 }
@@ -5330,7 +5330,7 @@ fn parseDocumentInternal(ctx: *JSContext, str_val: JSValue, mime_val: JSValue): 
                     * = JS_SetPropertyStr(ctx, pi_node, "data", JS_DupValue(ctx, pd_js));
                     * = JS_SetPropertyStr(ctx, pi_node, "textContent", JS_DupValue(ctx, pd_js));
                 }
-                * = JS_SetPropertyStr(ctx, pi_node, "ownerDocument", JS_DupValue(ctx, doc));
+                * = JS_DefinePropertyValueStr(ctx, pi_node, "ownerDocument", JS_DupValue(ctx, doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                 if (stack.items.len == 1) {
                     * = JS_DefinePropertyValueStr(ctx, pi_node, "_parentNode", JS_DupValue(ctx, doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
                     const dkids = JS_GetPropertyStr(ctx, doc, "_children");
