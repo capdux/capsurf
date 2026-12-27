@@ -86,7 +86,7 @@ import {
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
-import { ttRequireHtml } from "./trusted_types_impl.cp";
+import { ttRequireHtml, ttSetBypassInnerHtmlCheck } from "./trusted_types_impl.cp";
 
 const ELEMENT_NODE: i32 = 1;
 const TEXT_NODE: i32 = 3;
@@ -4183,7 +4183,13 @@ fn fsFindElementById(ctx: *JSContext, parent: JSValue, target_id: []const u8): J
         return webidlThrowTypeError(ctx, "Failed to execute 'setHTMLUnsafe' on 'ShadowRoot': 1 argument required, but only 0 present.");
     }
     const val = unsafe { argv[0] };
-    * = JS_SetPropertyStr(ctx, this_val, "innerHTML", JS_DupValue(ctx, val));
+    const checked_v = ttRequireHtml(ctx, val, "ShadowRoot setHTMLUnsafe");
+    if (jsIsException(checked_v)) return jsException();
+    defer JS_FreeValue(ctx, checked_v);
+    const prev_bypass = ttSetBypassInnerHtmlCheck(true);
+    const set_ret = JS_SetPropertyStr(ctx, this_val, "innerHTML", JS_DupValue(ctx, checked_v));
+    * = ttSetBypassInnerHtmlCheck(prev_bypass);
+    if (set_ret < 0) return jsException();
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const proc_fn = JS_GetPropertyStr(ctx, global, "__capsurf_processSubtreeTemplates");

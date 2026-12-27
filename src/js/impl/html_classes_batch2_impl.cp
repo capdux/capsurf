@@ -90,7 +90,7 @@ import {
     elementNativeRemoveAttr,
     elementNativeHasAttr,
 } from "./element_core_impl.cp";
-import { ttRequireAttrValue, ttRequireScript, ttIsTrustedScript } from "./trusted_types_impl.cp";
+import { ttRequireAttrValue, ttRequireScript, ttIsTrustedScript, ttSetBypassNextAttrCheck } from "./trusted_types_impl.cp";
 
 @c {
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
@@ -2959,6 +2959,8 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
     const v = ttRequireAttrValue(ctx, "SCRIPT", "src", raw_val);
     if (jsIsException(v)) return jsException();
     defer JS_FreeValue(ctx, v);
+    ttSetBypassNextAttrCheck(true);
+    defer ttSetBypassNextAttrCheck(false);
     return htmlReflectSetStr(ctx, this_val, "src", v);
 }
 

@@ -8,6 +8,7 @@
 import { OwnedBytes } from "cap:col";
 import { replaceChildrenOnParent, parentAppendOnNode, parentPrependOnNode } from "./fragment_shadow_impl.cp";
 import { webidlBindReceiverRealmProto, webidlBindReceiverRealmProtoWithMark } from "./realm_proto_impl.cp";
+import { ttRequireHtml, ttSetBypassInnerHtmlCheck } from "./trusted_types_impl.cp";
 import {
     JSContext,
     JSValue,
@@ -2794,7 +2795,10 @@ fn deBodyHasElementChild(ctx: *JSContext, body: JSValue): bool {
 
     let i: i32 = 0;
     while (i < argc) : (i += 1) {
-        const part = deToOwnedSlice(ctx, arena, unsafe { argv[i] }) catch return jsException();
+        const checked_arg = ttRequireHtml(ctx, unsafe { argv[i] }, "Document write");
+        if (jsIsException(checked_arg)) return jsException();
+        defer JS_FreeValue(ctx, checked_arg);
+        const part = deToOwnedSlice(ctx, arena, checked_arg) catch return jsException();
         buf.appendSlice(part) catch {
             unsafe { arena.free(part); }
             return jsException();
@@ -2831,7 +2835,14 @@ fn deBodyHasElementChild(ctx: *JSContext, body: JSValue): bool {
                 const temp = deClearException(ctx, JS_Call(ctx, ce, this_val, 1, &cargs));
                 JS_FreeValue(ctx, div_s);
                 if (deIsObj(temp)) {
-                    * = JS_SetPropertyStr(ctx, temp, "innerHTML", jsNewString(ctx, non_script));
+                    const prev_bypass = ttSetBypassInnerHtmlCheck(true);
+                    const set_ret = JS_SetPropertyStr(ctx, temp, "innerHTML", jsNewString(ctx, non_script));
+                    * = ttSetBypassInnerHtmlCheck(prev_bypass);
+                    if (set_ret < 0) {
+                        JS_FreeValue(ctx, temp);
+                        JS_FreeValue(ctx, ce);
+                        return jsException();
+                    }
                     const head = JS_GetPropertyStr(ctx, this_val, "head");
                     defer JS_FreeValue(ctx, head);
                     const body = JS_GetPropertyStr(ctx, this_val, "body");
@@ -2894,7 +2905,10 @@ fn deBodyHasElementChild(ctx: *JSContext, body: JSValue): bool {
     let buf = OwnedBytes.init(arena);
     let i: i32 = 0;
     while (i < argc) : (i += 1) {
-        const part = deToOwnedSlice(ctx, arena, unsafe { argv[i] }) catch return jsException();
+        const checked_arg = ttRequireHtml(ctx, unsafe { argv[i] }, "Document writeln");
+        if (jsIsException(checked_arg)) return jsException();
+        defer JS_FreeValue(ctx, checked_arg);
+        const part = deToOwnedSlice(ctx, arena, checked_arg) catch return jsException();
         buf.appendSlice(part) catch {
             unsafe { arena.free(part); }
             return jsException();

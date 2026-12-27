@@ -75,6 +75,7 @@ import {
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
 import { urlExtractParts } from "./url_impl.cp";
+import { ttRequireScriptForNavigation } from "./trusted_types_impl.cp";
 
 pub let g_location_class_id: u32 = 0;
 pub let g_history_class_id: u32 = 0;
@@ -812,7 +813,16 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
         }
         const decoded = hlPercentDecode(alloc, raw_code);
         defer freeBytes(decoded);
-        hlScheduleJsUrl(ctx, global, decoded);
+        const checked_code = ttRequireScriptForNavigation(ctx, decoded, "Location href");
+        if (jsIsException(checked_code)) return jsException();
+        if (jsIsNull(checked_code)) return jsUndefined();
+        defer JS_FreeValue(ctx, checked_code);
+        let code_len: usize = 0;
+        const code_cstr = unsafe { JS_ToCStringLen2(ctx, &code_len, checked_code, 0) };
+        if (code_cstr == null) return jsUndefined();
+        defer unsafe { JS_FreeCString(ctx, code_cstr); }
+        const code_slice = unsafe { code_cstr.?[0..code_len] };
+        hlScheduleJsUrl(ctx, global, code_slice);
         return jsUndefined();
     }
 
