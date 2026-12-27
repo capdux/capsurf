@@ -2304,7 +2304,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
     return jsUndefined();
 }
 
-fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncState, sw_wid: i32): bool {
+fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncState, sw_wid: i32, ctrl_win: JSValue): bool {
     if (st.is_navigation || sw_wid <= 0) return false;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -2357,13 +2357,65 @@ fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncStat
 
     const url_v = jsNewString(ctx, st.url);
     const method_v = jsNewString(ctx, st.method);
-    const empty_cid_v = jsNewString(ctx, "");
-    let args: [6]JSValue = [jsInt(sw_wid), url_v, method_v, hdrs_json_str, empty_cid_v, opts_json_str];
+    const target_win = if (ctrl_win.tag == JS_TAG_OBJECT && !jsIsNull(ctrl_win)) ctrl_win else global;
+    let cid_v = unsafe { JS_GetPropertyStr(ctx, target_win, "__capsurf_sw_client_id") };
+    if (jsIsException(cid_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        JS_FreeValue(ctx, cid_v);
+        cid_v = jsUndefined();
+    }
+    let has_cid = false;
+    if (cid_v.tag == JS_TAG_STRING) {
+        let clen: usize = 0;
+        const cptr = JS_ToCStringLen2(ctx, &clen, cid_v, 0);
+        if (cptr != null) {
+            has_cid = clen > 0;
+            JS_FreeCString(ctx, cptr);
+        }
+    }
+    if (!has_cid) {
+        JS_FreeValue(ctx, cid_v);
+        cid_v = jsUndefined();
+        const init_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_init_focus_tracking") };
+        if (JS_IsFunction(ctx, init_fn)) {
+            let init_args: [1]JSValue = [target_win];
+            const res = JS_Call(ctx, init_fn, global, 1, unsafe { @ptrCast(&init_args[0]) });
+            if (jsIsException(res)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+                JS_FreeValue(ctx, res);
+            } else if (res.tag == JS_TAG_STRING) {
+                cid_v = res;
+            } else {
+                JS_FreeValue(ctx, res);
+                const re_v = unsafe { JS_GetPropertyStr(ctx, target_win, "__capsurf_sw_client_id") };
+                if (jsIsException(re_v)) {
+                    const exc = JS_GetException(ctx);
+                    JS_FreeValue(ctx, exc);
+                    JS_FreeValue(ctx, re_v);
+                } else if (re_v.tag == JS_TAG_STRING) {
+                    cid_v = re_v;
+                } else {
+                    JS_FreeValue(ctx, re_v);
+                }
+            }
+        } else if (jsIsException(init_fn)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        }
+        JS_FreeValue(ctx, init_fn);
+        if (cid_v.tag != JS_TAG_STRING) {
+            JS_FreeValue(ctx, cid_v);
+            cid_v = jsNewString(ctx, "");
+        }
+    }
+    let args: [6]JSValue = [jsInt(sw_wid), url_v, method_v, hdrs_json_str, cid_v, opts_json_str];
     const sw_prom = JS_Call(ctx, sw_fn, global, 6, unsafe { @ptrCast(&args[0]) });
     JS_FreeValue(ctx, url_v);
     JS_FreeValue(ctx, method_v);
     JS_FreeValue(ctx, hdrs_json_str);
-    JS_FreeValue(ctx, empty_cid_v);
+    JS_FreeValue(ctx, cid_v);
     JS_FreeValue(ctx, opts_json_str);
 
     if (jsIsException(sw_prom)) {
@@ -2442,6 +2494,7 @@ fn fcExecuteHttpFetch(
     is_navigation: bool,
     initiator_type: []const u8,
     sw_wid: i32,
+    ctrl_win: JSValue,
 ): JSValue {
     const alloc = std.heap.c_allocator;
     let funcs: [2]JSValue = [jsUndefined(), jsUndefined()];
@@ -2518,7 +2571,7 @@ fn fcExecuteHttpFetch(
         JS_FreeValue(ctx, add_ev);
     }
 
-    if (!fcTryDispatchSwFetch(ctx, state_val, st, sw_wid)) {
+    if (!fcTryDispatchSwFetch(ctx, state_val, st, sw_wid, ctrl_win)) {
         fcDriveFetchStep(ctx, state_val, st, alloc);
     }
     JS_FreeValue(ctx, state_val);
@@ -2720,8 +2773,8 @@ fn fcExecuteHttpFetch(
         initiator_type_s;
 
     let sw_wid: i32 = 0;
+    const ctrl_win = if (this_val.tag == JS_TAG_OBJECT) this_val else global;
     if (!is_navigation) {
-        const ctrl_win = if (this_val.tag == JS_TAG_OBJECT) this_val else global;
         const cwid_v = unsafe { JS_GetPropertyStr(ctx, ctrl_win, "__capsurf_sw_controller_wid") };
         if (!jsIsException(cwid_v) && !jsIsUndefined(cwid_v) && !jsIsNull(cwid_v)) {
             let cwid_f: f64 = 0.0;
@@ -2799,6 +2852,7 @@ fn fcExecuteHttpFetch(
         is_navigation,
         initiator_type,
         sw_wid,
+        ctrl_win,
     );
 }
 

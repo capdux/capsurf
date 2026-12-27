@@ -6398,6 +6398,7 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     JS_FreeValue(ctx, prompt_fn);
     const stop_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_stop, "stop", 0, JS_CFUNC_generic, 0) };
     wmInstallGlobalAlias(ctx, global_obj, "stop", stop_fn);
+    * = unsafe { JS_SetPropertyStr(ctx, global_obj, "__capsurf_raw_stop", JS_DupValue(ctx, stop_fn)) };
     JS_FreeValue(ctx, stop_fn);
     const close_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_close, "close", 0, JS_CFUNC_generic, 0) };
     wmInstallGlobalAlias(ctx, global_obj, "close", close_fn);

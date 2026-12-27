@@ -1523,7 +1523,11 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
                 if (use_iframe_policy) {
                     iframe_doc_obj = unsafe { JS_GetPropertyStr(ctx, top_win, "document") };
                     if (!jsIsException(iframe_doc_obj) && iframe_doc_obj.tag == JS_TAG_OBJECT) {
-                        iframe_doc_uri = unsafe { JS_GetPropertyStr(ctx, iframe_doc_obj, "URL") };
+                        iframe_doc_uri = unsafe { JS_GetPropertyStr(ctx, iframe_doc_obj, "_documentURI") };
+                        if (jsIsException(iframe_doc_uri) || iframe_doc_uri.tag != JS_TAG_STRING) {
+                            if (jsIsException(iframe_doc_uri)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, iframe_doc_uri);
+                            iframe_doc_uri = unsafe { JS_GetPropertyStr(ctx, iframe_doc_obj, "URL") };
+                        }
                     } else if (jsIsException(iframe_doc_obj)) {
                         JS_FreeValue(ctx, JS_GetException(ctx));
                         iframe_doc_obj = jsUndefined();

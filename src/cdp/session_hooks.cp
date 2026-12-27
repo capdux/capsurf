@@ -4958,6 +4958,12 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
                 } else {
                     JS_FreeValue(w_ctx, redir_v);
                 }
+                const rcid_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "resultingClientId") };
+                if (rcid_v.tag == JS_TAG_STRING) {
+                    * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "resultingClientId", rcid_v) };
+                } else {
+                    JS_FreeValue(w_ctx, rcid_v);
+                }
             } else if (jsIsException(opts_obj)) {
                 const exc = JS_GetException(w_ctx);
                 JS_FreeValue(w_ctx, exc);

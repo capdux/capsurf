@@ -4270,8 +4270,8 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\      }
             \\    };
             \\  }
-            \\  if (win.stop === undefined && typeof pageGlobal.stop === "function") {
-            \\    win.stop = pageGlobal.stop;
+            \\  if (win.stop === undefined && typeof (pageGlobal.__capsurf_raw_stop || pageGlobal.stop) === "function") {
+            \\    win.stop = pageGlobal.__capsurf_raw_stop || pageGlobal.stop;
             \\  }
             \\  if (pageGlobal.fetch) {
             \\    win.fetch = function (resource, init) {
@@ -6927,6 +6927,7 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\        var effectiveDocUrl = opts.isSrcdoc ? "about:srcdoc" : resolvedUrl;
             \\        try { Object.defineProperty(newDoc, "_url", { value: effectiveDocUrl, configurable: true, writable: true }); } catch (_) { newDoc._url = effectiveDocUrl; }
             \\        try { Object.defineProperty(newDoc, "_documentURI", { value: effectiveDocUrl, configurable: true, writable: true }); } catch (_) { newDoc._documentURI = effectiveDocUrl; }
+            \\        try { Object.defineProperty(newDoc, "URL", { value: effectiveDocUrl, configurable: true }); } catch (_) {}
             \\        newDoc.baseURI = effectiveBase;
             \\        var resolvedCharset = opts.charset || null;
             \\        if (!resolvedCharset && typeof globalThis.__capsurf_detectCharsetFromHtmlString === "function") {
