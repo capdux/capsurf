@@ -1,7 +1,7 @@
 // src/cdp/session_hooks.cp
 // Page-level JS runtime hooks, native fixture/bake bridge, and inserted-script engine for CdpPageSession.
 
-import { JSRuntime, JSContext, JSModuleDef, JSValue, JS_Eval, JS_EvalFunction, JS_GetRuntime, JS_ExecutePendingJob, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JS_GetUint8Array, JS_NewStringLen, JS_GetGlobalObject, JS_NewObject, JS_ParseJSON, JS_FreeValue, JS_DupValue, JS_GetContextOpaque, JS_SetPropertyStr, JS_GetPropertyStr, JS_GetImportMeta, JS_IsPromise, JS_PromiseState, JS_PromiseResult, JS_NewContext, JS_FreeContext, JS_Call, JS_ToInt32, JS_ToFloat64, JS_IsFunction, JS_TAG_OBJECT, JS_TAG_STRING, jsNull, jsUndefined, jsTrue, jsFalse, jsInt, jsFloat, jsNewString, jsIsException, jsIsNull, jsIsUndefined, defineMethod } from "../js/qjs_engine.cp";
+import { JSRuntime, JSContext, JSModuleDef, JSValue, JS_Eval, JS_EvalFunction, JS_GetRuntime, JS_ExecutePendingJob, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JS_GetUint8Array, JS_NewStringLen, JS_GetGlobalObject, JS_NewObject, JS_ParseJSON, JS_FreeValue, JS_DupValue, JS_GetContextOpaque, JS_SetPropertyStr, JS_GetPropertyStr, JS_GetImportMeta, JS_IsPromise, JS_PromiseState, JS_PromiseResult, JS_NewContext, JS_FreeContext, JS_Call, JS_ToInt32, JS_ToFloat64, JS_IsFunction, JS_TAG_BOOL, JS_TAG_OBJECT, JS_TAG_STRING, jsNull, jsUndefined, jsTrue, jsFalse, jsInt, jsFloat, jsNewString, jsIsException, jsIsNull, jsIsUndefined, defineMethod } from "../js/qjs_engine.cp";
 import { JsDomContext } from "../js/dom_binding.cp";
 import { registerCryptoClasses } from "../js/impl/crypto_impl.cp";
 import { registerIndexedDBClasses } from "../js/impl/idb_impl.cp";
@@ -2652,6 +2652,27 @@ fn findPoolForNativeWid(wid: i32): (*DedicatedWorkerPool)? {
     defer JS_FreeCString(ctx, pay_ptr);
     const payload = unsafe { pay_ptr.?[0..pay_len] };
 
+    if (std.mem.eql(u8, ev_name, "sw.state")) {
+        if (c_ctx := findCreatorCtxForWorker(ctx)) {
+            ensureSwClientHost(c_ctx);
+            const set_fn = getGlobalProp(c_ctx, "__capsurf_sw_host_set_state");
+            if (JS_IsFunction(c_ctx, set_fn)) {
+                const pg = JS_GetGlobalObject(c_ctx);
+                let sargs: [2]JSValue = [jsInt(wid), jsNewString(c_ctx, payload)];
+                const sr = JS_Call(c_ctx, set_fn, pg, 2, &sargs);
+                JS_FreeValue(c_ctx, sargs[1]);
+                if (jsIsException(sr)) {
+                    const exc = JS_GetException(c_ctx);
+                    JS_FreeValue(c_ctx, exc);
+                }
+                JS_FreeValue(c_ctx, sr);
+                JS_FreeValue(c_ctx, pg);
+                JS_FreeValue(c_ctx, set_fn);
+                return jsUndefined();
+            }
+            JS_FreeValue(c_ctx, set_fn);
+        }
+    }
     pushWorkerUpstream(wid, ev_name, payload);
     if (c_ctx := findCreatorCtxForWorker(ctx)) {
         scheduleWorkerPumpOnMainCtx(c_ctx, 0);
@@ -3756,6 +3777,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "              statusText: rStatusText,\n" ++
     "              url: cleanAbsUrl,\n" ++
     "              type: sameOrig ? 'basic' : 'cors',\n" ++
+    "              bodyUsed: false,\n" ++
     "              headers: {\n" ++
     "                get: function(name) {\n" ++
     "                  var ln = String(name).toLowerCase();\n" ++
@@ -3766,9 +3788,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "                  return null;\n" ++
     "                }\n" ++
     "              },\n" ++
-    "              text: function() { return Promise.resolve(txt); },\n" ++
-    "              json: function() { return Promise.resolve(JSON.parse(txt)); },\n" ++
-    "              arrayBuffer: function() { var b = new Uint8Array(txt.length); for (var i = 0; i < txt.length; i++) b[i] = txt.charCodeAt(i) & 255; return Promise.resolve(b.buffer); }\n" ++
+    "              text: function() { this.bodyUsed = true; return Promise.resolve(txt); },\n" ++
+    "              json: function() { this.bodyUsed = true; return Promise.resolve(JSON.parse(txt)); },\n" ++
+    "              arrayBuffer: function() { this.bodyUsed = true; var b = new Uint8Array(txt.length); for (var i = 0; i < txt.length; i++) b[i] = txt.charCodeAt(i) & 255; return Promise.resolve(b.buffer); }\n" ++
     "            };\n" ++
     "          }\n" ++
     "          return g.fetch(absUrl, Object.assign({}, init || {}, { _intercepted: true }));\n" ++
@@ -3918,14 +3940,15 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        url: finalUrl,\n" ++
     "        redirected: didRedir,\n" ++
     "        type: finalSameOrig ? 'basic' : 'cors',\n" ++
+    "        bodyUsed: false,\n" ++
     "        headers: {\n" ++
     "          get: function(n) { var k = String(n).toLowerCase(); return Object.prototype.hasOwnProperty.call(hdrMap, k) ? hdrMap[k] : null; },\n" ++
     "          has: function(n) { return Object.prototype.hasOwnProperty.call(hdrMap, String(n).toLowerCase()); },\n" ++
     "          forEach: function(cb, thisArg) { var ks = Object.keys(hdrMap); for (var i = 0; i < ks.length; i++) cb.call(thisArg, hdrMap[ks[i]], ks[i], this); }\n" ++
     "        },\n" ++
-    "        text: function() { return Promise.resolve(mtxt); },\n" ++
-    "        json: function() { return Promise.resolve(JSON.parse(mtxt)); },\n" ++
-    "        arrayBuffer: function() { return Promise.resolve(u8.slice(0).buffer); }\n" ++
+    "        text: function() { this.bodyUsed = true; return Promise.resolve(mtxt); },\n" ++
+    "        json: function() { this.bodyUsed = true; return Promise.resolve(JSON.parse(mtxt)); },\n" ++
+    "        arrayBuffer: function() { this.bodyUsed = true; return Promise.resolve(u8.slice(0).buffer); }\n" ++
     "      });\n" ++
     "    }\n" ++
     "    var body = rawResp;\n" ++
@@ -3936,9 +3959,10 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var txt = hasBody ? String(body) : '';\n" ++
     "    return Promise.resolve({\n" ++
     "      ok: hasBody, status: hasBody ? 200 : 404, statusText: hasBody ? 'OK' : 'Not Found', url: absUrl, type: sameOrig ? 'basic' : 'cors',\n" ++
-    "      text: function() { return Promise.resolve(txt); },\n" ++
-    "      json: function() { return Promise.resolve(JSON.parse(txt)); },\n" ++
-    "      arrayBuffer: function() { var b = new Uint8Array(txt.length); for (var i = 0; i < txt.length; i++) b[i] = txt.charCodeAt(i) & 255; return Promise.resolve(b.buffer); }\n" ++
+    "      bodyUsed: false,\n" ++
+    "      text: function() { this.bodyUsed = true; return Promise.resolve(txt); },\n" ++
+    "      json: function() { this.bodyUsed = true; return Promise.resolve(JSON.parse(txt)); },\n" ++
+    "      arrayBuffer: function() { this.bodyUsed = true; var b = new Uint8Array(txt.length); for (var i = 0; i < txt.length; i++) b[i] = txt.charCodeAt(i) & 255; return Promise.resolve(b.buffer); }\n" ++
     "    });\n" ++
     "  };\n" ++
     "  function WorkerGlobalScope() { throw new TypeError('Illegal constructor'); }\n" ++
@@ -4108,6 +4132,53 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          var ks = Object.keys(this._map);\n" ++
     "          for (var i = 0; i < ks.length; i++) cb.call(ctx, this._map[ks[i]], ks[i], this);\n" ++
     "        };\n" ++
+    "        g.Headers.prototype.entries = function() {\n" ++
+    "          var selfH = this;\n" ++
+    "          var ks = Object.keys(selfH._map);\n" ++
+    "          var idx = 0;\n" ++
+    "          var it = {\n" ++
+    "            next: function() {\n" ++
+    "              if (idx < ks.length) { var k = ks[idx++]; return { value: [k, selfH._map[k]], done: false }; }\n" ++
+    "              return { value: undefined, done: true };\n" ++
+    "            }\n" ++
+    "          };\n" ++
+    "          if (typeof Symbol === 'function' && Symbol.iterator) {\n" ++
+    "            it[Symbol.iterator] = function() { return it; };\n" ++
+    "          }\n" ++
+    "          return it;\n" ++
+    "        };\n" ++
+    "        g.Headers.prototype.keys = function() {\n" ++
+    "          var ks = Object.keys(this._map);\n" ++
+    "          var idx = 0;\n" ++
+    "          var it = {\n" ++
+    "            next: function() {\n" ++
+    "              if (idx < ks.length) return { value: ks[idx++], done: false };\n" ++
+    "              return { value: undefined, done: true };\n" ++
+    "            }\n" ++
+    "          };\n" ++
+    "          if (typeof Symbol === 'function' && Symbol.iterator) {\n" ++
+    "            it[Symbol.iterator] = function() { return it; };\n" ++
+    "          }\n" ++
+    "          return it;\n" ++
+    "        };\n" ++
+    "        g.Headers.prototype.values = function() {\n" ++
+    "          var selfH = this;\n" ++
+    "          var ks = Object.keys(selfH._map);\n" ++
+    "          var idx = 0;\n" ++
+    "          var it = {\n" ++
+    "            next: function() {\n" ++
+    "              if (idx < ks.length) return { value: selfH._map[ks[idx++]], done: false };\n" ++
+    "              return { value: undefined, done: true };\n" ++
+    "            }\n" ++
+    "          };\n" ++
+    "          if (typeof Symbol === 'function' && Symbol.iterator) {\n" ++
+    "            it[Symbol.iterator] = function() { return it; };\n" ++
+    "          }\n" ++
+    "          return it;\n" ++
+    "        };\n" ++
+    "        if (typeof Symbol === 'function' && Symbol.iterator) {\n" ++
+    "          g.Headers.prototype[Symbol.iterator] = g.Headers.prototype.entries;\n" ++
+    "        }\n" ++
     "      }\n" ++
     "      if (typeof g.Request !== 'function') {\n" ++
     "        g.Request = function(input, init) {\n" ++
@@ -4441,7 +4512,10 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        return _waitAll(ae).then(function() {\n" ++
     "          if (!_closing) _swState = 'activated';\n" ++
     "        });\n" ++
-    "      }, function() { _swState = 'redundant'; });\n" ++
+    "      }, function() {\n" ++
+    "        _swState = 'redundant';\n" ++
+    "        if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'redundant');\n" ++
+    "      });\n" ++
     "    });\n" ++
     "  };\n" ++
     "  g.__capsurf_shared_worker_connect = function() {\n" ++
@@ -4756,6 +4830,24 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    }\n" ++
     "    return 'OK';\n" ++
     "  };\n" ++
+    "  g.__capsurf_sw_host_set_state = function(wid, newState) {\n" ++
+    "    var found = _findSwReg(wid);\n" ++
+    "    if (!found || !found.sw) return;\n" ++
+    "    var st = String(newState || '');\n" ++
+    "    if (st === 'redundant' && found.sw.state !== 'redundant') {\n" ++
+    "      found.sw.state = 'redundant';\n" ++
+    "      if (found.reg) {\n" ++
+    "        if (found.reg.installing === found.sw) found.reg.installing = null;\n" ++
+    "        if (found.reg.waiting === found.sw) found.reg.waiting = null;\n" ++
+    "        if (found.reg.active === found.sw) found.reg.active = null;\n" ++
+    "      }\n" ++
+    "      if (typeof found.sw.dispatchEvent === 'function') {\n" ++
+    "        var EvCtor = (typeof g.Event === 'function') ? g.Event : null;\n" ++
+    "        var ev = EvCtor ? new EvCtor('statechange') : { type: 'statechange' };\n" ++
+    "        try { found.sw.dispatchEvent(ev); } catch (e) {}\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "  };\n" ++
     "  g.__capsurf_sw_host_client_post_message = function(wid, clientId, payload) {\n" ++
     "    var wins = _collectWindows(g);\n" ++
     "    for (var i = 0; i < wins.length; i++) {\n" ++
@@ -5064,6 +5156,18 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
                     * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "body", body_v) };
                 } else {
                     JS_FreeValue(w_ctx, body_v);
+                }
+                const integ_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "integrity") };
+                if (integ_v.tag == JS_TAG_STRING) {
+                    * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "integrity", integ_v) };
+                } else {
+                    JS_FreeValue(w_ctx, integ_v);
+                }
+                const ka_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "keepalive") };
+                if (ka_v.tag == JS_TAG_BOOL) {
+                    * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "keepalive", ka_v) };
+                } else {
+                    JS_FreeValue(w_ctx, ka_v);
                 }
             } else if (jsIsException(opts_obj)) {
                 const exc = JS_GetException(w_ctx);

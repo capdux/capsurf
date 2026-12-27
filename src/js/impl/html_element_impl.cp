@@ -5891,6 +5891,22 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
         if (!switched_iframe_win) {
             heScheduleIframeBodyFocusEvent(ctx, global, this_val, "focus");
         }
+    } else if (isObjectOrFunction(doc)) {
+        const dv = unsafe { JS_GetPropertyStr(ctx, doc, "defaultView") };
+        if (jsIsException(dv)) {
+            heClearExc(ctx);
+        } else if (dv.tag == JS_TAG_OBJECT && !jsIsNull(dv)) {
+            const sw_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_switchFocusedWindow") };
+            if (JS_IsFunction(ctx, sw_fn)) {
+                let sargs: [1]JSValue = [dv];
+                const sr = unsafe { JS_Call(ctx, sw_fn, global, 1, @ptrCast(&sargs[0])) };
+                if (jsIsException(sr)) heClearExc(ctx) else JS_FreeValue(ctx, sr);
+            }
+            JS_FreeValue(ctx, sw_fn);
+            JS_FreeValue(ctx, dv);
+        } else {
+            JS_FreeValue(ctx, dv);
+        }
     }
     return jsUndefined();
 }

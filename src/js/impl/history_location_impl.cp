@@ -2084,7 +2084,9 @@ fn hlSwitchFocusedWindow(ctx: *JSContext, global: JSValue, target: JSValue) {
         JS_FreeValue(ctx, JS_GetException(ctx));
         prev = jsUndefined();
     }
+    let had_prev = true;
     if (prev.tag != JS_TAG_OBJECT || jsIsNull(prev)) {
+        had_prev = false;
         JS_FreeValue(ctx, prev);
         // Default initial focused window to target.top (handles popup/opened outer windows).
         let top_v = hlGetPropStr(ctx, target, "top");
@@ -2100,6 +2102,11 @@ fn hlSwitchFocusedWindow(ctx: *JSContext, global: JSValue, target: JSValue) {
     defer JS_FreeValue(ctx, prev);
 
     if (prev.tag == target.tag && prev.u.uint64 == target.u.uint64) {
+        if (!had_prev) {
+            unsafe {
+                * = JS_SetPropertyStr(ctx, global, "__capsurf_focused_window", JS_DupValue(ctx, target));
+            }
+        }
         return;
     }
     unsafe {

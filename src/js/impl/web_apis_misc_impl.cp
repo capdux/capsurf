@@ -2905,13 +2905,14 @@ fn navCreateActivation(ctx: *JSContext, entry_val: JSValue, from_val: JSValue, n
     return obj;
 }
 
-fn navCreateTransition(ctx: *JSContext, nt_val: JSValue, from_entry: JSValue, committed_p: JSValue, finished_p: JSValue): JSValue {
+fn navCreateTransition(ctx: *JSContext, nt_val: JSValue, from_entry: JSValue, to_dest: JSValue, committed_p: JSValue, finished_p: JSValue): JSValue {
     const obj = JS_NewObjectClass(ctx, g_nav_transition_class_id);
     if (jsIsException(obj)) return obj;
     unsafe {
         JS_SetOpaque(obj, @ptrFromInt(1));
         * = JS_DefinePropertyValueStr(ctx, obj, "__nt_navigationType", JS_DupValue(ctx, nt_val), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, obj, "__nt_from", JS_DupValue(ctx, from_entry), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        * = JS_DefinePropertyValueStr(ctx, obj, "__nt_to", JS_DupValue(ctx, to_dest), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, obj, "__nt_committed", JS_DupValue(ctx, committed_p), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
         * = JS_DefinePropertyValueStr(ctx, obj, "__nt_finished", JS_DupValue(ctx, finished_p), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     }
@@ -4729,7 +4730,9 @@ fn navStartPrecommit(
     const realm_g = navGetRealmGlobal(ctx, nav_obj);
     defer JS_FreeValue(ctx, realm_g);
 
-    const trans_obj = navCreateTransition(ctx, nt_val, prev_entry, committed_p, finished_p);
+    const to_dest = unsafe { JS_GetPropertyStr(ctx, ev, "__ne_destination") };
+    defer JS_FreeValue(ctx, to_dest);
+    const trans_obj = navCreateTransition(ctx, nt_val, prev_entry, to_dest, committed_p, finished_p);
     if (!jsIsException(trans_obj)) {
         unsafe {
             * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_transition", trans_obj, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
@@ -4919,12 +4922,12 @@ fn navGetWindowBaseUrl(ctx: *JSContext, win_obj: JSValue): JSValue {
 }
 
 fn navGetEffectiveBaseUrl(ctx: *JSContext, nav_obj: JSValue, cur_url: JSValue): JSValue {
-    if (navIsUsableBaseUrl(ctx, cur_url)) return JS_DupValue(ctx, cur_url);
     const realm_g = navGetRealmGlobal(ctx, nav_obj);
     defer JS_FreeValue(ctx, realm_g);
     const rb = navGetWindowBaseUrl(ctx, realm_g);
     if (navIsUsableBaseUrl(ctx, rb)) return rb;
     JS_FreeValue(ctx, rb);
+    if (navIsUsableBaseUrl(ctx, cur_url)) return JS_DupValue(ctx, cur_url);
     const parent_w = unsafe { JS_GetPropertyStr(ctx, realm_g, "parent") };
     if (!jsIsException(parent_w) && parent_w.tag == JS_TAG_OBJECT) {
         const pb = navGetWindowBaseUrl(ctx, parent_w);
@@ -5789,7 +5792,9 @@ fn navPerformNavigationWithCaps(
     defer JS_FreeValue(ctx, handlers);
     const h_len = navGetArrayLen(ctx, handlers);
 
-    const trans_obj = navCreateTransition(ctx, nt_val, prev_entry, committed_p, finished_p);
+    const to_dest = unsafe { JS_GetPropertyStr(ctx, ev, "__ne_destination") };
+    defer JS_FreeValue(ctx, to_dest);
+    const trans_obj = navCreateTransition(ctx, nt_val, prev_entry, to_dest, committed_p, finished_p);
     if (!jsIsException(trans_obj)) {
         unsafe {
             * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_transition", trans_obj, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
@@ -5802,6 +5807,16 @@ fn navPerformNavigationWithCaps(
         navDispatchDisposeList(ctx, disposed_entries);
     }
     navDispatchCurrentEntryChange(ctx, nav_obj, nt_val, prev_entry);
+    if (std.mem.eql(u8, nt_slice, "traverse")) {
+        const cloned_ps_state = navCloneState(ctx, state_val);
+        if (jsIsException(cloned_ps_state)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            navDispatchPopState(ctx, realm_g, jsUndefined());
+        } else {
+            navDispatchPopState(ctx, realm_g, cloned_ps_state);
+            JS_FreeValue(ctx, cloned_ps_state);
+        }
+    }
     JS_FreeValue(ctx, nt_val);
     const state_obj = JS_NewObject(ctx);
     const ev_fr = unsafe { JS_GetPropertyStr(ctx, ev, "_focusReset") };
@@ -6276,9 +6291,18 @@ fn navMakeResult(ctx: *JSContext): JSValue {
         const hs_prop = unsafe { JS_HasProperty(ctx, opts, state_atom) };
         JS_FreeAtom(ctx, state_atom);
         if (hs_prop > 0) {
-            JS_FreeValue(ctx, state_val);
-            state_val = unsafe { JS_GetPropertyStr(ctx, opts, "state") };
-            has_state = true;
+            const sv = unsafe { JS_GetPropertyStr(ctx, opts, "state") };
+            if (jsIsException(sv)) {
+                JS_FreeValue(ctx, state_val);
+                return sv;
+            }
+            if (!jsIsUndefined(sv)) {
+                JS_FreeValue(ctx, state_val);
+                state_val = sv;
+                has_state = true;
+            } else {
+                JS_FreeValue(ctx, sv);
+            }
         }
         info_val = unsafe { JS_GetPropertyStr(ctx, opts, "info") };
         if (jsIsException(info_val)) {
@@ -6346,6 +6370,15 @@ fn navMakeResult(ctx: *JSContext): JSValue {
     }
     let target_idx: i32 = 0;
     * = unsafe { JS_ToInt32(ctx, &target_idx, idx_v) };
+    {
+        const upcoming = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_upcoming_traverses") };
+        if (upcoming.tag == JS_TAG_OBJECT) {
+            const ka = unsafe { JS_ValueToAtom(ctx, t_key) };
+            * = unsafe { JS_DeleteProperty(ctx, upcoming, ka, 0) };
+            JS_FreeAtom(ctx, ka);
+        }
+        JS_FreeValue(ctx, upcoming);
+    }
     const entries = navEnsureEntries(ctx, nav_obj);
     let key_found = false;
     if (!jsIsException(entries)) {
@@ -6454,10 +6487,38 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
     const realm_g = navGetRealmGlobal(ctx, nav_obj);
     defer JS_FreeValue(ctx, realm_g);
 
+    let upcoming = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_upcoming_traverses") };
+    if (upcoming.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, upcoming);
+        upcoming = JS_NewObject(ctx);
+        unsafe {
+            * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_upcoming_traverses", JS_DupValue(ctx, upcoming), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        }
+    }
+    defer JS_FreeValue(ctx, upcoming);
+    const key_atom = unsafe { JS_ValueToAtom(ctx, t_key) };
+    const existing = unsafe { JS_GetProperty(ctx, upcoming, key_atom) };
+    if (existing.tag == JS_TAG_OBJECT) {
+        const ex_c = unsafe { JS_GetPropertyStr(ctx, existing, "committedP") };
+        const ex_f = unsafe { JS_GetPropertyStr(ctx, existing, "finishedP") };
+        JS_FreeValue(ctx, existing);
+        JS_FreeAtom(ctx, key_atom);
+        return navMakeResultPair(ctx, realm_g, ex_c, ex_f);
+    }
+    JS_FreeValue(ctx, existing);
+
     let rf_c: [2]JSValue = [jsUndefined(), jsUndefined()];
     const committed_p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf_c[0])) };
     let rf_f: [2]JSValue = [jsUndefined(), jsUndefined()];
     const finished_p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf_f[0])) };
+
+    const rec = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, rec, "committedP", JS_DupValue(ctx, committed_p));
+        * = JS_SetPropertyStr(ctx, rec, "finishedP", JS_DupValue(ctx, finished_p));
+        * = JS_SetProperty(ctx, upcoming, key_atom, rec);
+    }
+    JS_FreeAtom(ctx, key_atom);
 
     const task_obj = JS_NewObject(ctx);
     unsafe {
@@ -7200,7 +7261,9 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
     let rf: [2]JSValue = [jsUndefined(), jsUndefined()];
     const finished_p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf[0])) };
     defer JS_FreeValue(ctx, finished_p);
-    const trans_obj = navCreateTransition(ctx, nt_val, prev_entry, committed_p, finished_p);
+    const to_dest = unsafe { JS_GetPropertyStr(ctx, ev, "__ne_destination") };
+    defer JS_FreeValue(ctx, to_dest);
+    const trans_obj = navCreateTransition(ctx, nt_val, prev_entry, to_dest, committed_p, finished_p);
     if (!jsIsException(trans_obj)) {
         unsafe {
             * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_transition", trans_obj, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
@@ -7588,10 +7651,9 @@ fn nheIsDetached(ctx: *JSContext, entry: JSValue): bool {
     return navObjGetSlot(ctx, this_val, g_nav_transition_class_id, "__nt_from", jsNull());
 }
 
-@c fn qjs_nav_transition_get_null(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+@c fn qjs_nav_transition_get_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (webidlCheckBrand(ctx, this_val, g_nav_transition_class_id) == null) return jsException();
-    return jsNull();
+    return navObjGetSlot(ctx, this_val, g_nav_transition_class_id, "__nt_to", jsNull());
 }
 
 fn navTransitionGetPromiseSlot(ctx: *JSContext, this_val: JSValue, key: [*:0]const u8): JSValue {
@@ -8427,7 +8489,7 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     const nt_proto = JS_NewObject(ctx);
     webidlDefineGetterSetter(ctx, nt_proto, "navigationType", qjs_nav_transition_get_type, null);
     webidlDefineGetterSetter(ctx, nt_proto, "from", qjs_nav_transition_get_from, null);
-    webidlDefineGetterSetter(ctx, nt_proto, "to", qjs_nav_transition_get_null, null);
+    webidlDefineGetterSetter(ctx, nt_proto, "to", qjs_nav_transition_get_to, null);
     webidlDefineGetterSetter(ctx, nt_proto, "committed", qjs_nav_transition_get_committed, null);
     webidlDefineGetterSetter(ctx, nt_proto, "finished", qjs_nav_transition_get_finished, null);
     webidlDefineToStringTag(ctx, nt_proto, "NavigationTransition");
