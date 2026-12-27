@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3077 (2026-12-28) — 🏆 **`CSP strict_dynamic_parser_inserted` `9/10 -> 10/10 PASS`！`wpt-tier1` `1,745 / 1,936 (90.13%)`！**
+- `src/js/impl/element_core_impl.cp`：`enforceScriptAttrCspOnSubtreeLocal` 改用 `attrs.length` 读取 `NamedNodeMap` 长度（原 `getArrayLen` 含 `JS_IsArray` 检查恒返回 0），修复 `insertAdjacentHTML` 的 `script-src-attr` CSP 检查。
+- **`content-security-policy/script-src/script-src-strict_dynamic_parser_inserted.html`**：`9/10 -> 10/10 PASS`！
+- 2/2 回归全绿（`auxiliary-blank-document` **3/3**、`strict_dynamic_parser_inserted_correct_nonce` **8/8**）。
+- `test/stats.db`：`wpt-tier1` **`1,745 / 1,936 (90.13%)`** | 子测试 **`7,862 / 9,091` (86.48%)** | `content-security-policy` **222 / 245 (90.61%, 489/567)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3076 (2026-12-28) — 🏆 **`TT navigate-to-javascript-url-csp-headers` `12/14 -> 14/14 PASS`！`trusted-types` 破 `91.0%` (`194/213`)！`wpt-tier1` `1,744 / 1,936 (90.08%)`！**
 - `src/js/impl/html_image_iframe_impl.cp`：执行 `javascript:` URL 体时改用未包装的 `__capsurf_orig_Function`，并在 `try ... finally` 中临时切换/恢复 `globalThis.eval` 与 `iWin.eval` 为 `__capsurf_orig_eval`（保留 direct `eval` 的 `with(window)` 作用域与完成值，同时消除 report-only 模式下 4× 重复 Trusted Types 违例上报）。
 - **`trusted-types/navigate-to-javascript-url-csp-headers.html`**：`12/14 -> 14/14 PASS`！

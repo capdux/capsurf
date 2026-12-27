@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3077 (2026-12-28) — **`CSP strict_dynamic_parser_inserted` `10/10 PASS`，`wpt-tier1` `1,745 / 1,936 (90.13%)`**
+- `enforceScriptAttrCspOnSubtreeLocal` 改用 `attrs.length` 读取 `NamedNodeMap` 长度（规避 `JS_IsArray` 恒为 0），`content-security-policy` 跃升至 **`222 / 245 (90.61%)`**。
+
 ### Phase 3076 (2026-12-28) — **`trusted-types` 突破 `91.0%`（`194/213`），`wpt-tier1` `1,744 / 1,936 (90.08%)`**
 - `javascript:` URL 执行处临时将 direct `eval` 切为 `__capsurf_orig_eval` 并配合 `__capsurf_orig_Function`，保留 `with(window)` 作用域同时消除 report-only 4× 重复违例，收官 `navigate-to-javascript-url-csp-headers.html` **`14/14 PASS`**。
 

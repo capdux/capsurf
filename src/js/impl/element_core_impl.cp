@@ -2287,7 +2287,11 @@ fn enforceScriptAttrCspOnSubtreeLocal(ctx: *JSContext, node: JSValue, csp_fn: JS
     if (is_elem) {
         const attrs = JS_GetPropertyStr(ctx, node, "attributes");
         if (!jsIsException(attrs) && attrs.tag == JS_TAG_OBJECT) {
-            const alen = getArrayLen(ctx, attrs);
+            const alen_v = JS_GetPropertyStr(ctx, attrs, "length");
+            let alen_i: i32 = 0;
+            if (JS_ToInt32(ctx, &alen_i, alen_v) < 0) clearPendingException(ctx);
+            JS_FreeValue(ctx, alen_v);
+            const alen: u32 = if (alen_i > 0) @as(u32, @intCast(alen_i)) else 0;
             let removed_names = jsUndefined();
             let removed_count: u32 = 0;
             let ai: u32 = 0;
