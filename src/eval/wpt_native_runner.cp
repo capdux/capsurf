@@ -217,6 +217,7 @@ struct WptPendingDynImport {
 @tls let g_wpt_loaded_mod_keys: WptTlsList<WptLoadedModKey> = .{};
 @tls let g_wpt_pending_dyn_imports: WptTlsList<WptPendingDynImport> = .{};
 @tls let g_wpt_dyn_import_seq: u32 = 0;
+@tls let g_wpt_update_worker_seq: u64 = 0;
 @tls let g_wpt_is_serviceworker: bool = false;
 @tls let g_wpt_csp_policies: [8]CspPolicy = [CspPolicy{}; 8];
 @tls let g_wpt_csp_policy_meta_nids: [8]NodeId = [NULL_NODE; 8];
@@ -11655,6 +11656,47 @@ fn wptDispatchRawHttpRequest(
         const taken = wptStashTakeStr(alloc, id_key);
         defer if (t := taken) unsafe { alloc.free(t); }
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\"", taken ?? "");
+    }
+
+    // /service-workers/service-worker/ServiceWorkerGlobalScope/resources/update-worker.py
+    if (std.mem.endsWith(u8, path_no_q, "/update-worker.py")) {
+        g_wpt_update_worker_seq += 1;
+        let body_buf = OwnedBytes.init(alloc);
+        defer body_buf.deinit();
+        let hdr_line_buf: [64]u8 = [0; 64];
+        const hdr_line = std.fmt.bufPrint(&hdr_line_buf, "// {d}\n", .{g_wpt_update_worker_seq}) catch "// 0\n";
+        body_buf.appendSlice(hdr_line) catch {};
+
+        if (g_wpt_fixture_root.len > 0) {
+            if (path_after := wptStripWptOriginPrefix(path_no_q)) {
+                let rel = path_after;
+                while (rel.len > 0 && rel[0] == '/') rel = rel[1..];
+                if (rel.len >= 3) {
+                    let full_buf = OwnedBytes.init(alloc);
+                    defer full_buf.deinit();
+                    full_buf.appendSlice(g_wpt_fixture_root) catch {};
+                    if (full_buf.items.len > 0 && full_buf.items[full_buf.items.len - 1] != '/') {
+                        full_buf.appendByte('/') catch {};
+                    }
+                    full_buf.appendSlice(rel[0 .. rel.len - 3]) catch {};
+                    full_buf.appendSlice(".js") catch {};
+                    let js_opt: OwnedBytes? = wptReadFileOwned(alloc, full_buf.items) catch null;
+                    if (*js_bytes := js_opt) {
+                        defer js_bytes.deinit();
+                        body_buf.appendSlice(js_bytes.items) catch {};
+                    }
+                }
+            }
+        }
+        return wptMakeHttpMetaJson(
+            raw_ctx,
+            alloc,
+            200,
+            "OK",
+            raw_url,
+            "\"content-type\":\"application/javascript\",\"cache-control\":\"max-age: 0\"",
+            body_buf.items,
+        );
     }
 
     // /fetch/content-encoding/*/resources/bad-*-body.py

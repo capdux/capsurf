@@ -5918,7 +5918,18 @@ fn navPerformNavigationWithCaps(
     defer JS_FreeValue(ctx, cur_url);
 
     // Abort any previous ongoing intercepted navigation before starting the new one.
-    navAbortOngoing(ctx, nav_obj);
+    let abort_guard: u32 = 0;
+    while (abort_guard < 32) : (abort_guard += 1) {
+        const ongoing_chk = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_ongoing_ev") };
+        const has_ongoing = ongoing_chk.tag == JS_TAG_OBJECT;
+        if (jsIsException(ongoing_chk)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            JS_FreeValue(ctx, ongoing_chk);
+        }
+        if (!has_ongoing) break;
+        navAbortOngoing(ctx, nav_obj);
+    }
 
     const hash_change = same_doc && navCheckHashChange(ctx, cur_url, target_url_val);
     const is_traverse = std.mem.eql(u8, std.mem.span(nav_type_str), "traverse");
@@ -5957,7 +5968,7 @@ fn navPerformNavigationWithCaps(
     const init_obj = JS_NewObject(ctx);
     const nt_val = jsNewString(ctx, std.mem.span(nav_type_str));
     let can_intercept = same_doc || std.mem.eql(u8, std.mem.span(nav_type_str), "reload");
-    if (!can_intercept) {
+    if (!can_intercept && !is_traverse) {
         let cur_l: usize = 0;
         let tgt_l: usize = 0;
         const cur_p = wmToStringSlice(ctx, cur_url, &cur_l);

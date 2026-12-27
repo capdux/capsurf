@@ -3226,6 +3226,9 @@ fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const 
 
     const list = collectFormControls(ctx, this_val);
     defer JS_FreeValue(ctx, list);
+    const pending_reset_cbs = JS_NewArray(ctx);
+    defer JS_FreeValue(ctx, pending_reset_cbs);
+    let pending_reset_len: u32 = 0;
     const len = fcGetPropU32(ctx, list, "length");
     let i: u32 = 0;
     while (i < len) : (i += 1) {
@@ -3310,6 +3313,14 @@ fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const 
                     }
                 }
                 JS_FreeValue(ctx, sel_opts);
+            } else if (std.mem.eql(u8, tag, "output")) {
+                const def_val = unsafe { JS_GetPropertyStr(ctx, c, "_outputDefaultValue") };
+                if (def_val.tag == JS_TAG_STRING) {
+                    fcSetProp(ctx, c, "textContent", def_val);
+                } else {
+                    JS_FreeValue(ctx, def_val);
+                }
+                fcSetProp(ctx, c, "_outputValueModeDefault", jsBool(true));
             } else if (std.mem.indexOfScalar(u8, tag, '-') != null) {
                 const global = JS_GetGlobalObject(ctx);
                 const ctor = unsafe { JS_GetPropertyStr(ctx, c, "constructor") };
@@ -3333,20 +3344,14 @@ fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const 
                         if (fcIsObj(lc)) {
                             const cb = unsafe { JS_GetPropertyStr(ctx, lc, "formResetCallback") };
                             if (JS_IsFunction(ctx, cb)) {
-                                const res = fcCall0(ctx, cb, c);
-                                if (jsIsException(res)) {
-                                    const exc = JS_GetException(ctx);
-                                    const rep = unsafe { JS_GetPropertyStr(ctx, global, "reportError") };
-                                    if (JS_IsFunction(ctx, rep)) {
-                                        const rr = fcCall1(ctx, rep, global, exc);
-                                        JS_FreeValue(ctx, rr);
-                                    }
-                                    JS_FreeValue(ctx, rep);
-                                    JS_FreeValue(ctx, exc);
-                                }
-                                JS_FreeValue(ctx, res);
+                                const entry = JS_NewObject(ctx);
+                                fcSetProp(ctx, entry, "el", JS_DupValue(ctx, c));
+                                fcSetProp(ctx, entry, "cb", cb);
+                                * = JS_SetPropertyUint32(ctx, pending_reset_cbs, pending_reset_len, entry);
+                                pending_reset_len += 1;
+                            } else {
+                                JS_FreeValue(ctx, cb);
                             }
-                            JS_FreeValue(ctx, cb);
                         }
                         JS_FreeValue(ctx, lc);
                     }
@@ -3356,6 +3361,35 @@ fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const 
             }
         }
         JS_FreeValue(ctx, c);
+    }
+    if (pending_reset_len > 0) {
+        const global = JS_GetGlobalObject(ctx);
+        let k: u32 = 0;
+        while (k < pending_reset_len) : (k += 1) {
+            const entry = JS_GetPropertyUint32(ctx, pending_reset_cbs, k);
+            if (fcIsObj(entry)) {
+                const el = unsafe { JS_GetPropertyStr(ctx, entry, "el") };
+                const cb = unsafe { JS_GetPropertyStr(ctx, entry, "cb") };
+                if (fcIsObj(el) && JS_IsFunction(ctx, cb)) {
+                    const res = fcCall0(ctx, cb, el);
+                    if (jsIsException(res)) {
+                        const exc = JS_GetException(ctx);
+                        const rep = unsafe { JS_GetPropertyStr(ctx, global, "reportError") };
+                        if (JS_IsFunction(ctx, rep)) {
+                            const rr = fcCall1(ctx, rep, global, exc);
+                            JS_FreeValue(ctx, rr);
+                        }
+                        JS_FreeValue(ctx, rep);
+                        JS_FreeValue(ctx, exc);
+                    }
+                    JS_FreeValue(ctx, res);
+                }
+                JS_FreeValue(ctx, cb);
+                JS_FreeValue(ctx, el);
+            }
+            JS_FreeValue(ctx, entry);
+        }
+        JS_FreeValue(ctx, global);
     }
     return jsUndefined();
 }

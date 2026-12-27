@@ -3392,7 +3392,6 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
 
 // func_data[0] = wstate
 @c fn whpWorkerCtorFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = magic;
     if (argc == 0) {
         return webidlThrowTypeError(ctx, "Failed to construct 'Worker': 1 argument required, but only 0 present.");
     }
@@ -3428,7 +3427,8 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     defer JS_FreeValue(ctx, url_ctor);
     const base_v = whpCurrentDocBase(ctx, global);
     defer JS_FreeValue(ctx, base_v);
-    const checked_url_v = ttRequireScriptUrl(ctx, script_url_v, "Worker constructor");
+    const sink_name: []const u8 = if (magic == 1) "SharedWorker constructor" else "Worker constructor";
+    const checked_url_v = ttRequireScriptUrl(ctx, script_url_v, sink_name);
     if (jsIsException(checked_url_v)) return checked_url_v;
     defer JS_FreeValue(ctx, checked_url_v);
     const su_s = whpToStr(ctx, alloc, checked_url_v);
@@ -3854,7 +3854,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
         }
     }
     const cargs: [2]JSValue = [ unsafe { argv[0] }, opts_obj ];
-    const sw_obj = unsafe { whpWorkerCtorFn(ctx, this_val, 2, @ptrCast(&cargs[0]), 0, func_data) };
+    const sw_obj = unsafe { whpWorkerCtorFn(ctx, this_val, 2, @ptrCast(&cargs[0]), 1, func_data) };
     if (owned_opts) JS_FreeValue(ctx, opts_obj);
     if (jsIsException(sw_obj)) return sw_obj;
 

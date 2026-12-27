@@ -2388,3 +2388,8 @@
 
 ### Phase 2959 (2026-12-28) — **🚀 `+3 PASS / 0 回归`，`wpt-tier1` 达 `1,572 / 1,933 (81.32%)`（`custom-elements/` 破百 `101 / 161`！）**
 - `attribute-changed-callback.html` **13/13**（`callbacks_map` 快照 + `removeAttributeNS`）、`initiator-type/script.html` **3/3**（module 依赖缺失派发 `<script>` `error` 事件）、`form-elements-namedItem.html` **3/3** 免费收割；`render-blocking-status-link.html` 与 `form-reset-callback.html` 均大幅推进。
+
+### Phase 2960 & 2961 (2026-12-28) — **🚀 `+6 PASS / 0 回归`，`trusted-types/` 突破 `80.0%`（`171/213`），`navigation-api/` 达 `86.0%`（`381/443`），`wpt-tier1` 达 `1,578 / 1,933 (81.63%)`**
+- `trusted-types/` **+4 PASS**（含 `empty-default-policy` 4/4 免费收割 + `SharedWorker-constructor` 2/2 + `setHTMLUnsafe` 5/5 + `Document-write-appending-line-feed` 6/6）。
+- `navigation-api/` **+2 PASS**（`navAbortOngoing` 有界重入循环秒杀 `navigate-multiple-navigation-navigate` 1/1、`!is_traverse` 一词秒杀 `navigate-navigation-back-cross-document` 1/1）。
+- 本会话接手（`1,398`）至今已累计净增 **`+180 PASS`**，总计 **`13,275 / 13,734 (96.66%)`**！

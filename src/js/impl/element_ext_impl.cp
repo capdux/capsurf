@@ -73,7 +73,7 @@ import {
 import { OwnedBytes } from "cap:col";
 import { replaceChildrenOnParent } from "./fragment_shadow_impl.cp";
 import { webidlDefineMethod, webidlThrowTypeError, webidlThrowDOMException } from "../webidl_runtime.cp";
-import { ttRequireHtml } from "./trusted_types_impl.cp";
+import { ttRequireHtml, ttSetBypassInnerHtmlCheck } from "./trusted_types_impl.cp";
 
 @c {
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
@@ -8348,18 +8348,10 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
     defer JS_FreeValue(ctx, checked_v);
     const s = extToStringVal(ctx, checked_v);
     defer JS_FreeValue(ctx, s);
-    const g_sh = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, g_sh);
-    const raw_set = unsafe { JS_GetPropertyStr(ctx, g_sh, "__capsurf_raw_setInnerHTML") };
-    defer JS_FreeValue(ctx, raw_set);
-    if (JS_IsFunction(ctx, raw_set)) {
-        let rargs: [1]JSValue = [s];
-        const rr = unsafe { JS_Call(ctx, raw_set, this_val, 1, @ptrCast(&rargs[0])) };
-        if (jsIsException(rr)) return rr;
-        JS_FreeValue(ctx, rr);
-    } else {
-        if (JS_SetPropertyStr(ctx, this_val, "innerHTML", JS_DupValue(ctx, s)) < 0) return jsException();
-    }
+    const prev_bypass = ttSetBypassInnerHtmlCheck(true);
+    const set_ret = JS_SetPropertyStr(ctx, this_val, "innerHTML", JS_DupValue(ctx, s));
+    * = ttSetBypassInnerHtmlCheck(prev_bypass);
+    if (set_ret < 0) return jsException();
     const r = extCallGlobal1(ctx, "__capsurf_processSubtreeTemplates", this_val);
     if (jsIsException(r)) return r;
     JS_FreeValue(ctx, r);

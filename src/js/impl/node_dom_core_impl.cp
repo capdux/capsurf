@@ -1608,7 +1608,52 @@ fn ndcScriptTextSink(ctx: *JSContext, node: JSValue): []const u8 {
                     JS_FreeValue(ctx, g_rt);
                 }
                 if (!skip_dup_rt) {
-                    const is_render_blocking = (is_stylesheet || has_blocking_render) && !is_media_print;
+                    let in_head = false;
+                    let anc = JS_GetPropertyStr(ctx, node, "parentNode");
+                    let anc_depth: u32 = 0;
+                    while (anc.tag == JS_TAG_OBJECT && anc_depth < 256) : (anc_depth += 1) {
+                        let tval = JS_GetPropertyStr(ctx, anc, "localName");
+                        if (jsIsException(tval)) {
+                            clearExc(ctx);
+                            tval = jsUndefined();
+                        }
+                        if (jsIsUndefined(tval) || jsIsNull(tval) || !jsToBool(ctx, tval)) {
+                            JS_FreeValue(ctx, tval);
+                            tval = JS_GetPropertyStr(ctx, anc, "tagName");
+                            if (jsIsException(tval)) {
+                                clearExc(ctx);
+                                tval = jsUndefined();
+                            }
+                        }
+                        let stop = false;
+                        if (!jsIsUndefined(tval) && !jsIsNull(tval)) {
+                            let tlen: usize = 0;
+                            const tptr = JS_ToCStringLen2(ctx, &tlen, tval, 0);
+                            if (tptr != null) {
+                                const ts = unsafe { tptr.?[0..tlen] };
+                                if (std.ascii.eqlIgnoreCase(ts, "head")) {
+                                    in_head = true;
+                                    stop = true;
+                                } else if (std.ascii.eqlIgnoreCase(ts, "body")) {
+                                    in_head = false;
+                                    stop = true;
+                                }
+                                JS_FreeCString(ctx, tptr);
+                            }
+                        }
+                        JS_FreeValue(ctx, tval);
+                        if (stop) break;
+                        const next_anc = JS_GetPropertyStr(ctx, anc, "parentNode");
+                        JS_FreeValue(ctx, anc);
+                        if (jsIsException(next_anc)) {
+                            clearExc(ctx);
+                            anc = jsUndefined();
+                            break;
+                        }
+                        anc = next_anc;
+                    }
+                    JS_FreeValue(ctx, anc);
+                    const is_render_blocking = in_head && !is_media_print && (is_stylesheet || has_blocking_render);
                     let prefetch_body_size: usize = 0;
                     if (is_prefetch) {
                         const g_pf = JS_GetGlobalObject(ctx);

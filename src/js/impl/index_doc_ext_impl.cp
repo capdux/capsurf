@@ -3182,6 +3182,28 @@ fn deInsertParsedNode(ctx: *JSContext, parent: JSValue, before: JSValue, node: J
                     defer JS_FreeValue(ctx, head);
                     const body = JS_GetPropertyStr(ctx, this_val, "body");
                     defer JS_FreeValue(ctx, body);
+                    if (deIsObj(this_val) &&
+                        !deHasTruthyProp(ctx, this_val, "_reopened") &&
+                        !deHasTruthyProp(ctx, this_val, "_currentScript") &&
+                        !deHasTruthyProp(ctx, this_val, "currentScript") &&
+                        deIsObj(body) && deSameObj(host, body) && jsIsNull(before))
+                    {
+                        const body_rm = JS_GetPropertyStr(ctx, body, "removeChild");
+                        if (JS_IsFunction(ctx, body_rm)) {
+                            let clr_guard: i32 = 0;
+                            while (clr_guard < 4096) : (clr_guard += 1) {
+                                const bfc = JS_GetPropertyStr(ctx, body, "firstChild");
+                                if (!deIsObj(bfc)) {
+                                    JS_FreeValue(ctx, bfc);
+                                    break;
+                                }
+                                let bargs: [1]JSValue = [bfc];
+                                JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, body_rm, body, 1, &bargs)));
+                                JS_FreeValue(ctx, bfc);
+                            }
+                        }
+                        JS_FreeValue(ctx, body_rm);
+                    }
                     let in_reopen_head = deHasTruthyProp(ctx, this_val, "_reopened") &&
                         deIsObj(head) && deIsObj(body) &&
                         deSameObj(host, body) && !deSameObj(head, body) &&

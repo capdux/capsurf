@@ -586,7 +586,8 @@ fn faIsLabelable(ctx: *JSContext, el: JSValue): bool {
         std.mem.eql(u8, tag, "textarea") ||
         std.mem.eql(u8, tag, "meter") ||
         std.mem.eql(u8, tag, "output") ||
-        std.mem.eql(u8, tag, "progress");
+        std.mem.eql(u8, tag, "progress") ||
+        faIsFormAssociatedCustomElement(ctx, el, tag);
 }
 
 fn faFindById(ctx: *JSContext, node: JSValue, target_id: []const u8): JSValue {

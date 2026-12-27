@@ -1163,6 +1163,24 @@ fn heWalkCollectLabels(ctx: *JSContext, node: JSValue, target: JSValue, target_i
     JS_FreeValue(ctx, ch);
 }
 
+fn heWrapNodeList(ctx: *JSContext, arr: JSValue): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const make_nl = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_makeLiveNodeList") };
+    defer JS_FreeValue(ctx, make_nl);
+    if (JS_IsFunction(ctx, make_nl)) {
+        let cargs: [1]JSValue = [arr];
+        const nl = unsafe { JS_Call(ctx, make_nl, g, 1, @ptrCast(&cargs[0])) };
+        if (!jsIsException(nl)) {
+            JS_FreeValue(ctx, arr);
+            return nl;
+        }
+        heClearExc(ctx);
+        JS_FreeValue(ctx, nl);
+    }
+    return arr;
+}
+
 @c fn qjs_element_internals_get_labels(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -1171,7 +1189,7 @@ fn heWalkCollectLabels(ctx: *JSContext, node: JSValue, target: JSValue, target_i
     const data = unsafe { @as(*ElementInternalsData, @ptrCast(ptr.?)) };
     if (!assertFormAssociated(ctx, data, "labels")) return jsException();
     const arr = JS_NewArray(ctx);
-    if (!isObjectOrFunction(data.element)) return arr;
+    if (!isObjectOrFunction(data.element)) return heWrapNodeList(ctx, arr);
 
     const grn = unsafe { JS_GetPropertyStr(ctx, data.element, "getRootNode") };
     let root = jsNull();
@@ -1185,7 +1203,7 @@ fn heWalkCollectLabels(ctx: *JSContext, node: JSValue, target: JSValue, target_i
     JS_FreeValue(ctx, grn);
     if (!isObjectOrFunction(root)) {
         JS_FreeValue(ctx, root);
-        return arr;
+        return heWrapNodeList(ctx, arr);
     }
     defer JS_FreeValue(ctx, root);
 
@@ -1200,7 +1218,7 @@ fn heWalkCollectLabels(ctx: *JSContext, node: JSValue, target: JSValue, target_i
 
     let out_idx: u32 = 0;
     heWalkCollectLabels(ctx, root, data.element, target_id, arr, &out_idx);
-    return arr;
+    return heWrapNodeList(ctx, arr);
 }
 
 // ============================================================================
