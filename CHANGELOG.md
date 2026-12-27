@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3014 (2026-12-28) — 🚀 **重大底座修复：`wtgCacheBuildResponseValue` `JS_ParseJSON` `\0` 终止符修复**（`cache-put` `6/27 -> 14/27`！）
+- `src/js/impl/wtg/wtg_cache_popup.cp`：修复 `wtgCacheBuildResponseValue` 向 QuickJS `JS_ParseJSON` 传入无 `\0` 结尾切片导致的堆越界 `SyntaxError`（此前所有 `cache.match()` 均被 `wtgClearExc` 吞错返回 `undefined`）；改用 `JS_ToCStringLen2` + `defer JS_FreeCString`，修复 `statusText: ""` 被误改为 `"OK"`，并对 `204`/`205`/`304` 传 `jsNull()` 作为 `ctor_body`。
+- 实测：`cache-put.https.any.html` **`6/27 -> 14/27`（+8）**、`cache-match.https.any.html` **`18/25`**、`cache-add.https.any.html` **`9/24`**（全部 3/3 核心 SW 回归零回归）。
+- `test/stats.db`：`wpt-tier1` **1,672 / 1,933 (86.50%)** | 子测试 **6,819 / 8,966 (76.05%)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3013 (2026-12-28) — `rrNewHeaders` `_guard` 顺序底座修复（清零 `Headers are immutable`）+ `fetch-request-redirect` `25/29`
 - `src/js/impl/request_response_impl.cp`：将 `rrNewHeaders` 中设置 `hdr_obj._guard` 的逻辑移至复制循环之后，彻底修复 `Response.prototype.clone()` 在 `fetch()` 与 `Response.redirect()` 响应上必抛 `Headers are immutable` 的底座 bug（`cache-put.https.any.html` 中全部 `Headers are immutable` 报错归零！）。
 - `src/cdp/session_hooks.cp`：将 `String.fromCharCode.apply(null, u8.subarray(...))` 替换为逐字节循环消除 QuickJS `RangeError`，并为 `opaque` 响应补齐 `_capsurf_opaque_body_b64`；`fetch-request-redirect.https.html` **`24/29 -> 25/29`**（全部 4/4 核心 SW 回归零回归）。

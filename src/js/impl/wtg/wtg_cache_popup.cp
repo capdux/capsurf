@@ -180,10 +180,14 @@ fn wtgCacheKeyAtom(ctx: *JSContext, origin: JSValue, name: JSValue): u32 {
 }
 
 fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValue, full_url: JSValue): JSValue {
-    const alloc = std.heap.c_allocator;
-    const rs = wtgToSlice(ctx, alloc, raw_json);
-    defer unsafe { alloc.free(rs); }
-    const parsed = unsafe { JS_ParseJSON(ctx, rs.ptr, rs.len, "<cache>") };
+    let rs_len: usize = 0;
+    const rs_ptr = JS_ToCStringLen2(ctx, &rs_len, raw_json, 0);
+    if (rs_ptr == null) {
+        wtgClearExc(ctx);
+        return jsUndefined();
+    }
+    defer JS_FreeCString(ctx, rs_ptr);
+    const parsed = unsafe { JS_ParseJSON(ctx, rs_ptr.?, rs_len, "<cache>") };
     if (jsIsException(parsed)) {
         wtgClearExc(ctx);
         return jsUndefined();
@@ -198,10 +202,13 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
         p_status = jsInt(200);
     }
     defer JS_FreeValue(ctx, p_status);
+    let status_num: i32 = 200;
+    * = JS_ToInt32(ctx, &status_num, p_status);
+    const ctor_body = if (status_num == 204 || status_num == 205 || status_num == 304) jsNull() else p_body;
     let p_st_text = unsafe { JS_GetPropertyStr(ctx, parsed, "statusText") };
-    if (!jsToBool(ctx, p_st_text)) {
+    if (p_st_text.tag != JS_TAG_STRING) {
         JS_FreeValue(ctx, p_st_text);
-        p_st_text = jsNewString(ctx, "OK");
+        p_st_text = jsNewString(ctx, "");
     }
     defer JS_FreeValue(ctx, p_st_text);
     let p_headers = unsafe { JS_GetPropertyStr(ctx, parsed, "headers") };
@@ -236,7 +243,7 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
     const resp_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Response") };
     defer JS_FreeValue(ctx, resp_ctor);
     if (JS_IsFunction(ctx, resp_ctor)) {
-        const args: [2]JSValue = [ p_body, init_obj ];
+        const args: [2]JSValue = [ ctor_body, init_obj ];
         const r = unsafe { JS_CallConstructor(ctx, resp_ctor, 2, @ptrCast(&args[0])) };
         if (!jsIsException(r)) return r;
         wtgClearExc(ctx);
@@ -249,7 +256,7 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
     const mfr_fn = unsafe { JS_GetPropertyStr(ctx, global, "makeFetchedResponse") };
     defer JS_FreeValue(ctx, mfr_fn);
     if (JS_IsFunction(ctx, mfr_fn)) {
-        const args: [2]JSValue = [ p_body, init_obj ];
+        const args: [2]JSValue = [ ctor_body, init_obj ];
         const r = unsafe { JS_Call(ctx, mfr_fn, jsUndefined(), 2, @ptrCast(&args[0])) };
         if (!jsIsException(r)) return r;
         wtgClearExc(ctx);

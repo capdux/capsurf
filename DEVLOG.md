@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3014 (2026-12-28) — `JS_ParseJSON` 缺 `\0` 终止符根治（Cache API 全族解封）
+- **根因**：`vendor/quickjs/quickjs.c:51328` 强制要求 `JS_ParseJSON` 输入以 `\0` 结尾；原 `wtgCacheBuildResponseValue` 传入 `OwnedBytes.toOwnedSlice()` 导致全族 `cache.match()` 抛 `SyntaxError` 并被吞成 `undefined`。改用 `JS_ToCStringLen2` 后 `cache-put` 立即从 `6/27` 跃升至 **`14/27`**，`cache-match` 达 **`18/25`**。
+
 ### Phase 3013 (2026-12-28) — `rrNewHeaders` 守卫顺序 & `opaque` base64 透传
 - **`rrNewHeaders` 先锁后拷缺陷**：`Response.clone()` 拷贝 `immutable` 头时提前锁 `_guard` 导致 `cache-put` 与 SW Cache API 大面积抛 `TypeError: Headers are immutable`；移至复制循环后立即清零该类报错，暴露出下游 `wtgCacheBuildResponseValue` 返回 `undefined`（`P3014` 目标）。
 - **QuickJS 参数栈上限规避**：`String.fromCharCode.apply` 单次传 18KB 数组越界，`opaque` 响应未传 `_capsurf_opaque_body_b64`；修复后 `fetch-request-redirect` 升至 **`25/29`**。
