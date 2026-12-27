@@ -3434,7 +3434,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    }\n" ++
     "  }\n" ++
     "  g.__capsurf_worker_report_exception = reportException;\n" ++
-    "  g.__capsurf_worker_deliver = function(jsonStr, includeUserActivation) {\n" ++
+    "  var _swWrapClientFn = null;\n" ++
+    "  g.__capsurf_worker_deliver = function(jsonStr, includeUserActivation, srcClientId) {\n" ++
     "    if (_closing) return;\n" ++
     "    if (_isShared && _sharedPort) {\n" ++
     "      if (_sharedPort._closed) return;\n" ++
@@ -3454,6 +3455,18 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      }\n" ++
     "    } else {\n" ++
     "      data = _decodePayload(jsonStr);\n" ++
+    "    }\n" ++
+    "    if (_isServiceWorker) {\n" ++
+    "      var srcClient = null;\n" ++
+    "      if (srcClientId && typeof g.__capsurf_sw_clients_get === 'function' && _swWrapClientFn) {\n" ++
+    "        var rawSrc = g.__capsurf_sw_clients_get(_workerId, String(srcClientId));\n" ++
+    "        if (rawSrc && typeof rawSrc === 'string') {\n" ++
+    "          try { srcClient = _swWrapClientFn(JSON.parse(rawSrc)) || null; } catch (_eSrc) {}\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      var swOrig = (g.location && g.location.origin) ? g.location.origin : _creatorOrigin;\n" ++
+    "      dispatchOnScope('message', new ExtendableMessageEvent('message', { data: data, origin: swOrig, source: srcClient, ports: ports, _trusted: true }));\n" ++
+    "      return;\n" ++
     "    }\n" ++
     "    var ua = includeUserActivation ? { hasBeenActive: false, isActive: false } : null;\n" ++
     "    dispatchOnScope('message', new MessageEvent('message', { data: data, ports: ports, _trusted: true, userActivation: ua }));\n" ++
@@ -3986,6 +3999,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        c.navigate = function() { return Promise.reject(new TypeError('Not supported')); };\n" ++
     "        return c;\n" ++
     "      }\n" ++
+    "      _swWrapClientFn = _wrapClient;\n" ++
     "      g.skipWaiting = function() { return Promise.resolve(); };\n" ++
     "      g.clients = {\n" ++
     "        claim: function() {\n" ++
@@ -4473,6 +4487,37 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "  }\n" ++
     "  g.__capsurf_sw_init_focus_tracking = function(win) {\n" ++
     "    return _ensureClient(win || g);\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_alloc_client_id = function() {\n" ++
+    "    return 'sw-client-' + (_nextCid++);\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_find_controller_for_url = function(urlStr) {\n" ++
+    "    if (!urlStr) return 0;\n" ++
+    "    var url = String(urlStr);\n" ++
+    "    var urlOrig = _originOf(url);\n" ++
+    "    var stores = [];\n" ++
+    "    if (g.__capsurf_service_worker_instance) stores.push(g.__capsurf_service_worker_instance);\n" ++
+    "    if (g.navigator && g.navigator.serviceWorker && g.navigator.serviceWorker !== g.__capsurf_service_worker_instance) stores.push(g.navigator.serviceWorker);\n" ++
+    "    var bestWid = 0;\n" ++
+    "    var bestLen = -1;\n" ++
+    "    for (var s = 0; s < stores.length; s++) {\n" ++
+    "      var regs = stores[s]._sw_regs;\n" ++
+    "      if (!regs || typeof regs !== 'object') continue;\n" ++
+    "      var ks = Object.keys(regs);\n" ++
+    "      for (var k = 0; k < ks.length; k++) {\n" ++
+    "        var reg = regs[ks[k]];\n" ++
+    "        if (!reg || reg._sw_unregistered || !reg.scope || !reg.active) continue;\n" ++
+    "        var sc = String(reg.scope);\n" ++
+    "        if (urlOrig !== 'null' && _originOf(sc) !== urlOrig) continue;\n" ++
+    "        var actWid = reg.active._sw_worker_id || 0;\n" ++
+    "        if (actWid <= 0) continue;\n" ++
+    "        if (url.indexOf(sc) === 0 && sc.length > bestLen) {\n" ++
+    "          bestLen = sc.length;\n" ++
+    "          bestWid = actWid;\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    return bestWid;\n" ++
     "  };\n" ++
     "  function _entryUrl(entry) {\n" ++
     "    var w = entry.win;\n" ++
@@ -5388,7 +5433,7 @@ fn deliverPortEventToWorker(wid: i32, bridge_id: u32, is_close: bool, pay_s: []c
     return jsUndefined();
 }
 
-fn deliverWorkerPayload(wid: i32, pay_s: []const u8, include_ua: bool) {
+fn deliverWorkerPayload(wid: i32, pay_s: []const u8, include_ua: bool, src_cid: []const u8) {
     let i: usize = 0;
     while (i < MAX_WORKER_SLOTS) : (i += 1) {
         if (g_worker_slots[i].active && !g_worker_slots[i].closing && g_worker_slots[i].worker_id == wid) {
@@ -5397,19 +5442,70 @@ fn deliverWorkerPayload(wid: i32, pay_s: []const u8, include_ua: bool) {
                 if (JS_IsFunction(w_ctx, deliv_fn)) {
                     let ua_arg = jsFalse();
                     if (include_ua) ua_arg = jsTrue();
-                    let dargs: [2]JSValue = [jsNewString(w_ctx, pay_s), ua_arg];
+                    let dargs: [3]JSValue = [jsNewString(w_ctx, pay_s), ua_arg, jsNewString(w_ctx, src_cid)];
                     const wg = JS_GetGlobalObject(w_ctx);
-                    const dr = JS_Call(w_ctx, deliv_fn, wg, 2, &dargs);
+                    const dr = JS_Call(w_ctx, deliv_fn, wg, 3, &dargs);
                     JS_FreeValue(w_ctx, dr);
                     JS_FreeValue(w_ctx, wg);
                     JS_FreeValue(w_ctx, dargs[0]);
                     JS_FreeValue(w_ctx, dargs[1]);
+                    JS_FreeValue(w_ctx, dargs[2]);
                 }
                 JS_FreeValue(w_ctx, deliv_fn);
             }
             break;
         }
     }
+}
+
+fn resolveSwSourceClientId(ctx: *JSContext, buf: *[64]u8): []const u8 {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const has_host = JS_GetPropertyStr(ctx, g, "__capsurf_sw_host_match_all");
+    const is_sw_host = JS_IsFunction(ctx, has_host);
+    JS_FreeValue(ctx, has_host);
+    if (!is_sw_host) return "";
+    let cid_v = JS_GetPropertyStr(ctx, g, "__capsurf_sw_client_id");
+    if (jsIsException(cid_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        JS_FreeValue(ctx, cid_v);
+        cid_v = jsUndefined();
+    }
+    if (cid_v.tag != JS_TAG_STRING) {
+        JS_FreeValue(ctx, cid_v);
+        cid_v = jsUndefined();
+        const init_fn = JS_GetPropertyStr(ctx, g, "__capsurf_sw_init_focus_tracking");
+        if (JS_IsFunction(ctx, init_fn)) {
+            let init_args: [1]JSValue = [g];
+            const res = JS_Call(ctx, init_fn, g, 1, unsafe { @ptrCast(&init_args[0]) });
+            if (jsIsException(res)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+                JS_FreeValue(ctx, res);
+            } else if (res.tag == JS_TAG_STRING) {
+                cid_v = res;
+            } else {
+                JS_FreeValue(ctx, res);
+            }
+        }
+        JS_FreeValue(ctx, init_fn);
+    }
+    if (cid_v.tag != JS_TAG_STRING) {
+        JS_FreeValue(ctx, cid_v);
+        return "";
+    }
+    defer JS_FreeValue(ctx, cid_v);
+    let clen: usize = 0;
+    const cptr = JS_ToCStringLen2(ctx, &clen, cid_v, 0);
+    if (cptr == null || clen == 0) {
+        if (cptr != null) JS_FreeCString(ctx, cptr);
+        return "";
+    }
+    defer JS_FreeCString(ctx, cptr);
+    const copy_len = @min(clen, buf.len);
+    std.mem.copyForwards(u8, buf[0..copy_len], unsafe { cptr.?[0..copy_len] });
+    return buf[0..copy_len];
 }
 
 @c fn js_capsurf_worker_post(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -5472,8 +5568,11 @@ fn deliverWorkerPayload(wid: i32, pay_s: []const u8, include_ua: bool) {
     }
     defer if (has_owned_json) JS_FreeValue(ctx, owned_json);
 
+    let src_cid_buf: [64]u8 = [0; 64];
+    const src_cid = resolveSwSourceClientId(ctx, &src_cid_buf);
+
     if (fallback_undef) {
-        deliverWorkerPayload(wid, "{\"__t\":\"undef\"}", include_ua);
+        deliverWorkerPayload(wid, "{\"__t\":\"undef\"}", include_ua, src_cid);
         return jsUndefined();
     }
 
@@ -5482,7 +5581,7 @@ fn deliverWorkerPayload(wid: i32, pay_s: []const u8, include_ua: bool) {
     if (pay_ptr == null) return jsUndefined();
     defer JS_FreeCString(ctx, pay_ptr);
     const pay_s = unsafe { pay_ptr.?[0..pay_len] };
-    deliverWorkerPayload(wid, pay_s, include_ua);
+    deliverWorkerPayload(wid, pay_s, include_ua, src_cid);
     if (g_worker_upstream_count > 0) {
         scheduleWorkerPumpOnMainCtx(ctx, 0);
     }

@@ -938,6 +938,17 @@ fn ibCopyCloneFormState(ctx: *JSContext, src: JSValue, dst: JSValue, deep: bool)
         JS_FreeValue(ctx, as_val);
     }
 
+    // Custom element registry (scoped / null registry)
+    const has_cer = JS_GetPropertyStr(ctx, src, "_hasCustomElementRegistry");
+    if (jsToBool(ctx, has_cer)) {
+        const cer_val = JS_GetPropertyStr(ctx, src, "_customElementRegistry");
+        unsafe {
+            * = JS_DefinePropertyValueStr(ctx, dst, "_hasCustomElementRegistry", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            * = JS_DefinePropertyValueStr(ctx, dst, "_customElementRegistry", cer_val, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        }
+    }
+    JS_FreeValue(ctx, has_cer);
+
     // ShadowRoot clonable
     const sr = JS_GetPropertyStr(ctx, src, "_shadowRoot");
     const dst_sr = JS_GetPropertyStr(ctx, dst, "_shadowRoot");
@@ -967,6 +978,14 @@ fn ibCopyCloneFormState(ctx: *JSContext, src: JSValue, dst: JSValue, deep: bool)
                 * = JS_SetPropertyStr(ctx, init_obj, "serializable", jsBool(jsToBool(ctx, ser)));
                 * = JS_SetPropertyStr(ctx, init_obj, "slotAssignment", sa);
             }
+            const sr_has_cer = JS_GetPropertyStr(ctx, sr, "_hasCustomElementRegistry");
+            if (jsToBool(ctx, sr_has_cer)) {
+                const sr_cer = JS_GetPropertyStr(ctx, sr, "_customElementRegistry");
+                unsafe {
+                    * = JS_SetPropertyStr(ctx, init_obj, "customElementRegistry", sr_cer);
+                }
+            }
+            JS_FreeValue(ctx, sr_has_cer);
             JS_FreeValue(ctx, df);
             JS_FreeValue(ctx, ser);
 

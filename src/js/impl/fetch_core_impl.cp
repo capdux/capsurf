@@ -2305,7 +2305,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
 }
 
 fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncState, sw_wid: i32, ctrl_win: JSValue): bool {
-    if (st.is_navigation || sw_wid <= 0) return false;
+    if (sw_wid <= 0) return false;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const sw_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_host_fetch") };
@@ -2338,9 +2338,30 @@ fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncStat
     }
 
     const opts_obj = JS_NewObject(ctx);
-    * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "mode", jsNewString(ctx, st.mode)) };
+    const eff_sw_mode: []const u8 = if (st.is_navigation) "navigate" else st.mode;
+    * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "mode", jsNewString(ctx, eff_sw_mode)) };
     * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "credentials", jsNewString(ctx, st.credentials)) };
     * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "redirect", jsNewString(ctx, st.redirect_mode)) };
+    if (st.is_navigation) {
+        const alloc_cid_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_alloc_client_id") };
+        if (JS_IsFunction(ctx, alloc_cid_fn)) {
+            let no_args: [1]JSValue = [jsUndefined()];
+            const rcid_res = JS_Call(ctx, alloc_cid_fn, global, 0, unsafe { @ptrCast(&no_args[0]) });
+            if (jsIsException(rcid_res)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+                JS_FreeValue(ctx, rcid_res);
+            } else if (rcid_res.tag == JS_TAG_STRING) {
+                * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "resultingClientId", rcid_res) };
+            } else {
+                JS_FreeValue(ctx, rcid_res);
+            }
+        } else if (jsIsException(alloc_cid_fn)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        }
+        JS_FreeValue(ctx, alloc_cid_fn);
+    }
     const opts_json_val = JS_JSONStringify(ctx, opts_obj, jsUndefined(), jsUndefined());
     JS_FreeValue(ctx, opts_obj);
     let opts_json_str = jsNewString(ctx, "{}");
@@ -2830,6 +2851,28 @@ fn fcExecuteHttpFetch(
                 JS_FreeValue(ctx, nav_v);
             }
         }
+    } else {
+        const find_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_find_controller_for_url") };
+        if (JS_IsFunction(ctx, find_fn)) {
+            let fargs: [1]JSValue = [jsNewString(ctx, url_s)];
+            const res = JS_Call(ctx, find_fn, global, 1, unsafe { @ptrCast(&fargs[0]) });
+            JS_FreeValue(ctx, fargs[0]);
+            if (jsIsException(res)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+                JS_FreeValue(ctx, res);
+            } else {
+                let wid_f: f64 = 0.0;
+                if (JS_ToFloat64(ctx, &wid_f, res) == 0 && wid_f > 0.0) {
+                    sw_wid = @as(i32, @intFromFloat(wid_f));
+                }
+                JS_FreeValue(ctx, res);
+            }
+        } else if (jsIsException(find_fn)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        }
+        JS_FreeValue(ctx, find_fn);
     }
 
     return fcExecuteHttpFetch(

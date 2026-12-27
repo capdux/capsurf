@@ -2304,7 +2304,7 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, registry_val: JSVa
         return webidlThrowTypeError(ctx, "Failed to execute 'upgrade' on 'CustomElementRegistry': parameter 1 is not of type 'Node'.");
     }
     const state = getCerState(ctx, this_val) orelse return jsUndefined();
-    upgradeVisitSubtree(ctx, state, this_val, root, false);
+    upgradeVisitSubtree(ctx, state, this_val, root, true);
     return jsUndefined();
 }
 
