@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3076 (2026-12-28) — **`trusted-types` 突破 `91.0%`（`194/213`），`wpt-tier1` `1,744 / 1,936 (90.08%)`**
+- `javascript:` URL 执行处临时将 direct `eval` 切为 `__capsurf_orig_eval` 并配合 `__capsurf_orig_Function`，保留 `with(window)` 作用域同时消除 report-only 4× 重复违例，收官 `navigate-to-javascript-url-csp-headers.html` **`14/14 PASS`**。
+
 ### Phase 3075 (2026-12-28) — **🎉 `wpt-tier1` 突破 `90.0%`（`1,743 / 1,936 = 90.03%`, 子测试 `7,859 / 9,091 = 86.45%`）！**
 - 连续拿下 `back-204-205-download` **`3/3`**、`navigate-from-initial-about-blank-same-doc` **`1/1`**、`unregister.https.html` **`4/4`** 及免费收割 `navigate-to-javascript-url-005` **`1/1`**，`navigation-api` 达 **`93.91%`**、`trusted-types` **`90.61%`**、`content-security-policy` **`90.20%`**。
 

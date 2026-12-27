@@ -8907,8 +8907,23 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      if (Array.isArray(stack)) stack.push(iWin);
             \\      var evalRes = undefined;
             \\      try {
-            \\        var runner = new Function("window", "self", "document", "parent", "top", "location", "with(window){ return eval(" + JSON.stringify(jsBody) + "); }");
-            \\        evalRes = runner.call(iWin, iWin, iWin, iWin.document, iWin.parent, iWin.top, iWin.location);
+            \\        var _jsFnCtor = (typeof globalThis.__capsurf_orig_Function === "function") ? globalThis.__capsurf_orig_Function : Function;
+            \\        var _jsEvalFn = (typeof globalThis.__capsurf_orig_eval === "function") ? globalThis.__capsurf_orig_eval : eval;
+            \\        var _savedGEval = globalThis.eval;
+            \\        var _savedWinEval = iWin ? iWin.eval : undefined;
+            \\        var _hasWinEval = iWin && Object.prototype.hasOwnProperty.call(iWin, "eval");
+            \\        try {
+            \\          globalThis.eval = _jsEvalFn;
+            \\          if (iWin && iWin !== globalThis) iWin.eval = _jsEvalFn;
+            \\          var runner = new _jsFnCtor("window", "self", "document", "parent", "top", "location", "with(window){ return eval(" + JSON.stringify(jsBody) + "); }");
+            \\          evalRes = runner.call(iWin, iWin, iWin, iWin.document, iWin.parent, iWin.top, iWin.location);
+            \\        } finally {
+            \\          globalThis.eval = _savedGEval;
+            \\          if (iWin && iWin !== globalThis) {
+            \\            if (_hasWinEval) iWin.eval = _savedWinEval;
+            \\            else delete iWin.eval;
+            \\          }
+            \\        }
             \\      } catch (_eJsRun) {
             \\        evalRes = undefined;
             \\      } finally {

@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3076 (2026-12-28) — 🏆 **`TT navigate-to-javascript-url-csp-headers` `12/14 -> 14/14 PASS`！`trusted-types` 破 `91.0%` (`194/213`)！`wpt-tier1` `1,744 / 1,936 (90.08%)`！**
+- `src/js/impl/html_image_iframe_impl.cp`：执行 `javascript:` URL 体时改用未包装的 `__capsurf_orig_Function`，并在 `try ... finally` 中临时切换/恢复 `globalThis.eval` 与 `iWin.eval` 为 `__capsurf_orig_eval`（保留 direct `eval` 的 `with(window)` 作用域与完成值，同时消除 report-only 模式下 4× 重复 Trusted Types 违例上报）。
+- **`trusted-types/navigate-to-javascript-url-csp-headers.html`**：`12/14 -> 14/14 PASS`！
+- 3/3 回归全绿（`navigate-to-javascript-url-005` **1/1**、`back-204-205-download` **3/3**、`auxiliary-blank-document` **3/3**）。
+- `test/stats.db`：`wpt-tier1` **`1,744 / 1,936 (90.08%)`** | 子测试 **`7,861 / 9,091` (86.47%)** | `trusted-types` **194 / 213 (91.08%, 2,173/2,333 = 93.14%)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3075 (2026-12-28) — 🎉 **里程碑突破！`wpt-tier1` 正式突破 `90.0%`（`1,743 / 1,936 = 90.03%`）！**
 - `src/eval/wpt_native_runner.cp`：修复 `204-205-download-on-second-visit.py` 6 处非法 JSON `"headers":{[]}` -> `""`；补齐 `resource-timing/resources/fake_responses.py` handler；`wptDispatchCspViolationWithTarget` 对 detached `tgt` 改走 `queueMicrotask` 派发（`strict_dynamic_parser_inserted` `8/10 -> 9/10`）；`_fireImgCspErr` 为 popup 注入 `win`/`doc` 作用域。
 - `src/js/impl/element_core_impl.cp`：`qjs_element_insert_adjacent_html` 接入 `enforceScriptAttrCspOnSubtreeLocal`。
