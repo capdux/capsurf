@@ -3607,6 +3607,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     }
     JS_FreeValue(ctx, find_ctrl_fn);
 
+    const owner_w_for_ws = whpGetActiveOwnerWindow(ctx, global);
     const ws = JS_NewObject(ctx);
     let bc_part_key_buf: [512]u8 = [0; 512];
     const bc_part_key_s = computeActiveWindowStorageKey(ctx, bc_part_key_buf[0..]);
@@ -3616,6 +3617,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
         * = JS_SetPropertyStr(ctx, ws, "url", JS_DupValue(ctx, href_v));
         * = JS_SetPropertyStr(ctx, ws, "controller_wid", jsInt(ctrl_wid));
         * = JS_SetPropertyStr(ctx, ws, "owner", JS_DupValue(ctx, worker_obj));
+        * = JS_SetPropertyStr(ctx, ws, "owner_win", owner_w_for_ws);
         * = JS_SetPropertyStr(ctx, ws, "origin", JS_DupValue(ctx, orig_v));
         * = JS_SetPropertyStr(ctx, ws, "bc_part_key", jsNewString(ctx, bc_part_key_s));
         * = JS_SetPropertyStr(ctx, ws, "href", JS_DupValue(ctx, href_v));

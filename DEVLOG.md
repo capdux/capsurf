@@ -2489,3 +2489,6 @@
 
 ### Phase 2997 (2026-12-28) — **🎉🎉 `7/7` 满分全扫，`navigation-api/` 达 `408/443 (92.10%)`，`wpt-tier1` 达 `1,655 / 1,933 (85.62%)`！**
 - `qjs_capsurf_nav_sync_history` 跨源 `"push"` 重置 `__nav_entries`/`__nav_index` + 补调 `navBumpJointHistoryExtra`（`entries-across-origins` **1/1**、`traverseTo-after-data-url` **1/1**）；**5/5 核心回归全绿**。
+
+### Phase 2998-2999 (2026-12-28) — **🎉🎉 `+2 PASS / 0 回归`，`wpt-tier1` 达 `1,657 / 1,933 (85.72%)`、功能点 `6,719 / 8,950 (75.07%)`（总计 `13,354 / 13,734 = 97.23%`）**
+- **`clients-matchall-blob-url-worker.https.html` `2/2`**（iframe 断开清理 DedicatedWorker）、**`entries-after-javascript-url-navigation.html` `1/1`**（清理陈旧 `__nav_act_pending_url`）、**`detached-context.https.html` `1/4 -> 3/4`**（3 处 `navIsDetached` -> `swIsOwnerWindowDetached`）；**6/6 核心回归全绿**。

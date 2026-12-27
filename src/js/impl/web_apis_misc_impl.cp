@@ -1015,7 +1015,7 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
     const ow_pm = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerWin") };
     let pm_detached = false;
     if (!jsIsException(ow_pm) && ow_pm.tag == JS_TAG_OBJECT && !jsIsNull(ow_pm)) {
-        pm_detached = navIsDetached(ctx, ow_pm);
+        pm_detached = swIsOwnerWindowDetached(ctx, ow_pm);
     }
     if (jsIsException(ow_pm)) swClearExc(ctx) else JS_FreeValue(ctx, ow_pm);
     if (pm_detached) {
@@ -1073,7 +1073,7 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
         const ow_unreg = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerWin") };
         let unreg_detached = false;
         if (!jsIsException(ow_unreg) && ow_unreg.tag == JS_TAG_OBJECT && !jsIsNull(ow_unreg)) {
-            unreg_detached = navIsDetached(ctx, ow_unreg);
+            unreg_detached = swIsOwnerWindowDetached(ctx, ow_unreg);
         }
         if (jsIsException(ow_unreg)) swClearExc(ctx) else JS_FreeValue(ctx, ow_unreg);
         if (unreg_detached) {
@@ -1180,6 +1180,17 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
     if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) {
         return csRejectTypeError(ctx, "Failed to execute 'update' on 'ServiceWorkerRegistration': Illegal invocation.");
     }
+    const ow = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerWin") };
+    defer if (!jsIsException(ow)) JS_FreeValue(ctx, ow);
+    let detached = false;
+    if (!jsIsException(ow) && ow.tag == JS_TAG_OBJECT && !jsIsNull(ow)) {
+        detached = swIsOwnerWindowDetached(ctx, ow);
+    } else if (jsIsException(ow)) {
+        swClearExc(ctx);
+    }
+    if (detached) {
+        return csRejectTypeError(ctx, "Failed to execute 'update' on 'ServiceWorkerRegistration': Cannot update in a detached window.");
+    }
     const unreg_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_sw_unregistered") };
     let unreg = false;
     if (!jsIsException(unreg_v)) {
@@ -1190,17 +1201,6 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
     }
     if (unreg) {
         return csRejectTypeError(ctx, "Failed to execute 'update' on 'ServiceWorkerRegistration': The registration has been unregistered.");
-    }
-    const ow = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerWin") };
-    defer if (!jsIsException(ow)) JS_FreeValue(ctx, ow);
-    let detached = false;
-    if (!jsIsException(ow) && ow.tag == JS_TAG_OBJECT && !jsIsNull(ow)) {
-        detached = navIsDetached(ctx, ow);
-    } else if (jsIsException(ow)) {
-        swClearExc(ctx);
-    }
-    if (detached) {
-        return csRejectTypeError(ctx, "Failed to execute 'update' on 'ServiceWorkerRegistration': Cannot update in a detached window.");
     }
 
     const g = JS_GetGlobalObject(ctx);

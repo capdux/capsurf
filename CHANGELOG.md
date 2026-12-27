@@ -4055,3 +4055,13 @@
 ## Phase 2997 (2026-12-28) — **🎉🎉 `7/7` 满分全扫（`+2 PASS / 0 回归`）！`navigation-api/` 突破 `408/443 (92.10%)`、`wpt-tier1` 达 `1,655 / 1,933 (85.62%)`！**
 - [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp)：`qjs_capsurf_nav_sync_history` 的 `"push"` 分支在跨源文档导航时重置 `__nav_entries` / `__nav_index`（**`navigation-api/navigation-history-entry/entries-across-origins.html` 1/1 PASS**！）；并在写入后补调 `navBumpJointHistoryExtra`（**`navigation-api/navigation-methods/traverseTo-after-data-url.html` 1/1 PASS**！）。
 - **兄弟回归（5/5 全绿）**：`activation-replace-cross-origin` **1/1**、`dispose-cross-document` **1/1**、`entries-after-cross-document-forward-pruning` **1/1**、`key-id-back-cross-document` **1/1**、`entries-after-navigations-in-multiple-windows` **1/1**。
+
+## Phase 2998-2999 (2026-12-28) — **🎉🎉 `8/10` 绿扫（`+2 PASS / 0 回归`，`detached-context` `1/4 -> 3/4`）！`wpt-tier1` 达 `1,657 / 1,933 (85.72%)`、功能点 `6,719 / 8,950 (75.07%)`！**
+- [window_hit_pointer_impl.cp](file:///data/dev/capsurf/src/js/impl/window_hit_pointer_impl.cp) + [html_image_iframe_impl.cp](file:///data/dev/capsurf/src/js/impl/html_image_iframe_impl.cp)：
+  - DedicatedWorker `ws` 记录 `owner_win`，iframe 断开时清理对应 `live_workers` 并调用 `__capsurf_worker_terminate`（**`service-workers/service-worker/clients-matchall-blob-url-worker.https.html` 1/2 -> 2/2 满绿**！`service-workers/` 达 **`92/193 = 47.7%`**！）；
+  - 跳过 `__capsurf_nav_sync_history` 时清理陈旧 `__nav_act_pending_url`（**`navigation-api/navigation-history-entry/entries-after-javascript-url-navigation.html` 1/1 满绿**！`navigation-api/` 达 **`409/443 = 92.3%`**！）；
+  - `FrameFunction` 增加 `with (__csRealmWin)` 作用域绑定。
+- [web_apis_misc_impl.cp](file:///data/dev/capsurf/src/js/impl/web_apis_misc_impl.cp) + [cssom_rules_impl.cp](file:///data/dev/capsurf/src/js/impl/cssom_rules_impl.cp) + [session_hooks.cp](file:///data/dev/capsurf/src/cdp/session_hooks.cp)：
+  - `qjs_sw_post_message` / `qjs_sw_reg_unregister` / `qjs_sw_reg_update` 三处误调的 `navIsDetached` 修正为 `swIsOwnerWindowDetached`（`detached-context.https.html` **`1/4 -> 3/4`**！）；
+  - 保留 SW `opaque` 响应内部不可枚举 `_capsurf_opaque_body`/`_capsurf_opaque_headers` 并放开 `sheetTryLoadViaServiceWorker` 对 opaque CSS 的解析。
+- **兄弟回归（6/6 全绿）**：`clients-get-client-types` **1/1**、`clients-matchall-include-uncontrolled` **2/2**、`fetch-cors-xhr` **41/41**、`fetch-event` **43/43**、`entries-across-origins` **1/1**、`traverseTo-after-data-url` **1/1**。

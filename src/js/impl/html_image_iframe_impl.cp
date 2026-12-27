@@ -4530,7 +4530,35 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\  if (typeof BaseFnPg === "function" && (!win.Function || win.Function === BaseFnPg)) {
             \\    var BaseFn = BaseFnPg;
             \\    var FrameFunction = function Function() {
-            \\      var fn = BaseFn.apply(null, arguments);
+            \\      var fn;
+            \\      var argc = arguments.length;
+            \\      if (argc > 0) {
+            \\        var params = [];
+            \\        for (var i = 0; i < argc - 1; i++) params.push(String(arguments[i]));
+            \\        var body = String(arguments[argc - 1]);
+            \\        if (!/['"]use strict['"]/.test(body)) {
+            \\          try {
+            \\            var factory = BaseFn("__csRealmWin", "return function anonymous(" + params.join(",") + "\n) {\nwith (__csRealmWin) {\n" + body + "\n}\n};");
+            \\            fn = factory(win);
+            \\            if (typeof fn === "function") {
+            \\              try {
+            \\                Object.defineProperty(fn, "toString", {
+            \\                  value: function toString() {
+            \\                    return "function anonymous(" + params.join(",") + "\n) {\n" + body + "\n}";
+            \\                  },
+            \\                  configurable: true,
+            \\                  writable: true
+            \\                });
+            \\              } catch (_) {}
+            \\            }
+            \\          } catch (_ffErr) {
+            \\            fn = undefined;
+            \\          }
+            \\        }
+            \\      }
+            \\      if (typeof fn !== "function") {
+            \\        fn = BaseFn.apply(null, arguments);
+            \\      }
             \\      if (typeof fn === "function") {
             \\        try { Object.defineProperty(fn, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (_) {}
             \\        if (typeof globalThis.__capsurf_setCallbackRealm === "function") {
@@ -6089,7 +6117,35 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\  var frameScrollY = 0;
             \\  var frameScrollendTimer = null;
             \\  function FrameFunction() {
-            \\    var fn = Function.apply(null, arguments);
+            \\    var fn;
+            \\    var argc = arguments.length;
+            \\    if (argc > 0) {
+            \\      var params = [];
+            \\      for (var i = 0; i < argc - 1; i++) params.push(String(arguments[i]));
+            \\      var body = String(arguments[argc - 1]);
+            \\      if (!/['"]use strict['"]/.test(body)) {
+            \\        try {
+            \\          var factory = Function("__csRealmWin", "return function anonymous(" + params.join(",") + "\n) {\nwith (__csRealmWin) {\n" + body + "\n}\n};");
+            \\          fn = factory(contentWindow);
+            \\          if (typeof fn === "function") {
+            \\            try {
+            \\              Object.defineProperty(fn, "toString", {
+            \\                value: function toString() {
+            \\                  return "function anonymous(" + params.join(",") + "\n) {\n" + body + "\n}";
+            \\                },
+            \\                configurable: true,
+            \\                writable: true
+            \\              });
+            \\            } catch (eTs) {}
+            \\          }
+            \\        } catch (eFf) {
+            \\          fn = undefined;
+            \\        }
+            \\      }
+            \\    }
+            \\    if (typeof fn !== "function") {
+            \\      fn = Function.apply(null, arguments);
+            \\    }
             \\    if (typeof fn === "function") {
             \\      try { Object.defineProperty(fn, "__capsurf_realm", { value: contentWindow, configurable: true, writable: true }); } catch (e) {}
             \\      if (typeof g.__capsurf_setCallbackRealm === "function") {
@@ -7830,6 +7886,8 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\                  delete _navObjSync.dispatchEvent;
             \\                }
             \\              }
+            \\            } else if (iframeEl._contentWindow.navigation && iframeEl._contentWindow.navigation.__nav_act_pending_url) {
+            \\              delete iframeEl._contentWindow.navigation.__nav_act_pending_url;
             \\            }
             \\          }
             \\        } catch (_eNavSync) {}
@@ -8610,6 +8668,9 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      if (typeof evalRes === "string") {
             \\        var _jsCspInherited = !!(wasInitialJsLoad || (iWin.document && iWin.document._cspInheritedFromParent));
             \\        var _jsApplyOpts = wasInitialJsLoad ? undefined : { navType: "replace" };
+            \\        if (!wasInitialJsLoad && iWin.navigation && iWin.navigation.__nav_act_pending_url) {
+            \\          delete iWin.navigation.__nav_act_pending_url;
+            \\        }
             \\        Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, keepUrl, evalRes, _jsApplyOpts)).then(function () {
             \\          if (iframeEl._navSeq !== seq) return;
             \\          var _newDoc = (iframeEl._contentWindow && iframeEl._contentWindow.document) || iframeEl._contentDocument;
@@ -9759,6 +9820,26 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             JS_FreeValue(ctx, cmp_r);
         }
         JS_FreeValue(ctx, cmp_fn);
+    }
+    {
+        const wstate = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_worker_state") };
+        if (iiIsObjectOrFunction(wstate)) {
+            const live = unsafe { JS_GetPropertyStr(ctx, wstate, "live_workers") };
+            if (iiIsObjectOrFunction(live)) {
+                const cleanup_js =
+                    "(function(g,live,cw){var keys=Object.keys(live);var term=(typeof g.__capsurf_worker_terminate===\"function\")?g.__capsurf_worker_terminate:null;for(var i=0;i<keys.length;i++){var k=keys[i];var wEntry=live[k];if(wEntry&&wEntry.owner_win===cw&&!wEntry.done){wEntry.done=true;delete live[k];if(term){try{term(wEntry.id);}catch(_eTerm){}}}}})";
+                const cleanup_fn = iiEvalCode(ctx, cleanup_js, "<ii_worker_cleanup>");
+                if (JS_IsFunction(ctx, cleanup_fn)) {
+                    const cr = iiCall3(ctx, cleanup_fn, g, g, live, cw);
+                    JS_FreeValue(ctx, cr);
+                } else if (jsIsException(cleanup_fn)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                }
+                JS_FreeValue(ctx, cleanup_fn);
+            }
+            JS_FreeValue(ctx, live);
+        }
+        JS_FreeValue(ctx, wstate);
     }
     {
         const cw_doc = unsafe { JS_GetPropertyStr(ctx, cw, "document") };

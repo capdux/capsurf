@@ -4014,21 +4014,26 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        return Promise.reject(new TypeError('Failed to fetch: cross-origin in same-origin mode'));\n" ++
     "      }\n" ++
     "      if (reqMode === 'no-cors' && !finalSameOrig) {\n" ++
-    "        var opaqueResp = {\n" ++
-    "          ok: false,\n" ++
-    "          status: 0,\n" ++
-    "          statusText: '',\n" ++
-    "          url: '',\n" ++
-    "          redirected: false,\n" ++
-    "          type: 'opaque',\n" ++
-    "          headers: (typeof g.Headers === 'function') ? new g.Headers() : { get: function() { return null; }, has: function() { return false; }, forEach: function() {} },\n" ++
-    "          text: function() { return Promise.resolve(''); },\n" ++
-    "          json: function() { return Promise.reject(new TypeError('Cannot parse opaque response as JSON')); },\n" ++
-    "          arrayBuffer: function() { return Promise.resolve(new ArrayBuffer(0)); },\n" ++
-    "          blob: function() { return Promise.resolve(typeof Blob !== 'undefined' ? new Blob([]) : { size: 0, type: '', text: function() { return Promise.resolve(''); } }); },\n" ++
-    "          clone: function() { return Object.assign({}, opaqueResp); }\n" ++
+    "        var _makeOpaque = function() {\n" ++
+    "          var o = {\n" ++
+    "            ok: false,\n" ++
+    "            status: 0,\n" ++
+    "            statusText: '',\n" ++
+    "            url: '',\n" ++
+    "            redirected: false,\n" ++
+    "            type: 'opaque',\n" ++
+    "            headers: (typeof g.Headers === 'function') ? new g.Headers() : { get: function() { return null; }, has: function() { return false; }, forEach: function() {} },\n" ++
+    "            text: function() { return Promise.resolve(''); },\n" ++
+    "            json: function() { return Promise.reject(new TypeError('Cannot parse opaque response as JSON')); },\n" ++
+    "            arrayBuffer: function() { return Promise.resolve(new ArrayBuffer(0)); },\n" ++
+    "            blob: function() { return Promise.resolve(typeof Blob !== 'undefined' ? new Blob([]) : { size: 0, type: '', text: function() { return Promise.resolve(''); } }); },\n" ++
+    "            clone: function() { return _makeOpaque(); }\n" ++
+    "          };\n" ++
+    "          Object.defineProperty(o, '_capsurf_opaque_body', { value: mtxt, enumerable: false, configurable: false, writable: false });\n" ++
+    "          Object.defineProperty(o, '_capsurf_opaque_headers', { value: hdrMap, enumerable: false, configurable: false, writable: false });\n" ++
+    "          return o;\n" ++
     "        };\n" ++
-    "        return Promise.resolve(opaqueResp);\n" ++
+    "        return Promise.resolve(_makeOpaque());\n" ++
     "      }\n" ++
     "      var reqCreds = (init && init.credentials) ? String(init.credentials) : ((resource && typeof resource === 'object' && resource.credentials) ? String(resource.credentials) : 'same-origin');\n" ++
     "      if (reqMode === 'cors' && !finalSameOrig) {\n" ++
@@ -4951,7 +4956,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        return { responded: true, status: 0, statusText: '', url: rurl, type: 'opaqueredirect', redirected: false, headers: {}, body: null };\n" ++
     "      }\n" ++
     "      if (rtype === 'opaque') {\n" ++
-    "        return { responded: true, status: 0, statusText: '', url: '', type: 'opaque', redirected: false, headers: {}, body: null };\n" ++
+    "        return { responded: true, status: 0, statusText: '', url: '', type: 'opaque', redirected: false, headers: resp._capsurf_opaque_headers || {}, body: (typeof resp._capsurf_opaque_body === 'string' ? resp._capsurf_opaque_body : null) };\n" ++
     "      }\n" ++
     "      if (st === 204 || st === 205 || st === 304) {\n" ++
     "        return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null };\n" ++

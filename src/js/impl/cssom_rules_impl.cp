@@ -6168,7 +6168,7 @@ fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSS
     defer JS_FreeValue(ctx, sw_prom);
 
     const rt = JS_GetRuntime(ctx);
-    let limit: i32 = 200;
+    let limit: i32 = 2000;
     while (JS_PromiseState(ctx, sw_prom) == 0 && limit > 0) : (limit -= 1) {
         let pctx: (*JSContext)? = null;
         const rc = JS_ExecutePendingJob(rt, &pctx);
@@ -6199,16 +6199,15 @@ fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSS
         return true;
     }
 
+    let is_opaque = false;
     const rtype_v = unsafe { JS_GetPropertyStr(ctx, res, "type") };
     if (rtype_v.tag == JS_TAG_STRING) {
         * = unsafe { JS_SetPropertyStr(ctx, sheet_val, "_responseType", JS_DupValue(ctx, rtype_v)) };
         if (rtype_s := jsValToSliceAlloc(ctx, rtype_v)) {
-            const is_opaque = std.mem.eql(u8, rtype_s, "opaque") || std.mem.eql(u8, rtype_s, "opaqueredirect");
+            is_opaque = std.mem.eql(u8, rtype_s, "opaque") || std.mem.eql(u8, rtype_s, "opaqueredirect");
             freeSliceAlloc(rtype_s);
             if (is_opaque) {
-                JS_FreeValue(ctx, rtype_v);
                 data.origin_clean = false;
-                return true;
             }
         }
     }
@@ -6218,7 +6217,7 @@ fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSS
     const st_v = unsafe { JS_GetPropertyStr(ctx, res, "status") };
     * = JS_ToInt32(ctx, &status_i, st_v);
     JS_FreeValue(ctx, st_v);
-    if (status_i == 0) {
+    if (status_i == 0 && !is_opaque) {
         data.origin_clean = false;
         return true;
     }
@@ -6235,9 +6234,9 @@ fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSS
     JS_FreeValue(ctx, rurl_v);
 
     sheetRefreshOriginClean(ctx, sheet_val, data);
-    if (!data.origin_clean) return true;
+    if (!data.origin_clean && !is_opaque) return true;
 
-    if (status_i >= 200 && status_i < 300) {
+    if ((status_i >= 200 && status_i < 300) || (is_opaque && status_i == 0)) {
         let mime_ok = true;
         const hdrs_v2 = unsafe { JS_GetPropertyStr(ctx, res, "headers") };
         if (hdrs_v2.tag == JS_TAG_OBJECT && !jsIsNull(hdrs_v2)) {
@@ -6268,7 +6267,9 @@ fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSS
         if (body_v.tag == JS_TAG_STRING) {
             if (body_s := jsValToSliceAlloc(ctx, body_v)) {
                 defer freeSliceAlloc(body_s);
-                sheetReparseText(ctx, sheet_val, data, body_s);
+                if (!is_opaque || body_s.len > 0) {
+                    sheetReparseText(ctx, sheet_val, data, body_s);
+                }
             }
         }
     }
@@ -6277,7 +6278,6 @@ fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSS
 
 fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetData) {
     if (data.constructed || !sheetIsLinkElement(ctx, data.owner_node)) return;
-    if (!data.origin_clean) return;
     if (data.last_parsed_text != null) return;
 
     const pre_val = unsafe { JS_GetPropertyStr(ctx, sheet_val, "_preloadedCssText") };
@@ -6372,6 +6372,8 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
     if (sheetTryLoadViaServiceWorker(ctx, sheet_val, data, href_s)) {
         return;
     }
+
+    if (!data.origin_clean) return;
 
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
