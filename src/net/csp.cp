@@ -526,40 +526,17 @@ fn urlsSameOrigin(url_a: []const u8, url_b: []const u8): bool {
         std.mem.eql(u8, p1.port, p2.port);
 }
 
-pub fn isExternalScriptAllowed(
-    policy: *const CspPolicy,
+fn matchSourceListUrl(
+    dir: *const CspDirective,
     doc_origin: []const u8,
     target_url: []const u8,
-    nonce: []const u8,
     is_redirect_hop: bool,
-    is_parser_inserted: bool,
 ): bool {
-    const dir_opt = findEffectiveDirective(policy, "script-src-elem", "script-src", "default-src");
-    if (dir_opt == null) return true;
-    const dir = dir_opt.?;
-    if (dir.count == 0) return false;
-
-    let has_strict_dynamic = false;
-    let i: usize = 0;
-    while (i < dir.count) : (i += 1) {
-        const src = dir.values[i];
-        if (std.ascii.eqlIgnoreCase(src, "'strict-dynamic'")) {
-            has_strict_dynamic = true;
-        } else if (isNonceSource(src)) {
-            if (matchesNonceSource(src, nonce)) return true;
-        }
-    }
-
-    if (has_strict_dynamic) {
-        if (!is_parser_inserted) return true;
-        return false;
-    }
-
     const target_opt = parseCspUrl(target_url);
     if (target_opt == null) return false;
     const target = target_opt.?;
 
-    i = 0;
+    let i: usize = 0;
     while (i < dir.count) : (i += 1) {
         const source = dir.values[i];
         if (std.ascii.eqlIgnoreCase(source, "'none'")) continue;
@@ -634,5 +611,101 @@ pub fn isExternalScriptAllowed(
         if (is_redirect_hop || cspPathMatches(path, target.pathname)) return true;
     }
 
+    return false;
+}
+
+pub fn isExternalScriptAllowed(
+    policy: *const CspPolicy,
+    doc_origin: []const u8,
+    target_url: []const u8,
+    nonce: []const u8,
+    is_redirect_hop: bool,
+    is_parser_inserted: bool,
+): bool {
+    const dir_opt = findEffectiveDirective(policy, "script-src-elem", "script-src", "default-src");
+    if (dir_opt == null) return true;
+    const dir = dir_opt.?;
+    if (dir.count == 0) return false;
+
+    let has_strict_dynamic = false;
+    let i: usize = 0;
+    while (i < dir.count) : (i += 1) {
+        const src = dir.values[i];
+        if (std.ascii.eqlIgnoreCase(src, "'strict-dynamic'")) {
+            has_strict_dynamic = true;
+        } else if (isNonceSource(src)) {
+            if (matchesNonceSource(src, nonce)) return true;
+        }
+    }
+
+    if (has_strict_dynamic) {
+        if (!is_parser_inserted) return true;
+        return false;
+    }
+
+    return matchSourceListUrl(dir, doc_origin, target_url, is_redirect_hop);
+}
+
+pub fn isInlineStyleAllowed(policy: *const CspPolicy, nonce: []const u8, body: []const u8): bool {
+    const dir_opt = findEffectiveDirective(policy, "style-src-elem", "style-src", "default-src");
+    if (dir_opt == null) return true;
+    const dir = dir_opt.?;
+    if (dir.count == 0) return false;
+
+    let has_unsafe_inline = false;
+    let has_nonce_or_hash = false;
+    let i: usize = 0;
+    while (i < dir.count) : (i += 1) {
+        const src = dir.values[i];
+        if (std.ascii.eqlIgnoreCase(src, "'unsafe-inline'")) {
+            has_unsafe_inline = true;
+        } else if (isNonceSource(src)) {
+            has_nonce_or_hash = true;
+            if (matchesNonceSource(src, nonce)) return true;
+        } else if (isHashSource(src)) {
+            has_nonce_or_hash = true;
+            if (matchesHashSource(src, body)) return true;
+        }
+    }
+    return has_unsafe_inline && !has_nonce_or_hash;
+}
+
+pub fn isStyleAttrAllowed(policy: *const CspPolicy): bool {
+    const dir_opt = findEffectiveDirective(policy, "style-src-attr", "style-src", "default-src");
+    if (dir_opt == null) return true;
+    const dir = dir_opt.?;
+    if (dir.count == 0) return false;
+
+    let has_unsafe_inline = false;
+    let has_nonce_or_hash = false;
+    let i: usize = 0;
+    while (i < dir.count) : (i += 1) {
+        const src = dir.values[i];
+        if (std.ascii.eqlIgnoreCase(src, "'unsafe-inline'")) {
+            has_unsafe_inline = true;
+        } else if (isNonceSource(src) || isHashSource(src)) {
+            has_nonce_or_hash = true;
+        }
+    }
+    return has_unsafe_inline && !has_nonce_or_hash;
+}
+
+pub fn isImageAllowed(policy: *const CspPolicy, doc_origin: []const u8, target_url: []const u8): bool {
+    const dir_opt = findEffectiveDirective(policy, "img-src", "default-src", "");
+    if (dir_opt == null) return true;
+    const dir = dir_opt.?;
+    if (dir.count == 0) return false;
+    return matchSourceListUrl(dir, doc_origin, target_url, false);
+}
+
+pub fn isEvalAllowed(policy: *const CspPolicy): bool {
+    const dir_opt = findEffectiveDirective(policy, "script-src", "default-src", "");
+    if (dir_opt == null) return true;
+    const dir = dir_opt.?;
+    if (dir.count == 0) return false;
+    let i: usize = 0;
+    while (i < dir.count) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(dir.values[i], "'unsafe-eval'")) return true;
+    }
     return false;
 }

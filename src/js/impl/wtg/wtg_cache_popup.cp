@@ -2437,6 +2437,8 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
         * = JS_SetPropertyStr(ctx, popup_win, "top", JS_DupValue(ctx, popup_win));
     }
     webidlDefineGetterSetter(ctx, popup_win, "length", wtgPopupLengthGet, null);
+    // Reset tracked focused window whenever a fresh popup outer window is opened.
+    * = JS_SetPropertyStr(ctx, global, "__capsurf_focused_window", JS_DupValue(ctx, popup_win));
     const g_focus_fn = unsafe { JS_GetPropertyStr(ctx, global, "focus") };
     if (JS_IsFunction(ctx, g_focus_fn)) {
         * = JS_SetPropertyStr(ctx, popup_win, "focus", JS_DupValue(ctx, g_focus_fn));

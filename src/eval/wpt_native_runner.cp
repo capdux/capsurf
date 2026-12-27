@@ -67,7 +67,7 @@ import {
 import { JsDomContext, mountDom, createJsElement } from "../js/dom_binding.cp";
 import { CookieJar } from "../net/cookies.cp";
 import { gunzipWithLimit, inflateWithLimit, inflateRawWithLimit, brotliDecompress, zstdDecompress } from "cap:pack";
-import { CspPolicy, parseCsp, isInlineScriptAllowed, isExternalScriptAllowed } from "../net/csp.cp";
+import { CspPolicy, parseCsp, isInlineScriptAllowed, isExternalScriptAllowed, isInlineStyleAllowed } from "../net/csp.cp";
 import { RichHttpCache, RichLookupKind, isSafeHttpMethod } from "../net/http_cache.cp";
 import {
     isCorsUnsafeRequestHeader,
@@ -3928,6 +3928,10 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      if (typeof root.__capsurfSyncWptFrames === 'function') root.__capsurfSyncWptFrames();\n" ++
     "      if (typeof root.dispatchEvent === 'function' && typeof root.Event === 'function') {\n" ++
     "        root.dispatchEvent(new root.Event('load', { bubbles: false, cancelable: false }));\n" ++
+    "        try {\n" ++
+    "          var _psEv = (typeof root.PageTransitionEvent === 'function') ? new root.PageTransitionEvent('pageshow', { bubbles: false, cancelable: false, persisted: false }) : new root.Event('pageshow', { bubbles: false, cancelable: false });\n" ++
+    "          root.dispatchEvent(_psEv);\n" ++
+    "        } catch (_eps) {}\n" ++
     "        if (typeof root.__capsurf_checkLazyIframes === 'function') { try { root.__capsurf_checkLazyIframes(); } catch (_li) {} }\n" ++
     "        return;\n" ++
     "      }\n" ++
@@ -5883,6 +5887,81 @@ fn wptCspPolicyHasOpaqueSandbox(policy: *const CspPolicy): bool {
         }
     }
     return false;
+}
+
+fn wptDispatchCspViolation(
+    raw_ctx: *JSContext,
+    blocked_uri: []const u8,
+    effective_dir: []const u8,
+    violated_dir: []const u8,
+    sample: []const u8,
+) {
+    if (g_wpt_csp_count == 0) return;
+    const g_obj = JS_GetGlobalObject(raw_ctx);
+    defer JS_FreeValue(raw_ctx, g_obj);
+    const orig_policy = g_wpt_csp_policies[0].raw_text;
+    const doc_uri = wptDocBaseUrl();
+    const s_limit = @min(sample.len, 40);
+    const s_trimmed = sample[0..s_limit];
+
+    const v_blocked = JS_NewStringLen(raw_ctx, blocked_uri.ptr, blocked_uri.len);
+    * = JS_SetPropertyStr(raw_ctx, g_obj, "__capsurf_spv_blocked", v_blocked);
+    const v_eff = JS_NewStringLen(raw_ctx, effective_dir.ptr, effective_dir.len);
+    * = JS_SetPropertyStr(raw_ctx, g_obj, "__capsurf_spv_eff", v_eff);
+    const v_viol = JS_NewStringLen(raw_ctx, violated_dir.ptr, violated_dir.len);
+    * = JS_SetPropertyStr(raw_ctx, g_obj, "__capsurf_spv_viol", v_viol);
+    const v_pol = JS_NewStringLen(raw_ctx, orig_policy.ptr, orig_policy.len);
+    * = JS_SetPropertyStr(raw_ctx, g_obj, "__capsurf_spv_pol", v_pol);
+    const v_uri = JS_NewStringLen(raw_ctx, doc_uri.ptr, doc_uri.len);
+    * = JS_SetPropertyStr(raw_ctx, g_obj, "__capsurf_spv_doc", v_uri);
+    const v_samp = JS_NewStringLen(raw_ctx, s_trimmed.ptr, s_trimmed.len);
+    * = JS_SetPropertyStr(raw_ctx, g_obj, "__capsurf_spv_sample", v_samp);
+
+    const dispatch_js =
+        "(function(g) {\n" ++
+        "  try {\n" ++
+        "    var init = {\n" ++
+        "      bubbles: true,\n" ++
+        "      cancelable: false,\n" ++
+        "      composed: true,\n" ++
+        "      documentURI: g.__capsurf_spv_doc || '',\n" ++
+        "      blockedURI: g.__capsurf_spv_blocked || '',\n" ++
+        "      effectiveDirective: g.__capsurf_spv_eff || '',\n" ++
+        "      violatedDirective: g.__capsurf_spv_viol || '',\n" ++
+        "      originalPolicy: g.__capsurf_spv_pol || '',\n" ++
+        "      disposition: 'enforce',\n" ++
+        "      sample: g.__capsurf_spv_sample || '',\n" ++
+        "      statusCode: 200\n" ++
+        "    };\n" ++
+        "    var ev;\n" ++
+        "    if (typeof g.SecurityPolicyViolationEvent === 'function') {\n" ++
+        "      ev = new g.SecurityPolicyViolationEvent('securitypolicyviolation', init);\n" ++
+        "    } else if (typeof g.Event === 'function') {\n" ++
+        "      ev = new g.Event('securitypolicyviolation', { bubbles: true, cancelable: false, composed: true });\n" ++
+        "      ev.documentURI = init.documentURI;\n" ++
+        "      ev.blockedURI = init.blockedURI;\n" ++
+        "      ev.effectiveDirective = init.effectiveDirective;\n" ++
+        "      ev.violatedDirective = init.violatedDirective;\n" ++
+        "      ev.originalPolicy = init.originalPolicy;\n" ++
+        "      ev.disposition = init.disposition;\n" ++
+        "      ev.sample = init.sample;\n" ++
+        "      ev.statusCode = init.statusCode;\n" ++
+        "    } else {\n" ++
+        "      return;\n" ++
+        "    }\n" ++
+        "    var tgt = (typeof g.document !== 'undefined' && g.document && typeof g.document.dispatchEvent === 'function') ? g.document : g;\n" ++
+        "    if (tgt && typeof tgt.dispatchEvent === 'function') tgt.dispatchEvent(ev);\n" ++
+        "  } catch (_e) {} finally {\n" ++
+        "    delete g.__capsurf_spv_blocked;\n" ++
+        "    delete g.__capsurf_spv_eff;\n" ++
+        "    delete g.__capsurf_spv_viol;\n" ++
+        "    delete g.__capsurf_spv_pol;\n" ++
+        "    delete g.__capsurf_spv_doc;\n" ++
+        "    delete g.__capsurf_spv_sample;\n" ++
+        "  }\n" ++
+        "})(globalThis);\n";
+    const rv = JS_Eval(raw_ctx, dispatch_js.ptr, dispatch_js.len, "<wpt-csp-violation>", 0);
+    JS_FreeValue(raw_ctx, rv);
 }
 
 fn wptHeadersHasOpaqueSandbox(
@@ -13836,6 +13915,8 @@ pub struct WptNativeRunner {
         // Collect <meta http-equiv="Content-Security-Policy"> policies
         {
             const total_nodes = doc.nodeCount();
+            let doc_csp_buf = OwnedBytes.init(allocator);
+            defer doc_csp_buf.deinit();
             let mi: usize = 1;
             while (mi < total_nodes && g_wpt_csp_count < g_wpt_csp_policies.len) : (mi += 1) {
                 const mn = &doc.nodes.items[mi];
@@ -13846,10 +13927,20 @@ pub struct WptNativeRunner {
                                 g_wpt_csp_policies[g_wpt_csp_count] = parseCsp(c_attr);
                                 g_wpt_csp_count += 1;
                                 ttConfigureCspFromHeader(ctx.raw_ctx, c_attr);
+                                if (doc_csp_buf.items.len > 0) {
+                                    doc_csp_buf.appendSlice(", ")?;
+                                }
+                                doc_csp_buf.appendSlice(c_attr)?;
                             }
                         }
                     }
                 }
+            }
+            if (doc_csp_buf.items.len > 0) {
+                const g_csp = ctx.getGlobal();
+                defer ctx.freeValue(g_csp);
+                const csp_js = JS_NewStringLen(ctx.raw_ctx, doc_csp_buf.items.ptr, doc_csp_buf.items.len);
+                * = JS_SetPropertyStr(ctx.raw_ctx, g_csp, "__capsurf_doc_csp", csp_js);
             }
         }
 
@@ -13941,6 +14032,53 @@ pub struct WptNativeRunner {
             ctx.freeValue(exc);
         } else {
             ctx.freeValue(id_val);
+        }
+
+        // 1c. Enforce CSP style-src-elem on parser-inserted <style> elements
+        if (g_wpt_csp_count > 0) {
+            const total_style_nodes = doc.nodeCount();
+            let style_buf = OwnedBytes.init(allocator);
+            defer style_buf.deinit();
+            let sn: usize = 1;
+            while (sn < total_style_nodes) : (sn += 1) {
+                const snode = &doc.nodes.items[sn];
+                if (snode.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(snode.tag_name, "style")) {
+                    const st_nid = @as(NodeId, @intCast(sn));
+                    const st_nonce = doc.getAttribute(st_nid, "nonce") ?? "";
+                    style_buf.clearRetainingCapacity();
+                    if (snode.text_content.len > 0) {
+                        style_buf.appendSlice(snode.text_content)?;
+                    }
+                    let ch = snode.first_child;
+                    while (ch != NULL_NODE && @as(usize, ch) < total_style_nodes) {
+                        const cn = &doc.nodes.items[@as(usize, ch)];
+                        if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
+                            style_buf.appendSlice(cn.text_content)?;
+                        }
+                        ch = cn.next_sibling;
+                    }
+                    let style_ok = true;
+                    let spi: usize = 0;
+                    while (spi < g_wpt_csp_count) : (spi += 1) {
+                        if (!isInlineStyleAllowed(&g_wpt_csp_policies[spi], st_nonce, style_buf.items)) {
+                            style_ok = false;
+                            break;
+                        }
+                    }
+                    if (!style_ok) {
+                        doc.setAttribute(st_nid, "data-capsurf-style-disabled", "1");
+                        doc.nodes.items[sn].text_content = "";
+                        let cch = doc.nodes.items[sn].first_child;
+                        while (cch != NULL_NODE && @as(usize, cch) < total_style_nodes) {
+                            if (doc.nodes.items[@as(usize, cch)].node_type == NodeType.Text) {
+                                doc.nodes.items[@as(usize, cch)].text_content = "";
+                            }
+                            cch = doc.nodes.items[@as(usize, cch)].next_sibling;
+                        }
+                        wptDispatchCspViolation(ctx.raw_ctx, "inline", "style-src-elem", "style-src-elem", style_buf.items);
+                    }
+                }
+            }
         }
 
         // 2. Execute inline <script> tags in document order
@@ -14418,7 +14556,10 @@ pub struct WptNativeRunner {
                         break;
                     }
                 }
-                if (!csp_ok) continue;
+                if (!csp_ok) {
+                    wptDispatchCspViolation(ctx.raw_ctx, "inline", "script-src-elem", "script-src-elem", script_buf.items);
+                    continue;
+                }
                 wptProcessImportMap(ctx.raw_ctx, im_code, wptDocBaseUrl());
                 continue;
             }
@@ -14456,7 +14597,10 @@ pub struct WptNativeRunner {
                                 break;
                             }
                         }
-                        if (!csp_ok) continue;
+                        if (!csp_ok) {
+                            wptDispatchCspViolation(ctx.raw_ctx, target_url, "script-src-elem", "script-src-elem", "");
+                            continue;
+                        }
                     }
                     if (wptIsTestDriverVendorPath(src_trimmed)) {
                         code_to_eval = WPT_TESTDRIVER_VENDOR_JS;
@@ -14489,7 +14633,10 @@ pub struct WptNativeRunner {
                             break;
                         }
                     }
-                    if (!csp_ok) continue;
+                    if (!csp_ok) {
+                        wptDispatchCspViolation(ctx.raw_ctx, "inline", "script-src-elem", "script-src-elem", code_to_eval);
+                        continue;
+                    }
                 }
             }
             const trimmed = std.mem.trim(u8, code_to_eval, " \t\r\n");

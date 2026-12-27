@@ -2273,3 +2273,7 @@
 - `resource-timing/` `cache_bust` 将 `resources/empty.js` 解析到 origin，原 `wpt_native_runner.cp` 返回 `jsNull()` 跳过 `recordResourceTiming`；改为 HTTP `404` 后一口气翻盘 **14** 个 `resource-timing/` 用例（`buffer-full-*` `13/13` + `initiator-type-for-script.html`）。
 - 统一 `__capsurf_switchFocusedWindow`（`prev` 默认 `target.top`）拿下 `iframe-focuses-parent-different-site.html` 与 `focus-event-after-*` 2 条子测试；下一步在 `wtg_cache_popup.cp` 创建新 `popup_win` 时重置 `__capsurf_focused_window` 即可避免跨子测试残留。
 - 批跑切换为 **`WPT_THREADS=16`**（`focus/` `12.6s -> 5.6s`，`custom-elements/` `382ms -> 187ms`），并启用 3 路正交并行 + 合批编译提速。
+
+### Phase 2876 (2026-12-27) — **CSP 违规事件 + `pageshow`（`wpt-tier1` `944 / 1,933 = 48.84%`）**
+- `csp.cp` 补齐 `style-src`/`img-src`/`eval` 校验 API，`wpt_native_runner.cp` 接入 `securitypolicyviolation` 与 `pageshow` 派发，拿下 `script-src-1_10.html`、`script-src-elem-blocked-src-allowed.html`、`not-on-load.html`（`+3 PASS`，`72/72` 零回归）。
+- `NavApiZeroRegPlanDiag` 对比 `p2874` vs `p2875` 实锤 8 个 `cross-doc`/`focus-reset` 失败均为既有 FAIL，同时定位 `same_doc` 硬编码 `true` 与 intercept handler 异步调度两大根因，待下一轮一并修复。
