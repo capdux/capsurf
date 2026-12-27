@@ -11255,6 +11255,7 @@ fn wptMakeHttpMetaJson(
     const raw_url = std.mem.trim(u8, unsafe { u_ptr.?[0..u_len] }, " \t\r\n");
     if (raw_url.len == 0) return jsBool(true);
     const skip_dispatch = argc >= 2 && unsafe { jsToBool(raw_ctx, argv[1]) };
+    const target_el: JSValue = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
 
     let resolved_buf: [1024]u8 = undefined;
     const resolved = wptCspResolveUrl(wptDocBaseUrl(), raw_url, &resolved_buf);
@@ -11267,7 +11268,7 @@ fn wptMakeHttpMetaJson(
         if (!isImageAllowed(&g_wpt_csp_policies[pi], wptDocOrigin(), resolved)) {
             allowed = false;
             if (!skip_dispatch) {
-                wptDispatchCspViolationEx(raw_ctx, report_url, "img-src", "img-src", "", g_wpt_csp_policies[pi].raw_text, false);
+                wptDispatchCspViolationWithTarget(raw_ctx, report_url, "img-src", "img-src", "", g_wpt_csp_policies[pi].raw_text, false, 0, 0, target_el);
             }
         }
     }
@@ -11275,7 +11276,7 @@ fn wptMakeHttpMetaJson(
     while (rpi < g_wpt_csp_ro_count) : (rpi += 1) {
         if (!isImageAllowed(&g_wpt_csp_ro_policies[rpi], wptDocOrigin(), resolved)) {
             if (!skip_dispatch) {
-                wptDispatchCspViolationEx(raw_ctx, report_url, "img-src", "img-src", "", g_wpt_csp_ro_policies[rpi].raw_text, true);
+                wptDispatchCspViolationWithTarget(raw_ctx, report_url, "img-src", "img-src", "", g_wpt_csp_ro_policies[rpi].raw_text, true, 0, 0, target_el);
             }
         }
     }
@@ -17907,7 +17908,7 @@ pub struct WptNativeRunner {
             * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_hooks, "__capsurf_native_check_link_csp", link_csp_fn);
             const worker_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckWorkerCsp, "__capsurf_native_check_worker_csp", 1, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_hooks, "__capsurf_native_check_worker_csp", worker_csp_fn);
-            const img_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckImgCsp, "__capsurf_native_check_img_csp", 2, JS_CFUNC_generic, 0);
+            const img_csp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckImgCsp, "__capsurf_native_check_img_csp", 3, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_hooks, "__capsurf_native_check_img_csp", img_csp_fn);
             const img_wrap_js =
                 "(function(g) {\n" ++
@@ -17924,7 +17925,7 @@ pub struct WptNativeRunner {
                 "      try { this._capsurf_img_blocked_src = s; } catch (_e) {}\n" ++
                 "      var self = this;\n" ++
                 "      var fireErr = function() {\n" ++
-                "        try { g.__capsurf_native_check_img_csp(s, false); } catch (_es) {}\n" ++
+                "        try { g.__capsurf_native_check_img_csp(s, false, (self && self.ownerDocument) || g.document); } catch (_es) {}\n" ++
                 "        try {\n" ++
                 "          var ev = (typeof g.Event === 'function') ? new g.Event('error', { bubbles: false, cancelable: false }) : { type: 'error' };\n" ++
                 "          if (typeof self.dispatchEvent === 'function') self.dispatchEvent(ev);\n" ++

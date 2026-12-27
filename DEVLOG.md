@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3072 (2026-12-28) — **`content-security-policy` 突破 `90.0%`（`221/245`），`wpt-tier1` `1,737 / 1,935 (89.77%)`**
+- `deIndirectEval` 改走 `__capsurf_orig_eval` 一次翻盘 `script-src-strict_dynamic_parser_inserted_correct_nonce.html` **`8/8 PASS`**；`wptNativeCheckImgCsp` 透传 `ownerDocument` 拿下 `auxiliary-blank-document.html` **`3/3 PASS`**，距 `wpt-tier1` **90.0%** 仅差 **5 个文件**！
+
 ### Phase 3070 (2026-12-28) — **`trusted-types` 突破 `90.0%`（`192/213`），`wpt-tier1` `1,735 / 1,935 (89.66%)`**
 - 一次收官 4 个满分文件（`policy-creation-002` **21/21**、`sink-001` **15/15**、`opaque-origin-data-url` **1/1**、`traverseTo-detach` **1/1**），距离 `wpt-tier1` **90.0%** 仅差 **7 个文件**！
 

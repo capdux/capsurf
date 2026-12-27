@@ -542,7 +542,11 @@ fn deHasTruthyProp(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): bool {
 
 fn deIndirectEval(ctx: *JSContext, global: JSValue, code: JSValue) {
     if (!deIsStr(code)) return;
-    const eval_fn = deGetGlobalOrFallback(ctx, global, "eval");
+    let eval_fn = deGetGlobalOrFallback(ctx, global, "__capsurf_orig_eval");
+    if (!JS_IsFunction(ctx, eval_fn)) {
+        JS_FreeValue(ctx, eval_fn);
+        eval_fn = deGetGlobalOrFallback(ctx, global, "eval");
+    }
     defer JS_FreeValue(ctx, eval_fn);
     if (!JS_IsFunction(ctx, eval_fn)) return;
     let args: [1]JSValue = [code];

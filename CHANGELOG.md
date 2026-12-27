@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3072 (2026-12-28) — 🏆 **2/2 满贯！`content-security-policy` 破 `90.0%` (`221/245`)！`wpt-tier1` `1,737 / 1,935 (89.77%)`（距 `90%` 仅差 5 文件）！**
+- `src/js/impl/index_doc_ext_impl.cp`：`deIndirectEval` 优先使用未包装的 `__capsurf_orig_eval` 执行已通过 `deCheckScriptCsp` 校验的 `document.write`/`writeln` 异步外链脚本（避免微任务阶段 `docWriteDepth === 0` 被 CSP `g.eval` 包装误拦截）。
+- `src/eval/wpt_native_runner.cp`：`wptNativeCheckImgCsp` 接收可选第 3 参数 `target_el` 并经 `wptDispatchCspViolationWithTarget` 派发，`img.src` setter `fireErr` 传入 `(self && self.ownerDocument) || g.document`，修复弹窗 `securitypolicyviolation` 事件 `target` 误落 opener 的问题。
+- **`content-security-policy/script-src/script-src-strict_dynamic_parser_inserted_correct_nonce.html`**：`0/8 -> 8/8 PASS`！
+- **`content-security-policy/inheritance/auxiliary-blank-document.html`**：`2/3 -> 3/3 PASS`！
+- 2/2 回归持平（`strict_dynamic_parser_inserted` **8/10**、`inheritance/window.html` **3/4**）。
+- `test/stats.db`：`wpt-tier1` **1,737 / 1,935 (89.77%)** | 子测试 **`7,837 / 9,085` (86.26%)** | `content-security-policy` **221 / 245 (90.20%, 487/567)** | `trusted-types` **192 / 213 (90.14%)** | `navigation-api` **414 / 443 (93.45%)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3070 (2026-12-28) — 🏆 **4/5 满贯！`trusted-types` 破 `90.0%` (`192/213`, `92.63%` 子测试)！`wpt-tier1` `1,735 / 1,935 (89.66%)`！**
 - `src/js/impl/trusted_types_impl.cp`：过滤含非 ASCII 字节（`b > 0x7F`）的 CSP 指令（避免 `"política"` 等无效策略名误触发）。
 - `src/js/impl/html_image_iframe_impl.cp`：`hdrCsp` / `hdrCspRo` 变量提升至 `meta.headers` 分支外初始化为 `null`，稳定透传 iframe CSP/CSP-RO 响应头。
