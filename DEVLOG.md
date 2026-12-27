@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3059 (2026-12-28) — **`script-enforcement-003/004` 双满分（`7/7`, `647/647` 子测试！）**
+- `createJsElement` 为解析器创建的 SVG `<script>` 初始化 `_capsurf_tt_script_trusted_text` 快照，`wpt-tier1` 跃升至 **`1,721 / 1,935 (88.94%)`** / **`trusted-types` `186 / 213 (87.32%)`**。
+
 ### Phase 3058 (2026-12-28) — **`nested-context-navigations` `27/27` 大满贯 & `TT createHTMLDocument` `13/13 PASS`**
 - `wpt-tier1` 推进至 **`1,719 / 1,935 (88.84%)`** / 子测试 **`7,686 / 9,085 (84.60%)`**（`resource-timing` **`66/77, 85.71%`**、`trusted-types` **`184/213, 86.38%`**）；打通文档型 `<embed src>`/`<object data>` 导航、`XHR` `ttSetBypassDomParser`、`DOMParser` 骨架补齐与 SVG `<script>` foreign content 解析。
 

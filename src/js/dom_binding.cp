@@ -918,6 +918,7 @@ pub fn createJsElement(ctx: *JSContext, dom_ctx: *JsDomContext, node_id: NodeId)
     if (@as(usize, node_id) < dom_ctx.doc.nodes.items.len) {
         const node_ref = &dom_ctx.doc.nodes.items[@as(usize, node_id)];
         const node_ns = node_ref.namespace;
+        let resolved_ns: []const u8 = node_ns;
         if (node_ns.len > 0) {
             * = JS_SetPropertyStr(ctx, el_val, "_namespaceURI", jsNewString(ctx, node_ns));
         } else if (node_ref.node_type == NodeType.Element) {
@@ -943,7 +944,29 @@ pub fn createJsElement(ctx: *JSContext, dom_ctx: *JsDomContext, node_id: NodeId)
                 if (cn.parent == cur_nid) break;
                 cur_nid = cn.parent;
             }
+            resolved_ns = inferred_ns;
             * = JS_SetPropertyStr(ctx, el_val, "_namespaceURI", jsNewString(ctx, inferred_ns));
+        }
+        if (node_ref.node_type == NodeType.Element &&
+            std.ascii.eqlIgnoreCase(node_ref.tag_name, "script") &&
+            std.mem.eql(u8, resolved_ns, "http://www.w3.org/2000/svg"))
+        {
+            if (node_ref.text_content.len > 0) {
+                * = JS_SetPropertyStr(ctx, el_val, "_capsurf_tt_script_trusted_text", jsNewString(ctx, node_ref.text_content));
+            } else {
+                let tt_buf = OwnedBytes.init(std.heap.c_allocator);
+                let tt_ch = node_ref.first_child;
+                while (tt_ch != NULL_NODE && @as(usize, tt_ch) < dom_ctx.doc.nodes.items.len) {
+                    const cn = &dom_ctx.doc.nodes.items[@as(usize, tt_ch)];
+                    if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
+                        tt_buf.appendSlice(cn.text_content) catch break;
+                    }
+                    tt_ch = cn.next_sibling;
+                }
+                if (tt_buf.items.len > 0) {
+                    * = JS_SetPropertyStr(ctx, el_val, "_capsurf_tt_script_trusted_text", jsNewString(ctx, tt_buf.items));
+                }
+            }
         }
         if (node_ref.node_type == NodeType.Element) {
             let cer_nid = node_id;
@@ -7851,6 +7874,40 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
         unsafe { alloc.destroy(new_doc); }
         return jsNull();
     };
+    // Ensure DOMParser/XHR HTML documents have the minimal html/head/body skeleton
+    // without touching top-level document quirks behavior.
+    if (new_doc.root_element == NULL_NODE) {
+        const html_nid = new_doc.createElement("html") catch NULL_NODE;
+        if (html_nid != NULL_NODE) {
+            new_doc.appendChild(0, html_nid);
+            new_doc.root_element = html_nid;
+        }
+    }
+    if (new_doc.root_element != NULL_NODE) {
+        let has_head = false;
+        let has_body = false;
+        let cur = new_doc.nodes.items[new_doc.root_element].first_child;
+        while (cur != NULL_NODE) {
+            const nd = new_doc.nodes.items[cur];
+            if (nd.node_type == .Element) {
+                if (std.ascii.eqlIgnoreCase(nd.tag_name, "head")) has_head = true;
+                if (std.ascii.eqlIgnoreCase(nd.tag_name, "body") || std.ascii.eqlIgnoreCase(nd.tag_name, "frameset")) has_body = true;
+            }
+            cur = nd.next_sibling;
+        }
+        if (!has_head) {
+            const head_nid = new_doc.createElement("head") catch NULL_NODE;
+            if (head_nid != NULL_NODE) {
+                new_doc.appendChild(new_doc.root_element, head_nid);
+            }
+        }
+        if (!has_body) {
+            const body_nid = new_doc.createElement("body") catch NULL_NODE;
+            if (body_nid != NULL_NODE) {
+                new_doc.appendChild(new_doc.root_element, body_nid);
+            }
+        }
+    }
 
     let new_ctx = unsafe { alloc.create(JsDomContext) } catch {
         new_doc.deinit();

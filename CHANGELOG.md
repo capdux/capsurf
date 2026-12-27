@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3059 (2026-12-28) — 🏆 **七连满贯（`7/7 PASS`, `647/647` 子测试）！`script-enforcement-003` `33/33` & `004` `31/31` 双满分！**
+- `src/js/dom_binding.cp`：`createJsElement` 在完成 `_namespaceURI` 解析后，为解析器创建的 SVG `<script>` 初始化 `_capsurf_tt_script_trusted_text` 为当前子节点文本快照（自然兼容 `splitText` / `normalize` 保持 trust 与 mutation/clone 丢失 trust）。
+- **`trusted-types/script-enforcement-003.html`** **`30/33 -> 33/33 PASS`**、**`script-enforcement-004.html`** **`29/31 -> 31/31 PASS`**；5/5 核心 TT 回归全绿（`script-enf-002` **33/33**、`createHTMLDocument` **13/13**、双 `set-attributes-require-trusted-types-*` **264/264**、`block-text-node-insertion-into-svg-script-element` **9/9**）。
+- `test/stats.db`：`wpt-tier1` **1,721 / 1,935 (88.94%)** | 子测试 **`7,691 / 9,085` (84.66%)** | `trusted-types` **186 / 213 (87.32%, 2,085/2,333)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3058 (2026-12-28) — 🏆 **三连满贯！`nested-context-navigations-{iframe,embed,object}` 全部 `9/9`（`27/27`）+ `TT createHTMLDocument` `13/13 PASS`！**
 - `src/js/impl/element_core_impl.cp` + `src/js/impl/node_core_impl.cp` + `src/js/impl/html_image_iframe_impl.cp`：新增 `iiIsDocEmbedObjectMime` 并完整打通文档型 `<embed src>` / `<object data>` 嵌套浏览上下文导航与 `_rtItype`；**`nested-context-navigations-embed.html`** **`0/9 -> 9/9 PASS`**、**`nested-context-navigations-object.html`** **`0/9 -> 9/9 PASS`**！
 - `src/js/impl/xhr_sse_impl.cp` + `src/js/dom_binding.cp`：`parseDocumentResponse` 包裹 `ttSetBypassDomParser(true)`，`js_capsurf_parse_html_doc` 补齐最小 `<html>`/`<head>`/`<body>` 骨架；**`trusted-types/trusted-types-createHTMLDocument.html`** **`9/13 -> 13/13 PASS`**！
