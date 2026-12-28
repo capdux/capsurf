@@ -12457,6 +12457,11 @@ fn wptDispatchRawHttpRequest(
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_json, "{ \"result\": \"success\" }");
     }
 
+    if (std.mem.endsWith(u8, path_no_q, "/service-workers/service-worker/resources/request-headers.py")) {
+        const hdrs_obj: []const u8 = if (headers_json.len >= 2 && headers_json[0] == '{') headers_json else "{}";
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"application/json\"", hdrs_obj);
+    }
+
     if (std.mem.endsWith(u8, path_no_q, "/service-workers/service-worker/resources/fetch-access-control.py")) {
         let hdr_buf = OwnedBytes.init(alloc);
         defer hdr_buf.deinit();

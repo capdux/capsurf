@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3111 (2026-12-28) — **`service-workers` 破 `61.0%`（`118/193`），`wpt-tier1` `1,765 / 1,936 (91.17%)`**
+- `claim` 同步更新 `shared_workers`/`live_workers` `controller_wid` 并补齐 `request-headers.py` + SW `fetch` `referer` 透传，一次双杀 `claim-shared-worker-fetch` **`1/1`** 与 `referer` **`1/1`**。
+
 ### Phase 3110 (2026-12-28) — **基础设施加固（`fetch` 失败路径窗口归属、`regObj.active` 动态 getter、`location[pathname]`）**
 - 保持 `wpt-tier1` **`1,763 / 1,936 (91.06%)`** / `service-workers` **`116 / 193 (60.10%)`** 零回归。
 

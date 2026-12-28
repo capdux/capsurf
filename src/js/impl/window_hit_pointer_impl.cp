@@ -3170,6 +3170,130 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     return jsUndefined();
 }
 
+fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: JSValue, href_v: JSValue) {
+    const done_v = unsafe { JS_GetPropertyStr(ctx, ws, "done") };
+    const is_done = jsToBool(ctx, done_v);
+    JS_FreeValue(ctx, done_v);
+    if (is_done) return;
+
+    const gate_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_script_gate") };
+    defer JS_FreeValue(ctx, gate_fn);
+    const orig_v = unsafe { JS_GetPropertyStr(ctx, ws, "origin") };
+    defer JS_FreeValue(ctx, orig_v);
+    const csp_v = unsafe { JS_GetPropertyStr(ctx, ws, "doc_csp") };
+    defer JS_FreeValue(ctx, csp_v);
+
+    let source = jsNull();
+    defer JS_FreeValue(ctx, source);
+
+    if (JS_IsFunction(ctx, gate_fn)) {
+        const w_str = jsNewString(ctx, "worker");
+        const e_str = jsNewString(ctx, "");
+        const z_str = jsNewString(ctx, "0");
+        const gargs: [7]JSValue = [ w_str, orig_v, csp_v, href_v, e_str, e_str, z_str ];
+        const gr = unsafe { JS_Call(ctx, gate_fn, global, 7, @ptrCast(&gargs[0])) };
+        JS_FreeValue(ctx, w_str);
+        JS_FreeValue(ctx, e_str);
+        JS_FreeValue(ctx, z_str);
+        if (jsIsException(gr) || jsIsNull(gr) || jsIsUndefined(gr)) {
+            if (jsIsException(gr)) whpClearExc(ctx) else JS_FreeValue(ctx, gr);
+            whpFinishWorker(ctx, wstate, ws);
+            const ev = whpNewEvent(ctx, global, "error");
+            whpDispatchWorkerEvent(ctx, global, ws, ev);
+            JS_FreeValue(ctx, ev);
+            return;
+        }
+        JS_FreeValue(ctx, source);
+        source = gr;
+    } else {
+        const fix_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_fixture_fetch") };
+        defer JS_FreeValue(ctx, fix_fn);
+        if (JS_IsFunction(ctx, fix_fn)) {
+            const emp = jsNewString(ctx, "{}");
+            const fargs: [2]JSValue = [ href_v, emp ];
+            const fx = unsafe { JS_Call(ctx, fix_fn, global, 2, @ptrCast(&fargs[0])) };
+            JS_FreeValue(ctx, emp);
+            if (jsIsException(fx) || jsIsNull(fx) || jsIsUndefined(fx)) {
+                if (jsIsException(fx)) whpClearExc(ctx) else JS_FreeValue(ctx, fx);
+                whpFinishWorker(ctx, wstate, ws);
+                const ev = whpNewEvent(ctx, global, "error");
+                whpDispatchWorkerEvent(ctx, global, ws, ev);
+                JS_FreeValue(ctx, ev);
+                return;
+            }
+            JS_FreeValue(ctx, source);
+            source = fx;
+        } else {
+            const nfix_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_native_load_fixture") };
+            defer JS_FreeValue(ctx, nfix_fn);
+            if (JS_IsFunction(ctx, nfix_fn)) {
+                const fargs: [1]JSValue = [ href_v ];
+                const nfx = unsafe { JS_Call(ctx, nfix_fn, global, 1, @ptrCast(&fargs[0])) };
+                if (jsIsException(nfx) || jsIsNull(nfx) || jsIsUndefined(nfx)) {
+                    if (jsIsException(nfx)) whpClearExc(ctx) else JS_FreeValue(ctx, nfx);
+                    whpFinishWorker(ctx, wstate, ws);
+                    const ev = whpNewEvent(ctx, global, "error");
+                    whpDispatchWorkerEvent(ctx, global, ws, ev);
+                    JS_FreeValue(ctx, ev);
+                    return;
+                }
+                JS_FreeValue(ctx, source);
+                source = nfx;
+            }
+        }
+    }
+
+    const final_src = if (jsIsNull(source) || jsIsUndefined(source)) jsNewString(ctx, "") else JS_DupValue(ctx, source);
+    whpStartNativeWorker(ctx, global, wstate, ws, final_src);
+    JS_FreeValue(ctx, final_src);
+}
+
+@c fn whpWorkerSwFetchFallback(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    whpWorkerFallbackFetch(ctx, global, unsafe { func_data[0] }, unsafe { func_data[1] }, unsafe { func_data[2] });
+    return jsUndefined();
+}
+
+@c fn whpWorkerSwFetchThen(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = magic;
+    const wstate = unsafe { func_data[0] };
+    const ws = unsafe { func_data[1] };
+    const href_v = unsafe { func_data[2] };
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const done_v = unsafe { JS_GetPropertyStr(ctx, ws, "done") };
+    const is_done = jsToBool(ctx, done_v);
+    JS_FreeValue(ctx, done_v);
+    if (is_done) return jsUndefined();
+
+    const sw_res = whpGetArg(argc, argv, 0);
+    if (whpIsObj(sw_res)) {
+        const resp_v = unsafe { JS_GetPropertyStr(ctx, sw_res, "responded") };
+        const responded = jsToBool(ctx, resp_v);
+        JS_FreeValue(ctx, resp_v);
+        const err_v = unsafe { JS_GetPropertyStr(ctx, sw_res, "error") };
+        const has_err = jsToBool(ctx, err_v);
+        JS_FreeValue(ctx, err_v);
+        if (responded && !has_err) {
+            const body_v = unsafe { JS_GetPropertyStr(ctx, sw_res, "body") };
+            defer JS_FreeValue(ctx, body_v);
+            if (body_v.tag == JS_TAG_STRING) {
+                whpStartNativeWorker(ctx, global, wstate, ws, body_v);
+                return jsUndefined();
+            }
+        }
+    }
+    whpWorkerFallbackFetch(ctx, global, wstate, ws, href_v);
+    return jsUndefined();
+}
+
 // func_data[0] = wstate, func_data[1] = ws
 @c fn whpWorkerStartMicrotask(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
@@ -3334,6 +3458,50 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
             JS_FreeValue(ctx, source);
             source = whpDecodeDataUrl(ctx, global, href_v);
         } else {
+            const ctrl_wid_v = unsafe { JS_GetPropertyStr(ctx, ws, "controller_wid") };
+            let ctrl_wid: i32 = 0;
+            if (!jsIsException(ctrl_wid_v) && !jsIsUndefined(ctrl_wid_v) && !jsIsNull(ctrl_wid_v)) {
+                * = JS_ToInt32(ctx, &ctrl_wid, ctrl_wid_v);
+            } else if (jsIsException(ctrl_wid_v)) {
+                whpClearExc(ctx);
+            }
+            JS_FreeValue(ctx, ctrl_wid_v);
+            const sw_fetch_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_host_fetch") };
+            defer JS_FreeValue(ctx, sw_fetch_fn);
+            if (ctrl_wid > 0 && JS_IsFunction(ctx, sw_fetch_fn)) {
+                let cid_v = unsafe { JS_GetPropertyStr(ctx, ws, "client_id") };
+                if (jsIsException(cid_v) || cid_v.tag != JS_TAG_STRING) {
+                    if (jsIsException(cid_v)) whpClearExc(ctx) else JS_FreeValue(ctx, cid_v);
+                    cid_v = jsNewString(ctx, "");
+                }
+                const method_v = jsNewString(ctx, "GET");
+                const hdrs_v = jsNewString(ctx, "{}");
+                const sw_args: [5]JSValue = [ jsInt(ctrl_wid), href_v, method_v, hdrs_v, cid_v ];
+                const sw_prom = unsafe { JS_Call(ctx, sw_fetch_fn, global, 5, @ptrCast(&sw_args[0])) };
+                JS_FreeValue(ctx, method_v);
+                JS_FreeValue(ctx, hdrs_v);
+                JS_FreeValue(ctx, cid_v);
+                if (!jsIsException(sw_prom) && whpIsObj(sw_prom)) {
+                    const then_fn = unsafe { JS_GetPropertyStr(ctx, sw_prom, "then") };
+                    if (JS_IsFunction(ctx, then_fn)) {
+                        let fdata: [3]JSValue = [ wstate, ws, href_v ];
+                        const ok_cb = unsafe { JS_NewCFunctionData2(ctx, whpWorkerSwFetchThen, "", 1, 0, 3, @ptrCast(&fdata[0])) };
+                        const err_cb = unsafe { JS_NewCFunctionData2(ctx, whpWorkerSwFetchFallback, "", 0, 0, 3, @ptrCast(&fdata[0])) };
+                        const thargs: [2]JSValue = [ ok_cb, err_cb ];
+                        const tr = unsafe { JS_Call(ctx, then_fn, sw_prom, 2, @ptrCast(&thargs[0])) };
+                        if (jsIsException(tr)) whpClearExc(ctx) else JS_FreeValue(ctx, tr);
+                        JS_FreeValue(ctx, ok_cb);
+                        JS_FreeValue(ctx, err_cb);
+                        JS_FreeValue(ctx, then_fn);
+                        JS_FreeValue(ctx, sw_prom);
+                        return jsUndefined();
+                    }
+                    JS_FreeValue(ctx, then_fn);
+                } else if (jsIsException(sw_prom)) {
+                    whpClearExc(ctx);
+                }
+                JS_FreeValue(ctx, sw_prom);
+            }
             const fetch_fn = unsafe { JS_GetPropertyStr(ctx, global, "fetch") };
             defer JS_FreeValue(ctx, fetch_fn);
             if (should_intercept && JS_IsFunction(ctx, fetch_fn)) {
@@ -3360,61 +3528,9 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
                 }
                 JS_FreeValue(ctx, fp);
                 return jsUndefined();
-            } else if (JS_IsFunction(ctx, gate_fn)) {
-                const w_str = jsNewString(ctx, "worker");
-                const e_str = jsNewString(ctx, "");
-                const z_str = jsNewString(ctx, "0");
-                const gargs: [7]JSValue = [ w_str, orig_v, csp_v, href_v, e_str, e_str, z_str ];
-                const gr = unsafe { JS_Call(ctx, gate_fn, global, 7, @ptrCast(&gargs[0])) };
-                JS_FreeValue(ctx, w_str);
-                JS_FreeValue(ctx, e_str);
-                JS_FreeValue(ctx, z_str);
-                if (jsIsException(gr) || jsIsNull(gr) || jsIsUndefined(gr)) {
-                    if (jsIsException(gr)) whpClearExc(ctx) else JS_FreeValue(ctx, gr);
-                    whpFinishWorker(ctx, wstate, ws);
-                    const ev = whpNewEvent(ctx, global, "error");
-                    whpDispatchWorkerEvent(ctx, global, ws, ev);
-                    JS_FreeValue(ctx, ev);
-                    return jsUndefined();
-                }
-                JS_FreeValue(ctx, source);
-                source = gr;
             } else {
-                const fix_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_fixture_fetch") };
-                defer JS_FreeValue(ctx, fix_fn);
-                if (JS_IsFunction(ctx, fix_fn)) {
-                    const emp = jsNewString(ctx, "{}");
-                    const fargs: [2]JSValue = [ href_v, emp ];
-                    const fx = unsafe { JS_Call(ctx, fix_fn, global, 2, @ptrCast(&fargs[0])) };
-                    JS_FreeValue(ctx, emp);
-                    if (jsIsException(fx) || jsIsNull(fx) || jsIsUndefined(fx)) {
-                        if (jsIsException(fx)) whpClearExc(ctx) else JS_FreeValue(ctx, fx);
-                        whpFinishWorker(ctx, wstate, ws);
-                        const ev = whpNewEvent(ctx, global, "error");
-                        whpDispatchWorkerEvent(ctx, global, ws, ev);
-                        JS_FreeValue(ctx, ev);
-                        return jsUndefined();
-                    }
-                    JS_FreeValue(ctx, source);
-                    source = fx;
-                } else {
-                    const nfix_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_native_load_fixture") };
-                    defer JS_FreeValue(ctx, nfix_fn);
-                    if (JS_IsFunction(ctx, nfix_fn)) {
-                        const fargs: [1]JSValue = [ href_v ];
-                        const nfx = unsafe { JS_Call(ctx, nfix_fn, global, 1, @ptrCast(&fargs[0])) };
-                        if (jsIsException(nfx) || jsIsNull(nfx) || jsIsUndefined(nfx)) {
-                            if (jsIsException(nfx)) whpClearExc(ctx) else JS_FreeValue(ctx, nfx);
-                            whpFinishWorker(ctx, wstate, ws);
-                            const ev = whpNewEvent(ctx, global, "error");
-                            whpDispatchWorkerEvent(ctx, global, ws, ev);
-                            JS_FreeValue(ctx, ev);
-                            return jsUndefined();
-                        }
-                        JS_FreeValue(ctx, source);
-                        source = nfx;
-                    }
-                }
+                whpWorkerFallbackFetch(ctx, global, wstate, ws, href_v);
+                return jsUndefined();
             }
         }
     }

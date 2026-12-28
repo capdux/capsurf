@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3111 (2026-12-28) — 🏆 **SW 双满贯！`service-workers` 破 `61.0%` (`118/193`)！`wpt-tier1` `1,765 / 1,936 (91.17%)`！**
+- `src/cdp/session_hooks.cp`：`g.__capsurf_sw_host_claim` 同步更新 `shared_workers` / `live_workers` 的 `controller_wid`；Worker/SW `g.fetch` 补传第 5 参数 `headersJson` 并回填 `referer`。
+- `src/eval/wpt_native_runner.cp`：补齐 `/service-workers/service-worker/resources/request-headers.py` handler。
+- **`service-workers/service-worker/claim-shared-worker-fetch.https.html`**：`0/1 -> 1/1 PASS`！
+- **`service-workers/service-worker/referer.https.html`**：`0/1 -> 1/1 PASS`！（`referrer-policy-header` 子测 3 推进至 `Referrer-Policy: origin` 裁剪断言。）
+- 2/2 回归全绿（`postmessage.https.html` **2/2**、`fetch-request-css-base-url.https.html` **5/5**）。
+- `test/stats.db`：`wpt-tier1` **`1,765 / 1,936 (91.17%)`** | 子测试 **`7,893 / 9,108` (86.66%)** | `service-workers` **118 / 193 (61.14%, 451/724)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3110 (2026-12-28) — **基础设施加固：`fetch` 失败路径归属窗口、`regObj.active` 动态化、`{{location[pathname]}}` 占位符**
 - `src/js/impl/fetch_core_impl.cp`：`fcRejectFetchState` 对 `script`/`link`/`img`/`embed` 失败路径改用 `recordResourceTimingForWindow(ctx, st.sw_ctrl_win, ...)`，不再误记入父窗口。
 - `src/cdp/session_hooks.cp`：`regObj.active` 改为动态 getter、`_wrapSwObj` 按 `info.wid` 缓存实例、`js_capsurf_sw_worker_post_message` 补齐 `scheduleWorkerPumpOnMainCtx(creator_ctx, 0)`。

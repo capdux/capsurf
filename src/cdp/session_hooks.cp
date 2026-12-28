@@ -3179,7 +3179,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    for (var j = 0; j < chunks.length; j++) { merged.set(chunks[j], off); off += chunks[j].length; }\n" ++
     "    this._bytes = merged;\n" ++
     "    this.size = total;\n" ++
-    "    this.type = (opts && opts.type !== undefined) ? String(opts.type).toLowerCase() : '';\n" ++
+    "    var _bt = (opts && opts.type !== undefined) ? String(opts.type) : '';\n" ++
+    "    this.type = /[^\\x20-\\x7e]/.test(_bt) ? '' : _bt.toLowerCase();\n" ++
     "  }\n" ++
     "  Blob.prototype._getBytes = function() { return this._bytes.slice(0); };\n" ++
     "  Blob.prototype.slice = function(start, end, contentType) {\n" ++
@@ -4184,7 +4185,13 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    }\n" ++
     "    var rawResp = null;\n" ++
     "    if (isHttp && typeof g.__capsurf_http_request === 'function') {\n" ++
-    "      rawResp = g.__capsurf_http_request(absUrl, method, reqBody, contentType);\n" ++
+    "      if (!reqHeaders['referer']) {\n" ++
+    "        var refUrl = (resource && typeof resource === 'object' && resource.referrer && resource.referrer !== 'about:client') ? String(resource.referrer) : (_fetchInitiatorUrl || _scriptUrl || '');\n" ++
+    "        if (refUrl && refUrl !== 'about:client') reqHeaders['referer'] = refUrl;\n" ++
+    "      }\n" ++
+    "      var reqHdrJson = '{}';\n" ++
+    "      try { reqHdrJson = JSON.stringify(reqHeaders); } catch (e) {}\n" ++
+    "      rawResp = g.__capsurf_http_request(absUrl, method, reqBody, contentType, reqHdrJson);\n" ++
     "    }\n" ++
     "    var meta = null;\n" ++
     "    if (typeof rawResp === 'string' && rawResp.length > 0 && rawResp.charAt(0) === '{') {\n" ++
@@ -6098,6 +6105,37 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        var ev = (typeof EvCtor === 'function') ? new EvCtor('controllerchange') : { type: 'controllerchange' };\n" ++
     "        if (typeof navSw.dispatchEvent === 'function') {\n" ++
     "          try { navSw.dispatchEvent(ev); } catch (e) {}\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    var _swClaimMap = g.__capsurf_worker_state && g.__capsurf_worker_state.shared_workers;\n" ++
+    "    if (_swClaimMap && typeof _swClaimMap === 'object') {\n" ++
+    "      var _swClaimKeys = Object.keys(_swClaimMap);\n" ++
+    "      for (var _sci = 0; _sci < _swClaimKeys.length; _sci++) {\n" ++
+    "        var _swClaimEntry = _swClaimMap[_swClaimKeys[_sci]];\n" ++
+    "        if (!_swClaimEntry || _swClaimEntry.done) continue;\n" ++
+    "        var _swClaimUrl = String(_swClaimEntry.url || _swClaimEntry.href || '');\n" ++
+    "        var _swMatchOrig = (swOrig === 'null') || (_originOf(_swClaimUrl) === swOrig);\n" ++
+    "        var _swMatchScope = Boolean(effScope && _swClaimUrl.indexOf(effScope) === 0);\n" ++
+    "        var _swMatchCreator = Boolean(swOrig !== 'null' && _swClaimEntry.origin && String(_swClaimEntry.origin) === swOrig);\n" ++
+    "        if (_swMatchOrig || _swMatchScope || _swMatchCreator) {\n" ++
+    "          _swClaimEntry.controller_wid = wid;\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    var _lwClaimMap = g.__capsurf_worker_state && g.__capsurf_worker_state.live_workers;\n" ++
+    "    if (_lwClaimMap && typeof _lwClaimMap === 'object') {\n" ++
+    "      var _lwClaimKeys = Object.keys(_lwClaimMap);\n" ++
+    "      for (var _lci = 0; _lci < _lwClaimKeys.length; _lci++) {\n" ++
+    "        var _lwClaimEntry = _lwClaimMap[_lwClaimKeys[_lci]];\n" ++
+    "        if (!_lwClaimEntry || _lwClaimEntry.done) continue;\n" ++
+    "        var _lwClaimUrl = String(_lwClaimEntry.url || _lwClaimEntry.href || '');\n" ++
+    "        var _lwClaimOrig = (_lwClaimUrl.indexOf('blob:') === 0 && _lwClaimEntry.origin) ? String(_lwClaimEntry.origin) : _originOf(_lwClaimUrl);\n" ++
+    "        var _lwMatchOrig = (swOrig === 'null') || (_lwClaimOrig === swOrig);\n" ++
+    "        var _lwMatchScope = Boolean(effScope && _lwClaimUrl.indexOf(effScope) === 0);\n" ++
+    "        var _lwMatchCreator = Boolean(swOrig !== 'null' && _lwClaimEntry.origin && String(_lwClaimEntry.origin) === swOrig);\n" ++
+    "        if (_lwMatchOrig || _lwMatchScope || _lwMatchCreator) {\n" ++
+    "          _lwClaimEntry.controller_wid = wid;\n" ++
     "        }\n" ++
     "      }\n" ++
     "    }\n" ++
