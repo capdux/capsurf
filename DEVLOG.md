@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3282 (2026-12-28) — **🏆 `embed-and-object` `8/8 PASS`！`wpt-tier1` 子测破 `98.0%`、真实剩文件破 `60`**
+- `html_image_iframe_impl.cp`：`qjs_ii_on_iframe_connected` 对 `<embed>` 回退读取 own prop `src` 并同步 DOM 属性。
+- **`wpt-tier1` `1,876 / 1,939 (96.75%)`** | 子测试 **`8,975 / 9,157 (98.01%)`** | 剩 **59** 真实文件！
+
 ### Phase 3281 (2026-12-28) — **`{{GET[...]}}` 清理 + active window CSP/RT 基础设施**
 - `wpt_native_runner.cp`：`wptApplySubVarsAlloc` 清理未提供 `{{GET[...]}}`；`__capsurf_native_check_link_csp` 无条件注册并读栈顶 `_cspHdr`。
 - `performance_impl.cp`：`recordResourceTimingWithSizes` 支持 active window `PerformanceData`。

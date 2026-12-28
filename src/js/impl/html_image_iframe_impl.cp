@@ -10369,6 +10369,41 @@ fn iiStartEmbedObjectImageLoad(ctx: *JSContext, el: JSValue, raw_url: []const u8
                 valid_image_mime = iiUrlLooksLikeImage(u_trim);
             }
             url_owned = u_s;
+        } else if (std.mem.eql(u8, url_attr, "src")) {
+            const sp_v = unsafe { JS_GetPropertyStr(ctx, iframe_el, "src") };
+            if (jsIsException(sp_v)) {
+                iiClearExc(ctx);
+            } else if (sp_v.tag == JS_TAG_STRING) {
+                let sp_len: usize = 0;
+                const sp_ptr = JS_ToCStringLen2(ctx, &sp_len, sp_v, 0);
+                if (sp_ptr != null) {
+                    const sp_raw = unsafe { sp_ptr.?[0..sp_len] };
+                    const u_trim = std.mem.trim(u8, sp_raw, " \t\r\n");
+                    if (u_trim.len > 0) {
+                        has_url = true;
+                        const sa_fn = unsafe { JS_GetPropertyStr(ctx, iframe_el, "setAttribute") };
+                        if (JS_IsFunction(ctx, sa_fn)) {
+                            let sargs: [2]JSValue = [jsNewString(ctx, "src"), JS_DupValue(ctx, sp_v)];
+                            const sr = unsafe { JS_Call(ctx, sa_fn, iframe_el, 2, @ptrCast(&sargs[0])) };
+                            if (jsIsException(sr)) iiClearExc(ctx) else JS_FreeValue(ctx, sr);
+                            JS_FreeValue(ctx, sargs[0]);
+                            JS_FreeValue(ctx, sargs[1]);
+                        }
+                        if (jsIsException(sa_fn)) iiClearExc(ctx) else JS_FreeValue(ctx, sa_fn);
+                        if (!has_type) {
+                            valid_doc_mime = iiUrlLooksLikeDoc(u_trim);
+                            valid_image_mime = iiUrlLooksLikeImage(u_trim);
+                        }
+                        if (dup_u := unsafe { alloc.dupe(u8, sp_raw) } catch null) {
+                            url_owned = dup_u;
+                        }
+                    }
+                    JS_FreeCString(ctx, sp_ptr);
+                }
+                JS_FreeValue(ctx, sp_v);
+            } else {
+                JS_FreeValue(ctx, sp_v);
+            }
         }
         if (valid_image_mime && has_url) {
             if (uo := url_owned) {

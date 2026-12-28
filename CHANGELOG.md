@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3282 (2026-12-28) — 🏆 **`service-workers/service-worker/embed-and-object-are-not-intercepted.https.html` `6/8 -> 8/8 PASS`！`wpt-tier1` 子测试破 `98.0%`！**
+- `src/js/impl/html_image_iframe_impl.cp`：`qjs_ii_on_iframe_connected` 对 `<embed>` 回退读取 JS own property `src` 并同步至 `setAttribute("src", ...)`，彻底打通 `<embed>` post-load 导航。
+- **`service-workers/service-worker/embed-and-object-are-not-intercepted.https.html`**：`6/8 -> 8/8 PASS`（自 `1/8` 累计 **+7**！）。
+- 烟测全绿：`multipart-image.https.html` (`6/6`)、`secure-context.https.html` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,876 / 1,939 (96.75%)`** | 子测试 **`8,975 / 9,157` (`98.01%`!!)** | 剩 **63** 文件（含 4 过期路径 = **59** 真实文件，破 60！）。
+
 ### Phase 3281 (2026-12-28) — **`wptApplySubVarsAlloc` 清理未提供 `{{GET[...]}}` + 无条件挂载 `__capsurf_native_check_link_csp` + `recordResourceTimingWithSizes` 支持 active window**
 - `src/eval/wpt_native_runner.cp`：`wptApplySubVarsAlloc` 将未出现的 `{{GET[...]}}` 替换为空串（`policy-inherited-correctly-by-plznavigate.html` 消除 2 个伪子测 `0/5 -> 0/3`）；`__capsurf_native_check_link_csp` 改为无条件注册并优先解析 `__capsurf_active_window_stack` 栈顶 `_cspHdr`。
 - `src/js/impl/performance_impl.cp`：`recordResourceTimingWithSizes` 优先写入 `__capsurf_active_window_stack` 栈顶窗口的 `PerformanceData`。
