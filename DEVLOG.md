@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3106 (2026-12-28) — **🎉 `wpt-tier1` 突破 `91.0%`（`1,762 / 1,936 = 91.01%`）！`fetch-request-css-base-url` `5/5 PASS`！**
+- `qjs_fetch` 对内部 CSS 子资源保留原始 `init_val.referrer`，一次收官 **`fetch-request-css-base-url.https.html` `5/5 PASS`**，`service-workers` 跃升至 **`115 / 193 (59.59%)`**（距 `60%` 仅差 **1 个文件**）。
+
 ### Phase 3104 (2026-12-28) — **`skip-waiting*` 5/5 满分，`wpt-tier1` `1,761 / 1,936 (90.96%)`（距 `91.0%` 仅差 1 文件！）**
 - `_skip_waiting_pending_wid` 彻底收官 **`skip-waiting.https.html` `1/1 PASS`**（5/5 全绿）；`sheetLoadOpaqueLink` 补齐 302 跟随循环将 **`fetch-request-css-base-url.https.html`** 推至 **`4/5`**。
 

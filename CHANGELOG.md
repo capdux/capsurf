@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3106 (2026-12-28) — 🎉 **里程碑突破！`wpt-tier1` 正式突破 `91.0%`（`1,762 / 1,936 = 91.01%`）！`fetch-request-css-base-url` `5/5 PASS`！**
+- `src/js/impl/fetch_core_impl.cp`：`qjs_fetch` 对内部 CSS 子资源图片（`_resourceType === "image"` 且 `init_val.referrer` 为 `http(s)` 绝对 URL）保留被 `new Request` 降级前的原始 `init_val.referrer`，避免跨域重定向样式表子资源误落父文档 origin。
+- **`service-workers/service-worker/fetch-request-css-base-url.https.html`**：`4/5 -> 5/5 PASS`！
+- 2/2 回归全绿（`skip-waiting.https.html` **1/1**、`fetch-request-redirect.https.html` **35/35**）。
+- `test/stats.db`：`wpt-tier1` **`1,762 / 1,936 (91.01%)`** | 子测试 **`7,890 / 9,108` (86.63%)** | `service-workers` **115 / 193 (59.59%, 448/724)**（距 `60%` 仅差 1 文件） | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3104 (2026-12-28) — 🏆 **`skip-waiting*` 5/5 大满贯（100%）！`service-workers` `114 / 193 (59.07%)`！`wpt-tier1` `1,761 / 1,936 (90.96%)`（距 `91.0%` 仅差 1 文件）！**
 - `src/cdp/session_hooks.cp` / `src/js/impl/web_apis_misc_impl.cp`：将 `_skip_waiting_pending` 绑定到发起者 `_sw_worker_id`（`_skip_waiting_pending_wid`），修复 `url2` 误偷 `url3` pending 标记；`magic == 1` 覆写 `reg.waiting` 前将旧 `waiting` 置为 `"redundant"` 并派发 `statechange`。
 - `src/js/impl/cssom_rules_impl.cp`：新增 `sheetLoadOpaqueLink` 跟随有限次数 `301/302/303/307/308` 重定向，放行跨域无 `crossorigin` 样式表子资源抓取（`fetch-request-css-base-url.https.html` **`3/5 -> 4/5`**）。

@@ -3126,8 +3126,31 @@ fn fcExecuteHttpFetch(
 
     const rp_s = fcGetPropStrDup(ctx, req_obj, "referrerPolicy", alloc);
     defer fcFreeSlice(alloc, rp_s);
-    const ref_s = fcGetPropStrDup(ctx, req_obj, "referrer", alloc);
+    let ref_s = fcGetPropStrDup(ctx, req_obj, "referrer", alloc);
     defer fcFreeSlice(alloc, ref_s);
+    // Preserve cross-origin stylesheet referrer for internal CSS image subresource fetches
+    // (Request constructor downgrades cross-origin init.referrer to "about:client").
+    if (std.mem.eql(u8, ref_s, "about:client") && argc >= 2 && init_val.tag == JS_TAG_OBJECT) {
+        const ref_rt_v = unsafe { JS_GetPropertyStr(ctx, init_val, "_resourceType") };
+        if (ref_rt_v.tag == JS_TAG_STRING) {
+            const ref_rt_s = fcJsStrDup(ctx, ref_rt_v, alloc);
+            if (std.mem.eql(u8, ref_rt_s, "image")) {
+                const raw_init_ref_v = unsafe { JS_GetPropertyStr(ctx, init_val, "referrer") };
+                if (raw_init_ref_v.tag == JS_TAG_STRING) {
+                    const raw_init_ref_s = fcJsStrDup(ctx, raw_init_ref_v, alloc);
+                    if (fcStartsWithIgnoreCase(raw_init_ref_s, "http://") || fcStartsWithIgnoreCase(raw_init_ref_s, "https://")) {
+                        fcFreeSlice(alloc, ref_s);
+                        ref_s = raw_init_ref_s;
+                    } else {
+                        fcFreeSlice(alloc, raw_init_ref_s);
+                    }
+                }
+                JS_FreeValue(ctx, raw_init_ref_v);
+            }
+            fcFreeSlice(alloc, ref_rt_s);
+        }
+        JS_FreeValue(ctx, ref_rt_v);
+    }
 
     // 4. Collect & validate headers
     let req_headers = ManagedVec<FetchHeaderEntry>.init(alloc);
