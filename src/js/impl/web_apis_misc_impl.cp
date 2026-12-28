@@ -854,6 +854,59 @@ fn swNotifyWorkerUpdateFoundOnce(ctx: *JSContext, reg: JSValue, sw: JSValue) {
     swNotifyWorkerUpdateFound(ctx, reg);
 }
 
+fn swNotifyWorkerStateChange(ctx: *JSContext, reg: JSValue, sw: JSValue, state_str: []const u8) {
+    const target_wid = swGetGenProp(ctx, sw, "_sw_worker_id");
+    if (target_wid <= 0) return;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const fn_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_host_dispatch_statechange") };
+    if (jsIsException(fn_v)) {
+        swClearExc(ctx);
+        return;
+    }
+    defer JS_FreeValue(ctx, fn_v);
+    if (!JS_IsFunction(ctx, fn_v)) return;
+
+    let sent_wids: [3]i32 = [0, 0, 0];
+    let sent_count: usize = 0;
+    let slot_idx: usize = 0;
+    while (slot_idx < 3) : (slot_idx += 1) {
+        const w = if (slot_idx == 0)
+            unsafe { JS_GetPropertyStr(ctx, reg, "active") }
+        else if (slot_idx == 1)
+            unsafe { JS_GetPropertyStr(ctx, reg, "waiting") }
+        else
+            unsafe { JS_GetPropertyStr(ctx, reg, "installing") };
+        if (jsIsException(w)) {
+            swClearExc(ctx);
+            continue;
+        }
+        defer JS_FreeValue(ctx, w);
+        if (w.tag != JS_TAG_OBJECT || jsIsNull(w)) continue;
+        const host_wid = swGetGenProp(ctx, w, "_sw_worker_id");
+        if (host_wid <= 0) continue;
+        let dup = false;
+        let j: usize = 0;
+        while (j < sent_count) : (j += 1) {
+            if (sent_wids[j] == host_wid) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) continue;
+        sent_wids[sent_count] = host_wid;
+        sent_count += 1;
+        let sargs: [3]JSValue = [jsInt(host_wid), jsInt(target_wid), jsNewString(ctx, state_str)];
+        const r = unsafe { JS_Call(ctx, fn_v, g, 3, @ptrCast(&sargs[0])) };
+        JS_FreeValue(ctx, sargs[2]);
+        if (jsIsException(r)) {
+            swClearExc(ctx);
+        } else {
+            JS_FreeValue(ctx, r);
+        }
+    }
+}
+
 @c fn qjs_sw_state_advance_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = argc;
@@ -898,6 +951,7 @@ fn swNotifyWorkerUpdateFoundOnce(ctx: *JSContext, reg: JSValue, sw: JSValue) {
             JS_FreeValue(ctx, old_waiting);
         }
         * = cwDispatchEvent(ctx, sw, "statechange", false);
+        swNotifyWorkerStateChange(ctx, reg, sw, "installed");
         swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 2);
     } else if (magic == 2) {
         if (!swStrPropEquals(ctx, sw, "state", "installed")) return jsUndefined();
@@ -951,6 +1005,7 @@ fn swNotifyWorkerUpdateFoundOnce(ctx: *JSContext, reg: JSValue, sw: JSValue) {
             JS_FreeValue(ctx, old_active);
         }
         * = cwDispatchEvent(ctx, sw, "statechange", false);
+        swNotifyWorkerStateChange(ctx, reg, sw, "activating");
         if (!swWaitForHostActivated(ctx, reg, sw, store, storage_key_v)) {
             swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 3);
         }
@@ -967,6 +1022,7 @@ fn swNotifyWorkerUpdateFoundOnce(ctx: *JSContext, reg: JSValue, sw: JSValue) {
             unsafe { * = JS_SetPropertyStr(ctx, reg, "_sw_activated_gen", jsInt(act_gen)); }
         }
         * = cwDispatchEvent(ctx, sw, "statechange", false);
+        swNotifyWorkerStateChange(ctx, reg, sw, "activated");
         swResolveReady(ctx, store, storage_key_v, reg);
     }
     return jsUndefined();

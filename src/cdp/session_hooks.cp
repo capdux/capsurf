@@ -1844,6 +1844,7 @@ pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_close", js_capsurf_bc_close, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_fetch", js_capsurf_sw_host_fetch, 6);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_dispatch_updatefound", js_capsurf_sw_host_dispatch_updatefound, 1);
+    defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_dispatch_statechange", js_capsurf_sw_host_dispatch_statechange, 3);
 }
 
 pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
@@ -1869,6 +1870,7 @@ pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_close", js_capsurf_bc_close, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_fetch", js_capsurf_sw_host_fetch, 6);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_dispatch_updatefound", js_capsurf_sw_host_dispatch_updatefound, 1);
+    defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_dispatch_statechange", js_capsurf_sw_host_dispatch_statechange, 3);
 }
 
 const MAX_WORKER_SLOTS: usize = 16;
@@ -4952,7 +4954,43 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      };\n" ++
     "      var _ServiceWorkerCtor = (typeof g.ServiceWorker === 'function') ? g.ServiceWorker : function ServiceWorker() {};\n" ++
     "      if (typeof g.ServiceWorker !== 'function') g.ServiceWorker = _ServiceWorkerCtor;\n" ++
-    "      var _activeSw = Object.create(_ServiceWorkerCtor.prototype);\n" ++
+    "      function _attachSwEventTarget(sw) {\n" ++
+    "        if (!sw || sw._sw_ev_attached) return sw;\n" ++
+    "        sw._sw_ev_attached = true;\n" ++
+    "        sw._listeners = Object.create(null);\n" ++
+    "        sw.onstatechange = null;\n" ++
+    "        sw.addEventListener = function(type, fn) {\n" ++
+    "          if (typeof fn !== 'function') return;\n" ++
+    "          var k = String(type);\n" ++
+    "          if (!sw._listeners[k]) sw._listeners[k] = [];\n" ++
+    "          if (sw._listeners[k].indexOf(fn) === -1) sw._listeners[k].push(fn);\n" ++
+    "        };\n" ++
+    "        sw.removeEventListener = function(type, fn) {\n" ++
+    "          var k = String(type);\n" ++
+    "          var arr = sw._listeners[k];\n" ++
+    "          if (!arr) return;\n" ++
+    "          var idx = arr.indexOf(fn);\n" ++
+    "          if (idx !== -1) arr.splice(idx, 1);\n" ++
+    "        };\n" ++
+    "        sw.dispatchEvent = function(ev) {\n" ++
+    "          if (!ev || !ev.type) return true;\n" ++
+    "          var k = String(ev.type);\n" ++
+    "          var onFn = sw['on' + k];\n" ++
+    "          if (typeof onFn === 'function') {\n" ++
+    "            try { onFn.call(sw, ev); } catch (e) {}\n" ++
+    "          }\n" ++
+    "          var arr = sw._listeners[k];\n" ++
+    "          if (arr) {\n" ++
+    "            var copy = arr.slice();\n" ++
+    "            for (var li = 0; li < copy.length; li++) {\n" ++
+    "              try { copy[li].call(sw, ev); } catch (e) {}\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "          return true;\n" ++
+    "        };\n" ++
+    "        return sw;\n" ++
+    "      }\n" ++
+    "      var _activeSw = _attachSwEventTarget(Object.create(_ServiceWorkerCtor.prototype));\n" ++
     "      _activeSw._sw_worker_id = _workerId;\n" ++
     "      _activeSw.scriptURL = loc.href;\n" ++
     "      _activeSw.state = 'activated';\n" ++
@@ -5006,7 +5044,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          if (info.state) cached.state = info.state;\n" ++
     "          return cached;\n" ++
     "        }\n" ++
-    "        var sw = Object.create(_ServiceWorkerCtor.prototype);\n" ++
+    "        var sw = _attachSwEventTarget(Object.create(_ServiceWorkerCtor.prototype));\n" ++
     "        sw._sw_worker_id = info.wid;\n" ++
     "        sw.scriptURL = info.scriptURL || '';\n" ++
     "        sw.state = info.state || 'parsed';\n" ++
@@ -5014,6 +5052,21 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        _swObjCache[info.wid] = sw;\n" ++
     "        return sw;\n" ++
     "      }\n" ++
+    "      g.__capsurf_sw_notify_statechange = function(targetWid, newState) {\n" ++
+    "        var tw = Number(targetWid) || 0;\n" ++
+    "        var ns = String(newState || '');\n" ++
+    "        if (tw <= 0 || !ns) return;\n" ++
+    "        var sw = (tw === _workerId) ? _activeSw : _swObjCache[tw];\n" ++
+    "        if (tw === _workerId) _swState = ns;\n" ++
+    "        if (!sw) return;\n" ++
+    "        sw.state = ns;\n" ++
+    "        if (sw._sw_last_state === ns) return;\n" ++
+    "        sw._sw_last_state = ns;\n" ++
+    "        var ev = (typeof Event === 'function') ? new Event('statechange') : { type: 'statechange' };\n" ++
+    "        if (typeof sw.dispatchEvent === 'function') {\n" ++
+    "          try { sw.dispatchEvent(ev); } catch (e) {}\n" ++
+    "        }\n" ++
+    "      };\n" ++
     "      function _getRegWorkersObj() {\n" ++
     "        if (typeof g.__capsurf_sw_get_reg_workers !== 'function') return null;\n" ++
     "        var raw = g.__capsurf_sw_get_reg_workers(_workerId);\n" ++
@@ -6858,6 +6911,42 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     }
     JS_FreeValue(w_ctx, dr);
     JS_FreeValue(w_ctx, ev_val);
+    return jsUndefined();
+}
+
+@c fn js_capsurf_sw_host_dispatch_statechange(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsUndefined();
+    let host_wid: i32 = 0;
+    let target_wid: i32 = 0;
+    * = JS_ToInt32(ctx, &host_wid, unsafe { argv[0] });
+    * = JS_ToInt32(ctx, &target_wid, unsafe { argv[1] });
+    if (host_wid <= 0 || target_wid <= 0) return jsUndefined();
+    let slen: usize = 0;
+    const sptr = JS_ToCStringLen2(ctx, &slen, unsafe { argv[2] }, 0);
+    if (sptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, sptr);
+    const state_s = unsafe { sptr.?[0..slen] };
+    const w_ctx = getWorkerJsContext(@as(u32, @intCast(host_wid))) orelse return jsUndefined();
+    const wg = JS_GetGlobalObject(w_ctx);
+    defer JS_FreeValue(w_ctx, wg);
+    const notify_fn = unsafe { JS_GetPropertyStr(w_ctx, wg, "__capsurf_sw_notify_statechange") };
+    if (jsIsException(notify_fn)) {
+        const exc0 = JS_GetException(w_ctx);
+        JS_FreeValue(w_ctx, exc0);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(w_ctx, notify_fn);
+    if (!JS_IsFunction(w_ctx, notify_fn)) return jsUndefined();
+    let nargs: [2]JSValue = [jsInt(target_wid), jsNewString(w_ctx, state_s)];
+    const nr = unsafe { JS_Call(w_ctx, notify_fn, wg, 2, @ptrCast(&nargs[0])) };
+    JS_FreeValue(w_ctx, nargs[1]);
+    if (jsIsException(nr)) {
+        const exc = JS_GetException(w_ctx);
+        JS_FreeValue(w_ctx, exc);
+    } else {
+        JS_FreeValue(w_ctx, nr);
+    }
     return jsUndefined();
 }
 
@@ -9702,6 +9791,32 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "      if (isCrossOrigin && hasCrossOrigin) { Promise.resolve().then(function() { fireScriptEvent(node, 'error'); }); return; }\n" ++
     "      if (isCrossOrigin && /[?&]policy=(same-origin|same-site)(?:&|$)/i.test(absUrl)) { Promise.resolve().then(function() { fireScriptEvent(node, 'error'); }); return; }\n" ++
     "      Promise.resolve().then(function() { var body = (typeof g.__capsurf_fixture_fetch === 'function') ? g.__capsurf_fixture_fetch(absUrl, getSessionExtraHeadersJson()) : null; if (body !== null && body !== undefined && String(body).length > 0) { evalClassicCode(node, String(body), false); fireScriptEvent(node, 'load'); } else fireScriptEvent(node, 'error'); });\n" ++
+    "      return;\n" ++
+    "    }\n" ++
+    "    var ownerWin = (node.ownerDocument && node.ownerDocument.defaultView) ? node.ownerDocument.defaultView : g;\n" ++
+    "    var swCtrlWid = 0;\n" ++
+    "    try {\n" ++
+    "      if (ownerWin && ownerWin.__capsurf_sw_controller_wid > 0) swCtrlWid = ownerWin.__capsurf_sw_controller_wid;\n" ++
+    "      else if (ownerWin && ownerWin.navigator && ownerWin.navigator.serviceWorker && ownerWin.navigator.serviceWorker.controller && ownerWin.navigator.serviceWorker.controller._sw_worker_id > 0) swCtrlWid = ownerWin.navigator.serviceWorker.controller._sw_worker_id;\n" ++
+    "      else if (typeof g.__capsurf_sw_find_controller_for_url === 'function') swCtrlWid = g.__capsurf_sw_find_controller_for_url(docBase || absUrl) || 0;\n" ++
+    "    } catch (e) {}\n" ++
+    "    if (swCtrlWid > 0 && typeof g.fetch === 'function') {\n" ++
+    "      var coRaw = hasCrossOrigin ? String((node.getAttribute && node.getAttribute('crossorigin') !== null && node.getAttribute('crossorigin') !== undefined) ? node.getAttribute('crossorigin') : (node.crossOrigin || '')).trim().toLowerCase() : null;\n" ++
+    "      var fetchMode = (coRaw === null) ? 'no-cors' : 'cors';\n" ++
+    "      var fetchCreds = (coRaw === null || coRaw === 'use-credentials') ? 'include' : 'same-origin';\n" ++
+    "      var fetchOpts = { _resourceType: 'script', mode: fetchMode, credentials: fetchCreds };\n" ++
+    "      if (integrityAttr.length > 0) fetchOpts.integrity = integrityAttr;\n" ++
+    "      g.fetch.call(ownerWin, absUrl, fetchOpts).then(function(res) {\n" ++
+    "        if (!res || (res.type !== 'opaque' && !res.ok)) { fireScriptEvent(node, 'error'); return; }\n" ++
+    "        return res.text().then(function(code) {\n" ++
+    "          var codeStr = String(code);\n" ++
+    "          if (typeof g.__capsurf_record_resource_timing === 'function') {\n" ++
+    "            try { g.__capsurf_record_resource_timing(ownerWin, absUrl, 'script', codeStr.length); } catch (e) {}\n" ++
+    "          }\n" ++
+    "          evalClassicCode(node, codeStr, false);\n" ++
+    "          fireScriptEvent(node, 'load');\n" ++
+    "        });\n" ++
+    "      }).catch(function() { fireScriptEvent(node, 'error'); });\n" ++
     "      return;\n" ++
     "    }\n" ++
     "    if (typeof g.__capsurf_script_gate === 'function' && (docCsp.length > 0 || integrityAttr.length > 0 || absUrl.indexOf('/loud-redirect') !== -1 || absUrl.indexOf('/cors-redirect') !== -1 || absUrl.indexOf('/__fixtures/policy-script.js') !== -1 || absUrl.indexOf('/__fixtures/inserted-ok.js') !== -1)) {\n" ++

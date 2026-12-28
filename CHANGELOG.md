@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3128 (2026-12-28) — **SW `statechange` 宿主→Worker 桥接打通 + `handleInsertedScript` SW 拦截**
+- `src/cdp/session_hooks.cp`：新增 `__capsurf_sw_host_dispatch_statechange`、`_attachSwEventTarget`、`__capsurf_sw_notify_statechange`，补齐 Worker 端 `ServiceWorker` 事件目标与 `statechange` 派发；`handleInsertedScript` 在受 SW 控制时改走 `g.fetch.call(ownerWin, ...)`（`mode`/`credentials`/`integrity` 完整透传）。
+- `src/js/impl/web_apis_misc_impl.cp`：新增 `swNotifyWorkerStateChange` 并在 `qjs_sw_state_advance_cb` 的 `installed`/`activating`/`activated` 阶段同步通知 Worker。
+- **`service-workers/service-worker/ServiceWorkerGlobalScope/registration-attribute.https.html`**：子测 1 事件序列推进至 `"updatefound,install,activate,statechange(installed),statechange(activating),statechange(activated),fetch"`（全部 7 个事件齐备，仅待对齐 `statechange` 与 `activate` 的同步顺序）。
+- 7/7 核心 SW 回归全绿（`detached-context` **4/4**、`getregistrations` **6/6**、`getregistration` **6/6**、`postmessage` **5/5**、`update-not-allowed` **3/3**、`skip-waiting` **1/1**、`fetch-request-css-base-url` **5/5**）。
+
 ### Phase 3127 (2026-12-28) — 🏆 **SW 双满分收官！`detached-context` `4/4` + `getregistrations` `6/6`！`service-workers` 破 `63.7%` (`123/193`)！**
 - `src/eval/wpt_native_runner.cp`：保留 iframe 已有 `FrameFunction`（修复 `with (__csRealmWin)` 作用域绑定被覆盖，收官 `detached-context`）；`runCleanups()` 收集并等待 thenable cleanup Promise 完成再推进下一个 `promise_test`（收官 `getregistrations`）。
 - **`service-workers/service-worker/detached-context.https.html`**：`3/4 -> 4/4 PASS`（339ms）！

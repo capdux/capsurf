@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3128 (2026-12-28) — **SW `statechange` 宿主→Worker 桥接 + `handleInsertedScript` SW 拦截**
+- `session_hooks.cp` + `web_apis_misc_impl.cp` 打通 `statechange` 宿主→Worker 桥接与 `handleInsertedScript` SW `fetch` 拦截；`registration-attribute` 子测 1 已收到全部 7 个事件（仅剩 `statechange` 与 `activate` 顺序对齐）。
+- 7/7 核心 SW 回归全绿。
+
 ### Phase 3127 (2026-12-28) — **🏆 SW 双满分：`detached-context` `4/4` + `getregistrations` `6/6`（`service-workers` `123/193`）**
 - `wpt_native_runner.cp` 保留 iframe `FrameFunction` 作用域并让 `runCleanups()` 异步等待 thenable Promise，一次双杀 `detached-context.https.html` 与 `getregistrations.https.html`。
 - `wpt-tier1` 跃升至 **`1,776 / 1,936 (91.74%)`**，子测试 **`8,514 / 9,109 (93.47%)`**。
