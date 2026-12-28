@@ -3104,6 +3104,23 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  }\n" ++
     "  URL.prototype.toString = function() { return this.href; };\n" ++
     "  g.URL = URL;\n" ++
+    "  var _workerBlobRegistry = new Map();\n" ++
+    "  var _workerBlobUrlCounter = 1;\n" ++
+    "  g.__capsurf_blob_registry = _workerBlobRegistry;\n" ++
+    "  URL.createObjectURL = function(obj) {\n" ++
+    "    if (!obj || (typeof obj !== 'object') || !(obj._bytes instanceof Uint8Array)) {\n" ++
+    "      throw new TypeError(\"Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.\");\n" ++
+    "    }\n" ++
+    "    var orig = (g.location && g.location.origin && g.location.origin !== 'null') ? String(g.location.origin) : (typeof _creatorOrigin === 'string' && _creatorOrigin ? _creatorOrigin : 'null');\n" ++
+    "    var seq = String(_workerBlobUrlCounter++);\n" ++
+    "    while (seq.length < 12) seq = '0' + seq;\n" ++
+    "    var u = 'blob:' + orig + '/00000000-0000-4000-8000-' + seq;\n" ++
+    "    _workerBlobRegistry.set(u, obj);\n" ++
+    "    return u;\n" ++
+    "  };\n" ++
+    "  URL.revokeObjectURL = function(url) {\n" ++
+    "    _workerBlobRegistry.delete(String(url || '').split('#')[0]);\n" ++
+    "  };\n" ++
     "  var _b64Chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';\n" ++
     "  g.btoa = function(s) {\n" ++
     "    var str = String(s), out = '';\n" ++
@@ -5003,8 +5020,24 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        };\n" ++
     "        if (typeof g.__capsurf_worker_spawn !== 'function') return;\n" ++
     "        var src = null;\n" ++
-    "        if (absUrl.indexOf('blob:') === 0 && typeof g.__capsurf_blob_read === 'function') {\n" ++
-    "          src = g.__capsurf_blob_read(absUrl);\n" ++
+    "        if (absUrl.indexOf('blob:') === 0) {\n" ++
+    "          var cleanBlobU = absUrl.split('#')[0];\n" ++
+    "          var localBlob = _workerBlobRegistry.get(cleanBlobU);\n" ++
+    "          if (localBlob && localBlob._bytes) {\n" ++
+    "            src = _utf8ToStr(localBlob._bytes);\n" ++
+    "          } else if (typeof g.__capsurf_blob_read === 'function') {\n" ++
+    "            var blobRaw = g.__capsurf_blob_read(cleanBlobU);\n" ++
+    "            if (blobRaw) {\n" ++
+    "              try {\n" ++
+    "                var blobObj = JSON.parse(blobRaw);\n" ++
+    "                if (blobObj && Array.isArray(blobObj.d)) {\n" ++
+    "                  var bU8 = new Uint8Array(blobObj.d.length);\n" ++
+    "                  for (var bbi = 0; bbi < blobObj.d.length; bbi++) bU8[bbi] = blobObj.d[bbi] & 255;\n" ++
+    "                  src = _utf8ToStr(bU8);\n" ++
+    "                }\n" ++
+    "              } catch (eB) {}\n" ++
+    "            }\n" ++
+    "          }\n" ++
     "        } else if (typeof g.__capsurf_http_get === 'function') {\n" ++
     "          src = g.__capsurf_http_get(absUrl);\n" ++
     "        }\n" ++

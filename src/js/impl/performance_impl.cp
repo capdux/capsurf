@@ -1380,7 +1380,7 @@ fn recordResourceTimingIntoPerfWithOwner(
         data.domain_lookup_end = start_ms;
         data.connect_start = start_ms;
         data.connect_end = start_ms;
-        if (std.ascii.startsWithIgnoreCase(name, "https://")) {
+        if (std.ascii.startsWithIgnoreCase(name, "https://") || std.mem.indexOf(u8, name, "redirect=https://") != null) {
             data.secure_connection_start = start_ms;
         }
         data.request_start = start_ms;

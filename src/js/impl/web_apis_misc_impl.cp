@@ -9175,6 +9175,11 @@ fn navRunJointOtherTraverse(ctx: *JSContext, sn: JSValue, new_other_idx: i32): b
         return jsUndefined();
     }
     const same_doc = jsToBool(ctx, same_v);
+    let defer_aff_navs = jsNull();
+    let defer_aff_idxs: [32]i32 = [0; 32];
+    let defer_aff_cnt: u32 = 0;
+    let defer_target_j: i32 = -1;
+    let has_deferred_others = false;
     {
         const top_g_jh = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, top_g_jh);
@@ -9309,8 +9314,9 @@ fn navRunJointOtherTraverse(ctx: *JSContext, sn: JSValue, new_other_idx: i32): b
                         JS_FreeValue(ctx, st);
                     }
 
+                    const initiator_is_iframe = navIsIframeRealm(ctx, caller_realm_jh);
                     // If initiator is an iframe and top is affected, run top FIRST so preventDefault() cancels the traversal.
-                    if (navIsIframeRealm(ctx, caller_realm_jh) && top_aff_pos >= 0) {
+                    if (initiator_is_iframe && top_aff_pos >= 0) {
                         const top_nav = unsafe { JS_GetPropertyUint32(ctx, aff_navs, @intCast(top_aff_pos)) };
                         const top_ok = navRunJointOtherTraverse(ctx, top_nav, aff_idxs[@as(usize, @intCast(top_aff_pos))]);
                         JS_FreeValue(ctx, top_nav);
@@ -9330,15 +9336,23 @@ fn navRunJointOtherTraverse(ctx: *JSContext, sn: JSValue, new_other_idx: i32): b
                         }
                     }
 
-                    unsafe {
-                        * = JS_DefinePropertyValueStr(ctx, top_g_jh, "__capsurf_joint_history_idx", jsInt(target_j), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
-                    }
-                    let ai2: u32 = 0;
-                    while (ai2 < aff_cnt) : (ai2 += 1) {
-                        if (navIsIframeRealm(ctx, caller_realm_jh) && top_aff_pos >= 0 && @as(i32, @intCast(ai2)) == top_aff_pos) continue;
-                        const o_nav = unsafe { JS_GetPropertyUint32(ctx, aff_navs, ai2) };
-                        * = navRunJointOtherTraverse(ctx, o_nav, aff_idxs[ai2]);
-                        JS_FreeValue(ctx, o_nav);
+                    if (!initiator_is_iframe && aff_cnt > 0) {
+                        defer_aff_navs = JS_DupValue(ctx, aff_navs);
+                        defer_aff_idxs = aff_idxs;
+                        defer_aff_cnt = aff_cnt;
+                        defer_target_j = target_j;
+                        has_deferred_others = true;
+                    } else {
+                        unsafe {
+                            * = JS_DefinePropertyValueStr(ctx, top_g_jh, "__capsurf_joint_history_idx", jsInt(target_j), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                        }
+                        let ai2: u32 = 0;
+                        while (ai2 < aff_cnt) : (ai2 += 1) {
+                            if (initiator_is_iframe && top_aff_pos >= 0 && @as(i32, @intCast(ai2)) == top_aff_pos) continue;
+                            const o_nav = unsafe { JS_GetPropertyUint32(ctx, aff_navs, ai2) };
+                            * = navRunJointOtherTraverse(ctx, o_nav, aff_idxs[ai2]);
+                            JS_FreeValue(ctx, o_nav);
+                        }
                     }
                 }
             }
@@ -9391,6 +9405,22 @@ fn navRunJointOtherTraverse(ctx: *JSContext, sn: JSValue, new_other_idx: i32): b
         JS_FreeValue(ctx, exc);
     } else {
         JS_FreeValue(ctx, rv);
+        if (has_deferred_others && navGetCurrentIndex(ctx, nav_obj) == target_idx) {
+            const top_g_post = JS_GetGlobalObject(ctx);
+            unsafe {
+                * = JS_DefinePropertyValueStr(ctx, top_g_post, "__capsurf_joint_history_idx", jsInt(defer_target_j), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            }
+            JS_FreeValue(ctx, top_g_post);
+            let dai: u32 = 0;
+            while (dai < defer_aff_cnt) : (dai += 1) {
+                const o_nav = unsafe { JS_GetPropertyUint32(ctx, defer_aff_navs, dai) };
+                * = navRunJointOtherTraverse(ctx, o_nav, defer_aff_idxs[dai]);
+                JS_FreeValue(ctx, o_nav);
+            }
+        }
+    }
+    if (has_deferred_others) {
+        JS_FreeValue(ctx, defer_aff_navs);
     }
     return jsUndefined();
 }

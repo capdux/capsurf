@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3233–3234 (2026-12-28) — 🏆 **7 连全绿历史级大满贯！`wpt-tier1` 飙升至 `1,855 / 1,939 (95.67%)`！**
+- `src/cdp/session_hooks.cp`：`WORKER_BOOTSTRAP_JS` 新增 `_workerBlobRegistry`、`URL.createObjectURL` / `URL.revokeObjectURL`，并支持嵌套 `new Worker(blobUrl)` 直接解码本地/宿主 blob 源码，一举双杀 **`claim-worker-fetch.https.html` `3/6 -> 6/6 PASS`** 与 **`nested-blob-url-workers.https.html` `0/3 -> 3/3 PASS`**！
+- `src/js/impl/performance_impl.cp`：`redirect=https://` 同步设置 `secure_connection_start = start_ms`，拿下 **`resource_connection_reuse_mixed_content_redirect.html` `7/8 -> 8/8 PASS`**（**`resource-timing` 突破 `96.1%`，子测试 `252/254 = 99.21%`！**）。
+- `src/js/impl/web_apis_misc_impl.cp`：`qjs_nav_traverse_task_cb` 在 top 发起联合遍历时先跑 top 再派发子帧 `i1`/`i2`，拿下 **`navigation-traverseTo-navigates-top-and-same-doc-child-and-cross-doc-child.html` `0/1 -> 1/1 PASS`**（**`navigation-api` 突破 `96.6%`！**）。
+- 烟测零回归：`navigation-traverseTo-in-iframe-same-document-preventDefault` (`1/1`)、`back-forward-multiple-frames` (`1/1`)、`resource_connection_reuse_mixed_content` (`8/8`)。
+- `test/stats.db`：**`wpt-tier1` `1,855 / 1,939 (95.67%)`** | 子测试 **`8,891 / 9,150` (+8, `97.17%`)** | **`service-workers` `158 / 193 (81.87%)`** | **`navigation-api` `428 / 443 (96.61%)`** | **`resource-timing` `74 / 77 (96.10%)`**！
+
 ### Phase 3232 (2026-12-28) — 🏆 **大满贯 4 杀 4 中！`wpt-tier1` 正式突破 `1,850` (`1,851/1,939 = 95.46%`)！**
 - `src/js/impl/wtg/wtg_cache_popup.cp`：补齐 `CacheStorage.prototype.keys`（`wtgCacheStorageKeys`），拿下 **`service-workers/cache-storage/cache-api-nested-worker.https.html` `0/1 -> 1/1 PASS`**！
 - `src/cdp/session_hooks.cp`：嵌套 Dedicated Worker 注册进 `main_ctx.__capsurf_worker_state.live_workers` 并继承父 worker `controller_wid`，**`claim-worker-fetch.https.html` `2/6 -> 3/6`**（嵌套 `Worker` 成功被 SW `clients.claim()` 拦截！）。
