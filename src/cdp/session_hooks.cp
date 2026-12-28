@@ -4938,7 +4938,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  }\n" ++
     "  g.__capsurf_worker_init = function(wid, url, wname, ua, creatorOrigin, timeOrigin, bcPartKey, isShared, isServiceWorker, swScope, scriptSrc, isModule, workerCsp) {\n" ++
     "    _workerCsp = (typeof workerCsp === 'string' && workerCsp) ? workerCsp : '';\n" ++
-    "    _workerId = wid; _scriptUrl = url; _scriptSrc = (typeof scriptSrc === 'string') ? scriptSrc : ''; _creatorOrigin = creatorOrigin || 'null';\n" ++
+    "    _workerId = wid; g.__capsurf_worker_id = wid; _scriptUrl = url; _scriptSrc = (typeof scriptSrc === 'string') ? scriptSrc : ''; _creatorOrigin = creatorOrigin || 'null';\n" ++
     "    _bcPartKey = bcPartKey || _creatorOrigin;\n" ++
     "    _isShared = Boolean(isShared);\n" ++
     "    _isServiceWorker = Boolean(isServiceWorker);\n" ++
@@ -6513,7 +6513,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "          for (var fi = 0; fi < frames.length; fi++) {\n" ++
     "            var cw = null;\n" ++
     "            try { cw = frames[fi].contentWindow; } catch (e) {}\n" ++
-    "            if (cw) visit(cw, frames[fi]._isTopLevelPopup ? 'top-level' : 'nested', frames[fi], curUrl);\n" ++
+    "            if (cw) visit(cw, frames[fi]._isTopLevelPopup ? (frames[fi]._openerWin ? 'auxiliary' : 'top-level') : 'nested', frames[fi], curUrl);\n" ++
     "          }\n" ++
     "        }\n" ++
     "      } catch (e) {}\n" ++

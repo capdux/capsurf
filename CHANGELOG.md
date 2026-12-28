@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3263 (2026-12-28) — 🏆 **`dedicated-worker-service-worker-interception.https.html` `0/3 -> 3/3 PASS`！`navigate-window.https.html` `0/2 -> 1/2`！**
+- `src/cdp/session_hooks.cp`：`g.__capsurf_worker_init` 暴露 `g.__capsurf_worker_id = wid;`；`_collectWindows` 对有 `_openerWin` 的 popup iframe 标记 `'auxiliary'` 而非 `'top-level'`。
+- `src/eval/wpt_native_runner.cp`：`wptTryFetchModuleViaServiceWorker` 在 Dedicated Worker 上下文中（`sw_wid <= 0`）通过 `__capsurf_sw_worker_fetch_sync` 拦截 ES module static/dynamic import。
+- **`service-workers/service-worker/dedicated-worker-service-worker-interception.https.html`**：`1/3 -> 3/3 PASS`！（+2，全绿通关！）
+- **`service-workers/service-worker/navigate-window.https.html`**：`0/2 -> 1/2`（+1）。
+- 烟测全绿：`claim-worker-fetch` (`6/6`)、`registration-scope-module-static-import` (`3/3`)。
+- `test/stats.db`：**`wpt-tier1` `1,867 / 1,939 (96.29%)`** | 子测试 **`8,938 / 9,159` (+3, `97.59%`)** | **`service-workers` `165 / 196 (688/802 = 85.79%!)`** | 剩 **72** 文件（含 4 过期路径 = **68** 真实文件）！
+
 ### Phase 3262 (2026-12-28) — **`redirected-response.https.html` `22/26 -> 24/26` (+2 子测试！消除 20/21 跳重定向网络错误)**
 - `src/js/impl/fetch_core_impl.cp`：`FetchAsyncState` 新增 `sw_host_ctx: (*JSContext)?`，在 `qjs_fetch_sw_on_resolve` 重定向追跳时改用发起方 `main_ctx` 派发 `fcTryDispatchSwFetch`，修复第 2..20 跳因在 `w_ctx` 找不到 `__capsurf_sw_host_fetch` 而回退直连网络的 Bug。
 - **`service-workers/service-worker/redirected-response.https.html`**：`22/26 -> 24/26`（`mode: "follow"` generated / manually-generated 均 PASS；`20 times` `Failed to fetch: network error` 彻底消除！）。

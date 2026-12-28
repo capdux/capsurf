@@ -10413,7 +10413,70 @@ fn wptTryFetchModuleViaServiceWorker(
             JS_FreeValue(ctx, JS_GetException(ctx));
         }
     }
-    if (sw_wid <= 0) return null;
+    if (sw_wid <= 0) {
+        const wf_fn = unsafe { JS_GetPropertyStr(ctx, g_obj, "__capsurf_sw_worker_fetch_sync") };
+        if (!jsIsException(wf_fn) && JS_IsFunction(ctx, wf_fn)) {
+            const wid_prop = unsafe { JS_GetPropertyStr(ctx, g_obj, "__capsurf_worker_id") };
+            let my_wid: i32 = 0;
+            if (!jsIsException(wid_prop) && !jsIsUndefined(wid_prop) && !jsIsNull(wid_prop)) {
+                * = unsafe { JS_ToInt32(ctx, &my_wid, wid_prop) };
+            }
+            if (jsIsException(wid_prop)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, wid_prop);
+            if (my_wid > 0) {
+                const u_v = jsNewString(ctx, full_url);
+                const m_v = jsNewString(ctx, "GET");
+                const h_v = jsNewString(ctx, "{}");
+                let wf_args: [4]JSValue = [jsInt(my_wid), u_v, m_v, h_v];
+                const wf_res = unsafe { JS_Call(ctx, wf_fn, g_obj, 4, @ptrCast(&wf_args[0])) };
+                JS_FreeValue(ctx, u_v);
+                JS_FreeValue(ctx, m_v);
+                JS_FreeValue(ctx, h_v);
+                if (!jsIsException(wf_res) && wf_res.tag == JS_TAG_STRING) {
+                    let rlen: usize = 0;
+                    const rptr = JS_ToCStringLen2(ctx, &rlen, wf_res, 0);
+                    if (rptr != null) {
+                        const parsed = unsafe { JS_ParseJSON(ctx, @ptrCast(rptr.?), rlen, "<w-sw-mod>") };
+                        JS_FreeCString(ctx, rptr);
+                        if (!jsIsException(parsed) && parsed.tag == JS_TAG_OBJECT && !jsIsNull(parsed)) {
+                            const rv = unsafe { JS_GetPropertyStr(ctx, parsed, "responded") };
+                            const is_resp = jsToBool(ctx, rv);
+                            if (jsIsException(rv)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, rv);
+                            if (is_resp) {
+                                const bv = unsafe { JS_GetPropertyStr(ctx, parsed, "body") };
+                                if (!jsIsException(bv) && bv.tag == JS_TAG_STRING) {
+                                    let blen: usize = 0;
+                                    const bptr = JS_ToCStringLen2(ctx, &blen, bv, 0);
+                                    if (bptr != null) {
+                                        const dup_b = unsafe { allocator.dupe(u8, bptr.?[0..blen]) } catch null;
+                                        JS_FreeCString(ctx, bptr);
+                                        JS_FreeValue(ctx, bv);
+                                        JS_FreeValue(ctx, parsed);
+                                        JS_FreeValue(ctx, wf_res);
+                                        JS_FreeValue(ctx, wf_fn);
+                                        if (dup_b != null) return dup_b;
+                                    } else {
+                                        JS_FreeValue(ctx, bv);
+                                    }
+                                } else if (jsIsException(bv)) {
+                                    JS_FreeValue(ctx, JS_GetException(ctx));
+                                } else {
+                                    JS_FreeValue(ctx, bv);
+                                }
+                            }
+                            JS_FreeValue(ctx, parsed);
+                        } else if (jsIsException(parsed)) {
+                            JS_FreeValue(ctx, JS_GetException(ctx));
+                        } else {
+                            JS_FreeValue(ctx, parsed);
+                        }
+                    }
+                }
+                if (jsIsException(wf_res)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, wf_res);
+            }
+        }
+        if (jsIsException(wf_fn)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, wf_fn);
+        return null;
+    }
 
     const sw_fn = unsafe { JS_GetPropertyStr(ctx, g_obj, "__capsurf_sw_host_fetch") };
     if (jsIsException(sw_fn)) {

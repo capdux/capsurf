@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3263 (2026-12-28) — **🏆 `dedicated-worker-service-worker-interception` `3/3 PASS`！`navigate-window` `1/2`**
+- `session_hooks.cp`：暴露 `g.__capsurf_worker_id`；popup iframe 按 `_openerWin` 判 `'auxiliary'`。
+- `wpt_native_runner.cp`：`wptTryFetchModuleViaServiceWorker` 在 worker 内调 `__capsurf_sw_worker_fetch_sync` 拦截 module static/dynamic import。
+- **`wpt-tier1` `1,867 / 1,939 (96.29%)`** | 子测试 **`8,938 / 9,159 (97.59%)`** | **`service-workers` `688/802 (85.79%)`** | 剩 **72** 文件（**68** 真实文件）！
+
 ### Phase 3262 (2026-12-28) — **`redirected-response.https.html` `22/26 -> 24/26` (+2)**
 - `fetch_core_impl.cp`：`FetchAsyncState` 保存 `sw_host_ctx`，修复 SW 重定向第 2..20 跳误在 `w_ctx` 查 `__capsurf_sw_host_fetch` 回退直连网络的 Bug。
 - **`wpt-tier1` `1,866 / 1,939 (96.24%)`** | 子测试 **`8,935 / 9,159 (97.55%)`** | **`service-workers` `685/802 (85.41%)`**。
