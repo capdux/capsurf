@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3129 (2026-12-28) — **清除 `wmCallEventTargetInit` 挂起异常**
+- `web_apis_misc_impl.cp` 释放 `JS_Call(EventTarget)` 的挂起异常，消除 `navigate-cross-document-double.html` 的 `<harness> TypeError`。
+
 ### Phase 3128 (2026-12-28) — **SW `statechange` 宿主→Worker 桥接 + `handleInsertedScript` SW 拦截**
 - `session_hooks.cp` + `web_apis_misc_impl.cp` 打通 `statechange` 宿主→Worker 桥接与 `handleInsertedScript` SW `fetch` 拦截；`registration-attribute` 子测 1 已收到全部 7 个事件（仅剩 `statechange` 与 `activate` 顺序对齐）。
 - 7/7 核心 SW 回归全绿。

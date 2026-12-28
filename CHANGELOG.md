@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3129 (2026-12-28) — **清除 `wmCallEventTargetInit` 挂起 `TypeError`，解锁 `navigate-cross-document-double`**
+- `src/js/impl/web_apis_misc_impl.cp`：`wmCallEventTargetInit` 调用 `EventTarget` 后检查并释放挂起异常（修复 `TypeError: must be called with new` 残留冒泡至 `<harness>`）。
+- `navigation-api/ordering-and-transition/navigate-cross-document-double.html`：从 `<harness> TypeError` 推进至真实事件排序断言（待补第 2 次跨文档 `navigate()` 中断第 1 次的 `AbortSignal abort` + `navigateerror`）。
+- 3/3 核心 SW 回归全绿（`getregistrations` **6/6**、`detached-context` **4/4**、`postmessage` **5/5**）。
+
 ### Phase 3128 (2026-12-28) — **SW `statechange` 宿主→Worker 桥接打通 + `handleInsertedScript` SW 拦截**
 - `src/cdp/session_hooks.cp`：新增 `__capsurf_sw_host_dispatch_statechange`、`_attachSwEventTarget`、`__capsurf_sw_notify_statechange`，补齐 Worker 端 `ServiceWorker` 事件目标与 `statechange` 派发；`handleInsertedScript` 在受 SW 控制时改走 `g.fetch.call(ownerWin, ...)`（`mode`/`credentials`/`integrity` 完整透传）。
 - `src/js/impl/web_apis_misc_impl.cp`：新增 `swNotifyWorkerStateChange` 并在 `qjs_sw_state_advance_cb` 的 `installed`/`activating`/`activated` 阶段同步通知 Worker。

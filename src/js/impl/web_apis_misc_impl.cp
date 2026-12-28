@@ -321,7 +321,11 @@ fn wmCallEventTargetInit(ctx: *JSContext, global_obj: JSValue, obj: JSValue) {
     if (JS_IsFunction(ctx, et_ctor)) {
         let dummy: [1]JSValue = [jsUndefined()];
         const r = JS_Call(ctx, et_ctor, obj, 0, unsafe { @ptrCast(&dummy[0]) });
-        JS_FreeValue(ctx, r);
+        if (jsIsException(r)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            JS_FreeValue(ctx, r);
+        }
     }
 }
 
