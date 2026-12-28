@@ -48,6 +48,7 @@ import {
     jsIsUndefined,
     jsIsNull,
     jsIsException,
+    jsIsString,
     jsToBool,
 } from "../../qjs_engine.cp";
 import { webidlDefineMethod, webidlDefineGetterSetter, webidlThrowTypeError } from "../../webidl_runtime.cp";
@@ -147,7 +148,7 @@ fn wtgCacheResolveUrl(ctx: *JSContext, global: JSValue, req: JSValue): JSValue {
     let raw = jsUndefined();
     if (wtgIsObj(req)) {
         const u_prop = unsafe { JS_GetPropertyStr(ctx, req, "url") };
-        if (u_prop.tag == JS_TAG_STRING) {
+        if (jsIsString(u_prop)) {
             raw = u_prop;
         } else {
             JS_FreeValue(ctx, u_prop);
@@ -748,7 +749,7 @@ fn wtgCacheRejectTypeError(ctx: *JSContext, global: JSValue, msg: []const u8): J
     defer JS_FreeValue(ctx, full_url);
 
     // 5. Validate scheme is http:// or https://
-    if (full_url.tag == JS_TAG_STRING) {
+    if (jsIsString(full_url)) {
         let ulen: usize = 0;
         const uptr = JS_ToCStringLen2(ctx, &ulen, full_url, 0);
         if (uptr != null) {

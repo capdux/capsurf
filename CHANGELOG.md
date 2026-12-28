@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3264 (2026-12-28) — 🏆 **`redirected-response.https.html` `26/26 PASS`！修复 QuickJS-ng `JS_TAG_STRING_ROPE` 底层缺陷！`service-workers` 子测试破 `86%` (`86.03%`)！**
+- `src/js/qjs_engine.cp`：新增 `JS_TAG_STRING_ROPE = -6` 与 `jsIsString(v)` 判定（识别 QuickJS-ng 绳索字符串）。
+- `src/js/impl/wtg/wtg_cache_popup.cp`：`wtgCacheResolveUrl` 与 `wtgCachePut` 改用 `jsIsString`，彻底修复长 URL（>459B）退化为 `"[object Object]"` 的底层 Bug。
+- **`service-workers/service-worker/redirected-response.https.html`**：`24/26 -> 26/26 PASS`！（自 `21/26` 累计 **+5** 全绿通关！）
+- 烟测全绿：`cache-put` (`27/27`)、`cache-match` (`25/25`)、`fetch-event-within-sw` (`2/2`)。
+- `test/stats.db`：**`wpt-tier1` `1,868 / 1,939 (96.34%)`** | 子测试 **`8,940 / 9,159` (+2, `97.61%`)** | **`service-workers` `166 / 196 (690/802 = 86.03%!)`** | 剩 **71** 文件（含 4 过期路径 = **67** 真实文件）！
+
 ### Phase 3263 (2026-12-28) — 🏆 **`dedicated-worker-service-worker-interception.https.html` `0/3 -> 3/3 PASS`！`navigate-window.https.html` `0/2 -> 1/2`！**
 - `src/cdp/session_hooks.cp`：`g.__capsurf_worker_init` 暴露 `g.__capsurf_worker_id = wid;`；`_collectWindows` 对有 `_openerWin` 的 popup iframe 标记 `'auxiliary'` 而非 `'top-level'`。
 - `src/eval/wpt_native_runner.cp`：`wptTryFetchModuleViaServiceWorker` 在 Dedicated Worker 上下文中（`sw_wid <= 0`）通过 `__capsurf_sw_worker_fetch_sync` 拦截 ES module static/dynamic import。

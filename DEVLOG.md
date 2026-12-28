@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3264 (2026-12-28) — **🏆 `redirected-response.https.html` `26/26 PASS`！修复 `JS_TAG_STRING_ROPE` 缺陷**
+- `qjs_engine.cp` + `wtg_cache_popup.cp`：新增 `JS_TAG_STRING_ROPE = -6` 与 `jsIsString()`，消除长 URL（>459B）退化 `"[object Object]"` 的底层 Bug。
+- **`wpt-tier1` `1,868 / 1,939 (96.34%)`** | 子测试 **`8,940 / 9,159 (97.61%)`** | **`service-workers` `690/802 (86.03%)`** | 剩 **71** 文件（**67** 真实文件）！
+
 ### Phase 3263 (2026-12-28) — **🏆 `dedicated-worker-service-worker-interception` `3/3 PASS`！`navigate-window` `1/2`**
 - `session_hooks.cp`：暴露 `g.__capsurf_worker_id`；popup iframe 按 `_openerWin` 判 `'auxiliary'`。
 - `wpt_native_runner.cp`：`wptTryFetchModuleViaServiceWorker` 在 worker 内调 `__capsurf_sw_worker_fetch_sync` 拦截 module static/dynamic import。

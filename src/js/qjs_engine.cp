@@ -175,6 +175,7 @@ pub const JS_CFUNC_setter: i32 = 9;
 
 pub const JS_TAG_FIRST: i64 = -9;
 pub const JS_TAG_STRING: i64 = -7;
+pub const JS_TAG_STRING_ROPE: i64 = -6;
 pub const JS_TAG_OBJECT: i64 = -1;
 pub const JS_TAG_INT: i64 = 0;
 pub const JS_TAG_BOOL: i64 = 1;
@@ -182,6 +183,10 @@ pub const JS_TAG_NULL: i64 = 2;
 pub const JS_TAG_UNDEFINED: i64 = 3;
 pub const JS_TAG_EXCEPTION: i64 = 6;
 pub const JS_TAG_FLOAT64: i64 = 8;
+
+pub fn jsIsString(v: JSValue): bool {
+    return v.tag == JS_TAG_STRING || v.tag == JS_TAG_STRING_ROPE;
+}
 
 pub fn jsNull(): JSValue {
     return JSValue { u: JSValueUnion { uint64: 0 }, tag: JS_TAG_NULL };
