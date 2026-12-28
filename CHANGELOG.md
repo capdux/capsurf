@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3300–3301 (2026-12-28) — **🎉 `service-workers/service-worker/local-url-inherit-controller.https.html` `7/9 -> 9/9 PASS`！`wpt-tier1` 达 `1,884 / 1,939 (97.16%)`！**
+- `src/cdp/session_hooks.cp`：导出 `__capsurf_sw_script_url_for_wid`，并在 `js_capsurf_worker_spawn` 调用 `__capsurf_worker_init` 前写入 `w_ctx.__capsurf_worker_ctrl_url`，使同源 `blob:` `Worker`/`SharedWorker` 正确继承 `navigator.serviceWorker.controller.scriptURL`。
+- `src/eval/wpt_native_runner.cp`：`wptScanCssSubresources` 透传 `render_blocking` 至 `@import` 并跳过 detached `<style>` 节点，`render-blocking-status-link.html` 通过 `stylesheet-inline-imported` 并推进至 `stylesheet-imported`。
+- **`service-workers/service-worker/local-url-inherit-controller.https.html`**：`7/9 -> 9/9 PASS`（自 `1/9` 累计 **+8**！）。
+- 烟测全绿：`worker-interception.https.html` (`16/16`)、`resource-timing/connection-reuse.html` (`6/6`)。
+- `test/stats.db`：**`wpt-tier1` `1,884 / 1,939 (97.16%)`** | 子测试 **`9,030 / 9,156` (+2, `98.62%`!!)** | **`service-workers` `171 / 193 (677 / 748 = 90.51%)`** | 剩 **55** 文件（含 4 过期路径 = **51** 真实文件）！
+
 ### Phase 3297–3299 (2026-12-28) — **🎉 `service-workers/service-worker/worker-interception.https.html` `12/16 -> 16/16 PASS`！`SW` 子测试破 `90.0%`！+ `local-url-inherit-controller` `1/9 -> 7/9` (+6！)**
 - `src/cdp/session_hooks.cp`：C 侧 `js_capsurf_worker_import_script` 对 SW 控制的 worker 解析 `__capsurf_sw_worker_fetch_sync` 返回的 JSON（支持 `JS_TAG_STRING`/`-6` rope）并在全局作用域执行；`SharedWorkerGlobalScope` 暴露 `g.Worker`；嵌套 worker 按自身 URL 匹配 SW controller；补齐 `navigator.serviceWorker`。
 - `src/js/impl/window_hit_pointer_impl.cp`：`data:` worker 不继承 SW 控制器；`blob:` SharedWorker 不覆写 `controller_wid`。

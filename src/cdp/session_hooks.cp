@@ -6647,6 +6647,10 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    }\n" ++
     "    return null;\n" ++
     "  }\n" ++
+    "  g.__capsurf_sw_script_url_for_wid = function(wid) {\n" ++
+    "    var found = _findSwReg(wid);\n" ++
+    "    return (found && found.sw && found.sw.scriptURL) ? String(found.sw.scriptURL) : '';\n" ++
+    "  };\n" ++
     "  function _winInfo(entry) {\n" ++
     "    var w = entry.win;\n" ++
     "    var url = _entryUrl(entry);\n" ++
@@ -8530,6 +8534,71 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     } else if (!std.mem.eql(u8, orig_s, "null")) {
         const site_s = computeWorkerSchemefulSite(orig_s, site_tmp_buf[0..]);
         bc_part_key_s = std.fmt.bufPrint(&bc_part_key_buf, "{s}|{s}|0", .{ orig_s, site_s }) catch orig_s;
+    }
+
+    if (!is_service_worker && wid > 0 && !std.mem.startsWith(u8, url_s, "data:")) {
+        const pg_cu = JS_GetGlobalObject(ctx);
+        const ws_cu = unsafe { JS_GetPropertyStr(ctx, pg_cu, "__capsurf_worker_state") };
+        if (jsIsException(ws_cu)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else if (ws_cu.tag == JS_TAG_OBJECT && !jsIsNull(ws_cu)) {
+            const live_cu = unsafe { JS_GetPropertyStr(ctx, ws_cu, "live_workers") };
+            if (jsIsException(live_cu)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else if (live_cu.tag == JS_TAG_OBJECT && !jsIsNull(live_cu)) {
+                let wkey_cu_buf: [16]u8 = [0; 16];
+                const wkey_cu = std.fmt.bufPrint(&wkey_cu_buf, "{d}\x00", .{wid}) catch "";
+                if (wkey_cu.len > 0) {
+                    const ws_e = unsafe { JS_GetPropertyStr(ctx, live_cu, wkey_cu.ptr) };
+                    if (jsIsException(ws_e)) {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    } else if (ws_e.tag == JS_TAG_OBJECT && !jsIsNull(ws_e)) {
+                        const cwid_v = unsafe { JS_GetPropertyStr(ctx, ws_e, "controller_wid") };
+                        let cwid_cu: i32 = 0;
+                        if (!jsIsException(cwid_v)) {
+                            if (!jsIsUndefined(cwid_v) && !jsIsNull(cwid_v)) * = JS_ToInt32(ctx, &cwid_cu, cwid_v);
+                            JS_FreeValue(ctx, cwid_v);
+                        } else {
+                            JS_FreeValue(ctx, JS_GetException(ctx));
+                        }
+                        if (cwid_cu > 0) {
+                            const url_fn = unsafe { JS_GetPropertyStr(ctx, pg_cu, "__capsurf_sw_script_url_for_wid") };
+                            if (JS_IsFunction(ctx, url_fn)) {
+                                let uargs: [1]JSValue = [jsInt(cwid_cu)];
+                                const ures = unsafe { JS_Call(ctx, url_fn, pg_cu, 1, &uargs) };
+                                if (!jsIsException(ures) && ures.tag == JS_TAG_STRING) {
+                                    let ul: usize = 0;
+                                    const up = JS_ToCStringLen2(ctx, &ul, ures, 0);
+                                    if (up != null && ul > 0) {
+                                        const wg_c = JS_GetGlobalObject(w_ctx);
+                                        * = unsafe { JS_SetPropertyStr(w_ctx, wg_c, "__capsurf_worker_ctrl_url", jsNewString(w_ctx, unsafe { up.?[0..ul] })) };
+                                        JS_FreeValue(w_ctx, wg_c);
+                                    }
+                                    if (up != null) JS_FreeCString(ctx, up);
+                                    JS_FreeValue(ctx, ures);
+                                } else if (jsIsException(ures)) {
+                                    JS_FreeValue(ctx, JS_GetException(ctx));
+                                } else {
+                                    JS_FreeValue(ctx, ures);
+                                }
+                            } else if (jsIsException(url_fn)) {
+                                JS_FreeValue(ctx, JS_GetException(ctx));
+                            }
+                            JS_FreeValue(ctx, url_fn);
+                        }
+                    } else {
+                        JS_FreeValue(ctx, ws_e);
+                    }
+                }
+                JS_FreeValue(ctx, live_cu);
+            } else {
+                JS_FreeValue(ctx, live_cu);
+            }
+            JS_FreeValue(ctx, ws_cu);
+        } else {
+            JS_FreeValue(ctx, ws_cu);
+        }
+        JS_FreeValue(ctx, pg_cu);
     }
 
     const init_fn = getGlobalProp(w_ctx, "__capsurf_worker_init");

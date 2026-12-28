@@ -11870,7 +11870,7 @@ fn wptMakeHttpMetaJson(
         let css_buf = OwnedBytes.init(std.heap.c_allocator);
         defer css_buf.deinit();
         if (wptLoadFixtureUrlIntoOwned(target_url, &css_buf)) {
-            wptScanCssSubresources(raw_ctx, css_buf.items, target_url, 0);
+            wptScanCssSubresources(raw_ctx, css_buf.items, target_url, 0, false);
         }
     }
     return jsBool(allowed);
@@ -16082,7 +16082,7 @@ fn wptIsCssIdentByte(b: u8): bool {
     return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-';
 }
 
-fn wptScanCssSubresources(ctx: *JSContext, css: []const u8, css_base_url: []const u8, depth: u8) {
+fn wptScanCssSubresources(ctx: *JSContext, css: []const u8, css_base_url: []const u8, depth: u8, render_blocking: bool) {
     let i: usize = 0;
     let url_buf: [1024]u8 = undefined;
     while (i < css.len) {
@@ -16141,12 +16141,12 @@ fn wptScanCssSubresources(ctx: *JSContext, css: []const u8, css_base_url: []cons
                         }
                     }
                     if (!import_blocked && !wptIsSkippableRtUrl(target_url)) {
-                        recordResourceTiming(ctx, target_url, "css");
+                        recordResourceTimingWithBlocking(ctx, target_url, "css", render_blocking);
                         if (depth == 0) {
                             let nested_buf = OwnedBytes.init(std.heap.c_allocator);
                             defer nested_buf.deinit();
                             if (wptLoadFixtureUrlIntoOwned(target_url, &nested_buf)) {
-                                wptScanCssSubresources(ctx, nested_buf.items, target_url, 1);
+                                wptScanCssSubresources(ctx, nested_buf.items, target_url, 1, render_blocking);
                             }
                         }
                     }
@@ -17242,11 +17242,41 @@ fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document, initial
                 }
                 if (is_stylesheet) {
                     if (wptLoadFixtureUrlIntoOwned(target_url, &css_buf)) {
-                        wptScanCssSubresources(ctx, css_buf.items, target_url, 0);
+                        wptScanCssSubresources(ctx, css_buf.items, target_url, 0, is_render_blocking);
                     }
                 }
             }
         } else if (std.ascii.eqlIgnoreCase(node.tag_name, "style")) {
+            if (node.parent == NULL_NODE) continue;
+            let st_in_head = false;
+            let st_pid = node.parent;
+            while (st_pid != NULL_NODE && @as(usize, st_pid) < total) {
+                const spn = &doc.nodes.items[@as(usize, st_pid)];
+                if (spn.node_type == NodeType.Element) {
+                    if (std.ascii.eqlIgnoreCase(spn.tag_name, "body")) {
+                        st_in_head = false;
+                        break;
+                    }
+                    if (std.ascii.eqlIgnoreCase(spn.tag_name, "head")) {
+                        st_in_head = true;
+                        break;
+                    }
+                }
+                st_pid = spn.parent;
+            }
+            const st_media = doc.getAttribute(nid, "media") ?? "";
+            const st_is_print = std.ascii.eqlIgnoreCase(std.mem.trim(u8, st_media, " \t\r\n"), "print");
+            let st_has_blocking = false;
+            if (st_blk := doc.getAttribute(nid, "blocking")) {
+                let sbi = std.mem.tokenizeAny(u8, st_blk, " \t\r\n");
+                while (sbt := sbi.next()) {
+                    if (std.ascii.eqlIgnoreCase(sbt, "render")) {
+                        st_has_blocking = true;
+                        break;
+                    }
+                }
+            }
+            const style_render_blocking = st_in_head && !st_is_print && (st_has_blocking || ni < initial_node_count);
             css_buf.clearRetainingCapacity();
             if (node.text_content.len > 0) {
                 css_buf.appendSlice(node.text_content) catch continue;
@@ -17260,7 +17290,7 @@ fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document, initial
                 ch = cn.next_sibling;
             }
             if (css_buf.items.len > 0) {
-                wptScanCssSubresources(ctx, css_buf.items, base_url, 0);
+                wptScanCssSubresources(ctx, css_buf.items, base_url, 0, style_render_blocking);
             }
         } else if (std.ascii.eqlIgnoreCase(node.tag_name, "img")) {
             if (ni >= initial_node_count) continue;

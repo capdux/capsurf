@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3300–3301 (2026-12-28) — **🎉 `local-url-inherit-controller` `9/9 PASS`！`wpt-tier1` `97.16%` / `SW` `90.51%`**
+- `session_hooks.cp`：导出 `__capsurf_sw_script_url_for_wid` 并透传 `w_ctx.__capsurf_worker_ctrl_url`。
+- `wpt_native_runner.cp`：`wptScanCssSubresources` 透传 `render_blocking` 并跳过 detached `<style>`。
+- **`wpt-tier1` `1,884 / 1,939 (97.16%)`** | 子测试 **`9,030 / 9,156 (98.62%)`** | 剩 **51** 真实文件！
+
 ### Phase 3297–3299 (2026-12-28) — **🎉 `worker-interception` `16/16 PASS`！`SW` 子测破 `90%` + `local-url-inherit` `7/9`**
 - `session_hooks.cp`：`js_capsurf_worker_import_script` 走 SW JSON 拦截；`SharedWorker` 暴露 `g.Worker`；嵌套 worker 按 URL 匹配 SW。
 - `window_hit_pointer_impl.cp` + `web_apis_misc_impl.cp`：`data:` 不继承 SW，`blob:` SharedWorker/iframe 继承 SW。
