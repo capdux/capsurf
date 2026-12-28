@@ -2329,6 +2329,43 @@ fn iiCheckAsisTaoAllowed(ctx: *JSContext, url: []const u8, url_val: JSValue, all
                             if (cwid_i > 0) skip_img_cache_sw = true;
                             JS_FreeValue(ctx, cwid_v);
                         }
+                        if (!skip_img_cache_sw) {
+                            const nav_sw = unsafe { JS_GetPropertyStr(ctx, dv_sw, "navigator") };
+                            if (jsIsException(nav_sw)) {
+                                iiClearExc(ctx);
+                            } else {
+                                if (iiIsObjectOrFunction(nav_sw)) {
+                                    const swc_sw = unsafe { JS_GetPropertyStr(ctx, nav_sw, "serviceWorker") };
+                                    if (jsIsException(swc_sw)) {
+                                        iiClearExc(ctx);
+                                    } else {
+                                        if (iiIsObjectOrFunction(swc_sw)) {
+                                            const ctrl_sw = unsafe { JS_GetPropertyStr(ctx, swc_sw, "controller") };
+                                            if (jsIsException(ctrl_sw)) {
+                                                iiClearExc(ctx);
+                                            } else {
+                                                if (iiIsObjectOrFunction(ctrl_sw)) {
+                                                    const cw2_v = unsafe { JS_GetPropertyStr(ctx, ctrl_sw, "_sw_worker_id") };
+                                                    if (jsIsException(cw2_v)) {
+                                                        iiClearExc(ctx);
+                                                    } else {
+                                                        let cw2_i: i32 = 0;
+                                                        if (!jsIsUndefined(cw2_v) && !jsIsNull(cw2_v)) {
+                                                            * = JS_ToInt32(ctx, &cw2_i, cw2_v);
+                                                        }
+                                                        if (cw2_i > 0) skip_img_cache_sw = true;
+                                                        JS_FreeValue(ctx, cw2_v);
+                                                    }
+                                                }
+                                                JS_FreeValue(ctx, ctrl_sw);
+                                            }
+                                        }
+                                        JS_FreeValue(ctx, swc_sw);
+                                    }
+                                }
+                                JS_FreeValue(ctx, nav_sw);
+                            }
+                        }
                     }
                     JS_FreeValue(ctx, dv_sw);
                 }
@@ -2339,7 +2376,28 @@ fn iiCheckAsisTaoAllowed(ctx: *JSContext, url: []const u8, url_val: JSValue, all
             const g_sw = JS_GetGlobalObject(ctx);
             const find_fn = unsafe { JS_GetPropertyStr(ctx, g_sw, "__capsurf_sw_find_controller_for_url") };
             if (JS_IsFunction(ctx, find_fn)) {
-                const ru_sw = iiResolveImageUrl(ctx, img, src_val);
+                let ru_sw = jsUndefined();
+                const od_u = unsafe { JS_GetPropertyStr(ctx, img, "ownerDocument") };
+                if (jsIsException(od_u)) {
+                    iiClearExc(ctx);
+                } else {
+                    if (iiIsObjectOrFunction(od_u)) {
+                        const durl_v = unsafe { JS_GetPropertyStr(ctx, od_u, "URL") };
+                        if (jsIsException(durl_v)) {
+                            iiClearExc(ctx);
+                        } else {
+                            if (durl_s := iiToSliceAlloc(ctx, durl_v, alloc)) {
+                                if (durl_s.len > 0 && (std.mem.startsWith(u8, durl_s, "http://") || std.mem.startsWith(u8, durl_s, "https://"))) {
+                                    ru_sw = JS_DupValue(ctx, durl_v);
+                                }
+                                unsafe { alloc.free(durl_s); }
+                            }
+                            JS_FreeValue(ctx, durl_v);
+                        }
+                    }
+                    JS_FreeValue(ctx, od_u);
+                }
+                if (jsIsUndefined(ru_sw)) ru_sw = iiResolveImageUrl(ctx, img, src_val);
                 let fargs: [1]JSValue = [ru_sw];
                 const fw_v = unsafe { JS_Call(ctx, find_fn, g_sw, 1, @ptrCast(&fargs[0])) };
                 if (jsIsException(fw_v)) {
@@ -12505,9 +12563,14 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\        img._imgBytes = b;
         \\        var _swControlledImg = false;
         \\        try {
-        \\          var _imgDv = img.ownerDocument && img.ownerDocument.defaultView;
+        \\          var _imgDoc = img.ownerDocument;
+        \\          var _imgDv = _imgDoc && _imgDoc.defaultView;
         \\          if (_imgDv && _imgDv.__capsurf_sw_controller_wid > 0) _swControlledImg = true;
-        \\          if (!_swControlledImg && typeof globalThis.__capsurf_sw_find_controller_for_url === "function" && globalThis.__capsurf_sw_find_controller_for_url(resolvedSrc) > 0) _swControlledImg = true;
+        \\          if (!_swControlledImg && _imgDv && _imgDv.navigator && _imgDv.navigator.serviceWorker && _imgDv.navigator.serviceWorker.controller && _imgDv.navigator.serviceWorker.controller._sw_worker_id > 0) _swControlledImg = true;
+        \\          if (!_swControlledImg && typeof globalThis.__capsurf_sw_find_controller_for_url === "function") {
+        \\            var _swCheckUrl = (_imgDoc && typeof _imgDoc.URL === "string" && /^https?:\/\//i.test(_imgDoc.URL)) ? _imgDoc.URL : resolvedSrc;
+        \\            if (globalThis.__capsurf_sw_find_controller_for_url(_swCheckUrl) > 0) _swControlledImg = true;
+        \\          }
         \\        } catch (_eSwImg) {}
         \\        if (!_swControlledImg) {
         \\          if (!globalThis.__capsurf_loadedImages) globalThis.__capsurf_loadedImages = {};

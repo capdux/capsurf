@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3308–3309 (2026-12-28) — **🏆 `resource-timing-cross-origin.https.html` `1/2 -> 2/2 PASS`！`wpt-tier1` 达 `1,890 / 1,939 (97.47%)` / 子测试 `98.98%`！**
+- `src/js/impl/html_image_iframe_impl.cp`：`qjs_ii_trigger_image_load` 与 `img_fetch_js` 判断 `<img>` 是否受 SW 控制时补查 `navigator.serviceWorker.controller._sw_worker_id > 0`，并优先使用 `ownerDocument.URL`（而非图片 URL）调用 `__capsurf_sw_find_controller_for_url`，彻底根除 `cors` 用例污染全局图片缓存导致 `no-cors` 误命中跳过 SW 拦截与 ResourceTiming 记录。
+- `src/eval/wpt_native_runner.cp`：`wptRecordParserResourceTimings` 改为 `head` 优先两遍扫描，`wptRecordParserBlockingLinkUrls` 记录非 `print` 的 `<head><style>` 原文，`wptScanCssSubresources` 跳过重复 `recordResourceTimingWithBlocking`；`render-blocking-status-link.html` 通过 `stylesheet-inline-imported` 与 `stylesheet-imported` 并推进至 `stylesheet-head-blocking-render-dynamic-innerHTML`。
+- **🏆 `service-workers/service-worker/resource-timing-cross-origin.https.html`**：`1/2 -> 2/2 PASS`（**+1**）。
+- 烟测全绿：`static-router-fetch-event` (`2/2`)、`embed-and-object-are-not-intercepted` (`8/8`)、`static-router-subresource` (`18/18`)、`prefetch-generate-directives` (`26/26`)、`policy-inherited-correctly-by-plznavigate` (`2/2`)。
+- `test/stats.db`：**`wpt-tier1` `1,890 / 1,939 (97.47%)`** | 子测试 **`9,063 / 9,156` (+1, `98.98%`!!)** | 剩 **49** 文件（含 4 过期路径 = **45** 真实文件）！
+
 ### Phase 3307 (2026-12-28) — **🎉🎉 `content-security-policy/` 真实文件 100.0% 全通关！`policy-inherited-correctly-by-plznavigate.html` `1/2 -> 2/2 PASS`！**
 - `src/js/impl/html_image_iframe_impl.cp`：`frame-src 'none'` `report-uri` URL 解析仅当 `_frameOwnerDoc.URL` 为 `http(s)://` 时才作为 base（`about:srcdoc` 回退 `globalThis.location.href`），彻底修复 `new URL(..., "about:srcdoc")` 抛错被吞。
 - `src/eval/wpt_native_runner.cp`：`wptLoadCspFromHeaders` 的 UUID 格式统一为 `{x:0>12}`。

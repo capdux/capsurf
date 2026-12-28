@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3308–3309 (2026-12-28) — **🏆 `resource-timing-cross-origin.https.html` `2/2 PASS`！`wpt-tier1` `97.47%` / 子测 `98.98%`！**
+- `html_image_iframe_impl.cp`：SW 控制下 `<img>` 缓存读写判定补查 `navigator.serviceWorker.controller._sw_worker_id` 且以 `ownerDocument.URL` 为准 -> `resource-timing-cross-origin.https.html` `2/2 PASS`！
+- `wpt_native_runner.cp`：解析期 RT 两遍 `head` 优先 + `<style>` 登记 + `wptScanCssSubresources` 去重 -> `render-blocking-status-link.html` 推进至 `stylesheet-head-blocking-render-dynamic-innerHTML`。
+- **`wpt-tier1` `1,890 / 1,939 (97.47%)`** | 子测试 **`9,063 / 9,156 (98.98%)`** | 剩 **45** 真实文件！
+
 ### Phase 3307 (2026-12-28) — **🎉🎉 `content-security-policy/` 真实文件 100.0% 通关！`policy-inherited-correctly-by-plznavigate` `2/2 PASS`**
 - `html_image_iframe_impl.cp`：`report-uri` base 在非 `http(s)://`（如 `about:srcdoc`）时回退 `globalThis.location.href`。
 - **`wpt-tier1` `1,889 / 1,939 (97.42%)`** | 子测试 **`9,062 / 9,156 (98.97%)`** | **`CSP` `239 / 245 (97.55%)`** | 剩 **46** 真实文件！
