@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3287–3289 (2026-12-28) — 🏆 **`custom-elements/upgrading.html` `24/28 -> 28/28 PASS` (+4！`wpt-tier1` 达 `1,878 / 1,939 = 96.85%`！) + `BroadcastChannel` keepalive**
+- `src/js/impl/node_dom_core_impl.cp`：`notifyConnectedCustomElementsHelper` 仅在 HTML 命名空间（`http://www.w3.org/1999/xhtml`）执行自定义元素查找与升级（保留子节点/shadowRoot 递归）；`is_prefetch` 优先调 `__capsurf_native_fixture_byte_len` 获取二进制资源真实字节数。
+- `src/js/impl/index_boot_impl.cp`：`qjs_ib_parsed_doc_create_element` 对非 XHTML/XML 文档创建的元素设置 `Element.prototype`。
+- `src/js/impl/messaging_impl.cp`：`BroadcastChannel.addEventListener("message"|"messageerror", ...)` 接入 `updateBcKeepalive`，修复 `prefetch-generate-directives.html` 父页面 `BroadcastChannel` 被 GC 析构问题（`0/26 -> 2/26`，待收尾 `26/26`）。
+- `src/eval/wpt_native_runner.cp`：新增 `__capsurf_native_fixture_byte_len` 返回包括二进制 `.png` 在内的真实文件字节数。
+- **`custom-elements/upgrading.html`**：`24/28 -> 28/28 PASS`（自 `21/28` 累计 **+7**！`custom-elements` 子测试达 **`4,281 / 4,308 (99.37%)`**！）。
+- 烟测全绿：`Element-setAttribute-respects-...` (`4/4`)、`document-write-iframe.html` (`3/3`)、`connection-reuse.html` (`6/6`)。
+- `test/stats.db`：**`wpt-tier1` `1,878 / 1,939 (96.85%)`** | 子测试 **`8,982 / 9,156` (+4, `98.10%`)** | 剩 **61** 文件（含 4 过期路径 = **57** 真实文件）！
+
 ### Phase 3286 (2026-12-28) — **`wpt_native_runner.cp` 注入 `globalThis.__capsurf_doc_csp`，`policy-inherited-correctly-by-plznavigate.html` 消除 `assert_unreached`**
 - `src/eval/wpt_native_runner.cp`：与 CDP `session.cp` 对齐，向 `globalThis` 同步注入 `__capsurf_doc_csp`（`\n` 拼接的完整 CSP 策略）。
 - **`content-security-policy/generic/policy-inherited-correctly-by-plznavigate.html`**：`frame-src 'none'` 成功拦截 `../support/fail.html`，彻底消除 `assert_unreached`（`0/3 -> 0/2`）。

@@ -2289,6 +2289,7 @@ struct BroadcastChannelData {
     origin: []u8,
     partition_key: []u8,
     closed: bool,
+    has_event_listener: bool,
     owner_win: JSValue,
     onmessage: JSValue,
     onmessageerror: JSValue,
@@ -2845,6 +2846,7 @@ pub fn computeActiveWindowStorageKey(ctx: *JSContext, out_buf: []u8): []const u8
         origin: origin_owned,
         partition_key: part_key_owned,
         closed: false,
+        has_event_listener: false,
         owner_win: owner_win,
         onmessage: jsNull(),
         onmessageerror: jsNull(),
@@ -2852,6 +2854,30 @@ pub fn computeActiveWindowStorageKey(ctx: *JSContext, out_buf: []u8): []const u8
     data.slot_id = allocBcSlot(ctx, obj, data);
     * = JS_SetOpaque(obj, unsafe { @ptrCast(data) });
     return obj;
+}
+
+@c fn qjs_broadcastchannel_add_event_listener(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const orig_fn = unsafe { func_data[0] };
+    const r = JS_Call(ctx, orig_fn, this_val, argc, argv);
+    if (jsIsException(r)) return r;
+    if (argc >= 2) {
+        if (ptr := JS_GetOpaque(this_val, g_broadcastchannel_class_id)) {
+            let tlen: usize = 0;
+            const tp = JS_ToCStringLen2(ctx, &tlen, unsafe { argv[0] }, 0);
+            if (tp != null) {
+                const ts = unsafe { tp.?[0..tlen] };
+                const is_msg = std.mem.eql(u8, ts, "message") || std.mem.eql(u8, ts, "messageerror");
+                JS_FreeCString(ctx, tp);
+                if (is_msg) {
+                    const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr)) };
+                    data.has_event_listener = true;
+                    updateBcKeepalive(ctx, this_val, data);
+                }
+            }
+        }
+    }
+    return r;
 }
 
 @c fn qjs_broadcastchannel_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2873,7 +2899,7 @@ pub fn computeActiveWindowStorageKey(ctx: *JSContext, out_buf: []u8): []const u8
 }
 
 fn updateBcKeepalive(ctx: *JSContext, bc_obj: JSValue, data: *BroadcastChannelData) {
-    const keep = !data.closed && (JS_IsFunction(ctx, data.onmessage) || JS_IsFunction(ctx, data.onmessageerror));
+    const keep = !data.closed && (data.has_event_listener || JS_IsFunction(ctx, data.onmessage) || JS_IsFunction(ctx, data.onmessageerror));
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     let set_obj = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_bc_keepalive") };
@@ -3618,6 +3644,15 @@ pub fn registerMessagingClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineGetterSetter(ctx, bc_proto, "onmessageerror", qjs_broadcastchannel_get_onmessageerror, qjs_broadcastchannel_set_onmessageerror);
     webidlDefineMethod(ctx, bc_proto, "postMessage", qjs_broadcastchannel_postmessage, 1);
     webidlDefineMethod(ctx, bc_proto, "close", qjs_broadcastchannel_close, 0);
+    if (!jsIsUndefined(et_proto) && !jsIsException(et_proto) && et_proto.tag == JS_TAG_OBJECT) {
+        const orig_ael = unsafe { JS_GetPropertyStr(ctx, et_proto, "addEventListener") };
+        if (JS_IsFunction(ctx, orig_ael)) {
+            let fdata: [1]JSValue = [orig_ael];
+            const bc_ael = unsafe { JS_NewCFunctionData2(ctx, qjs_broadcastchannel_add_event_listener, "addEventListener", 2, 0, 1, @ptrCast(&fdata[0])) };
+            unsafe { * = JS_DefinePropertyValueStr(ctx, bc_proto, "addEventListener", bc_ael, JS_PROP_C_W_E); }
+        }
+        JS_FreeValue(ctx, orig_ael);
+    }
     webidlDefineToStringTag(ctx, bc_proto, "BroadcastChannel");
     JS_SetClassProto(ctx, g_broadcastchannel_class_id, JS_DupValue(ctx, bc_proto));
     const bc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_broadcastchannel_ctor, "BroadcastChannel", 1, JS_CFUNC_constructor, 0) };

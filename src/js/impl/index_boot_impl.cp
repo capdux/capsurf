@@ -4682,6 +4682,17 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
             * = JS_SetPropertyStr(ctx, el, "_qname", jsNewString(ctx, raw_tag));
             * = JS_DefinePropertyValueStr(ctx, el, "namespaceURI", xml_ns, JS_PROP_C_W_E);
         }
+        if (!is_xhtml_doc) {
+            const el_ctor = JS_GetPropertyStr(ctx, gt, "Element");
+            if (el_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, el_ctor)) {
+                const el_proto = JS_GetPropertyStr(ctx, el_ctor, "prototype");
+                if (el_proto.tag == JS_TAG_OBJECT) {
+                    * = unsafe { JS_SetPrototype(ctx, el, el_proto) };
+                }
+                JS_FreeValue(ctx, el_proto);
+            }
+            JS_FreeValue(ctx, el_ctor);
+        }
     }
     unsafe { * = JS_DefinePropertyValueStr(ctx, el, "ownerDocument", JS_DupValue(ctx, this_val), IB_PROP_C_W); }
     ibApplyRealmElementProto(ctx, gt, this_val, el, false);

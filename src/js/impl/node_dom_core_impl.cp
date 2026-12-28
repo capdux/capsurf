@@ -1790,23 +1790,43 @@ fn ndcScriptTextSink(ctx: *JSContext, node: JSValue): []const u8 {
                     let prefetch_body_size: usize = 0;
                     if (is_prefetch) {
                         const g_pf = JS_GetGlobalObject(ctx);
-                        const lf_pf = JS_GetPropertyStr(ctx, g_pf, "__capsurf_native_load_fixture");
-                        if (JS_IsFunction(ctx, lf_pf)) {
+                        const lf_len_pf = JS_GetPropertyStr(ctx, g_pf, "__capsurf_native_fixture_byte_len");
+                        if (JS_IsFunction(ctx, lf_len_pf)) {
                             const pf_url_v = jsNewString(ctx, timing_url);
                             let pf_args: [1]JSValue = [pf_url_v];
-                            const pf_body_v = unsafe { JS_Call(ctx, lf_pf, g_pf, 1, @ptrCast(&pf_args[0])) };
+                            const pf_len_v = unsafe { JS_Call(ctx, lf_len_pf, g_pf, 1, @ptrCast(&pf_args[0])) };
                             JS_FreeValue(ctx, pf_url_v);
-                            if (jsIsException(pf_body_v)) {
+                            if (jsIsException(pf_len_v)) {
                                 clearExc(ctx);
                             } else {
-                                if (bs_pf := jsValToAllocSlice(ctx, pf_body_v, alloc)) {
-                                    prefetch_body_size = bs_pf.len;
-                                    unsafe { alloc.free(bs_pf); }
+                                let pf_i: i32 = 0;
+                                if (!jsIsUndefined(pf_len_v) && !jsIsNull(pf_len_v)) {
+                                    * = JS_ToInt32(ctx, &pf_i, pf_len_v);
                                 }
-                                JS_FreeValue(ctx, pf_body_v);
+                                if (pf_i > 0) prefetch_body_size = @as(usize, @intCast(pf_i));
+                                JS_FreeValue(ctx, pf_len_v);
                             }
                         }
-                        JS_FreeValue(ctx, lf_pf);
+                        JS_FreeValue(ctx, lf_len_pf);
+                        if (prefetch_body_size == 0) {
+                            const lf_pf = JS_GetPropertyStr(ctx, g_pf, "__capsurf_native_load_fixture");
+                            if (JS_IsFunction(ctx, lf_pf)) {
+                                const pf_url_v = jsNewString(ctx, timing_url);
+                                let pf_args: [1]JSValue = [pf_url_v];
+                                const pf_body_v = unsafe { JS_Call(ctx, lf_pf, g_pf, 1, @ptrCast(&pf_args[0])) };
+                                JS_FreeValue(ctx, pf_url_v);
+                                if (jsIsException(pf_body_v)) {
+                                    clearExc(ctx);
+                                } else {
+                                    if (bs_pf := jsValToAllocSlice(ctx, pf_body_v, alloc)) {
+                                        prefetch_body_size = bs_pf.len;
+                                        unsafe { alloc.free(bs_pf); }
+                                    }
+                                    JS_FreeValue(ctx, pf_body_v);
+                                }
+                            }
+                            JS_FreeValue(ctx, lf_pf);
+                        }
                         JS_FreeValue(ctx, g_pf);
                     }
                     const g_init = JS_GetGlobalObject(ctx);
@@ -2691,6 +2711,24 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
     if (!getPropBool(ctx, node, "isConnected")) return;
 
     const alloc = std.heap.c_allocator;
+    let is_html_ns_ce = true;
+    {
+        const ns_ce_v = JS_GetPropertyStr(ctx, node, "namespaceURI");
+        if (jsIsException(ns_ce_v)) {
+            clearExc(ctx);
+        } else if (jsIsNull(ns_ce_v)) {
+            is_html_ns_ce = false;
+        } else if (ns_ce_v.tag == JS_TAG_STRING) {
+            if (ns_ce_s := jsValToAllocSlice(ctx, ns_ce_v, alloc)) {
+                is_html_ns_ce = std.mem.eql(u8, ns_ce_s, "http://www.w3.org/1999/xhtml");
+                unsafe { alloc.free(ns_ce_s); }
+            }
+            JS_FreeValue(ctx, ns_ce_v);
+        } else {
+            JS_FreeValue(ctx, ns_ce_v);
+        }
+    }
+    if (is_html_ns_ce) {
     const tag_opt = getTagLower(ctx, node, alloc);
     defer if (t := tag_opt) unsafe { alloc.free(t); }
     const tag_str = tag_opt orelse "";
@@ -2854,6 +2892,7 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
     }
     JS_FreeValue(ctx, def_val);
     JS_FreeValue(ctx, g);
+    }
 
     const sr = JS_GetPropertyStr(ctx, node, "_shadowRoot");
     if (sr.tag == JS_TAG_OBJECT) notifyConnectedCustomElementsHelper(ctx, sr);

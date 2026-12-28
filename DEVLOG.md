@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3287–3289 (2026-12-28) — **🏆 `upgrading.html` `28/28 PASS`！`wpt-tier1` `96.85%` / `CE` `99.37%`**
+- `node_dom_core_impl.cp` + `index_boot_impl.cp`：`notifyConnectedCustomElementsHelper` 校验 HTML 命名空间，非 XHTML `ParsedDocument.createElement` 设为 `Element.prototype`。
+- `messaging_impl.cp` + `wpt_native_runner.cp`：`BroadcastChannel.addEventListener` 接入 keepalive，新增 `__capsurf_native_fixture_byte_len`。
+- **`wpt-tier1` `1,878 / 1,939 (96.85%)`** | 子测试 **`8,982 / 9,156 (98.10%)`** | 剩 **57** 真实文件！
+
 ### Phase 3286 (2026-12-28) — **注入 `globalThis.__capsurf_doc_csp`，`frame-src 'none'` 拦截 `fail.html`**
 - `wpt_native_runner.cp`：同步设置 `globalThis.__capsurf_doc_csp`。
 - `policy-inherited-correctly-by-plznavigate.html` 消除 `assert_unreached`（`0/3 -> 0/2`）。

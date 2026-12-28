@@ -482,6 +482,55 @@ fn wptIsBinaryResource(path: []const u8): bool {
     return JS_NewStringLen(raw_ctx, out_body.ptr, out_body.len);
 }
 
+@c fn wptNativeFixtureByteLen(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1 || g_wpt_fixture_root.len == 0) return jsInt(0);
+    let len: usize = 0;
+    const cptr = JS_ToCStringLen2(raw_ctx, &len, unsafe { argv[0] }, 0);
+    if (cptr == null) return jsInt(0);
+    defer JS_FreeCString(raw_ctx, cptr);
+    const raw_url = unsafe { cptr.?[0..len] };
+    let path_part = raw_url;
+    const wpt_hosts: [24][]const u8 = [
+        "http://web-platform.test:8000", "http://web-platform.test:8001",
+        "http://www1.web-platform.test:8000", "http://www1.web-platform.test:8001",
+        "http://www2.web-platform.test:8000", "http://www2.web-platform.test:8001",
+        "https://web-platform.test:8443", "https://web-platform.test:8444",
+        "https://www1.web-platform.test:8443", "https://www1.web-platform.test:8444",
+        "https://www2.web-platform.test:8443", "https://www2.web-platform.test:8444",
+        "http://not-web-platform.test:8000", "http://not-web-platform.test:8001",
+        "http://www1.not-web-platform.test:8000", "http://www1.not-web-platform.test:8001",
+        "http://www2.not-web-platform.test:8000", "http://www2.not-web-platform.test:8001",
+        "https://not-web-platform.test:8443", "https://not-web-platform.test:8444",
+        "https://www1.not-web-platform.test:8443", "https://www1.not-web-platform.test:8444",
+        "https://www2.not-web-platform.test:8443", "https://www2.not-web-platform.test:8444",
+    ];
+    let matched_wpt = false;
+    for (prefix of wpt_hosts) {
+        if (std.mem.startsWith(u8, raw_url, prefix)) {
+            path_part = raw_url[prefix.len..];
+            matched_wpt = true;
+            break;
+        }
+    }
+    if (!matched_wpt && std.mem.startsWith(u8, raw_url, "http://localhost")) {
+        path_part = raw_url["http://localhost".len..];
+        if (slash_i := std.mem.indexOfScalar(u8, path_part, '/')) {
+            if (path_part.len > 0 && path_part[0] == ':') path_part = path_part[slash_i..];
+        }
+    } else if (!matched_wpt && (std.mem.startsWith(u8, raw_url, "data:") || std.mem.indexOf(u8, raw_url, "://") != null)) {
+        return jsInt(0);
+    }
+    const alloc = std.heap.c_allocator;
+    const rel_resolved = wptResolveRelPath(alloc, g_wpt_fixture_rel, path_part) catch return jsInt(0);
+    defer unsafe { alloc.free(rel_resolved); }
+    const full_path = wptJoinPath(alloc, g_wpt_fixture_root, rel_resolved) catch return jsInt(0);
+    defer unsafe { alloc.free(full_path); }
+    const content = wptReadFileAlloc(alloc, full_path) catch return jsInt(0);
+    defer unsafe { alloc.free(content); }
+    return jsInt(@as(i32, @intCast(@min(content.len, 0x7fffffff))));
+}
+
 fn wptWorkerImportScriptHook(raw_url: []const u8, out_buf: []u8): i64 {
     if (g_wpt_fixture_root.len == 0 || raw_url.len == 0) return -1;
     let path_part = raw_url;
@@ -18561,6 +18610,8 @@ pub struct WptNativeRunner {
             defer ctx.freeValue(g_obj);
             const fix_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeLoadFixture, "__capsurf_native_load_fixture", 1, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_fixture", fix_fn);
+            const fix_len_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeFixtureByteLen, "__capsurf_native_fixture_byte_len", 1, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_fixture_byte_len", fix_len_fn);
             const bin_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeLoadBinaryFixture, "__capsurf_native_load_binary_fixture", 1, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_binary_fixture", bin_fn);
             wptRegisterWasmNamespaceInstance(ctx.raw_ctx);
