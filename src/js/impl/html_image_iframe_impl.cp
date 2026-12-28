@@ -8261,7 +8261,16 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\            globalThis.__capsurf_sw_gen = _nextSwGen;
             \\            try { _swCw._swDocLoadGen = _nextSwGen; } catch (_eSwGen) {}
             \\            var _isDataNav = Boolean(resolvedUrl && String(resolvedUrl).toLowerCase().startsWith("data:"));
-            \\            if (_isDataNav) {
+            \\            var _isInsecureHttpNav = false;
+            \\            if (!_isDataNav && resolvedUrl && String(resolvedUrl).toLowerCase().startsWith("http://")) {
+            \\              try {
+            \\                var _inh = new URL(String(resolvedUrl)).hostname.toLowerCase();
+            \\                if (_inh !== "localhost" && _inh !== "127.0.0.1" && _inh !== "::1" && _inh !== "[::1]" && !_inh.endsWith(".localhost")) {
+            \\                  _isInsecureHttpNav = true;
+            \\                }
+            \\              } catch (_eInh) {}
+            \\            }
+            \\            if (_isDataNav || _isInsecureHttpNav) {
             \\              var _rawNav = _swCw._unmaskedNav || _swCw.navigator;
             \\              if (_rawNav && typeof _rawNav === "object") {
             \\                try { _swCw._unmaskedNav = _rawNav; } catch (_eUnm) {}
@@ -8568,6 +8577,9 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\    }
             \\    newDoc._iframeElement = iframeEl;
             \\    iframeEl._contentDocument = newDoc;
+            \\    if (iframeEl._contentWindow && iframeEl._contentWindow.customElements) {
+            \\      iframeEl._contentWindow.customElements._ownerDocument = newDoc;
+            \\    }
             \\    iframeEl._hasLoadedDocument = true;
             \\    try {
             \\      var _pDoc = iframeEl._parentDoc || iframeEl._ownerDocument ||
@@ -9482,6 +9494,9 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\        }
             \\      }
             \\      iframeEl._contentDocument = doc;
+            \\      if (iframeEl._contentWindow && iframeEl._contentWindow.customElements) {
+            \\        iframeEl._contentWindow.customElements._ownerDocument = doc;
+            \\      }
             \\      globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\    });
             \\    return;

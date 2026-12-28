@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3294 (2026-12-28) — **🎉 `service-workers/service-worker/http-to-https-redirect-and-register.https.html` `0/2 -> 2/2 PASS`！`wpt-tier1` 破 `97.0%` (`1,881 / 1,939`)！**
+- `src/js/impl/fetch_core_impl.cp`：跨源重定向 CORS 检查跳过导航请求（`!st.is_navigation`）。
+- `src/js/impl/html_image_iframe_impl.cp`：非安全 `http://`（非 loopback）页面同样通过 `_maskedNav` 屏蔽 `navigator.serviceWorker`（与 `data:` 一致）。
+- **`service-workers/service-worker/http-to-https-redirect-and-register.https.html`**：`0/2 -> 2/2 PASS`！（**+2**）
+- 烟测全绿：`redirected-response.https.html` (`26/26`)、`secure-context.https.html` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,881 / 1,939 (97.01%!!)`** | 子测试 **`9,011 / 9,156` (+2, `98.42%`!!)** | 剩 **58** 文件（含 4 过期路径 = **54** 真实文件）！
+
 ### Phase 3292 (2026-12-28) — **🏆 `service-workers/service-worker/static-router-request-destination.https.html` `1/2 -> 2/2 PASS`！`wpt-tier1` 破 `1,880` (`96.96%`)！**
 - `src/cdp/session_hooks.cp`：`js_capsurf_worker_spawn` 在执行 worker 脚本/模块前清理共享 `JSRuntime` 上残留的旧异常（`JS_FreeValue(w_ctx, JS_GetException(w_ctx))`），根治主上下文 `portFlush` 异常窜入 `w_ctx` 导致 `static-router-sw.js` 提前中止问题。
 - **`service-workers/service-worker/static-router-request-destination.https.html`**：`1/2 -> 2/2 PASS`（自 `0/2` 累计 **+2**！）。

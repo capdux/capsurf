@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3294 (2026-12-28) — **🎉 `http-to-https-redirect-and-register` `2/2 PASS`！`wpt-tier1` 破 `97.0%`！**
+- `fetch_core_impl.cp`：跨源重定向 CORS 检查跳过导航请求；`html_image_iframe_impl.cp`：非安全 `http://` 屏蔽 `navigator.serviceWorker`。
+- **`wpt-tier1` `1,881 / 1,939 (97.01%)`** | 子测试 **`9,011 / 9,156 (98.42%)`** | 剩 **54** 真实文件！
+
 ### Phase 3292 (2026-12-28) — **🏆 `static-router-request-destination` `2/2 PASS`！`wpt-tier1` 破 `1,880` (`96.96%`)**
 - `session_hooks.cp`：`js_capsurf_worker_spawn` 求值前清理共享 `JSRuntime` 残留异常。
 - **`wpt-tier1` `1,880 / 1,939 (96.96%)`** | 子测试 **`9,009 / 9,156 (98.39%)`** | 剩 **55** 真实文件！

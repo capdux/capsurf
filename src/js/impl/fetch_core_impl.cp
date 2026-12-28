@@ -1935,7 +1935,7 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                         return 0;
                     }
                     if (loc_hdr := fcFindHeader(resp_hdrs.items, "location")) {
-                        if (st.is_cross && std.mem.eql(u8, st.mode, "cors")) {
+                        if (!st.is_navigation && st.is_cross && std.mem.eql(u8, st.mode, "cors")) {
                             const r_acao = fcFindHeader(resp_hdrs.items, "access-control-allow-origin") ?? "";
                             const r_acac = fcFindHeader(resp_hdrs.items, "access-control-allow-credentials") ?? "";
                             const r_creds = std.mem.eql(u8, st.credentials, "include");
