@@ -4910,6 +4910,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          }, 0);\n" ++
     "        };\n" ++
     "      }\n" ++
+    "      var _swObjCache = Object.create(null);\n" ++
     "      function _wrapSwObj(info) {\n" ++
     "        if (!info || !info.wid) return null;\n" ++
     "        if (info.wid === _workerId) {\n" ++
@@ -4917,11 +4918,18 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          if (info.state) _activeSw.state = info.state;\n" ++
     "          return _activeSw;\n" ++
     "        }\n" ++
+    "        var cached = _swObjCache[info.wid];\n" ++
+    "        if (cached) {\n" ++
+    "          if (info.scriptURL) cached.scriptURL = info.scriptURL;\n" ++
+    "          if (info.state) cached.state = info.state;\n" ++
+    "          return cached;\n" ++
+    "        }\n" ++
     "        var sw = Object.create(_ServiceWorkerCtor.prototype);\n" ++
     "        sw._sw_worker_id = info.wid;\n" ++
     "        sw.scriptURL = info.scriptURL || '';\n" ++
     "        sw.state = info.state || 'parsed';\n" ++
     "        sw.postMessage = _makeSwPostMessage(info.wid);\n" ++
+    "        _swObjCache[info.wid] = sw;\n" ++
     "        return sw;\n" ++
     "      }\n" ++
     "      function _getRegWorkersObj() {\n" ++
@@ -4943,7 +4951,6 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      _activeSw.postMessage = _makeSwPostMessage(_workerId);\n" ++
     "      var regObj = {\n" ++
     "        scope: _swScope || loc.href,\n" ++
-    "        active: _activeSw,\n" ++
     "        unregister: function() {\n" ++
     "          if (typeof g.__capsurf_sw_reg_unregister === 'function') {\n" ++
     "            g.__capsurf_sw_reg_unregister(_workerId, _swScope || loc.href);\n" ++
@@ -5007,6 +5014,16 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        get: function() {\n" ++
     "          var rw = _getRegWorkersObj();\n" ++
     "          return (rw && rw.waiting) ? _wrapSwObj(rw.waiting) : null;\n" ++
+    "        },\n" ++
+    "        set: function() {}\n" ++
+    "      });\n" ++
+    "      Object.defineProperty(regObj, 'active', {\n" ++
+    "        configurable: true,\n" ++
+    "        enumerable: true,\n" ++
+    "        get: function() {\n" ++
+    "          var rw = _getRegWorkersObj();\n" ++
+    "          if (rw) return rw.active ? _wrapSwObj(rw.active) : null;\n" ++
+    "          return _activeSw;\n" ++
     "        },\n" ++
     "        set: function() {}\n" ++
     "      });\n" ++
@@ -6890,6 +6907,9 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     let src_buf: [32]u8 = [0; 32];
     const src_tag = std.fmt.bufPrint(&src_buf, "__sw__:{d}", .{from_wid}) catch "";
     deliverWorkerPayload(target_wid, pay_s, false, src_tag);
+    if (g_worker_upstream_count > 0) {
+        scheduleWorkerPumpOnMainCtx(creator_ctx, 0);
+    }
     return jsUndefined();
 }
 

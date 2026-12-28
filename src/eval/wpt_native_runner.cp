@@ -9174,7 +9174,7 @@ fn wptSubstSubVarsWithPathAlloc(alloc: std.mem.Allocator, body: []const u8, loc_
                             repl = "web-platform.test:8000";
                         } else if (std.mem.eql(u8, key, "location[scheme]")) {
                             repl = "http";
-                        } else if (std.mem.eql(u8, key, "location[path]") && loc_path.len > 0) {
+                        } else if ((std.mem.eql(u8, key, "location[path]") || std.mem.eql(u8, key, "location[pathname]")) && loc_path.len > 0) {
                             repl = loc_path;
                         } else if (std.mem.eql(u8, key, "$id:uuid()")) {
                             g_wpt_uuid_seq += 1;

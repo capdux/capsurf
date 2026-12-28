@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3110 (2026-12-28) — **基础设施加固（`fetch` 失败路径窗口归属、`regObj.active` 动态 getter、`location[pathname]`）**
+- 保持 `wpt-tier1` **`1,763 / 1,936 (91.06%)`** / `service-workers` **`116 / 193 (60.10%)`** 零回归。
+
 ### Phase 3107 (2026-12-28) — **🎉 `service-workers` 突破 `60.0%`（`116 / 193 = 60.10%`），`wpt-tier1` `1,763 / 1,936 (91.06%)`**
 - 打通 `self.registration.{installing,waiting,active}` 动态读取与 worker-to-worker `postMessage` + 桥接 `MessagePort` 对端直路由，一次收官 **`postmessage.https.html` `2/2 PASS`**。
 

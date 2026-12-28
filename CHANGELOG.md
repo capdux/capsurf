@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3110 (2026-12-28) — **基础设施加固：`fetch` 失败路径归属窗口、`regObj.active` 动态化、`{{location[pathname]}}` 占位符**
+- `src/js/impl/fetch_core_impl.cp`：`fcRejectFetchState` 对 `script`/`link`/`img`/`embed` 失败路径改用 `recordResourceTimingForWindow(ctx, st.sw_ctrl_win, ...)`，不再误记入父窗口。
+- `src/cdp/session_hooks.cp`：`regObj.active` 改为动态 getter、`_wrapSwObj` 按 `info.wid` 缓存实例、`js_capsurf_sw_worker_post_message` 补齐 `scheduleWorkerPumpOnMainCtx(creator_ctx, 0)`。
+- `src/eval/wpt_native_runner.cp`：`wptSubstSubVarsWithPathAlloc` 补齐 `{{location[pathname]}}` 占位符替换。
+- 核心回归全绿（`fetch-request-css-base-url` **5/5**、`postmessage.https.html` **2/2**、`resource_reparenting` **PASS**）。
+
 ### Phase 3107 (2026-12-28) — 🎉 **`service-workers` 正式突破 `60.0%`（`116 / 193 = 60.10%`）！`postmessage.https.html` `2/2 PASS`！`wpt-tier1` `1,763 / 1,936 (91.06%)`！**
 - `src/cdp/session_hooks.cp`：新增宿主 `__capsurf_sw_host_get_reg_workers` / `__capsurf_sw_host_worker_post_message` / `__capsurf_sw_host_route_port` 与原生桥接，将 `regObj.installing` / `regObj.waiting` 设为动态 getter，并打通 worker-to-worker `postMessage` 与桥接 `MessagePort` 对端直路由（按 `_workerId` 偏移分配 `bridgeId` 防碰撞）。
 - **`service-workers/service-worker/ServiceWorkerGlobalScope/postmessage.https.html`**：`1/2 -> 2/2 PASS`！

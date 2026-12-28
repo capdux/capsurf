@@ -50,7 +50,7 @@ import {
     responseGetClassId,
     rrRequestHasBodyStream,
 } from "./request_response_impl.cp";
-import { perfMonotonicNs, recordResourceTiming, recordResourceTimingTao, recordResourceTimingForWindowFull } from "./performance_impl.cp";
+import { perfMonotonicNs, recordResourceTiming, recordResourceTimingTao, recordResourceTimingForWindow, recordResourceTimingForWindowFull } from "./performance_impl.cp";
 import { privateNetworkRefusal } from "../../net/private_network.cp";
 import {
     JSRuntime,
@@ -1546,7 +1546,7 @@ fn fcRejectFetchState(ctx: *JSContext, st: *FetchAsyncState, err_val: JSValue) {
             std.mem.eql(u8, st.initiator_type, "embed"))
         {
             if (st.url.len > 0 && !std.ascii.startsWithIgnoreCase(st.url, "about:") && !std.ascii.startsWithIgnoreCase(st.url, "data:")) {
-                recordResourceTiming(ctx, st.url, st.initiator_type);
+                recordResourceTimingForWindow(ctx, st.sw_ctrl_win, st.url, st.initiator_type, st.start_mono_ns);
             }
         }
     } else if (std.mem.eql(u8, st.initiator_type, "iframe") || std.mem.eql(u8, st.initiator_type, "document")) {
