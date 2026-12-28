@@ -1800,6 +1800,30 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
     }
 
     // 3. Instantiate via constructor
+    {
+        const def_chk = jsCollGet(ctx, state.by_ctor_map, ctor);
+        defer JS_FreeValue(ctx, def_chk);
+        if (isObjectOrFunction(def_chk)) {
+            const df_chk = unsafe { JS_GetPropertyStr(ctx, def_chk, "disabledFeatures") };
+            const sk_chk = jsNewString(ctx, "shadow");
+            const shadow_disabled = isObjectOrFunction(df_chk) && jsCollHas(ctx, df_chk, sk_chk);
+            JS_FreeValue(ctx, sk_chk);
+            JS_FreeValue(ctx, df_chk);
+            if (shadow_disabled) {
+                const sr_chk = unsafe { JS_GetPropertyStr(ctx, element, "_shadowRoot") };
+                const has_sr = isObjectOrFunction(sr_chk) && !jsIsNull(sr_chk);
+                JS_FreeValue(ctx, sr_chk);
+                if (has_sr) {
+                    unsafe { * = JS_SetPropertyStr(ctx, element, "_customElementState", jsNewString(ctx, "failed")); }
+                    * = webidlThrowDOMException(ctx, "Cannot upgrade element with an existing shadow root when shadow is disabled.", "NotSupportedError");
+                    const exc_sr = JS_GetException(ctx);
+                    reportUpgradeError(ctx, exc_sr, tag_name_buf);
+                    JS_FreeValue(ctx, exc_sr);
+                    return;
+                }
+            }
+        }
+    }
     jsSetAdd(ctx, state.upgrading_set, element);
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
@@ -1991,11 +2015,7 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
         }
     }
 
-    // Restore depth (keep active through initial attributeChangedCallback on parser path) & cleanup construction stack
-    if (!hide_attrs_in_ctor && depth_active) {
-        restoreDynamicMarkupInsertionDepth(ctx, g, owner_doc, has_owner_doc);
-        depth_active = false;
-    }
+    // Keep depth active through initial attributeChangedCallback (HTML spec).
 
     if (isObjectOrFunction(stack)) {
         const pop_fn = unsafe { JS_GetPropertyStr(ctx, stack, "pop") };

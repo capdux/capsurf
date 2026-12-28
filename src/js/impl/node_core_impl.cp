@@ -5894,6 +5894,12 @@ fn ncGetDocCustomElementRegistry(ctx: *JSContext, g: JSValue, doc: JSValue): JSV
             if (jsIsException(dv)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, dv);
         }
     }
+    if (doc.tag == JS_TAG_OBJECT && !jsIsNull(doc)) {
+        const g_doc = JS_GetPropertyStr(ctx, g, "document");
+        const is_global_doc = (g_doc.tag == JS_TAG_OBJECT && doc.u.uint64 == g_doc.u.uint64);
+        JS_FreeValue(ctx, g_doc);
+        if (!is_global_doc) return jsNull();
+    }
     return JS_GetPropertyStr(ctx, g, "customElements");
 }
 

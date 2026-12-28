@@ -1304,8 +1304,12 @@ fn deExtractOptCustomElementRegistry(ctx: *JSContext, global: JSValue, opts_arg:
                     }
                 }
                 JS_FreeValue(ctx, dv);
-                if (!deIsObj(registry)) {
-                    registry = deGetGlobalOrFallback(ctx, global, "customElements");
+                if (!deIsObj(registry) && deIsObj(this_val)) {
+                    const g_doc = JS_GetPropertyStr(ctx, global, "document");
+                    if (deSameObj(this_val, g_doc)) {
+                        registry = deGetGlobalOrFallback(ctx, global, "customElements");
+                    }
+                    JS_FreeValue(ctx, g_doc);
                 }
             }
             let upgraded_ce = false;

@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3161 (2026-12-28) — 🏆 **`custom-elements/throw-on-dynamic-markup-insertion-counter-reactions.html` `11/11 PASS`！CE `148/161 (91.93%)`！**
+- `src/js/impl/html_element_impl.cp`：`upgradeCustomElementInternal` 调用构造函数前校验 `def.disabledFeatures` 中的 `"shadow"`（已有 `_shadowRoot` 时置 `failed` 并抛 `NotSupportedError`）；保留 `_throwOnDynamicMarkupInsertionDepth` 至初始 `attributeChangedCallback` 执行完毕。
+- `src/js/impl/index_doc_ext_impl.cp` & `src/js/impl/node_core_impl.cp`：无 browsing context 文档（`defaultView == null` 且非 `global.document`）不再错误回退全局 `customElements`。
+- `src/eval/wpt_native_runner.cp`：`HTMLAnchorElement.prototype.click` 调用 `ttNavFn` 前将弹窗 `oWinJs` 压入 `__capsurf_active_window_stack`。
+- **`custom-elements/throw-on-dynamic-markup-insertion-counter-reactions.html`**：`6/11 -> 11/11 PASS`（1,184ms，+5 子测！）。
+- `test/stats.db`：`wpt-tier1` **`1,795 / 1,937 (92.67%)`** | 子测试 **`8,610 / 9,133` (+5, 94.27%)** | `custom-elements` **148/161 (91.93%, 4,237/4,308 = 98.35%)**。
+
 ### Phase 3160 (2026-12-28) — 🏆 **`wpt-tier1` 子测试突破 `94.0%` (`8,605/9,132 = 94.23%`)！`custom-elements` 破 `91%` / 子测破 `98%`！**
 - `src/js/impl/index_boot_impl.cp`：`document.createElement` 升级路径补传 `checkCreateElementInvariants: true` 与 `ownerDocument: this_val` -> **`custom-elements/Document-createElement.html` `16/36 -> 36/36 PASS` (+20 子测！)**。
 - `src/js/impl/html_element_impl.cp`、`src/js/impl/html_forms_core_impl.cp`、`src/js/impl/selector_impl.cp`：实现规范化 10 位 `ValidityState`、`willValidate`（`disabled`/`readonly`/`datalist`/`fieldset disabled` + 首 `<legend>` 例外）、`setValidity` `message`/`anchor` 校验、`checkValidity`/`reportValidity` 派发 `invalid` 事件及 `_capsurf_form_internals` 查询桥 -> **`custom-elements/form-associated/ElementInternals-validation.html` `5/14 -> 10/14` (+5 子测！)**。

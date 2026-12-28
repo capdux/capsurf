@@ -4224,7 +4224,13 @@ const WPT_SHIM_P6: []const u8 =
     "            var ttNavFn = (oWinJs && oWinJs.__capsurf_native_check_js_url_tt) || root.__capsurf_native_check_js_url_tt;\n" ++
     "            var nextJsUrl = rawHrefTrim;\n" ++
     "            if (typeof ttNavFn === 'function') {\n" ++
-    "              var ttNavRes = ttNavFn(rawHrefTrim, 'Location href');\n" ++
+    "              var _ttStk = root.__capsurf_active_window_stack;\n" ++
+    "              var _ttPushed = false;\n" ++
+    "              if (oWinJs && oWinJs !== root && Array.isArray(_ttStk) && _ttStk[_ttStk.length - 1] !== oWinJs) {\n" ++
+    "                _ttStk.push(oWinJs); _ttPushed = true;\n" ++
+    "              }\n" ++
+    "              var ttNavRes;\n" ++
+    "              try { ttNavRes = ttNavFn(rawHrefTrim, 'Location href'); } finally { if (_ttPushed) _ttStk.pop(); }\n" ++
     "              if (ttNavRes === false || ttNavRes === null) return;\n" ++
     "              if (typeof ttNavRes === 'string') {\n" ++
     "                nextJsUrl = ttNavRes.trim().toLowerCase().indexOf('javascript:') === 0 ? ttNavRes : ('javascript:' + ttNavRes);\n" ++

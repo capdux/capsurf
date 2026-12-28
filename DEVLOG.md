@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3161 (2026-12-28) — **🏆 `throw-on-dynamic-markup-insertion-counter-reactions` `11/11 PASS`（CE `148/161 = 91.93%`）**
+- `html_element_impl.cp` 保持 `_throwOnDynamicMarkupInsertionDepth` 覆盖 `attributeChangedCallback` 并补齐 `disabledFeatures: ['shadow']` 升级校验；`index_doc_ext_impl.cp` + `node_core_impl.cp` 修复无 browsing context 文档误回退全局 `customElements`。
+- `wpt-tier1` **`1,795 / 1,937 (92.67%)`** | 子测试 **`8,610 / 9,133 (94.27%)`**。
+
 ### Phase 3160 (2026-12-28) — **🏆 `wpt-tier1` 子测试破 `94.0%`：`Document-createElement` `36/36 PASS` + `ElementInternals-validation` `10/14`**
 - `index_boot_impl.cp` 补传 `checkCreateElementInvariants`/`ownerDocument`，单点修复 20/20 条失败（`16/36 -> 36/36 PASS`）。
 - `html_element_impl.cp` + `html_forms_core_impl.cp` + `selector_impl.cp` 实现完整 10 位 `ValidityState` / `willValidate` / `setValidity` 校验 / `invalid` 事件（`5/14 -> 10/14`）。
