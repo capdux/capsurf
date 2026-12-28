@@ -2659,10 +2659,19 @@ fn b3DispatchMediaCspViolation(ctx: *JSContext, g: JSValue, el: JSValue, blocked
             if (uptr != null) {
                 defer JS_FreeCString(ctx, uptr);
                 const url_s = unsafe { uptr.?[0..ulen] };
-                const orig_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_doc_origin") };
+                let orig_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_doc_origin") };
+                if (orig_v.tag != JS_TAG_STRING) {
+                    JS_FreeValue(ctx, orig_v);
+                    orig_v = jsUndefined();
+                    const loc_v = unsafe { JS_GetPropertyStr(ctx, g, "location") };
+                    if (isObjectOrFunction(loc_v)) {
+                        orig_v = unsafe { JS_GetPropertyStr(ctx, loc_v, "origin") };
+                    }
+                    JS_FreeValue(ctx, loc_v);
+                }
                 defer JS_FreeValue(ctx, orig_v);
                 let olen: usize = 0;
-                const optr = JS_ToCStringLen2(ctx, &olen, orig_v, 0);
+                const optr = if (orig_v.tag == JS_TAG_STRING) JS_ToCStringLen2(ctx, &olen, orig_v, 0) else null;
                 defer if (optr != null) JS_FreeCString(ctx, optr);
                 const doc_orig = if (optr != null) unsafe { optr.?[0..olen] } else "";
                 if (!b3CspAllowsMediaSrc(csp_s, doc_orig, url_s)) {
@@ -2826,6 +2835,50 @@ fn b3DispatchMediaCspViolation(ctx: *JSContext, g: JSValue, el: JSValue, blocked
                 JS_FreeValue(ctx, cb);
                 JS_FreeValue(ctx, r);
             }
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_capsurf_trigger_media_load(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    const el = unsafe { argv[0] };
+    const s = unsafe { argv[1] };
+    if (el.tag != JS_TAG_OBJECT) return jsUndefined();
+    const resolved = resolveMediaUrlJS(ctx, el, s);
+    defer JS_FreeValue(ctx, resolved);
+    if (JS_ToBool(ctx, resolved) == 0) return jsUndefined();
+    const st = getMediaStateObj(ctx, el);
+    defer JS_FreeValue(ctx, st);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, st, "currentSrc", JS_DupValue(ctx, resolved));
+        * = JS_SetPropertyStr(ctx, st, "_error", jsNull());
+    }
+    const seq_v = unsafe { JS_GetPropertyStr(ctx, st, "_loadSeq") };
+    let seq: i32 = 0;
+    * = JS_ToInt32(ctx, &seq, seq_v);
+    JS_FreeValue(ctx, seq_v);
+    seq += 1;
+    unsafe { * = JS_SetPropertyStr(ctx, st, "_loadSeq", jsInt(seq)); }
+    let data: [3]JSValue = [el, st, resolved];
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const p_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Promise") };
+    defer JS_FreeValue(ctx, p_ctor);
+    const res_fn = unsafe { JS_GetPropertyStr(ctx, p_ctor, "resolve") };
+    defer JS_FreeValue(ctx, res_fn);
+    if (JS_IsFunction(ctx, res_fn)) {
+        const p = jsCall0(ctx, res_fn, p_ctor);
+        defer JS_FreeValue(ctx, p);
+        const then_fn = unsafe { JS_GetPropertyStr(ctx, p, "then") };
+        defer JS_FreeValue(ctx, then_fn);
+        if (JS_IsFunction(ctx, then_fn)) {
+            unsafe { * = JS_SetPropertyStr(ctx, el, "__capsurf_media_src_queued", jsBool(true)); }
+            const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_media_src_microtask, "", 0, seq, 3, @ptrCast(&data[0])) };
+            const r = jsCall1(ctx, then_fn, p, cb);
+            JS_FreeValue(ctx, cb);
+            JS_FreeValue(ctx, r);
         }
     }
     return jsUndefined();
@@ -4962,4 +5015,5 @@ fn b3IsCrossDomainDoc(ctx: *JSContext, elem: JSValue, target_doc: JSValue): bool
 
 pub fn registerHtmlClassesBatch3(ctx: *JSContext, global: JSValue) {
     webidlDefineMethod(ctx, global, "__capsurf_register_html_classes_batch3", qjs_register_html_classes_batch3, 0);
+    webidlDefineMethod(ctx, global, "__capsurf_trigger_media_load", qjs_capsurf_trigger_media_load, 2);
 }

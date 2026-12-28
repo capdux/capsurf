@@ -20809,10 +20809,28 @@ pub struct WptNativeRunner {
             wptRecordParserResourceTimings(ctx.raw_ctx, &doc, initial_node_count);
         }
 
-        // 2a. Initialize any parser-inserted iframe/frame elements before DOMContentLoaded/load
+        // 2a. Initialize any parser-inserted iframe/frame elements and static media elements before DOMContentLoaded/load
         const dcl_val = ctx.eval(
             "(function() {\n" ++
             "  if (typeof document !== 'undefined') {\n" ++
+            "    if (typeof __capsurf_trigger_media_load === 'function' && typeof document.querySelectorAll === 'function') {\n" ++
+            "      try {\n" ++
+            "        var _ms = document.querySelectorAll('video, audio');\n" ++
+            "        for (var _mi = 0; _mi < _ms.length; _mi++) {\n" ++
+            "          var _mel = _ms[_mi];\n" ++
+            "          if (!_mel || _mel.__capsurf_media_src_queued) continue;\n" ++
+            "          var _msrc = _mel.getAttribute ? String(_mel.getAttribute('src') || '').trim() : '';\n" ++
+            "          if (!_msrc && typeof _mel.querySelectorAll === 'function') {\n" ++
+            "            var _ss = _mel.querySelectorAll('source');\n" ++
+            "            for (var _si = 0; _si < _ss.length; _si++) {\n" ++
+            "              var _sv = _ss[_si] && _ss[_si].getAttribute ? String(_ss[_si].getAttribute('src') || '').trim() : '';\n" ++
+            "              if (_sv) { _msrc = _sv; break; }\n" ++
+            "            }\n" ++
+            "          }\n" ++
+            "          if (_msrc) __capsurf_trigger_media_load(_mel, _msrc);\n" ++
+            "        }\n" ++
+            "      } catch (_eM) {}\n" ++
+            "    }\n" ++
             "    if (typeof __capsurf_on_iframe_connected === 'function' && typeof document.querySelectorAll === 'function') {\n" ++
             "      var _seenDocs = [];\n" ++
             "      var _connectDocIframes = function(doc, depth) {\n" ++

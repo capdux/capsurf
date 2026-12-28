@@ -402,7 +402,11 @@ fn wldDispatchTrusted(ctx: *JSContext, g: JSValue, target: JSValue, ev: JSValue)
 }
 
 fn wldCompileEventHandler(ctx: *JSContext, g: JSValue, body_val: JSValue): JSValue {
-    const fn_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Function") };
+    let fn_ctor = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_orig_Function") };
+    if (!JS_IsFunction(ctx, fn_ctor)) {
+        JS_FreeValue(ctx, fn_ctor);
+        fn_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Function") };
+    }
     defer JS_FreeValue(ctx, fn_ctor);
     if (!JS_IsFunction(ctx, fn_ctor)) return jsUndefined();
     let args: [2]JSValue = [jsNewString(ctx, "event"), body_val];
@@ -999,6 +1003,122 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
         }
         JS_FreeValue(ctx, sel_img);
         JS_FreeValue(ctx, load_img);
+    }
+
+    // 11b. Static <video>, <audio> resource selection (incl. <source> children & media-src CSP)
+    if (has_doc) {
+        const trig_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_trigger_media_load") };
+        if (JS_IsFunction(ctx, trig_fn)) {
+            const media_sel = jsNewString(ctx, "video, audio");
+            const media_els = wldCallMethod1(ctx, doc, "querySelectorAll", media_sel);
+            JS_FreeValue(ctx, media_sel);
+            if (wldIsObj(media_els)) {
+                const mlen = @as(u32, @intFromFloat(@max(0.0, wldGetPropF64(ctx, media_els, "length", 0.0))));
+                let mi: u32 = 0;
+                while (mi < mlen) : (mi += 1) {
+                    const mel = unsafe { JS_GetPropertyUint32(ctx, media_els, mi) };
+                    if (wldIsObj(mel) && !wldGetPropBool(ctx, mel, "__capsurf_media_src_queued")) {
+                        // Compile inline onloadeddata / onerror attributes via wldCompileEventHandler (no new Function CSP violation)
+                        let ai: usize = 0;
+                        while (ai < 2) : (ai += 1) {
+                            const is_err_attr = ai == 1;
+                            const av = if (is_err_attr) wldGetAttr(ctx, mel, "onerror") else wldGetAttr(ctx, mel, "onloadeddata");
+                            if (av.tag == JS_TAG_STRING) {
+                                const cur = if (is_err_attr) unsafe { JS_GetPropertyStr(ctx, mel, "onerror") } else unsafe { JS_GetPropertyStr(ctx, mel, "onloadeddata") };
+                                const is_fn = JS_IsFunction(ctx, cur);
+                                JS_FreeValue(ctx, cur);
+                                if (!is_fn) {
+                                    const fs = wldToSlice(ctx, alloc, av);
+                                    const has_str = fs.len > 0;
+                                    unsafe { alloc.free(fs); }
+                                    if (has_str) {
+                                        const cf = wldCompileEventHandler(ctx, g, av);
+                                        if (JS_IsFunction(ctx, cf)) {
+                                            if (is_err_attr) {
+                                                unsafe { * = JS_SetPropertyStr(ctx, mel, "onerror", cf); }
+                                            } else {
+                                                unsafe { * = JS_SetPropertyStr(ctx, mel, "onloadeddata", cf); }
+                                            }
+                                        } else {
+                                            JS_FreeValue(ctx, cf);
+                                        }
+                                    }
+                                }
+                            }
+                            JS_FreeValue(ctx, av);
+                        }
+                        let src_val = wldGetAttr(ctx, mel, "src");
+                        let has_src = false;
+                        if (src_val.tag == JS_TAG_STRING) {
+                            const ss = wldToSlice(ctx, alloc, src_val);
+                            has_src = std.mem.trim(u8, ss, " \t\r\n").len > 0;
+                            unsafe { alloc.free(ss); }
+                        }
+                        if (!has_src) {
+                            JS_FreeValue(ctx, src_val);
+                            src_val = jsUndefined();
+                            const src_sel = jsNewString(ctx, "source");
+                            const sources = wldCallMethod1(ctx, mel, "querySelectorAll", src_sel);
+                            JS_FreeValue(ctx, src_sel);
+                            if (wldIsObj(sources)) {
+                                const slen = @as(u32, @intFromFloat(@max(0.0, wldGetPropF64(ctx, sources, "length", 0.0))));
+                                let si: u32 = 0;
+                                while (si < slen) : (si += 1) {
+                                    const sel = unsafe { JS_GetPropertyUint32(ctx, sources, si) };
+                                    if (wldIsObj(sel)) {
+                                        const sv = wldGetAttr(ctx, sel, "src");
+                                        if (sv.tag == JS_TAG_STRING) {
+                                            const sslice = wldToSlice(ctx, alloc, sv);
+                                            const trimmed_len = std.mem.trim(u8, sslice, " \t\r\n").len;
+                                            unsafe { alloc.free(sslice); }
+                                            if (trimmed_len > 0) {
+                                                // Compile inline onerror on <source> if present
+                                                const se_err = wldGetAttr(ctx, sel, "onerror");
+                                                if (se_err.tag == JS_TAG_STRING) {
+                                                    const cur_e = unsafe { JS_GetPropertyStr(ctx, sel, "onerror") };
+                                                    const is_efn = JS_IsFunction(ctx, cur_e);
+                                                    JS_FreeValue(ctx, cur_e);
+                                                    if (!is_efn) {
+                                                        const efs = wldToSlice(ctx, alloc, se_err);
+                                                        const has_estr = efs.len > 0;
+                                                        unsafe { alloc.free(efs); }
+                                                        if (has_estr) {
+                                                            const ecf = wldCompileEventHandler(ctx, g, se_err);
+                                                            if (JS_IsFunction(ctx, ecf)) {
+                                                                unsafe { * = JS_SetPropertyStr(ctx, sel, "onerror", ecf); }
+                                                            } else {
+                                                                JS_FreeValue(ctx, ecf);
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                JS_FreeValue(ctx, se_err);
+                                                src_val = sv;
+                                                has_src = true;
+                                                JS_FreeValue(ctx, sel);
+                                                break;
+                                            }
+                                        }
+                                        JS_FreeValue(ctx, sv);
+                                    }
+                                    JS_FreeValue(ctx, sel);
+                                }
+                            }
+                            JS_FreeValue(ctx, sources);
+                        }
+                        if (has_src) {
+                            let margs: [2]JSValue = [mel, src_val];
+                            const mr = unsafe { JS_Call(ctx, trig_fn, g, 2, @ptrCast(&margs[0])) };
+                            if (jsIsException(mr)) wldClearExc(ctx) else JS_FreeValue(ctx, mr);
+                        }
+                        JS_FreeValue(ctx, src_val);
+                    }
+                    JS_FreeValue(ctx, mel);
+                }
+            }
+            JS_FreeValue(ctx, media_els);
+        }
+        if (jsIsException(trig_fn)) wldClearExc(ctx) else JS_FreeValue(ctx, trig_fn);
     }
 
     // 12. iframe, frame connection

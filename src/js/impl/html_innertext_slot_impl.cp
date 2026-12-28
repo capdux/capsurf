@@ -850,7 +850,11 @@ fn itsIsValidHtmlElementReceiver(ctx: *JSContext, obj: JSValue): bool {
                 JS_FreeValue(ctx, mr);
             }
 
-            const fn_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Function") };
+            let fn_ctor = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_orig_Function") };
+            if (!JS_IsFunction(ctx, fn_ctor)) {
+                JS_FreeValue(ctx, fn_ctor);
+                fn_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Function") };
+            }
             defer JS_FreeValue(ctx, fn_ctor);
             let owner_doc = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
             let owner_win = if (itsIsObject(owner_doc)) unsafe { JS_GetPropertyStr(ctx, owner_doc, "defaultView") } else jsUndefined();
