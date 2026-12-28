@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3164 (2026-12-28) — **CE `formAssociatedCallback` / `formDisabledCallback` 全链路打通！（+11 子测，`custom-elements` 子测 `98.70%`）**
+- `src/js/impl/html_element_impl.cp`：抽离 `heResolveFormOwner` / `heIsActuallyDisabledFace`，新增 `ceSyncFormAssociated` / `ceSyncFormDisabled` 并注册 `__capsurf_syncFaceState`；在升级路径标记 `_capsurf_is_face` 并同步触发；`setFormValue` 镜像 `_capsurf_form_value`。
+- `src/js/impl/node_dom_core_impl.cp` & `src/js/impl/element_core_impl.cp`：在连接、断开及 `form`/`disabled`/`id` 属性变更时调用 `__capsurf_syncFaceState`（`<fieldset disabled>` / `<form id>` 联动后代 FACE）。
+- `src/js/impl/element_ext_impl.cp`、`src/js/impl/element_style_dir_impl.cp`、`src/js/impl/formdata_filereader_impl.cp`：`:enabled`/`:disabled`（含 `<fieldset disabled>` 首 `<legend>` 例外）纳入 FACE；`fdPopulateFromForm` 对 FACE 回退读 `getAttribute("name")` 与 `_capsurf_form_value`。
+- **`custom-elements/form-associated/form-associated-callback.html`**：`0/5 -> 4/5`（仅差最后 1 条！）。
+- **`custom-elements/form-associated/form-disabled-callback.html`**：`2/10 -> 9/10`（仅差最后 1 条！）。
+- 2/2 CE 兄弟回归全绿（`ElementInternals-validation` **14/14**、`builtin-coverage` **444/444**）。
+- `test/stats.db`：`wpt-tier1` **`1,797 / 1,937 (92.77%)`** | 子测试 **`8,628 / 9,133` (+11, 94.47%)** | `custom-elements` **149/161 (92.55%, 4,252/4,308 = 98.70%)**。
+
 ### Phase 3163 (2026-12-28) — 🏆 **`custom-elements/form-associated/ElementInternals-validation.html` `14/14 PASS`！CE 仅剩 12 文件！`wpt-tier1` 距 `1,800` 仅差 3 文件！**
 - `src/js/impl/html_forms_core_impl.cp`：`submitForm` 在派发 `submit` 事件前执行约束校验（尊重 `novalidate` / `formnovalidate`），无效时触发 `invalid` 并中止提交。
 - **`custom-elements/form-associated/ElementInternals-validation.html`**：`13/14 -> 14/14 PASS`（182ms，累计 **+9 子测！**）！

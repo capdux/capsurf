@@ -1104,6 +1104,9 @@ fn assertFormAssociated(ctx: *JSContext, data: *const ElementInternalsData, meth
     } else {
         data.form_state = JS_DupValue(ctx, state);
     }
+    if (isObjectOrFunction(data.element)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, data.element, "_capsurf_form_value", JS_DupValue(ctx, data.form_value), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    }
     return jsUndefined();
 }
 
@@ -1388,18 +1391,10 @@ fn internalsDispatchInvalidEvent(ctx: *JSContext, el: JSValue) {
     return jsBool(false);
 }
 
-@c fn qjs_element_internals_get_form(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = argc;
-    * = argv;
-    const ptr = webidlCheckBrand(ctx, this_val, g_element_internals_class_id);
-    if (ptr == null) return jsException();
-    const data = unsafe { @as(*ElementInternalsData, @ptrCast(ptr.?)) };
-    if (!assertFormAssociated(ctx, data, "form")) return jsException();
-    if (!isObjectOrFunction(data.element)) return jsNull();
+fn heResolveFormOwner(ctx: *JSContext, el: JSValue): JSValue {
+    if (!isObjectOrFunction(el)) return jsNull();
     const alloc = std.heap.c_allocator;
-    // HTML form owner: if the `form` content attribute is present and non-empty,
-    // resolve it against the element's root node (document or shadow root).
-    const form_attr = heElGetAttr(ctx, data.element, "form");
+    const form_attr = heElGetAttr(ctx, el, "form");
     if (!jsIsNull(form_attr) && !jsIsUndefined(form_attr)) {
         defer JS_FreeValue(ctx, form_attr);
         let flen: usize = 0;
@@ -1409,9 +1404,9 @@ fn internalsDispatchInvalidEvent(ctx: *JSContext, el: JSValue) {
             JS_FreeCString(ctx, fptr);
             if (has_id) {
                 let root = jsNull();
-                const grn = unsafe { JS_GetPropertyStr(ctx, data.element, "getRootNode") };
+                const grn = unsafe { JS_GetPropertyStr(ctx, el, "getRootNode") };
                 if (JS_IsFunction(ctx, grn)) {
-                    const rn = jsCall0(ctx, grn, data.element);
+                    const rn = jsCall0(ctx, grn, el);
                     if (!jsIsException(rn) && isObjectOrFunction(rn)) {
                         root = rn;
                     } else {
@@ -1422,7 +1417,7 @@ fn internalsDispatchInvalidEvent(ctx: *JSContext, el: JSValue) {
                 JS_FreeValue(ctx, grn);
                 if (!isObjectOrFunction(root)) {
                     JS_FreeValue(ctx, root);
-                    root = unsafe { JS_GetPropertyStr(ctx, data.element, "ownerDocument") };
+                    root = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
                 }
                 defer JS_FreeValue(ctx, root);
                 if (isObjectOrFunction(root)) {
@@ -1434,14 +1429,11 @@ fn internalsDispatchInvalidEvent(ctx: *JSContext, el: JSValue) {
                             heClearExc(ctx);
                             return jsNull();
                         }
-                        if (isObjectOrFunction(target)) {
-                            const nt = getPropIntOrNeg1(ctx, target, "nodeType");
-                            if (nt == 1) {
-                                if (local_s := getElementLocalLower(ctx, target, alloc)) {
-                                    const is_form = std.mem.eql(u8, local_s, "form");
-                                    heFree(alloc, local_s);
-                                    if (is_form) return target;
-                                }
+                        if (isObjectOrFunction(target) && getPropIntOrNeg1(ctx, target, "nodeType") == 1) {
+                            if (local_s := getElementLocalLower(ctx, target, alloc)) {
+                                const is_form = std.mem.eql(u8, local_s, "form");
+                                heFree(alloc, local_s);
+                                if (is_form) return target;
                             }
                         }
                         JS_FreeValue(ctx, target);
@@ -1453,10 +1445,9 @@ fn internalsDispatchInvalidEvent(ctx: *JSContext, el: JSValue) {
     } else {
         JS_FreeValue(ctx, form_attr);
     }
-    let cur = unsafe { JS_GetPropertyStr(ctx, data.element, "parentNode") };
+    let cur = unsafe { JS_GetPropertyStr(ctx, el, "parentNode") };
     while (isObjectOrFunction(cur)) {
-        const nt = getPropIntOrNeg1(ctx, cur, "nodeType");
-        if (nt == 1) {
+        if (getPropIntOrNeg1(ctx, cur, "nodeType") == 1) {
             if (local_s := getElementLocalLower(ctx, cur, alloc)) {
                 const is_form = std.mem.eql(u8, local_s, "form");
                 heFree(alloc, local_s);
@@ -1469,6 +1460,113 @@ fn internalsDispatchInvalidEvent(ctx: *JSContext, el: JSValue) {
     }
     JS_FreeValue(ctx, cur);
     return jsNull();
+}
+
+fn heIsActuallyDisabledFace(ctx: *JSContext, el: JSValue): bool {
+    if (!isObjectOrFunction(el)) return false;
+    if (internalsHasAttr(ctx, el, "disabled")) return true;
+    const alloc = std.heap.c_allocator;
+    let prev = JS_DupValue(ctx, el);
+    let cur = unsafe { JS_GetPropertyStr(ctx, el, "parentNode") };
+    let depth: u32 = 0;
+    while (isObjectOrFunction(cur) && depth < 256) : (depth += 1) {
+        if (getPropIntOrNeg1(ctx, cur, "nodeType") == 1) {
+            if (local_s := getElementLocalLower(ctx, cur, alloc)) {
+                const is_fs = std.mem.eql(u8, local_s, "fieldset");
+                heFree(alloc, local_s);
+                if (is_fs && internalsHasAttr(ctx, cur, "disabled")) {
+                    if (!internalsIsFirstLegendChild(ctx, cur, prev)) {
+                        JS_FreeValue(ctx, cur);
+                        JS_FreeValue(ctx, prev);
+                        return true;
+                    }
+                }
+            }
+        }
+        const next = unsafe { JS_GetPropertyStr(ctx, cur, "parentNode") };
+        JS_FreeValue(ctx, prev);
+        prev = cur;
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    JS_FreeValue(ctx, prev);
+    return false;
+}
+
+fn ceSyncFormAssociated(ctx: *JSContext, state: *CeRealmState, ctor: JSValue, el: JSValue) {
+    const new_form = heResolveFormOwner(ctx, el);
+    defer JS_FreeValue(ctx, new_form);
+    const prev_form = unsafe { JS_GetPropertyStr(ctx, el, "_capsurf_lastFormOwner") };
+    const had_prev = !jsIsUndefined(prev_form);
+    const changed = if (!had_prev) !jsIsNull(new_form) else !heIsSameObj(prev_form, new_form);
+    JS_FreeValue(ctx, prev_form);
+    if (!changed) return;
+    unsafe { * = JS_DefinePropertyValueStr(ctx, el, "_capsurf_lastFormOwner", JS_DupValue(ctx, new_form), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    let cb = unsafe { JS_GetPropertyStr(ctx, el, "formAssociatedCallback") };
+    if (!JS_IsFunction(ctx, cb)) {
+        JS_FreeValue(ctx, cb);
+        cb = getStoredLifecycleCallback(ctx, state, ctor, "formAssociatedCallback");
+    }
+    if (JS_IsFunction(ctx, cb)) {
+        const r = jsCall1(ctx, cb, el, new_form);
+        if (jsIsException(r)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        } else {
+            JS_FreeValue(ctx, r);
+        }
+    }
+    JS_FreeValue(ctx, cb);
+}
+
+fn ceSyncFormDisabled(ctx: *JSContext, state: *CeRealmState, ctor: JSValue, el: JSValue) {
+    const is_dis = heIsActuallyDisabledFace(ctx, el);
+    const prev_v = unsafe { JS_GetPropertyStr(ctx, el, "_capsurf_lastFormDisabled") };
+    const had_prev = !jsIsUndefined(prev_v);
+    const prev_dis = if (had_prev) (JS_ToBool(ctx, prev_v) > 0) else false;
+    JS_FreeValue(ctx, prev_v);
+    const changed = if (!had_prev) is_dis else (prev_dis != is_dis);
+    if (!changed) return;
+    unsafe { * = JS_DefinePropertyValueStr(ctx, el, "_capsurf_lastFormDisabled", jsBool(is_dis), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    let cb = unsafe { JS_GetPropertyStr(ctx, el, "formDisabledCallback") };
+    if (!JS_IsFunction(ctx, cb)) {
+        JS_FreeValue(ctx, cb);
+        cb = getStoredLifecycleCallback(ctx, state, ctor, "formDisabledCallback");
+    }
+    if (JS_IsFunction(ctx, cb)) {
+        const r = jsCall1(ctx, cb, el, jsBool(is_dis));
+        if (jsIsException(r)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        } else {
+            JS_FreeValue(ctx, r);
+        }
+    }
+    JS_FreeValue(ctx, cb);
+}
+
+@c fn qjs_helper_sync_face_state(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const el = unsafe { argv[0] };
+    if (!isObjectOrFunction(el) || !heIsFormAssociatedCustomElement(ctx, el)) return jsUndefined();
+    const ctor = unsafe { JS_GetPropertyStr(ctx, el, "constructor") };
+    defer JS_FreeValue(ctx, ctor);
+    if (!JS_IsFunction(ctx, ctor)) return jsUndefined();
+    const state = getCeStateByCtor(ctx, ctor) orelse getCeRealmState(ctx) orelse return jsUndefined();
+    ceSyncFormAssociated(ctx, state, ctor, el);
+    ceSyncFormDisabled(ctx, state, ctor, el);
+    return jsUndefined();
+}
+
+@c fn qjs_element_internals_get_form(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_element_internals_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*ElementInternalsData, @ptrCast(ptr.?)) };
+    if (!assertFormAssociated(ctx, data, "form")) return jsException();
+    return heResolveFormOwner(ctx, data.element);
 }
 
 @c fn qjs_element_internals_get_will_validate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2129,6 +2227,13 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
     if (depth_active) {
         restoreDynamicMarkupInsertionDepth(ctx, g, owner_doc, has_owner_doc);
         depth_active = false;
+    }
+
+    // 4b. Sync formAssociatedCallback / formDisabledCallback on upgrade
+    if (heIsFormAssociatedCustomElement(ctx, element)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, element, "_capsurf_is_face", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+        ceSyncFormAssociated(ctx, state, ctor, element);
+        ceSyncFormDisabled(ctx, state, ctor, element);
     }
 
     // 5. Fire connectedCallback if requested and connected
@@ -4295,6 +4400,7 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
     webidlDefineMethod(ctx, global_obj, "__capsurf_getCustomElementDefinition", qjs_helper_get_ce_def, 1);
     webidlDefineMethod(ctx, global_obj, "__capsurf_getCustomElementByCtor", qjs_helper_get_ce_by_ctor, 1);
     webidlDefineMethod(ctx, global_obj, "__capsurf_getCustomElementCallback", qjs_helper_get_ce_callback, 2);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_syncFaceState", qjs_helper_sync_face_state, 1);
     webidlDefineMethod(ctx, global_obj, "notifyCustomElementAttributeChanged", qjs_helper_notify_attr_changed, 5);
     webidlDefineMethod(ctx, global_obj, "upgradeCustomElement", qjs_helper_upgrade_custom_element, 3);
 

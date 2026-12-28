@@ -2703,6 +2703,13 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
                     }
                 }
                 JS_FreeValue(ctx, cc);
+                const sf1 = JS_GetPropertyStr(ctx, g, "__capsurf_syncFaceState");
+                if (JS_IsFunction(ctx, sf1)) {
+                    let sargs: [1]JSValue = [node];
+                    const sr1 = unsafe { JS_Call(ctx, sf1, g, 1, @ptrCast(&sargs[0])) };
+                    if (jsIsException(sr1)) clearExc(ctx) else JS_FreeValue(ctx, sr1);
+                }
+                JS_FreeValue(ctx, sf1);
             }
         }
         JS_FreeValue(ctx, ce_name);
@@ -2727,6 +2734,13 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
                 if (jsIsException(cr)) clearExc(ctx) else JS_FreeValue(ctx, cr);
             }
             JS_FreeValue(ctx, cc);
+            const sf2 = JS_GetPropertyStr(ctx, g, "__capsurf_syncFaceState");
+            if (JS_IsFunction(ctx, sf2)) {
+                let sargs: [1]JSValue = [node];
+                const sr2 = unsafe { JS_Call(ctx, sf2, g, 1, @ptrCast(&sargs[0])) };
+                if (jsIsException(sr2)) clearExc(ctx) else JS_FreeValue(ctx, sr2);
+            }
+            JS_FreeValue(ctx, sf2);
         }
     }
     JS_FreeValue(ctx, def_val);
@@ -2822,6 +2836,17 @@ fn notifyDisconnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
         }
     }
     JS_FreeValue(ctx, dc);
+    {
+        const g_sf = JS_GetGlobalObject(ctx);
+        const sf3 = JS_GetPropertyStr(ctx, g_sf, "__capsurf_syncFaceState");
+        if (JS_IsFunction(ctx, sf3)) {
+            let sargs: [1]JSValue = [node];
+            const sr3 = unsafe { JS_Call(ctx, sf3, g_sf, 1, @ptrCast(&sargs[0])) };
+            if (jsIsException(sr3)) clearExc(ctx) else JS_FreeValue(ctx, sr3);
+        }
+        JS_FreeValue(ctx, sf3);
+        JS_FreeValue(ctx, g_sf);
+    }
 
     const sr = JS_GetPropertyStr(ctx, node, "_shadowRoot");
     if (sr.tag == JS_TAG_OBJECT) notifyDisconnectedCustomElementsHelper(ctx, sr);

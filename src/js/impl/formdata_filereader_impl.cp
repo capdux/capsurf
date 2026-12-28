@@ -676,7 +676,27 @@ fn fdPopulateFromForm(ctx: *JSContext, fd_obj: JSValue, data: *FormDataData, for
 
                 const ctype = ffGetPropUSVSlice(ctx, c, "type") ?? ffDupSlice("").?;
                 defer ffFreeSlice(ctype);
-                const cname = ffGetPropUSVSlice(ctx, c, "name") ?? ffDupSlice("").?;
+                const cname_prop = ffGetPropUSVSlice(ctx, c, "name");
+                let cname = cname_prop ?? ffDupSlice("").?;
+                if (cname.len == 0 && std.mem.indexOfScalar(u8, ctag, '-') != null) {
+                    const ga = unsafe { JS_GetPropertyStr(ctx, c, "getAttribute") };
+                    if (JS_IsFunction(ctx, ga)) {
+                        const nk = ffNewJsStr(ctx, "name");
+                        let gargs: [1]JSValue = [nk];
+                        const nv = unsafe { JS_Call(ctx, ga, c, 1, @ptrCast(&gargs[0])) };
+                        JS_FreeValue(ctx, nk);
+                        if (!jsIsException(nv) && !jsIsNull(nv) && !jsIsUndefined(nv)) {
+                            if (an := ffToUSVSlice(ctx, nv)) {
+                                ffFreeSlice(cname);
+                                cname = an;
+                            }
+                        } else if (jsIsException(nv)) {
+                            ffClearPendingException(ctx);
+                        }
+                        JS_FreeValue(ctx, nv);
+                    }
+                    JS_FreeValue(ctx, ga);
+                }
                 defer ffFreeSlice(cname);
 
                 const is_sub = has_submitter && fdSameJsObj(c, submitter);
@@ -797,9 +817,17 @@ fn fdPopulateFromForm(ctx: *JSContext, fd_obj: JSValue, data: *FormDataData, for
                             }
                             JS_FreeValue(ctx, cs);
                         } else {
-                            const cval = unsafe { JS_GetPropertyStr(ctx, c, "value") };
-                            * = fdAppendSlice(ctx, data, cname, cval);
-                            JS_FreeValue(ctx, cval);
+                            if (std.mem.indexOfScalar(u8, ctag, '-') != null) {
+                                const fv = unsafe { JS_GetPropertyStr(ctx, c, "_capsurf_form_value") };
+                                if (!jsIsNull(fv) && !jsIsUndefined(fv)) {
+                                    * = fdAppendSlice(ctx, data, cname, fv);
+                                }
+                                JS_FreeValue(ctx, fv);
+                            } else {
+                                const cval = unsafe { JS_GetPropertyStr(ctx, c, "value") };
+                                * = fdAppendSlice(ctx, data, cname, cval);
+                                JS_FreeValue(ctx, cval);
+                            }
                         }
                         if (ffEqAsciiIgnoreCase(ctag, "input") || ffEqAsciiIgnoreCase(ctag, "textarea")) {
                             fdAppendDirnameIfPresent(ctx, global, data, c);

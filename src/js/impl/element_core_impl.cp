@@ -826,6 +826,61 @@ fn notifyAttrMutation(ctx: *JSContext, el: JSValue, attr_name_js: JSValue, attr_
     if (jsIsException(r)) clearPendingException(ctx);
     JS_FreeValue(ctx, r);
     JS_FreeValue(ctx, rec);
+    // Sync formAssociatedCallback / formDisabledCallback on form/disabled/id mutations.
+    if (attr_name_js.tag == JS_TAG_STRING) {
+        let an_len: usize = 0;
+        const an_ptr = JS_ToCStringLen2(ctx, &an_len, attr_name_js, 0);
+        if (an_ptr != null) {
+            const an = unsafe { an_ptr.?[0..an_len] };
+            const is_form_attr = std.ascii.eqlIgnoreCase(an, "form");
+            const is_dis_attr = std.ascii.eqlIgnoreCase(an, "disabled");
+            const is_id_attr = std.ascii.eqlIgnoreCase(an, "id");
+            JS_FreeCString(ctx, an_ptr);
+            if (is_form_attr || is_dis_attr || is_id_attr) {
+                const sf = JS_GetPropertyStr(ctx, global, "__capsurf_syncFaceState");
+                if (JS_IsFunction(ctx, sf)) {
+                    let sargs: [1]JSValue = [el];
+                    const sr = unsafe { JS_Call(ctx, sf, global, 1, @ptrCast(&sargs[0])) };
+                    if (jsIsException(sr)) clearPendingException(ctx) else JS_FreeValue(ctx, sr);
+                    if (is_dis_attr || is_id_attr) {
+                        const qsa = JS_GetPropertyStr(ctx, el, "querySelectorAll");
+                        const doc_q = if (is_id_attr) JS_GetPropertyStr(ctx, el, "ownerDocument") else jsUndefined();
+                        const q_root = if (is_id_attr && doc_q.tag == JS_TAG_OBJECT) doc_q else el;
+                        const q_fn = if (is_id_attr && doc_q.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc_q, "querySelectorAll") else qsa;
+                        if (JS_IsFunction(ctx, q_fn)) {
+                            const sel_s = jsNewString(ctx, if (is_id_attr) "[form]" else "*");
+                            let qargs: [1]JSValue = [sel_s];
+                            const nl = unsafe { JS_Call(ctx, q_fn, q_root, 1, @ptrCast(&qargs[0])) };
+                            JS_FreeValue(ctx, sel_s);
+                            if (!jsIsException(nl) && nl.tag == JS_TAG_OBJECT) {
+                                const len_v = JS_GetPropertyStr(ctx, nl, "length");
+                                let nlen: i32 = 0;
+                                * = JS_ToInt32(ctx, &nlen, len_v);
+                                JS_FreeValue(ctx, len_v);
+                                let qi: i32 = 0;
+                                while (qi < nlen && qi < 512) : (qi += 1) {
+                                    const node = JS_GetPropertyUint32(ctx, nl, @as(u32, @intCast(qi)));
+                                    if (node.tag == JS_TAG_OBJECT) {
+                                        let nargs: [1]JSValue = [node];
+                                        const nr = unsafe { JS_Call(ctx, sf, global, 1, @ptrCast(&nargs[0])) };
+                                        if (jsIsException(nr)) clearPendingException(ctx) else JS_FreeValue(ctx, nr);
+                                    }
+                                    JS_FreeValue(ctx, node);
+                                }
+                            } else if (jsIsException(nl)) {
+                                clearPendingException(ctx);
+                            }
+                            JS_FreeValue(ctx, nl);
+                        }
+                        if (is_id_attr && doc_q.tag == JS_TAG_OBJECT) JS_FreeValue(ctx, q_fn);
+                        JS_FreeValue(ctx, doc_q);
+                        JS_FreeValue(ctx, qsa);
+                    }
+                }
+                JS_FreeValue(ctx, sf);
+            }
+        }
+    }
 }
 
 fn notifyCeAttrChanged(ctx: *JSContext, el: JSValue, name_js: JSValue, old_val_js: JSValue, new_val_js: JSValue, ns_js: JSValue) {

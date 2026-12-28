@@ -766,13 +766,24 @@ fn extIsElementCanBeDisabled(ctx: *JSContext, el: JSValue): bool {
 
     let tbuf: [64]u8 = [0; 64];
     const tag = extGetElementLowerTag(ctx, el, tbuf[0..]);
-    return std.mem.eql(u8, tag, "button") ||
+    if (std.mem.eql(u8, tag, "button") ||
         std.mem.eql(u8, tag, "input") ||
         std.mem.eql(u8, tag, "select") ||
         std.mem.eql(u8, tag, "textarea") ||
         std.mem.eql(u8, tag, "fieldset") ||
         std.mem.eql(u8, tag, "optgroup") ||
-        std.mem.eql(u8, tag, "option");
+        std.mem.eql(u8, tag, "option")) return true;
+    if (std.mem.indexOfScalar(u8, tag, '-') != null) {
+        const fv = JS_GetPropertyStr(ctx, el, "_capsurf_is_face");
+        const is_face = JS_ToBool(ctx, fv) > 0;
+        JS_FreeValue(ctx, fv);
+        if (is_face) return true;
+        const fi = JS_GetPropertyStr(ctx, el, "_capsurf_form_internals");
+        const has_fi = fi.tag == JS_TAG_OBJECT;
+        JS_FreeValue(ctx, fi);
+        return has_fi;
+    }
+    return false;
 }
 
 @c fn qjs_is_element_can_be_disabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

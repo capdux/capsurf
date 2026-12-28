@@ -1498,13 +1498,24 @@ fn isElementCanBeDisabledNative(ctx: *JSContext, el: JSValue): bool {
     let buf: [32]u8 = undefined;
     const tag_len = getLowerTag(ctx, el, buf[0..]);
     const tag = buf[0..tag_len];
-    return std.mem.eql(u8, tag, "button") ||
+    if (std.mem.eql(u8, tag, "button") ||
         std.mem.eql(u8, tag, "input") ||
         std.mem.eql(u8, tag, "select") ||
         std.mem.eql(u8, tag, "textarea") ||
         std.mem.eql(u8, tag, "fieldset") ||
         std.mem.eql(u8, tag, "optgroup") ||
-        std.mem.eql(u8, tag, "option");
+        std.mem.eql(u8, tag, "option")) return true;
+    if (std.mem.indexOfScalar(u8, tag, '-') != null) {
+        const fv = JS_GetPropertyStr(ctx, el, "_capsurf_is_face");
+        const is_face = JS_ToBool(ctx, fv) > 0;
+        JS_FreeValue(ctx, fv);
+        if (is_face) return true;
+        const fi = JS_GetPropertyStr(ctx, el, "_capsurf_form_internals");
+        const has_fi = fi.tag == JS_TAG_OBJECT;
+        JS_FreeValue(ctx, fi);
+        return has_fi;
+    }
+    return false;
 }
 
 fn isInFirstLegendOfFieldset(ctx: *JSContext, el: JSValue, fieldset: JSValue): bool {
@@ -1565,7 +1576,8 @@ fn isElementActuallyDisabledNative(ctx: *JSContext, el: JSValue): bool {
     const tag = buf[0..tag_len];
 
     if (std.mem.eql(u8, tag, "button") || std.mem.eql(u8, tag, "input") ||
-        std.mem.eql(u8, tag, "select") || std.mem.eql(u8, tag, "textarea")) {
+        std.mem.eql(u8, tag, "select") || std.mem.eql(u8, tag, "textarea") ||
+        std.mem.indexOfScalar(u8, tag, '-') != null) {
         let cur = JS_GetPropertyStr(ctx, el, "parentNode");
         if (jsIsException(cur)) {
             sdClearExc(ctx);
