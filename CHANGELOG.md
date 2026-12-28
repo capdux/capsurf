@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3256 (2026-12-28) — **`cache-match.https.any.html` `18/25 -> 23/25` (+5 子测试！)**
+- `src/js/impl/wtg/wtg_cache_popup.cp`：`wtgCacheResolveUrl` 剥离 URL `#fragment`；`wtgCacheBuildResponseValue` 对 `status == 0` / `type == "error"` 传 `null` body（不补 `content-type: text/plain;charset=UTF-8`）；`wtgCacheMatch` 读取 `options.ignoreMethod` 并按规范默认仅匹配 `GET`。
+- `src/eval/wpt_native_runner.cp`：`wptRecordParserBlockingLinkUrls` 同步写入 `href_trimmed`。
+- **`service-workers/cache-storage/cache-match.https.any.html`**：`18/25 -> 23/25`（+5，仅余 `ignoreVary` 与跨源 opaque vary 2 项）。
+- 烟测全绿：`cache-api-nested-worker` (`1/1`)、`static-router-cross-origin-navigation` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,864 / 1,939 (96.13%)`** | 子测试 **`8,918 / 9,159` (+5, `97.37%`)** | **`service-workers` `162 / 196 (668/802)`**！
+
 ### Phase 3250–3255 (2026-12-28) — 🏆 **`resource-timing/connection-reuse.html` `2/6 -> 6/6 PASS`！`resource-timing` 达 `76/78 (99.62% 子测试)`！**
 - `src/eval/wpt_native_runner.cp`：`wptNativeSyncXhr` 支持跟随 `301/302/303/307/308` 重定向（最多 20 跳，按规范转换 `POST->GET` 并更新跨源 `Origin`/CORS 检查）。
 - `src/js/impl/performance_impl.cp` + `src/js/impl/xhr_sse_impl.cp`：新增 `recordResourceTimingForWindowTaoStatus` / `recordResourceTimingForWindowTaoStatusRedirect`（304 重验证不误判为内存缓存命中，`transferSize = 300.0`；重定向记录 `redirectStart/End` 且 `entry.name` 保留初始 URL `d.url`）。

@@ -178,6 +178,8 @@ fn wtgCacheResolveUrl(ctx: *JSContext, global: JSValue, req: JSValue): JSValue {
 
     const u_obj = wtgCallNewURL(ctx, global, raw, base_str);
     if (!jsIsException(u_obj)) {
+        const empty_h = jsNewString(ctx, "");
+        * = unsafe { JS_SetPropertyStr(ctx, u_obj, "hash", empty_h) };
         const resolved = unsafe { JS_GetPropertyStr(ctx, u_obj, "href") };
         JS_FreeValue(ctx, u_obj);
         JS_FreeValue(ctx, raw);
@@ -280,10 +282,22 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
     defer JS_FreeValue(ctx, p_status);
     let status_num: i32 = 200;
     * = JS_ToInt32(ctx, &status_num, p_status);
+    const p_type = unsafe { JS_GetPropertyStr(ctx, parsed, "type") };
+    defer JS_FreeValue(ctx, p_type);
+    let is_error_type = false;
+    if (p_type.tag == JS_TAG_STRING) {
+        let tlen: usize = 0;
+        const tptr = JS_ToCStringLen2(ctx, &tlen, p_type, 0);
+        if (tptr != null) {
+            is_error_type = std.mem.eql(u8, unsafe { tptr.?[0..tlen] }, "error");
+            JS_FreeCString(ctx, tptr);
+        }
+    }
+    const is_null_body = (status_num == 0 || status_num == 204 || status_num == 205 || status_num == 304 || is_error_type);
     let decoded_body = jsUndefined();
     defer JS_FreeValue(ctx, decoded_body);
     let has_decoded_body = false;
-    if (status_num != 204 && status_num != 205 && status_num != 304 && p_body_b64.tag == JS_TAG_STRING) {
+    if (!is_null_body && p_body_b64.tag == JS_TAG_STRING) {
         const dec_v = wtgCacheDecodeBase64ToUint8Array(ctx, p_body_b64);
         if (!jsIsUndefined(dec_v) && !jsIsException(dec_v)) {
             decoded_body = dec_v;
@@ -293,7 +307,7 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
             JS_FreeValue(ctx, dec_v);
         }
     }
-    const ctor_body = if (status_num == 204 || status_num == 205 || status_num == 304) jsNull() else if (has_decoded_body) decoded_body else p_body;
+    const ctor_body = if (is_null_body) jsNull() else if (has_decoded_body) decoded_body else p_body;
     let p_st_text = unsafe { JS_GetPropertyStr(ctx, parsed, "statusText") };
     if (p_st_text.tag != JS_TAG_STRING) {
         JS_FreeValue(ctx, p_st_text);
@@ -308,8 +322,6 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
     defer JS_FreeValue(ctx, p_headers);
     const p_redirected = unsafe { JS_GetPropertyStr(ctx, parsed, "redirected") };
     defer JS_FreeValue(ctx, p_redirected);
-    const p_type = unsafe { JS_GetPropertyStr(ctx, parsed, "type") };
-    defer JS_FreeValue(ctx, p_type);
     const p_url = unsafe { JS_GetPropertyStr(ctx, parsed, "url") };
     defer JS_FreeValue(ctx, p_url);
 
@@ -665,6 +677,31 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
     defer JS_FreeValue(ctx, global);
     const mem_caches = unsafe { func_data[0] };
     const req = wtgGetArg(argc, argv, 0);
+    const opts = wtgGetArg(argc, argv, 1);
+
+    let ignore_method = false;
+    if (wtgIsObj(opts)) {
+        const im_v = unsafe { JS_GetPropertyStr(ctx, opts, "ignoreMethod") };
+        ignore_method = jsToBool(ctx, im_v);
+        JS_FreeValue(ctx, im_v);
+    }
+    if (!ignore_method && wtgIsObj(req)) {
+        const mv = unsafe { JS_GetPropertyStr(ctx, req, "method") };
+        if (mv.tag == JS_TAG_STRING) {
+            let mlen: usize = 0;
+            const mptr = JS_ToCStringLen2(ctx, &mlen, mv, 0);
+            if (mptr != null) {
+                const ms = unsafe { mptr.?[0..mlen] };
+                const is_get = std.ascii.eqlIgnoreCase(ms, "GET");
+                JS_FreeCString(ctx, mptr);
+                if (!is_get) {
+                    JS_FreeValue(ctx, mv);
+                    return wtgPromiseResolve(ctx, global, jsUndefined());
+                }
+            }
+        }
+        JS_FreeValue(ctx, mv);
+    }
 
     const origin = wtgCacheOrigin(ctx, global);
     defer JS_FreeValue(ctx, origin);

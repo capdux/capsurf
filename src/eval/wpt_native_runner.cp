@@ -16845,6 +16845,11 @@ fn wptRecordParserBlockingLinkUrls(ctx: *JSContext, doc: *const Document, initia
             @memcpy(key_buf[0..target_url.len], target_url);
             key_buf[target_url.len] = 0;
             * = JS_SetPropertyStr(ctx, pb_map, key_buf[0..target_url.len :0].ptr, jsBool(true));
+            if (href_trimmed.len > 0 && href_trimmed.len < key_buf.len && !std.mem.eql(u8, href_trimmed, target_url)) {
+                @memcpy(key_buf[0..href_trimmed.len], href_trimmed);
+                key_buf[href_trimmed.len] = 0;
+                * = JS_SetPropertyStr(ctx, pb_map, key_buf[0..href_trimmed.len :0].ptr, jsBool(true));
+            }
         }
     }
 }

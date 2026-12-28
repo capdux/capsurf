@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3256 (2026-12-28) — **`cache-match.https.any.html` `18/25 -> 23/25` (+5)**
+- `wtg_cache_popup.cp`：剥离 `#fragment`、`status==0`/`type=="error"` 传 `null` body、`wtgCacheMatch` 校验 `ignoreMethod` 默认 `GET`。
+- **`wpt-tier1` `1,864 / 1,939 (96.13%)`** | 子测试 **`8,918 / 9,159 (97.37%)`**。
+
 ### Phase 3250–3255 (2026-12-28) — **🏆 `connection-reuse.html` `6/6 PASS`！`resource-timing` 子测试达 `99.62%`**
 - `wpt_native_runner.cp` + `performance_impl.cp` + `xhr_sse_impl.cp`：同步 XHR 跟随 301/302/303/307/308、304 重验证 `transferSize=300`、重定向保留初始 URL 并记录 `redirectStart/End`。
 - `cssom_rules_impl.cp` + `xhr_sse_impl.cp`：CSSOM 内部同步 XHR 标 `_capsurf_skip_rt` 跳过重复 `non-blocking` RT 条目（`render-blocking-status-link` 推进至 `stylesheet-head`）。
