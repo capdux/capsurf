@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3156 (2026-12-28) — **SW `<script type="importmap">` `integrity` 打通（`fetch-request-resources` `30/31`）**
+- `wpt_native_runner.cp` + `html_image_iframe_impl.cp` 支持 iframe 内 `<script type="importmap">` 与 `integrity` 映射，`Module Script load` 转绿（`fetch-request-resources` `29/31 -> 30/31`）。
+- 同步合入 `_earlyClientMsgs` 与 `whpWorkerFallbackFetch` 回退链；`wpt-tier1` 子测试 **`8,580 / 9,132 (93.96%)`**。
+
 ### Phase 3151 (2026-12-28) — **🏆 `fetch-request-css-images` `4/4 PASS` + `fetch-request-resources` `29/31`（SW `137/193 = 70.98%`）**
 - `events_core_impl.cp` trusted event listener 间补齐 microtask checkpoint，一次性收官 `fetch-request-css-images.https.html`（4/4）。
 - `fonts_impl.cp` `qjs_fontface_load` 使用 `webidlResolveReceiverRealmWindow` 定位 iframe `owner_win`，解锁 `font_face_test` + `script_integrity_test`（`fetch-request-resources` `21/22 -> 29/31`）。

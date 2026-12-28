@@ -5855,12 +5855,15 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\    }
             \\    if (typeof nativeFetch === "function") {
             \\      var fetchThis = (nativeFetch === globalThis.__capsurf_native_fetch) ? win : globalThis;
+            \\      var scType = sc && sc.getAttribute ? String(sc.getAttribute("type") || "").trim().toLowerCase() : "";
+            \\      var scIsMod = scType === "module";
             \\      var hasCoAttr = sc && sc.hasAttribute && sc.hasAttribute("crossorigin");
             \\      var coRaw = hasCoAttr ? String((sc.getAttribute("crossorigin") !== null && sc.getAttribute("crossorigin") !== undefined) ? sc.getAttribute("crossorigin") : (sc.crossOrigin || "")).trim().toLowerCase() : null;
-            \\      var fMode = (coRaw === null) ? "no-cors" : "cors";
-            \\      var fCreds = (coRaw === null || coRaw === "use-credentials") ? "include" : "same-origin";
+            \\      var fMode = (scIsMod || coRaw !== null) ? "cors" : "no-cors";
+            \\      var fCreds = scIsMod ? ((coRaw === "use-credentials") ? "include" : "same-origin") : ((coRaw === null || coRaw === "use-credentials") ? "include" : "same-origin");
             \\      var fOpts = { _resourceType: "script", mode: fMode, credentials: fCreds };
-            \\      var integ = sc && sc.getAttribute ? String(sc.getAttribute("integrity") || "") : "";
+            \\      var integ = sc ? String((sc.getAttribute && sc.getAttribute("integrity")) || sc.integrity || "") : "";
+            \\      if (!integ && scIsMod && globalThis.__capsurf_importmap_integrity && globalThis.__capsurf_importmap_integrity[resolvedSrc]) integ = String(globalThis.__capsurf_importmap_integrity[resolvedSrc]);
             \\      if (integ.length > 0) fOpts.integrity = integ;
             \\      return nativeFetch.call(fetchThis, resolvedSrc, fOpts).then(function (res) {
             \\        if (!res || (res.type !== "opaque" && !res.ok)) return "";
@@ -5874,6 +5877,13 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\    (function (idx) {
             \\      var sc = scripts[idx];
             \\      var rawType = sc.getAttribute ? String(sc.getAttribute("type") || "").trim().toLowerCase() : "";
+            \\      if (rawType === "importmap") {
+            \\        var imCode = sc.textContent || "";
+            \\        if (imCode.trim() && typeof globalThis.__capsurf_process_importmap === "function") {
+            \\          try { globalThis.__capsurf_process_importmap(imCode, docBase || docUrl); } catch (_eim) {}
+            \\        }
+            \\        return;
+            \\      }
             \\      var isModule = rawType === "module";
             \\      if (rawType && rawType !== "module" && rawType !== "text/javascript" && rawType !== "application/javascript" && rawType !== "application/ecmascript" && rawType !== "text/ecmascript") return;
             \\      var nonce = sc.nonce ? String(sc.nonce) : (sc.getAttribute ? String(sc.getAttribute("nonce") || "") : "");

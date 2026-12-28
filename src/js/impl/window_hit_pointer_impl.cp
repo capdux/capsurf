@@ -3211,6 +3211,7 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
         JS_FreeValue(ctx, source);
         source = gr;
     } else {
+        let got_src = false;
         const fix_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_fixture_fetch") };
         defer JS_FreeValue(ctx, fix_fn);
         if (JS_IsFunction(ctx, fix_fn)) {
@@ -3220,15 +3221,13 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
             JS_FreeValue(ctx, emp);
             if (jsIsException(fx) || jsIsNull(fx) || jsIsUndefined(fx)) {
                 if (jsIsException(fx)) whpClearExc(ctx) else JS_FreeValue(ctx, fx);
-                whpFinishWorker(ctx, wstate, ws);
-                const ev = whpNewEvent(ctx, global, "error");
-                whpDispatchWorkerEvent(ctx, global, ws, ev);
-                JS_FreeValue(ctx, ev);
-                return;
+            } else {
+                JS_FreeValue(ctx, source);
+                source = fx;
+                got_src = true;
             }
-            JS_FreeValue(ctx, source);
-            source = fx;
-        } else {
+        }
+        if (!got_src) {
             const nfix_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_native_load_fixture") };
             defer JS_FreeValue(ctx, nfix_fn);
             if (JS_IsFunction(ctx, nfix_fn)) {
@@ -3236,15 +3235,34 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
                 const nfx = unsafe { JS_Call(ctx, nfix_fn, global, 1, @ptrCast(&fargs[0])) };
                 if (jsIsException(nfx) || jsIsNull(nfx) || jsIsUndefined(nfx)) {
                     if (jsIsException(nfx)) whpClearExc(ctx) else JS_FreeValue(ctx, nfx);
-                    whpFinishWorker(ctx, wstate, ws);
-                    const ev = whpNewEvent(ctx, global, "error");
-                    whpDispatchWorkerEvent(ctx, global, ws, ev);
-                    JS_FreeValue(ctx, ev);
-                    return;
+                } else {
+                    JS_FreeValue(ctx, source);
+                    source = nfx;
+                    got_src = true;
                 }
-                JS_FreeValue(ctx, source);
-                source = nfx;
             }
+        }
+        if (!got_src) {
+            const hg_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_http_get") };
+            defer JS_FreeValue(ctx, hg_fn);
+            if (JS_IsFunction(ctx, hg_fn)) {
+                const gargs: [1]JSValue = [ href_v ];
+                const gr2 = unsafe { JS_Call(ctx, hg_fn, global, 1, @ptrCast(&gargs[0])) };
+                if (jsIsException(gr2) || jsIsNull(gr2) || jsIsUndefined(gr2)) {
+                    if (jsIsException(gr2)) whpClearExc(ctx) else JS_FreeValue(ctx, gr2);
+                } else {
+                    JS_FreeValue(ctx, source);
+                    source = gr2;
+                    got_src = true;
+                }
+            }
+        }
+        if (!got_src) {
+            whpFinishWorker(ctx, wstate, ws);
+            const ev = whpNewEvent(ctx, global, "error");
+            whpDispatchWorkerEvent(ctx, global, ws, ev);
+            JS_FreeValue(ctx, ev);
+            return;
         }
     }
 

@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3156 (2026-12-28) — **SW `<script type="importmap">` `integrity` 全链路打通！`fetch-request-resources.https.html` `29/31 -> 30/31`！**
+- `src/eval/wpt_native_runner.cp`：`wptProcessImportMap` 解析并存储 `obj.integrity` 至 `globalThis.__capsurf_importmap_integrity`；`<script>` fetch 按 `type="module"` 设 `mode: 'cors'` / `credentials: 'same-origin'` 并回退读 `sc.integrity` 与 `importmap.integrity`。
+- `src/js/impl/html_image_iframe_impl.cp`：`iiExecuteIframeInlineScripts` 支持执行 iframe 内 `<script type="importmap">`，`fetchExternalScript` 同步补齐 `scIsMod` 与 `importmap.integrity`。
+- `src/cdp/session_hooks.cp`、`src/js/impl/web_apis_misc_impl.cp`、`src/js/impl/window_hit_pointer_impl.cp`：补齐 `_earlyClientMsgs` 队列与 `qjs_sw_container_set_onmessage` 冲刷、`isModule` fetch 选项、`whpWorkerFallbackFetch` 在 `__capsurf_fixture_fetch` 返回 `null` 时继续回退 `__capsurf_native_load_fixture` / `__capsurf_http_get`。
+- **`service-workers/service-worker/fetch-request-resources.https.html`**：`29/31 -> 30/31`（`Module Script load` 全绿，距满贯仅差最后 1 条！）。
+- `test/stats.db`：`wpt-tier1` **`1,793 / 1,936 (92.61%)`** | 子测试 **`8,580 / 9,132` (+1, 93.96%)** | `service-workers` **137/193 (70.98%, 558/747 = 74.70%)**。
+
 ### Phase 3151 (2026-12-28) — 🏆 **SW `fetch-request-css-images.https.html` `4/4 PASS`！`fetch-request-resources` `21/22 -> 29/31`！`wpt-tier1` `1,793/1,936 (92.61%)`！**
 - `src/js/impl/events_core_impl.cp`：在 `invokePhaseEntry` 中，每次 trusted event listener 执行完毕后执行 microtask checkpoint（`JS_ExecutePendingJob`），对齐 HTML 规范并修复 `MessagePort` 多监听器竞态。
 - `src/js/impl/fonts_impl.cp`：`qjs_fontface_load` 改用 `webidlResolveReceiverRealmWindow(ctx, this_val)` 解析 `FontFace` 所属 iframe window 以正确触发 SW `FetchEvent`（`font_face_test` 与 `script_integrity_test` 全绿）。

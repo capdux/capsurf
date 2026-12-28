@@ -2187,7 +2187,22 @@ fn swGetOrCreateRealmReg(ctx: *JSContext, g: JSValue, owner_win: JSValue, doc_ge
 }
 
 @c fn qjs_sw_container_set_onmessage(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    return swSetEventHandler(ctx, this_val, "_onmessage", "message", argc, argv);
+    const ret = swSetEventHandler(ctx, this_val, "_onmessage", "message", argc, argv);
+    if (!jsIsException(ret)) {
+        const val = wmGetArg(argc, argv, 0);
+        if (JS_IsFunction(ctx, val)) {
+            const g_fl = JS_GetGlobalObject(ctx);
+            const fl_fn = unsafe { JS_GetPropertyStr(ctx, g_fl, "__capsurf_sw_flush_early_msgs") };
+            if (JS_IsFunction(ctx, fl_fn)) {
+                let fargs: [1]JSValue = [this_val];
+                const fr = unsafe { JS_Call(ctx, fl_fn, g_fl, 1, @ptrCast(&fargs[0])) };
+                if (jsIsException(fr)) swClearExc(ctx) else JS_FreeValue(ctx, fr);
+            }
+            JS_FreeValue(ctx, fl_fn);
+            JS_FreeValue(ctx, g_fl);
+        }
+    }
+    return ret;
 }
 
 fn swGetEventHandler(ctx: *JSContext, this_val: JSValue, slot_name: [*:0]const u8): JSValue {

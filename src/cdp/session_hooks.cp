@@ -5941,6 +5941,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "  var _nextCid = 1;\n" ++
     "  var _focusSeq = 0;\n" ++
     "  var _pendingResulting = Object.create(null);\n" ++
+    "  var _earlyClientMsgs = Object.create(null);\n" ++
     "  var _swInstState = Object.create(null);\n" ++
     "  var _swInstWaiters = Object.create(null);\n" ++
     "  var _swActState = Object.create(null);\n" ++
@@ -6233,6 +6234,9 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "          pInfo.id = clientId;\n" ++
     "          return JSON.stringify(pInfo);\n" ++
     "        }\n" ++
+    "      }\n" ++
+    "      if (swOrig === 'null' || _originOf(pendUrl) === swOrig) {\n" ++
+    "        return JSON.stringify({ id: clientId, url: pendUrl, frameType: 'nested', type: 'window', focused: false, visibilityState: 'visible', lifecycleState: 'active' });\n" ++
     "      }\n" ++
     "    }\n" ++
     "    var swMap = g.__capsurf_worker_state && g.__capsurf_worker_state.shared_workers;\n" ++
@@ -6664,6 +6668,12 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        }\n" ++
     "      }\n" ++
     "    }\n" ++
+    "    if (!targetWin && clientId && _pendingResulting[clientId]) {\n" ++
+    "      var eq = _earlyClientMsgs[clientId];\n" ++
+    "      if (!eq) { eq = []; _earlyClientMsgs[clientId] = eq; }\n" ++
+    "      eq.push({ wid: wid, payload: payload, portsJson: portsJson });\n" ++
+    "      return;\n" ++
+    "    }\n" ++
     "    if (targetWin) {\n" ++
     "      var w = targetWin;\n" ++
     "      var navSw = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : null;\n" ++
@@ -6737,6 +6747,35 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      if (typeof g.setTimeout === 'function') g.setTimeout(_deliverSwClientMsg, 0);\n" ++
     "      else _deliverSwClientMsg();\n" ++
     "      return;\n" ++
+    "    }\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_flush_early_msgs = function(navSwObj) {\n" ++
+    "    if (!navSwObj) return;\n" ++
+    "    var wins = _collectWindows(g);\n" ++
+    "    for (var wi = 0; wi < wins.length; wi++) {\n" ++
+    "      var candWin = wins[wi].win;\n" ++
+    "      if (!candWin || !candWin.navigator || candWin.navigator.serviceWorker !== navSwObj) continue;\n" ++
+    "      var cid = String(candWin.__capsurf_sw_client_id || '');\n" ++
+    "      if (!cid) {\n" ++
+    "        var cUrl = String((candWin.location && candWin.location.href) || '').split('#')[0];\n" ++
+    "        var pks = Object.keys(_pendingResulting);\n" ++
+    "        for (var pk = 0; pk < pks.length; pk++) {\n" ++
+    "          var key = pks[pk];\n" ++
+    "          var pu = String(_pendingResulting[key] || '').split('#')[0];\n" ++
+    "          if (pu && cUrl && pu === cUrl) {\n" ++
+    "            candWin.__capsurf_sw_client_id = key;\n" ++
+    "            cid = key;\n" ++
+    "            break;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      if (!cid || !_earlyClientMsgs[cid] || _earlyClientMsgs[cid].length === 0) continue;\n" ++
+    "      var q = _earlyClientMsgs[cid];\n" ++
+    "      delete _earlyClientMsgs[cid];\n" ++
+    "      for (var qi = 0; qi < q.length; qi++) {\n" ++
+    "        var m = q[qi];\n" ++
+    "        g.__capsurf_sw_host_client_post_message(m.wid, cid, m.payload, m.portsJson);\n" ++
+    "      }\n" ++
     "    }\n" ++
     "  };\n" ++
     "  g.__capsurf_sw_host_get_reg_workers = function(wid) {\n" ++
@@ -9881,8 +9920,19 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "        }\n" ++
     "      }\n" ++
     "      if (absUrl.indexOf('data:') !== 0 && absUrl.indexOf('/__fixtures/') === -1 && typeof g.__capsurf_eval_module_script === 'function') {\n" ++
-    "        if (typeof g.__capsurf_should_intercept_fetch === 'function' && g.__capsurf_should_intercept_fetch(absUrl, 'Script') && typeof g.fetch === 'function') {\n" ++
-    "          g.fetch(absUrl, { _resourceType: 'script' }).then(function(res) {\n" ++
+    "        var ownerWinMod = (node.ownerDocument && node.ownerDocument.defaultView) ? node.ownerDocument.defaultView : g;\n" ++
+    "        var swCtrlWidMod = 0;\n" ++
+    "        try {\n" ++
+    "          if (ownerWinMod && ownerWinMod.__capsurf_sw_controller_wid > 0) swCtrlWidMod = ownerWinMod.__capsurf_sw_controller_wid;\n" ++
+    "          else if (ownerWinMod && ownerWinMod.navigator && ownerWinMod.navigator.serviceWorker && ownerWinMod.navigator.serviceWorker.controller && ownerWinMod.navigator.serviceWorker.controller._sw_worker_id > 0) swCtrlWidMod = ownerWinMod.navigator.serviceWorker.controller._sw_worker_id;\n" ++
+    "          else if (typeof g.__capsurf_sw_find_controller_for_url === 'function') swCtrlWidMod = g.__capsurf_sw_find_controller_for_url(docBase || absUrl) || 0;\n" ++
+    "        } catch (e) {}\n" ++
+    "        if ((swCtrlWidMod > 0 || (typeof g.__capsurf_should_intercept_fetch === 'function' && g.__capsurf_should_intercept_fetch(absUrl, 'Script'))) && typeof g.fetch === 'function') {\n" ++
+    "          var coRawMod = hasCrossOrigin ? String((node.getAttribute && node.getAttribute('crossorigin') !== null && node.getAttribute('crossorigin') !== undefined) ? node.getAttribute('crossorigin') : (node.crossOrigin || '')).trim().toLowerCase() : null;\n" ++
+    "          var fetchCredsMod = (coRawMod === 'use-credentials') ? 'include' : 'same-origin';\n" ++
+    "          var fetchOptsMod = { _resourceType: 'script', mode: 'cors', credentials: fetchCredsMod };\n" ++
+    "          if (integrityAttr.length > 0) fetchOptsMod.integrity = integrityAttr;\n" ++
+    "          g.fetch.call(ownerWinMod, absUrl, fetchOptsMod).then(function(res) {\n" ++
     "            if (!res || !res.ok) { fireScriptEvent(node, 'error'); return; }\n" ++
     "            return res.text().then(function(code) {\n" ++
     "              var errM = g.__capsurf_eval_module_script(String(code), absUrl);\n" ++
