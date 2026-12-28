@@ -9906,7 +9906,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    var nativeFetch = globalThis.__capsurf_native_fetch || (typeof fetch === "function" ? fetch : null);
             \\    if (typeof nativeFetch === "function") {
             \\      var _navTag = String(iframeEl.tagName || "").toUpperCase();
-            \\      var fetchInit = { _resourceType: (_navTag === "IFRAME") ? "iframe" : "document", _isNavigation: true, credentials: "include" };
+            \\      var fetchInit = { _resourceType: (_navTag === "IFRAME") ? "iframe" : "document", _isNavigation: true, credentials: "include", redirect: "manual" };
             \\      var _navOwnerWin = iframeEl.ownerDocument && iframeEl.ownerDocument.defaultView;
             \\      if (_navTag === "EMBED" || _navTag === "OBJECT" || (_navOwnerWin && _navOwnerWin.isSecureContext === false) || (typeof globalThis.isSecureContext === "boolean" && !globalThis.isSecureContext)) fetchInit._bypassServiceWorker = true;
             \\      if (navOpts && navOpts.method) fetchInit.method = navOpts.method;

@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3316 (2026-12-28) — **🏆 `referrer-policy-header` `3/3 PASS`！`wpt-tier1` `97.63%` / 子测 `99.10%`！**
+- `html_image_iframe_impl.cp`：`fetchInit` 补 `redirect: "manual"`；`session_hooks.cp`：Worker `Request.referrerPolicy` 默认改为 `''` -> `referrer-policy-header.https.html` `3/3 PASS`！
+- 烟测全绿（`26/26`、`9/9`、`16/16`、`2/2`），剩 **42** 真实文件！
+
 ### Phase 3315 (2026-12-28) — **`fetch-request-resources` `31/32 -> 32/33`（补注册 `__capsurf_eval_module_script`）**
 - `session_hooks.cp`：`registerWorkerHooksOnly` 注册 `__capsurf_eval_module_script`，消除 WPT iframe 内联 ES module `SyntaxError` -> `32/33`，烟测 `16/16`、`18/18` 全绿。
 

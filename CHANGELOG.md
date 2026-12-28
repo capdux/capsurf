@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3316 (2026-12-28) — **🏆 `service-workers/service-worker/referrer-policy-header.https.html` `0/3 -> 3/3 PASS`！`wpt-tier1` 达 `1,893 / 1,939 (97.63%)`！**
+- `src/js/impl/html_image_iframe_impl.cp`：iframe 导航 `fetchInit` 补齐 `redirect: "manual"`，激活 `processNavRes` 的 `opaqueredirect` 重定向循环与 `navActiveRefPolicy` 裁剪（不再误触发 reject 回退裸 HTTP）。
+- `src/cdp/session_hooks.cp`：Worker `g.Request` 构造函数的 `referrerPolicy` 默认值按 Fetch 规范修正为 `''`，使未显式指定时正确继承 SW 响应头 `Referrer-Policy: origin`。
+- **🏆 `service-workers/service-worker/referrer-policy-header.https.html`**：`0/3 -> 3/3 PASS`（**+3**）。
+- 烟测全绿：`redirected-response` (`26/26`)、`static-router-main-resource` (`9/9`)、`worker-interception` (`16/16`)、`http-to-https-redirect-and-register` (`2/2`)。
+- `test/stats.db`：**`wpt-tier1` `1,893 / 1,939 (97.63%)`** | 子测试 **`9,075 / 9,157` (+3, `99.10%`!!)** | 剩 **46** 文件（含 4 过期路径 = **42** 真实文件）！
+
 ### Phase 3315 (2026-12-28) — **`fetch-request-resources.https.html` 推进 `31/32 -> 32/33`（`__capsurf_eval_module_script` 注册补齐）**
 - `src/cdp/session_hooks.cp`：`registerWorkerHooksOnly` 补注册 `__capsurf_eval_module_script`（此前仅 CDP 路径注册，导致 WPT iframe 内联 `<script type="module">` 回退 `(0, eval)(code)` 报 `SyntaxError: Unexpected string`）。
 - **`service-workers/service-worker/fetch-request-resources.https.html`**：`31/32 -> 32/33`（**+1**，通过 `import_module_integrity_test` 并推进至下一动态子测试）。
