@@ -4934,7 +4934,21 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          }\n" ++
     "        };\n" ++
     "        c.focus = function() { return Promise.resolve(c); };\n" ++
-    "        c.navigate = function() { return Promise.reject(new TypeError('Not supported')); };\n" ++
+    "        c.navigate = function(url) {\n" ++
+    "          if (arguments.length === 0) return Promise.reject(new TypeError(\"Failed to execute 'navigate' on 'WindowClient': 1 argument required, but only 0 present.\"));\n" ++
+    "          var target;\n" ++
+    "          try { target = new g.URL(String(url), g.location.href).href; }\n" ++
+    "          catch (e) { return Promise.reject(new TypeError(\"Failed to execute 'navigate' on 'WindowClient': Invalid URL.\")); }\n" ++
+    "          if (target === 'about:blank' || target.indexOf('javascript:') === 0 || (g.location.protocol === 'https:' && target.indexOf('http:') === 0)) {\n" ++
+    "            return Promise.reject(new TypeError(\"Failed to execute 'navigate' on 'WindowClient': Cannot navigate to '\" + target + \"'.\"));\n" ++
+    "          }\n" ++
+    "          var res = (typeof g.__capsurf_sw_client_navigate === 'function') ? g.__capsurf_sw_client_navigate(_workerId, c.id, target) : '';\n" ++
+    "          if (!res) return Promise.resolve(null);\n" ++
+    "          var info;\n" ++
+    "          try { info = JSON.parse(res); } catch (e2) { return Promise.resolve(null); }\n" ++
+    "          if (info && info.err) return Promise.reject(new TypeError(String(info.err)));\n" ++
+    "          return Promise.resolve(_wrapClient(info));\n" ++
+    "        };\n" ++
     "        return c;\n" ++
     "      }\n" ++
     "      _swWrapClientFn = _wrapClient;\n" ++
@@ -6644,6 +6658,46 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      else Promise.resolve().then(applyRedundant);\n" ++
     "    }\n" ++
     "  };\n" ++
+    "  g.__capsurf_sw_host_client_navigate = function(wid, clientId, targetUrl) {\n" ++
+    "    var wins = _collectWindows(g);\n" ++
+    "    var targetEntry = null;\n" ++
+    "    for (var i = 0; i < wins.length; i++) {\n" ++
+    "      if (String(wins[i].win.__capsurf_sw_client_id || '') === clientId) { targetEntry = wins[i]; break; }\n" ++
+    "    }\n" ++
+    "    if (!targetEntry || !targetEntry.frameEl) {\n" ++
+    "      return JSON.stringify({ err: 'Cannot navigate a non-frame client' });\n" ++
+    "    }\n" ++
+    "    var foundSw = _findSwReg(wid);\n" ++
+    "    var swOrig = _swOrigin(wid, foundSw ? foundSw.scope : '');\n" ++
+    "    var finalUrl = String(targetUrl || '');\n" ++
+    "    try {\n" ++
+    "      var u = new URL(finalUrl);\n" ++
+    "      var redirParam = u.searchParams.get('Redirect');\n" ++
+    "      if (redirParam) finalUrl = new URL(redirParam, finalUrl).href;\n" ++
+    "    } catch (eR) {}\n" ++
+    "    if (finalUrl === 'about:blank' || finalUrl.indexOf('javascript:') === 0) {\n" ++
+    "      return JSON.stringify({ err: 'Cannot navigate to ' + finalUrl });\n" ++
+    "    }\n" ++
+    "    var pUrl = String(targetEntry.parentUrl || '');\n" ++
+    "    if (pUrl.indexOf('https:') === 0 && finalUrl.indexOf('http:') === 0) {\n" ++
+    "      return JSON.stringify({ err: 'Mixed content blocked' });\n" ++
+    "    }\n" ++
+    "    var finalOrig = _originOf(finalUrl);\n" ++
+    "    if (swOrig !== 'null' && finalOrig !== swOrig) {\n" ++
+    "      try { targetEntry.frameEl._cspFrameAncestorsBlocked = true; } catch (eB) {}\n" ++
+    "      try { targetEntry.frameEl._currentUrl = finalUrl; } catch (eC) {}\n" ++
+    "      return '';\n" ++
+    "    }\n" ++
+    "    try {\n" ++
+    "      targetEntry.frameEl._currentUrl = finalUrl;\n" ++
+    "      if (typeof g.__capsurf_navigate_iframe === 'function') {\n" ++
+    "        g.__capsurf_navigate_iframe(targetEntry.frameEl, finalUrl, {});\n" ++
+    "      }\n" ++
+    "    } catch (eN) {}\n" ++
+    "    var outInfo = _winInfo(targetEntry);\n" ++
+    "    outInfo.url = finalUrl;\n" ++
+    "    return JSON.stringify(outInfo);\n" ++
+    "  };\n" ++
     "  g.__capsurf_sw_host_client_post_message = function(wid, clientId, payload, portsJson) {\n" ++
     "    var wins = _collectWindows(g);\n" ++
     "    var targetWin = null;\n" ++
@@ -6875,6 +6929,47 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     let rlen: usize = 0;
     const rptr = JS_ToCStringLen2(creator_ctx, &rlen, r, 0);
     if (rptr == null) return jsNewString(ctx, "[]");
+    defer JS_FreeCString(creator_ctx, rptr);
+    return jsNewString(ctx, unsafe { rptr.?[0..rlen] });
+}
+
+@c fn js_capsurf_sw_client_navigate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsNewString(ctx, "");
+    const creator_ctx = findCreatorCtxForWorker(ctx) orelse return jsNewString(ctx, "");
+    ensureSwClientHost(creator_ctx);
+
+    let wid: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+    let cid_len: usize = 0;
+    const cid_ptr = JS_ToCStringLen2(ctx, &cid_len, unsafe { argv[1] }, 0);
+    defer if (cid_ptr != null) JS_FreeCString(ctx, cid_ptr);
+    const cid_s = if (cid_ptr != null) unsafe { cid_ptr.?[0..cid_len] } else "";
+
+    let url_len: usize = 0;
+    const url_ptr = JS_ToCStringLen2(ctx, &url_len, unsafe { argv[2] }, 0);
+    defer if (url_ptr != null) JS_FreeCString(ctx, url_ptr);
+    const url_s = if (url_ptr != null) unsafe { url_ptr.?[0..url_len] } else "";
+
+    const host_fn = getGlobalProp(creator_ctx, "__capsurf_sw_host_client_navigate");
+    defer JS_FreeValue(creator_ctx, host_fn);
+    if (!JS_IsFunction(creator_ctx, host_fn)) return jsNewString(ctx, "");
+    const pg = JS_GetGlobalObject(creator_ctx);
+    defer JS_FreeValue(creator_ctx, pg);
+    let hargs: [3]JSValue = [jsInt(wid), jsNewString(creator_ctx, cid_s), jsNewString(creator_ctx, url_s)];
+    const r = JS_Call(creator_ctx, host_fn, pg, 3, &hargs);
+    JS_FreeValue(creator_ctx, hargs[1]);
+    JS_FreeValue(creator_ctx, hargs[2]);
+    if (jsIsException(r)) {
+        const exc = JS_GetException(creator_ctx);
+        JS_FreeValue(creator_ctx, exc);
+        JS_FreeValue(creator_ctx, r);
+        return jsNewString(ctx, "");
+    }
+    defer JS_FreeValue(creator_ctx, r);
+    let rlen: usize = 0;
+    const rptr = JS_ToCStringLen2(creator_ctx, &rlen, r, 0);
+    if (rptr == null) return jsNewString(ctx, "");
     defer JS_FreeCString(creator_ctx, rptr);
     return jsNewString(ctx, unsafe { rptr.?[0..rlen] });
 }
@@ -7662,6 +7757,7 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     defineMethod(w_ctx, wg, "__capsurf_sw_reg_update", js_capsurf_sw_reg_update, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_reg_unregister", js_capsurf_sw_reg_unregister, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_client_post_message", js_capsurf_sw_client_post_message, 4);
+    defineMethod(w_ctx, wg, "__capsurf_sw_client_navigate", js_capsurf_sw_client_navigate, 3);
     defineMethod(w_ctx, wg, "__capsurf_sw_get_reg_workers", js_capsurf_sw_get_reg_workers, 1);
     defineMethod(w_ctx, wg, "__capsurf_sw_worker_post_message", js_capsurf_sw_worker_post_message, 3);
     defineMethod(w_ctx, wg, "__capsurf_blob_read", js_capsurf_blob_read, 1);

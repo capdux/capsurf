@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3166 (2026-12-28) — 🏆 **SW `client-navigate.https.html` 一次 `10/10 PASS`！`wpt-tier1` 达 `1,799/1,937`（距 `1,800` 仅差 1 文件）！**
+- `src/cdp/session_hooks.cp`：实现 `WindowClient.prototype.navigate(url)` 全链路（`js_capsurf_sw_client_navigate` + `g.__capsurf_sw_host_client_navigate` + Worker `c.navigate`），支持同源 `WindowClient` 导航、跨源/重定向返回 `null` 并触发 `SecurityError`、非法 URL 与 mixed-content 拒绝 `TypeError`。
+- **`service-workers/service-worker/client-navigate.https.html`**：`4/10 -> 10/10 PASS`（887ms，+6 子测！）！
+- 2/2 SW 兄弟回归全绿（`clients-get-cross-origin` **1/1**、`postmessage` **5/5**）。
+- `test/stats.db`：`wpt-tier1` **`1,799 / 1,937 (92.88%)`** | 子测试 **`8,635 / 9,133` (+6, 94.55%)** | `service-workers` **138/193 (71.50%, 564/747 = 75.50%)**。
+
 ### Phase 3165 (2026-12-28) — 🏆 **`custom-elements/form-associated/form-disabled-callback.html` `10/10 PASS`！CE 突破 `93.0%` (`150/161`)！`wpt-tier1` `1,798/1,937`！**
 - `src/js/impl/node_core_impl.cp` & `src/js/impl/node_dom_core_impl.cp`：在非连接子树插入/移除时补调 `__capsurf_syncFaceState(child)`（修复 `<fieldset>` 内断开子树联动）。
 - `src/eval/wpt_native_runner.cp`：parser 建元素挂树并触发 `connectedCallback` 后补调 `__capsurf_syncFaceState`（`form-associated-callback` `Associate by parser` 已触发 `formAssociatedCallback(form1)`！）。

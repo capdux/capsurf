@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3166 (2026-12-28) — **🏆 `client-navigate.https.html` 一次 `10/10 PASS`（SW `138/193 = 71.50%`, `wpt-tier1` `1,799/1,937`）**
+- `session_hooks.cp` 实现 `WindowClient.prototype.navigate(url)` + `js_capsurf_sw_client_navigate` + `g.__capsurf_sw_host_client_navigate`（含跨源/重定向返回 `null` 与 `SecurityError` 隔离）。
+- **`service-workers` 子测破 `75.5%` (`564/747`)**，**`wpt-tier1` 距 `1,800` PASS 仅差 `1` 文件！**
+
 ### Phase 3165 (2026-12-28) — **🏆 `form-disabled-callback` `10/10 PASS`（CE `150/161 = 93.17%`, `wpt-tier1` `1,798/1,937`）**
 - `node_core_impl.cp` + `node_dom_core_impl.cp` 补齐断开子树 `__capsurf_syncFaceState`，`wpt_native_runner.cp` parser 挂树后补调 `__capsurf_syncFaceState`，`window_hit_pointer_impl.cp` 补传 Worker SW fetch 第 6 参 `opts_json`。
 - **`form-disabled-callback.html` `10/10 PASS`**；`wpt-tier1` 距 **`1,800` PASS** 仅差 **2** 文件！
