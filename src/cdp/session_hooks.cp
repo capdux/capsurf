@@ -8415,32 +8415,56 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
 }
 
 const MAX_SW_PULL_CBS: usize = 64;
+@tls let g_sw_pull_next_gid: i32 = 1;
+@tls let g_sw_pull_cb_gids: [MAX_SW_PULL_CBS]i32 = [0; MAX_SW_PULL_CBS];
 @tls let g_sw_pull_cb_ids: [MAX_SW_PULL_CBS]i32 = [0; MAX_SW_PULL_CBS];
+@tls let g_sw_pull_cb_wids: [MAX_SW_PULL_CBS]i32 = [0; MAX_SW_PULL_CBS];
+@tls let g_sw_pull_cb_sids: [MAX_SW_PULL_CBS]i32 = [0; MAX_SW_PULL_CBS];
 @tls let g_sw_pull_cb_ctxs: [MAX_SW_PULL_CBS](*JSContext)? = [null; MAX_SW_PULL_CBS];
+@tls let g_sw_pull_cb_has_fn: [MAX_SW_PULL_CBS]bool = [false; MAX_SW_PULL_CBS];
+@tls let g_sw_pull_cb_fns: [MAX_SW_PULL_CBS]JSValue = std.mem.zeroes([MAX_SW_PULL_CBS]JSValue);
 
 @c fn js_capsurf_sw_stream_pull_reply(w_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsUndefined();
-    let cb_id: i32 = 0;
-    * = JS_ToInt32(w_ctx, &cb_id, unsafe { argv[0] });
-    if (cb_id <= 0) return jsUndefined();
+    let g_cb_id: i32 = 0;
+    * = JS_ToInt32(w_ctx, &g_cb_id, unsafe { argv[0] });
+    if (g_cb_id <= 0) return jsUndefined();
     let host_ctx_opt: (*JSContext)? = null;
+    let local_cb_id: i32 = 0;
+    let has_direct_fn = false;
+    let direct_fn = jsUndefined();
     let i: usize = 0;
     while (i < MAX_SW_PULL_CBS) : (i += 1) {
-        if (g_sw_pull_cb_ids[i] == cb_id) {
+        if (g_sw_pull_cb_gids[i] == g_cb_id) {
             host_ctx_opt = g_sw_pull_cb_ctxs[i];
+            local_cb_id = g_sw_pull_cb_ids[i];
+            if (g_sw_pull_cb_has_fn[i]) {
+                has_direct_fn = true;
+                direct_fn = g_sw_pull_cb_fns[i];
+                g_sw_pull_cb_has_fn[i] = false;
+                g_sw_pull_cb_fns[i] = jsUndefined();
+            }
+            g_sw_pull_cb_gids[i] = 0;
             g_sw_pull_cb_ids[i] = 0;
+            g_sw_pull_cb_wids[i] = 0;
+            g_sw_pull_cb_sids[i] = 0;
             g_sw_pull_cb_ctxs[i] = null;
             break;
         }
     }
-    if (host_ctx_opt == null) return jsUndefined();
+    if (host_ctx_opt == null) {
+        return jsUndefined();
+    }
     const host_ctx = host_ctx_opt.?;
     let jlen: usize = 0;
     const jptr = JS_ToCStringLen2(w_ctx, &jlen, unsafe { argv[1] }, 0);
-    if (jptr == null) return jsUndefined();
+    if (jptr == null) {
+        if (has_direct_fn) JS_FreeValue(host_ctx, direct_fn);
+        return jsUndefined();
+    }
     defer JS_FreeCString(w_ctx, jptr);
-    const deliver_fn = getGlobalProp(host_ctx, "__capsurf_sw_stream_deliver");
+    const deliver_fn = if (has_direct_fn) direct_fn else getGlobalProp(host_ctx, "__capsurf_sw_stream_deliver");
     if (!JS_IsFunction(host_ctx, deliver_fn)) {
         JS_FreeValue(host_ctx, deliver_fn);
         return jsUndefined();
@@ -8449,7 +8473,7 @@ const MAX_SW_PULL_CBS: usize = 64;
     const hg = JS_GetGlobalObject(host_ctx);
     defer JS_FreeValue(host_ctx, hg);
     const j_val = jsNewString(host_ctx, unsafe { jptr.?[0..jlen] });
-    let dargs: [2]JSValue = [jsInt(cb_id), j_val];
+    let dargs: [2]JSValue = [jsInt(local_cb_id), j_val];
     const res = JS_Call(host_ctx, deliver_fn, hg, 2, &dargs);
     JS_FreeValue(host_ctx, j_val);
     if (jsIsException(res)) {
@@ -8476,10 +8500,23 @@ const MAX_SW_PULL_CBS: usize = 64;
     let i: usize = 0;
     let slot_idx: usize = 0;
     let placed = false;
+    let g_cb_id: i32 = g_sw_pull_next_gid;
+    g_sw_pull_next_gid += 1;
+    if (g_sw_pull_next_gid <= 0) g_sw_pull_next_gid = 1;
     while (i < MAX_SW_PULL_CBS) : (i += 1) {
-        if (g_sw_pull_cb_ids[i] == 0) {
+        if (g_sw_pull_cb_gids[i] == 0) {
+            g_sw_pull_cb_gids[i] = g_cb_id;
             g_sw_pull_cb_ids[i] = cb_id;
+            g_sw_pull_cb_wids[i] = wid;
+            g_sw_pull_cb_sids[i] = sid;
             g_sw_pull_cb_ctxs[i] = ctx;
+            if (argc >= 4 && JS_IsFunction(ctx, unsafe { argv[3] })) {
+                g_sw_pull_cb_has_fn[i] = true;
+                g_sw_pull_cb_fns[i] = JS_DupValue(ctx, unsafe { argv[3] });
+            } else {
+                g_sw_pull_cb_has_fn[i] = false;
+                g_sw_pull_cb_fns[i] = jsUndefined();
+            }
             slot_idx = i;
             placed = true;
             break;
@@ -8488,7 +8525,15 @@ const MAX_SW_PULL_CBS: usize = 64;
     if (!placed) return jsUndefined();
     const pull_fn = getGlobalProp(w_ctx, "__capsurf_sw_stream_pull_impl");
     if (!JS_IsFunction(w_ctx, pull_fn)) {
+        if (g_sw_pull_cb_has_fn[slot_idx]) {
+            JS_FreeValue(ctx, g_sw_pull_cb_fns[slot_idx]);
+            g_sw_pull_cb_has_fn[slot_idx] = false;
+            g_sw_pull_cb_fns[slot_idx] = jsUndefined();
+        }
+        g_sw_pull_cb_gids[slot_idx] = 0;
         g_sw_pull_cb_ids[slot_idx] = 0;
+        g_sw_pull_cb_wids[slot_idx] = 0;
+        g_sw_pull_cb_sids[slot_idx] = 0;
         g_sw_pull_cb_ctxs[slot_idx] = null;
         JS_FreeValue(w_ctx, pull_fn);
         return jsUndefined();
@@ -8496,13 +8541,19 @@ const MAX_SW_PULL_CBS: usize = 64;
     defer JS_FreeValue(w_ctx, pull_fn);
     const wg = JS_GetGlobalObject(w_ctx);
     defer JS_FreeValue(w_ctx, wg);
-    let pargs: [2]JSValue = [jsInt(sid), jsInt(cb_id)];
+    const rpl_chk = unsafe { JS_GetPropertyStr(w_ctx, wg, "__capsurf_sw_stream_pull_reply") };
+    if (!JS_IsFunction(w_ctx, rpl_chk)) {
+        defineMethod(w_ctx, wg, "__capsurf_sw_stream_pull_reply", js_capsurf_sw_stream_pull_reply, 2);
+    }
+    JS_FreeValue(w_ctx, rpl_chk);
+    let pargs: [2]JSValue = [jsInt(sid), jsInt(g_cb_id)];
     const res = JS_Call(w_ctx, pull_fn, wg, 2, &pargs);
     if (jsIsException(res)) {
         JS_FreeValue(w_ctx, JS_GetException(w_ctx));
     } else {
         JS_FreeValue(w_ctx, res);
     }
+    drainWorkerJobs(w_ctx);
     return jsUndefined();
 }
 
@@ -8514,6 +8565,23 @@ const MAX_SW_PULL_CBS: usize = 64;
     * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
     * = JS_ToInt32(ctx, &sid, unsafe { argv[1] });
     if (wid <= 0 || sid <= 0) return jsUndefined();
+    let ci: usize = 0;
+    while (ci < MAX_SW_PULL_CBS) : (ci += 1) {
+        if (g_sw_pull_cb_wids[ci] == wid && g_sw_pull_cb_sids[ci] == sid) {
+            if (g_sw_pull_cb_has_fn[ci]) {
+                if (c_ctx := g_sw_pull_cb_ctxs[ci]) {
+                    JS_FreeValue(c_ctx, g_sw_pull_cb_fns[ci]);
+                }
+                g_sw_pull_cb_has_fn[ci] = false;
+                g_sw_pull_cb_fns[ci] = jsUndefined();
+            }
+            g_sw_pull_cb_gids[ci] = 0;
+            g_sw_pull_cb_ids[ci] = 0;
+            g_sw_pull_cb_wids[ci] = 0;
+            g_sw_pull_cb_sids[ci] = 0;
+            g_sw_pull_cb_ctxs[ci] = null;
+        }
+    }
     const w_ctx_opt = getWorkerJsContext(@as(u32, @intCast(wid)));
     if (w_ctx_opt == null) return jsUndefined();
     const w_ctx = w_ctx_opt.?;
@@ -8544,6 +8612,7 @@ const MAX_SW_PULL_CBS: usize = 64;
     } else {
         JS_FreeValue(w_ctx, res);
     }
+    drainWorkerJobs(w_ctx);
     return jsUndefined();
 }
 

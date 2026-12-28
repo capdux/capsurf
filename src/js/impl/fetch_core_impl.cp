@@ -174,6 +174,8 @@ pub struct FetchAsyncState {
     sw_cross_origin: bool,
     start_mono_ns: u64,
     sw_wid: i32,
+    sw_stream_id: i32,
+    sw_stream_wid: i32,
     sw_host_ctx: (*JSContext)?,
     sw_ctrl_win: JSValue,
     sw_url: []u8,
@@ -2434,6 +2436,26 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
     let st = unsafe { @as(*FetchAsyncState, @ptrCast(ptr.?)) };
     if (!st.settled) {
         fcRejectFetchState(ctx, st, fcMakeAbortReason(ctx, st.extra_val));
+    } else if (st.sw_stream_id > 0 && st.sw_stream_wid > 0) {
+        const sid = st.sw_stream_id;
+        const wid = st.sw_stream_wid;
+        st.sw_stream_id = 0;
+        st.sw_stream_wid = 0;
+        const c_ctx = st.sw_host_ctx ?? ctx;
+        const global = JS_GetGlobalObject(c_ctx);
+        const cancel_fn = unsafe { JS_GetPropertyStr(c_ctx, global, "__capsurf_sw_stream_cancel") };
+        if (JS_IsFunction(c_ctx, cancel_fn)) {
+            let cargs: [3]JSValue = [jsInt(wid), jsInt(sid), jsNewString(c_ctx, "AbortError")];
+            const cr = unsafe { JS_Call(c_ctx, cancel_fn, global, 3, @ptrCast(&cargs[0])) };
+            JS_FreeValue(c_ctx, cargs[2]);
+            if (jsIsException(cr)) {
+                JS_FreeValue(c_ctx, JS_GetException(c_ctx));
+            } else {
+                JS_FreeValue(c_ctx, cr);
+            }
+        }
+        JS_FreeValue(c_ctx, cancel_fn);
+        JS_FreeValue(c_ctx, global);
     }
     return jsUndefined();
 }
@@ -2698,8 +2720,106 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                         const is_sw_null_body = is_sw_opaque_redirect || status_num == 204.0 || status_num == 205.0 || status_num == 304.0;
                         let body_arg = if (is_sw_null_body || jsIsUndefined(body_v)) jsNull() else body_v;
                         let owns_body_arg = false;
+                        if (!is_sw_null_body) {
+                            const sw_sid_v = unsafe { JS_GetPropertyStr(ctx, res, "swStreamId") };
+                            let sw_sid: i32 = 0;
+                            if (!jsIsException(sw_sid_v) && !jsIsUndefined(sw_sid_v) && !jsIsNull(sw_sid_v)) {
+                                let sid_f: f64 = 0.0;
+                                if (unsafe { JS_ToFloat64(ctx, &sid_f, sw_sid_v) } == 0 && sid_f > 0.0 && sid_f < 2147483647.0) {
+                                    sw_sid = @as(i32, @intFromFloat(sid_f));
+                                }
+                            }
+                            if (jsIsException(sw_sid_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, sw_sid_v);
+                            if (sw_sid > 0) {
+                                let sw_swid: i32 = st.sw_wid;
+                                const sw_swid_v = unsafe { JS_GetPropertyStr(ctx, res, "swStreamWid") };
+                                if (!jsIsException(sw_swid_v) && !jsIsUndefined(sw_swid_v) && !jsIsNull(sw_swid_v)) {
+                                    let swid_f: f64 = 0.0;
+                                    if (unsafe { JS_ToFloat64(ctx, &swid_f, sw_swid_v) } == 0 && swid_f > 0.0 && swid_f < 2147483647.0) {
+                                        sw_swid = @as(i32, @intFromFloat(swid_f));
+                                    }
+                                }
+                                if (jsIsException(sw_swid_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, sw_swid_v);
+                                st.sw_stream_id = sw_sid;
+                                st.sw_stream_wid = sw_swid;
+                                if (host_ctx := st.sw_host_ctx) {
+                                    if (host_ctx != ctx) {
+                                        const hg = JS_GetGlobalObject(host_ctx);
+                                        const cg = JS_GetGlobalObject(ctx);
+                                        const p_fn = unsafe { JS_GetPropertyStr(host_ctx, hg, "__capsurf_sw_stream_pull") };
+                                        if (JS_IsFunction(host_ctx, p_fn)) {
+                                            unsafe { * = JS_SetPropertyStr(ctx, cg, "__capsurf_sw_stream_pull", JS_DupValue(ctx, p_fn)); }
+                                        }
+                                        JS_FreeValue(host_ctx, p_fn);
+                                        const c_fn = unsafe { JS_GetPropertyStr(host_ctx, hg, "__capsurf_sw_stream_cancel") };
+                                        if (JS_IsFunction(host_ctx, c_fn)) {
+                                            unsafe { * = JS_SetPropertyStr(ctx, cg, "__capsurf_sw_stream_cancel", JS_DupValue(ctx, c_fn)); }
+                                        }
+                                        JS_FreeValue(host_ctx, c_fn);
+                                        JS_FreeValue(ctx, cg);
+                                        JS_FreeValue(host_ctx, hg);
+                                    }
+                                }
+                                const mk_bridge_src =
+                                    "(function(wid,sid){" ++
+                                    "var g=globalThis;" ++
+                                    "if(typeof ReadableStream!=='function')return null;" ++
+                                    "if(!g.__capsurf_sw_stream_cbs){g.__capsurf_sw_stream_cbs=new Map();g.__capsurf_sw_stream_next_cb_id=1;}" ++
+                                    "if(typeof g.__capsurf_sw_stream_deliver!=='function'){" ++
+                                    "g.__capsurf_sw_stream_deliver=function(cbId,rawJson){" ++
+                                    "var cb=g.__capsurf_sw_stream_cbs.get(cbId);if(!cb)return;" ++
+                                    "g.__capsurf_sw_stream_cbs.delete(cbId);cb(rawJson);" ++
+                                    "};}" ++
+                                    "var _cancelled=false;" ++
+                                    "return new ReadableStream({" ++
+                                    "pull:function(ctrl){" ++
+                                    "if(typeof g.__capsurf_debug_iframe_log==='function')g.__capsurf_debug_iframe_log('sw_st_pull wid='+wid+' sid='+sid+' fn='+(typeof g.__capsurf_sw_stream_pull));" ++
+                                    "if(_cancelled||typeof g.__capsurf_sw_stream_pull!=='function'){ctrl.close();return;}" ++
+                                    "return new Promise(function(resolve){" ++
+                                    "var onDeliver=function(rawJson){" ++
+                                    "if(typeof g.__capsurf_debug_iframe_log==='function')g.__capsurf_debug_iframe_log('sw_st_deliv raw='+String(rawJson));" ++
+                                    "if(_cancelled){resolve();return;}" ++
+                                    "var msg=null;try{msg=JSON.parse(String(rawJson||'{}'));}catch(e){ctrl.error(e);resolve();return;}" ++
+                                    "if(msg&&msg.error){ctrl.error(new TypeError(msg.error));resolve();return;}" ++
+                                    "if(!msg||msg.done){try{ctrl.close();}catch(_eC){}resolve();return;}" ++
+                                    "if(Array.isArray(msg.value)&&msg.value.length>0){ctrl.enqueue(new Uint8Array(msg.value));resolve();return;}" ++
+                                    "var cb2=g.__capsurf_sw_stream_next_cb_id++;" ++
+                                    "g.__capsurf_sw_stream_cbs.set(cb2,onDeliver);" ++
+                                    "g.__capsurf_sw_stream_pull(wid,sid,cb2,function(_id,rj){onDeliver(rj);});" ++
+                                    "};" ++
+                                    "var cbId=g.__capsurf_sw_stream_next_cb_id++;" ++
+                                    "g.__capsurf_sw_stream_cbs.set(cbId,onDeliver);" ++
+                                    "g.__capsurf_sw_stream_pull(wid,sid,cbId,function(_id,rj){onDeliver(rj);});" ++
+                                    "});}," ++
+                                    "cancel:function(reason){" ++
+                                    "if(_cancelled)return;_cancelled=true;" ++
+                                    "if(typeof g.__capsurf_sw_stream_cancel==='function'){" ++
+                                    "g.__capsurf_sw_stream_cancel(wid,sid,reason===undefined?'':String(reason));}" ++
+                                    "}});" ++
+                                    "})\x00";
+                                const mk_br = unsafe { JS_Eval(ctx, mk_bridge_src.ptr, mk_bridge_src.len - 1, "<sw-stream-bridge>", 0) };
+                                if (JS_IsFunction(ctx, mk_br)) {
+                                    let br_args: [2]JSValue = [jsInt(sw_swid), jsInt(sw_sid)];
+                                    const br_stream = unsafe { JS_Call(ctx, mk_br, jsUndefined(), 2, @ptrCast(&br_args[0])) };
+                                    if (!jsIsException(br_stream) && br_stream.tag == JS_TAG_OBJECT) {
+                                        body_arg = br_stream;
+                                        owns_body_arg = true;
+                                    } else if (jsIsException(br_stream)) {
+                                        const e_br = JS_GetException(ctx);
+                                        std.debug.print("[SW_ST] br_stream EXC\n", .{});
+                                        JS_FreeValue(ctx, e_br);
+                                    } else {
+                                        std.debug.print("[SW_ST] br_stream non-obj tag={d}\n", .{br_stream.tag});
+                                        JS_FreeValue(ctx, br_stream);
+                                    }
+                                } else {
+                                    std.debug.print("[SW_ST] mk_br NOT FN tag={d}\n", .{mk_br.tag});
+                                }
+                                if (jsIsException(mk_br)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, mk_br);
+                            }
+                        }
                         const b64_v = unsafe { JS_GetPropertyStr(ctx, res, "bodyBase64") };
-                        if (!is_sw_null_body && b64_v.tag == JS_TAG_STRING) {
+                        if (!owns_body_arg && !is_sw_null_body && b64_v.tag == JS_TAG_STRING) {
                             const b64_s = fcJsStrDup(ctx, b64_v, alloc);
                             if (b64_s.len > 0) {
                                 const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64_s) catch 0;
@@ -2914,6 +3034,9 @@ fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncStat
     * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "mode", jsNewString(ctx, eff_sw_mode)) };
     * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "credentials", jsNewString(ctx, st.credentials)) };
     * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "redirect", jsNewString(ctx, eff_sw_redirect)) };
+    if (!st.is_navigation) {
+        * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "allowStream", jsBool(true)) };
+    }
     const eff_sw_dest: []const u8 = if (std.mem.eql(u8, st.initiator_type, "img"))
         "image"
     else if (std.mem.eql(u8, st.initiator_type, "link") || std.mem.eql(u8, st.initiator_type, "stylesheet") || std.mem.eql(u8, st.initiator_type, "css"))
@@ -3221,6 +3344,8 @@ fn fcExecuteHttpFetch(
         sw_cross_origin: false,
         start_mono_ns: perfMonotonicNs(),
         sw_wid: sw_wid,
+        sw_stream_id: 0,
+        sw_stream_wid: 0,
         sw_host_ctx: if (sw_wid > 0) ctx else null,
         sw_ctrl_win: JS_DupValue(ctx, ctrl_win),
         sw_url: if (sw_wid > 0) fcAllocCopy(alloc, initial_url) else g_empty_u8[0..0],
