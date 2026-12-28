@@ -10495,6 +10495,22 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
             const after = path_after_origin[q_idx + 1 ..];
             query_s = if (h_idx := std.mem.indexOfScalar(u8, after, '#')) after[0..h_idx] else after;
         }
+        let redir_rel_owned: ([]u8)? = null;
+        defer if (rro := redir_rel_owned) unsafe { allocator.free(rro); }
+        if (std.mem.endsWith(u8, rel, "/redirect.py")) {
+            if (loc := wptQueryParamAlloc(allocator, query_s, "Redirect")) {
+                redir_rel_owned = loc;
+                let t = wptStripAnyWptOriginPrefix(loc) ?? loc;
+                if (qi := std.mem.indexOfScalar(u8, t, '?')) t = t[0..qi];
+                if (hi := std.mem.indexOfScalar(u8, t, '#')) t = t[0..hi];
+                while (t.len > 0 && t[0] == '/') t = t[1..];
+                if (t.len > 0) {
+                    rel = t;
+                    is_wasm = std.mem.endsWith(u8, rel, ".wasm");
+                    is_json_or_txt_ext = std.mem.endsWith(u8, rel, ".json") || std.mem.endsWith(u8, rel, ".txt");
+                }
+            }
+        }
         const mock_res = wptHandleScriptModulePy(allocator, rel, query_s);
         if (mock_res.handled) {
             if (!wptIsSkippableRtUrl(raw_name)) {

@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3240 (2026-12-28) — 🏆 **`registration-scope-module-static-import.https.html` `0/3 -> 3/3 PASS`！`service-workers` 突破 `82%` (`82.38%`)！**
+- `src/eval/wpt_native_runner.cp`：`wptNativeModuleLoader2` 在调用 `wptHandleScriptModulePy` 前跟随 `/redirect.py?Redirect=...` 重定向（支持 `scope1/redirect.py` 等同源路径），不再误读 Python 源码当 JS 模块。
+- **`service-workers/service-worker/registration-scope-module-static-import.https.html`**：`2/3 -> 3/3 PASS`！
+- `test/stats.db`：**`wpt-tier1` `1,857 / 1,939 (95.77%)`** | 子测试 **`8,896 / 9,150` (+1, `97.22%`)** | **`service-workers` `159 / 193 (82.38%, 626/748 = 83.69%!)`**！
+
 ### Phase 3239 (2026-12-28) — **ES Module ServiceWorker 支持落地！`registration-scope-module-static-import.https.html` `0/3 -> 2/3` (+2)**
 - `src/cdp/session_hooks.cp`：`js_capsurf_worker_spawn` 在 `is_module == true` 时改用 `JS_Eval(..., 33)` + `JS_GetImportMeta` + `JS_EvalFunction`，修复所有 ES module Worker/SW 误按 classic script 解析报 `SyntaxError` 的问题。
 - **`service-workers/service-worker/registration-scope-module-static-import.https.html`**：`0/3 -> 2/3`（+2，剩余 1 项为 `./redirect.py?Redirect=...` 静态导入重定向）。

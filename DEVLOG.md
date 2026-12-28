@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3240 (2026-12-28) — **🏆 `registration-scope-module-static-import` `3/3 PASS`！SW 突破 `82.0%` (`159/193 = 82.38%`)**
+- `wpt_native_runner.cp`：`wptNativeModuleLoader2` 跟随 `/redirect.py?Redirect=...` 重定向。
+- **`wpt-tier1` `1,857 / 1,939 (95.77%)`** | 子测试 **`8,896 / 9,150 (97.22%)`** | 剩 **82** 文件（含 4 过期路径 = **78** 真实文件）！
+
 ### Phase 3239 (2026-12-28) — **ES Module SW 落地！`registration-scope-module-static-import` `0/3 -> 2/3` (+2)**
 - `session_hooks.cp`：`js_capsurf_worker_spawn` 按 `is_module` 走 `JS_Eval(..., 33)` + `JS_GetImportMeta` + `JS_EvalFunction`（烟测 `fetch-event-within-sw` `2/2`、`claim-worker-fetch` `6/6` 零回归）。
 - **`wpt-tier1` `1,856 / 1,939 (95.72%)`** | 子测试 **`8,895 / 9,150 (97.21%)`**。
