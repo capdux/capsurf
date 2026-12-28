@@ -5664,7 +5664,27 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        if (typeof g.__capsurf_sw_get_reg_workers !== 'function') return null;\n" ++
     "        var raw = g.__capsurf_sw_get_reg_workers(_workerId);\n" ++
     "        if (!raw || typeof raw !== 'string') return null;\n" ++
-    "        try { return JSON.parse(raw); } catch (_eRw) { return null; }\n" ++
+    "        var rw = null;\n" ++
+    "        try { rw = JSON.parse(raw); } catch (_eRw) { return null; }\n" ++
+    "        if (!rw || typeof rw !== 'object') return rw;\n" ++
+    "        if (_swState === 'installed') {\n" ++
+    "          if (rw.installing && rw.installing.wid === _workerId) {\n" ++
+    "            rw.waiting = { wid: _workerId, scriptURL: rw.installing.scriptURL || _activeSw.scriptURL || '', state: 'installed' };\n" ++
+    "            rw.installing = null;\n" ++
+    "          }\n" ++
+    "        } else if (_swState === 'activating' || _swState === 'activated') {\n" ++
+    "          var _selfUrl = _activeSw.scriptURL || '';\n" ++
+    "          if (rw.installing && rw.installing.wid === _workerId) {\n" ++
+    "            if (!_selfUrl && rw.installing.scriptURL) _selfUrl = rw.installing.scriptURL;\n" ++
+    "            rw.installing = null;\n" ++
+    "            rw.active = { wid: _workerId, scriptURL: _selfUrl, state: _swState };\n" ++
+    "          } else if (rw.waiting && rw.waiting.wid === _workerId) {\n" ++
+    "            if (!_selfUrl && rw.waiting.scriptURL) _selfUrl = rw.waiting.scriptURL;\n" ++
+    "            rw.waiting = null;\n" ++
+    "            rw.active = { wid: _workerId, scriptURL: _selfUrl, state: _swState };\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        return rw;\n" ++
     "      }\n" ++
     "      _swFindWrapperByWidFn = function(targetWid) {\n" ++
     "        if (targetWid === _workerId) return _activeSw;\n" ++

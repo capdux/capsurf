@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3323 (2026-12-28) — **🏆 `service-workers/service-worker/ServiceWorkerGlobalScope/registration-attribute.https.html` `1/2 -> 2/2 PASS`！`wpt-tier1` 达 `1,895 / 1,939 (97.73%)`！**
+- `src/cdp/session_hooks.cp`：`_getRegWorkersObj()` 在 SW 侧按自身 `_swState` 对 `_workerId` 做只读槽位投影（`installed` 时将自身从 `installing` 投影至 `waiting`，`activating`/`activated` 时投影至 `active`），完全不触碰 Host 侧 `found.reg`。
+- **🏆 `service-workers/service-worker/ServiceWorkerGlobalScope/registration-attribute.https.html`**：`1/2 -> 2/2 PASS`（**+1**）。
+- 烟测全绿：`worker-interception` (`16/16`)、`local-url-inherit-controller` (`9/9`)、`static-router-main-resource` (`9/9`)。
+- `test/stats.db`：**`wpt-tier1` `1,895 / 1,939 (97.73%)`** | 子测试 **`9,081 / 9,157` (+1, `99.17%`!!)** | 剩 **44** 文件（含 4 过期路径 = **40** 真实文件）！
+
 ### Phase 3320 (2026-12-28) — **🏆 `custom-elements/customized-built-in-constructor-exceptions.html` `2/5 -> 5/5 PASS`！`wpt-tier1` 达 `1,894 / 1,939 (97.68%)`！**
 - `src/eval/wpt_native_runner.cp`：`wptUpgradeParserCustomElement` 仅对自主自定义元素（`!is_customized_builtin`）设置 `hideAttributesInConstructor` 及执行构造失败/新增属性回滚为 `HTMLUnknownElement.prototype`（customized built-in 走 upgrade 路径，允许修改属性且失败保留自定义原型）。
 - **🏆 `custom-elements/customized-built-in-constructor-exceptions.html`**：`2/5 -> 5/5 PASS`（**+3**）。

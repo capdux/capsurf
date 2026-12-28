@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3323 (2026-12-28) — **🏆 `registration-attribute` `2/2 PASS`！`wpt-tier1` `97.73%` / 子测 `99.17%`！**
+- `session_hooks.cp`：SW 侧 `_getRegWorkersObj()` 按 `_swState` 只读投影自身 `_workerId`，零回归保住 Host `found.reg` -> `registration-attribute.https.html` `2/2 PASS`！
+- **`wpt-tier1` `1,895 / 1,939 (97.73%)`** | 子测试 **`9,081 / 9,157 (99.17%)`** | 剩 **40** 真实文件！
+
 ### Phase 3320 (2026-12-28) — **🏆 `customized-built-in-constructor-exceptions` `5/5 PASS`！`wpt-tier1` `97.68%` / `CE` `99.56%`！**
 - `wpt_native_runner.cp`：`wptUpgradeParserCustomElement` 对 customized built-in 禁用 `hideAttributesInConstructor` 与 `HTMLUnknownElement` 回滚 -> `5/5 PASS`！
 - **`wpt-tier1` `1,894 / 1,939 (97.68%)`** | 子测试 **`9,080 / 9,157 (99.16%)`** | 剩 **41** 真实文件！
