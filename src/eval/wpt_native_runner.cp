@@ -1376,28 +1376,50 @@ const WPT_SHIM_P1: []const u8 =
     "    }\n" ++
     "  }\n" ++
     "  function fetch_tests_from_worker(worker) {\n" ++
-    "    if (!worker || typeof worker.addEventListener !== 'function') return Promise.resolve();\n" ++
+    "    var isServiceWorker = !!(worker && ((typeof root.ServiceWorker === 'function' && worker instanceof root.ServiceWorker) || typeof worker.scriptURL === 'string'));\n" ++
+    "    var swContainer = (isServiceWorker && root.navigator && root.navigator.serviceWorker && typeof root.navigator.serviceWorker.addEventListener === 'function') ? root.navigator.serviceWorker : null;\n" ++
+    "    var hasWorkerListen = !!(worker && typeof worker.addEventListener === 'function');\n" ++
+    "    if (!worker || (!hasWorkerListen && !swContainer)) return Promise.resolve();\n" ++
     "    var token = { _done: false };\n" ++
     "    _activeAsyncTests.push(token);\n" ++
     "    return new Promise(function(resolve) {\n" ++
-    "      worker.addEventListener('message', function(ev) {\n" ++
+    "      var finish = function() {\n" ++
+    "        if (token._done) return;\n" ++
+    "        token._done = true;\n" ++
+    "        if (hasWorkerListen && typeof worker.removeEventListener === 'function') {\n" ++
+    "          try { worker.removeEventListener('message', onMessage); } catch (_e) {}\n" ++
+    "          try { worker.removeEventListener('error', onError); } catch (_e) {}\n" ++
+    "        }\n" ++
+    "        if (swContainer && typeof swContainer.removeEventListener === 'function') {\n" ++
+    "          try { swContainer.removeEventListener('message', onMessage); } catch (_e) {}\n" ++
+    "        }\n" ++
+    "        resolve();\n" ++
+    "      };\n" ++
+    "      var onMessage = function(ev) {\n" ++
+    "        if (token._done) return;\n" ++
     "        var d = ev && ev.data;\n" ++
     "        if (!d || typeof d !== 'object') return;\n" ++
     "        if (Array.isArray(d.__capsurf_worker_tests)) {\n" ++
     "          for (var i = 0; i < d.__capsurf_worker_tests.length; i++) report.tests.push(d.__capsurf_worker_tests[i]);\n" ++
-    "          token._done = true;\n" ++
-    "          resolve();\n" ++
+    "          finish();\n" ++
     "        } else if (d.type === 'complete' && Array.isArray(d.tests)) {\n" ++
     "          for (var j = 0; j < d.tests.length; j++) {\n" ++
     "            var wt = d.tests[j];\n" ++
     "            var st = wt.status === 0 ? 'PASS' : (wt.status === 2 ? 'TIMEOUT' : 'FAIL');\n" ++
     "            report.tests.push({ name: String(wt.name || ''), status: st, message: wt.message ? String(wt.message) : '', stack: wt.stack ? String(wt.stack) : '' });\n" ++
     "          }\n" ++
-    "          token._done = true;\n" ++
-    "          resolve();\n" ++
+    "          finish();\n" ++
     "        }\n" ++
-    "      });\n" ++
-    "      worker.addEventListener('error', function() { token._done = true; resolve(); });\n" ++
+    "      };\n" ++
+    "      var onError = function() { finish(); };\n" ++
+    "      if (swContainer) swContainer.addEventListener('message', onMessage);\n" ++
+    "      if (hasWorkerListen) {\n" ++
+    "        worker.addEventListener('message', onMessage);\n" ++
+    "        worker.addEventListener('error', onError);\n" ++
+    "      }\n" ++
+    "      if (isServiceWorker && typeof worker.postMessage === 'function') {\n" ++
+    "        try { worker.postMessage({ type: 'connect' }); } catch (_e) {}\n" ++
+    "      }\n" ++
     "    });\n" ++
     "  }\n" ++
     "  function fetch_tests_from_window(win) {\n" ++

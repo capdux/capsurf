@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3095 (2026-12-28) — 🏆 **`SW skip-waiting-without-using-registration.https.html` `0/1 -> 2/2 PASS`！`service-workers` `110 / 193 (56.99%)`！`wpt-tier1` `1,757 / 1,936 (90.75%)`！**
+- `src/eval/wpt_native_runner.cp`：`fetch_tests_from_worker(worker)` 识别 `ServiceWorker`，同时监听 `navigator.serviceWorker` 与 `worker` 上的 `message` 事件（`finish()` 去重清理），并发送 `{ type: 'connect' }` 握手消息激活 SW 内原版 `testharness.js` 回传通道。
+- **`service-workers/service-worker/skip-waiting-without-using-registration.https.html`**：`0/1 -> 2/2 PASS`！
+- 2/2 回归全绿（`getregistration.https.html` **6/6**、`unregister.https.html` **4/4**）。
+- `test/stats.db`：`wpt-tier1` **`1,757 / 1,936 (90.75%)`** | 子测试 **`7,877 / 9,092` (86.64%)** | `service-workers` **110 / 193 (56.99%, 435/708)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3094 (2026-12-28) — 🏆 **`NavAPI back-beforeunload` `0/1 -> 1/1 PASS`！`navigation-api` 达 `418 / 443 (94.36%)`！`wpt-tier1` `1,756 / 1,936 (90.70%)`！**
 - `src/js/impl/web_apis_misc_impl.cp`：`qjs_navigation_navigate` 在 `if (is_auto)` 前保留 `was_explicit_replace`，避免 `history: "auto"` 同 URL 导航短路 `navIsExactSameUrl` 误走 `same_doc = true`。
 - `src/js/impl/html_image_iframe_impl.cp`：拆分 `__doBeforeUnload()`，在 HTTP(S) 导航同步派发 `beforeunload`（保留 `pagehide`/`unload`/`_capsurf_resetForNewDocument()` 延后至确认非 `result.ignore` 后）。

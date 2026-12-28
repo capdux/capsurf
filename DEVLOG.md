@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3095 (2026-12-28) — **`SW skip-waiting-without-using-registration` `2/2 PASS`，`wpt-tier1` `1,757 / 1,936 (90.75%)`**
+- `fetch_tests_from_worker(worker)` 补齐 `ServiceWorker` `{ type: 'connect' }` 握手与 `navigator.serviceWorker` `message` 监听，`service-workers` 跃升至 **`110 / 193 (56.99%)`**。
+
 ### Phase 3094 (2026-12-28) — **`navigation-api` `418 / 443 (94.36%)`，`wpt-tier1` `1,756 / 1,936 (90.70%)`**
 - `was_explicit_replace` + 同步 `__doBeforeUnload()` 收官 **`back-beforeunload.html` `1/1 PASS`**；同步推进 `xhr-response-url` (`3/6 -> 4/6`)、`update-not-allowed`（消除 404）与 `skip-waiting-without-using-registration`（通过 `controller === null`）。
 
