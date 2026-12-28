@@ -4041,6 +4041,12 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      dispatchOnScope('message', new ExtendableMessageEvent('message', { data: data, origin: swOrig, source: srcClient, ports: ports, _trusted: true }));\n" ++
     "      return;\n" ++
     "    }\n" ++
+    "    if (!_isServiceWorker && srcClientId && String(srcClientId).indexOf('__sw_client__:') === 0) {\n" ++
+    "      if (typeof g.__capsurf_worker_deliver_sw_client_msg === 'function') {\n" ++
+    "        g.__capsurf_worker_deliver_sw_client_msg(data, ports, String(srcClientId).slice(14));\n" ++
+    "      }\n" ++
+    "      return;\n" ++
+    "    }\n" ++
     "    var ua = includeUserActivation ? { hasBeenActive: false, isActive: false } : null;\n" ++
     "    dispatchOnScope('message', new MessageEvent('message', { data: data, ports: ports, _trusted: true, userActivation: ua }));\n" ++
     "  };\n" ++
@@ -5139,7 +5145,73 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    g.origin = _workerOrigin;\n" ++
     "    g.location = Object.freeze({ href: loc.href, origin: _workerOrigin, protocol: loc.protocol, host: loc.host, hostname: loc.hostname, port: loc.port, pathname: loc.pathname, search: loc.search, hash: loc.hash, toString: function(){ return loc.href; } });\n" ++
     "    var _navCtrlObj = (typeof g.__capsurf_worker_ctrl_url === 'string' && g.__capsurf_worker_ctrl_url) ? Object.freeze({ scriptURL: g.__capsurf_worker_ctrl_url, state: 'activated' }) : null;\n" ++
-    "    g.navigator = Object.freeze({ userAgent: ua || '', language: 'en-US', languages: Object.freeze(['en-US']), platform: 'Linux x86_64', onLine: true, hardwareConcurrency: 1, serviceWorker: _isServiceWorker ? undefined : Object.freeze({ controller: _navCtrlObj }) });\n" ++
+    "    var _navSwObj = undefined;\n" ++
+    "    if (!_isServiceWorker) {\n" ++
+    "      var _swMsgQueue = [];\n" ++
+    "      var _swMsgStarted = false;\n" ++
+    "      var _swListeners = new Map();\n" ++
+    "      var _swOnMessage = null;\n" ++
+    "      var _swFlushQueue = function() {\n" ++
+    "        while (_swMsgQueue.length > 0) {\n" ++
+    "          var qev = _swMsgQueue.shift();\n" ++
+    "          _navSwObj.dispatchEvent(qev);\n" ++
+    "        }\n" ++
+    "      };\n" ++
+    "      _navSwObj = {\n" ++
+    "        controller: _navCtrlObj,\n" ++
+    "        addEventListener: function(type, fn) {\n" ++
+    "          if (typeof fn !== 'function') return;\n" ++
+    "          var k = String(type || '');\n" ++
+    "          var arr = _swListeners.get(k);\n" ++
+    "          if (!arr) { arr = []; _swListeners.set(k, arr); }\n" ++
+    "          if (arr.indexOf(fn) === -1) arr.push(fn);\n" ++
+    "        },\n" ++
+    "        removeEventListener: function(type, fn) {\n" ++
+    "          var arr = _swListeners.get(String(type || ''));\n" ++
+    "          if (!arr) return;\n" ++
+    "          var idx = arr.indexOf(fn);\n" ++
+    "          if (idx !== -1) arr.splice(idx, 1);\n" ++
+    "        },\n" ++
+    "        dispatchEvent: function(ev) {\n" ++
+    "          if (!ev) return true;\n" ++
+    "          if (ev.type === 'message' && typeof _swOnMessage === 'function') {\n" ++
+    "            try { _swOnMessage.call(_navSwObj, ev); } catch (_eSwOm) {}\n" ++
+    "          }\n" ++
+    "          var arr = _swListeners.get(String(ev.type || ''));\n" ++
+    "          if (arr) {\n" ++
+    "            var copy = arr.slice();\n" ++
+    "            for (var li = 0; li < copy.length; li++) {\n" ++
+    "              try { copy[li].call(_navSwObj, ev); } catch (_eSwL) {}\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "          return true;\n" ++
+    "        },\n" ++
+    "        startMessages: function() {\n" ++
+    "          if (_swMsgStarted) return;\n" ++
+    "          _swMsgStarted = true;\n" ++
+    "          if (typeof g.setTimeout === 'function') g.setTimeout(_swFlushQueue, 0);\n" ++
+    "          else _swFlushQueue();\n" ++
+    "        }\n" ++
+    "      };\n" ++
+    "      Object.defineProperty(_navSwObj, 'onmessage', {\n" ++
+    "        get: function() { return _swOnMessage; },\n" ++
+    "        set: function(fn) {\n" ++
+    "          _swOnMessage = (typeof fn === 'function') ? fn : null;\n" ++
+    "          if (_swOnMessage) _navSwObj.startMessages();\n" ++
+    "        },\n" ++
+    "        enumerable: true,\n" ++
+    "        configurable: true\n" ++
+    "      });\n" ++
+    "      g.__capsurf_worker_deliver_sw_client_msg = function(data, ports, swWid) {\n" ++
+    "        var ev = new MessageEvent('message', { data: data, origin: _workerOrigin, source: _navCtrlObj, ports: ports || [], _trusted: true });\n" ++
+    "        if (_swMsgStarted) _navSwObj.dispatchEvent(ev);\n" ++
+    "        else _swMsgQueue.push(ev);\n" ++
+    "      };\n" ++
+    "      if (typeof g.setTimeout === 'function') {\n" ++
+    "        g.setTimeout(function() { if (!_swMsgStarted) _navSwObj.startMessages(); }, 0);\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    g.navigator = Object.freeze({ userAgent: ua || '', language: 'en-US', languages: Object.freeze(['en-US']), platform: 'Linux x86_64', onLine: true, hardwareConcurrency: 1, serviceWorker: _navSwObj });\n" ++
     "    if (!_isServiceWorker) {\n" ++
     "      try {\n" ++
     "        var _pipeRaw = loc.searchParams ? (loc.searchParams.get('pipe') || '') : '';\n" ++
@@ -7359,6 +7431,32 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        }\n" ++
     "      }\n" ++
     "    }\n" ++
+    "    if (!targetWin && clientId) {\n" ++
+    "      var wSt = g.__capsurf_worker_state;\n" ++
+    "      var lw = (wSt && wSt.live_workers) ? wSt.live_workers : null;\n" ++
+    "      if (lw) {\n" ++
+    "        var lwKeys = Object.keys(lw);\n" ++
+    "        for (var lwi = 0; lwi < lwKeys.length; lwi++) {\n" ++
+    "          var wEntry = lw[lwKeys[lwi]];\n" ++
+    "          if (!wEntry || wEntry.done || wEntry.is_shared) continue;\n" ++
+    "          var wCid = String(wEntry.client_id || ('sw-worker-' + (wEntry.id || lwKeys[lwi])));\n" ++
+    "          if (wCid === clientId) {\n" ++
+    "            var parsedPids = [];\n" ++
+    "            if (typeof portsJson === 'string' && portsJson.length > 2) {\n" ++
+    "              try { var pp = JSON.parse(portsJson); if (Array.isArray(pp)) parsedPids = pp; } catch (_eWp) {}\n" ++
+    "            }\n" ++
+    "            var envJson = JSON.stringify({ __t: 'capsurf_env', d: payload, ports: parsedPids });\n" ++
+    "            if (wEntry.created !== false && typeof g.__capsurf_worker_post === 'function') {\n" ++
+    "              g.__capsurf_worker_post(wEntry.id, envJson, 0, '__sw_client__:' + wid);\n" ++
+    "            } else {\n" ++
+    "              if (!Array.isArray(wEntry._sw_early_msgs)) wEntry._sw_early_msgs = [];\n" ++
+    "              wEntry._sw_early_msgs.push({ wid: wid, envJson: envJson });\n" ++
+    "            }\n" ++
+    "            return;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
     "    if (!targetWin && clientId && _pendingResulting[clientId]) {\n" ++
     "      var eq = _earlyClientMsgs[clientId];\n" ++
     "      if (!eq) { eq = []; _earlyClientMsgs[clientId] = eq; }\n" ++
@@ -7438,6 +7536,20 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      if (typeof g.setTimeout === 'function') g.setTimeout(_deliverSwClientMsg, 0);\n" ++
     "      else _deliverSwClientMsg();\n" ++
     "      return;\n" ++
+    "    }\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_flush_worker_early = function(targetWid) {\n" ++
+    "    var wSt = g.__capsurf_worker_state;\n" ++
+    "    var lw = (wSt && wSt.live_workers) ? wSt.live_workers : null;\n" ++
+    "    if (!lw) return;\n" ++
+    "    var wEntry = lw[targetWid];\n" ++
+    "    if (!wEntry) return;\n" ++
+    "    wEntry.created = true;\n" ++
+    "    if (!Array.isArray(wEntry._sw_early_msgs) || wEntry._sw_early_msgs.length === 0) return;\n" ++
+    "    if (typeof g.__capsurf_worker_post !== 'function') return;\n" ++
+    "    var eq = wEntry._sw_early_msgs.splice(0, wEntry._sw_early_msgs.length);\n" ++
+    "    for (var qi = 0; qi < eq.length; qi++) {\n" ++
+    "      g.__capsurf_worker_post(wEntry.id, eq[qi].envJson, 0, '__sw_client__:' + eq[qi].wid);\n" ++
     "    }\n" ++
     "  };\n" ++
     "  g.__capsurf_sw_flush_early_msgs = function(navSwObj) {\n" ++
@@ -8876,6 +8988,21 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
         JS_FreeValue(w_ctx, exc);
     }
     JS_FreeValue(w_ctx, eval_res);
+    if (!is_shared && !is_service_worker) {
+        const fw_fn = getGlobalProp(ctx, "__capsurf_sw_flush_worker_early");
+        if (JS_IsFunction(ctx, fw_fn)) {
+            const pg_fw = JS_GetGlobalObject(ctx);
+            let fw_args: [1]JSValue = [jsInt(wid)];
+            const fwr = JS_Call(ctx, fw_fn, pg_fw, 1, &fw_args);
+            if (jsIsException(fwr)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else {
+                JS_FreeValue(ctx, fwr);
+            }
+            JS_FreeValue(ctx, pg_fw);
+        }
+        JS_FreeValue(ctx, fw_fn);
+    }
     if (is_shared) {
         const conn_fn = getGlobalProp(w_ctx, "__capsurf_shared_worker_connect");
         if (JS_IsFunction(w_ctx, conn_fn)) {

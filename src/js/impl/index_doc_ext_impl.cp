@@ -1419,9 +1419,9 @@ fn deExtractOptCustomElementRegistry(ctx: *JSContext, global: JSValue, opts_arg:
                                     deWeakSetAdd(ctx, up_set, el);
                                     const up_ce = deGetGlobalOrFallback(ctx, global, "upgradeCustomElement");
                                     if (JS_IsFunction(ctx, up_ce)) {
-                                        webidlBindReceiverRealmProto(ctx, el, this_val, "Element");
                                         const orig_proto = JS_GetPrototype(ctx, el);
                                         defer JS_FreeValue(ctx, orig_proto);
+                                        webidlBindReceiverRealmProto(ctx, el, this_val, "Element");
                                         const opts = JS_NewObject(ctx);
                                         * = JS_SetPropertyStr(ctx, opts, "tagName", JS_GetPropertyStr(ctx, ed, "name"));
                                         * = JS_SetPropertyStr(ctx, opts, "is", JS_DupValue(ctx, is_opt_val));

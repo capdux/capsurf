@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3313 (2026-12-28) — **🏆 `controlled-dedicatedworker-postMessage` `4/4 PASS`！`wpt-tier1` `97.58%` / 子测 `99.06%`！**
+- `session_hooks.cp`：实现 worker 端 `navigator.serviceWorker` 事件队列与 `startMessages()`、`live_workers` 路由与早期消息缓存冲洗 -> `controlled-dedicatedworker-postMessage.https.html` `4/4 PASS`！
+- **`wpt-tier1` `1,892 / 1,939 (97.58%)`** | 子测试 **`9,070 / 9,156 (99.06%)`** | 剩 **43** 真实文件！
+
 ### Phase 3311 (2026-12-28) — **🎉🎉 `wpt-tier1` 子测试破 `99.0%` (`99.04%`)！`upgrading-enqueue-reactions` `5/5 PASS`！**
 - `html_image_iframe_impl.cp`：`iiApplyLoadedIframeHtml` 同步 `newDoc._children = [newDoc.documentElement]`；`html_element_impl.cp`：`upgradeMatchingInShadowTreeDepth` 增加 `nt == 9` `documentElement` 兜底 -> `upgrading-enqueue-reactions.html` `5/5 PASS`！
 - `html_image_iframe_impl.cp:10367` 移除 `setTimeout` 回归 `resource-timing-cross-origin`，已回退。

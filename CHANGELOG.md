@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3313 (2026-12-28) — **🏆 `service-workers/service-worker/controlled-dedicatedworker-postMessage.https.html` `2/4 -> 4/4 PASS`！`wpt-tier1` 达 `1,892 / 1,939 (97.58%)`！**
+- `src/cdp/session_hooks.cp`：
+  - Worker 端将冻结的 `navigator.serviceWorker` 升级为完整事件容器（`onmessage` getter/setter 自动 `startMessages()`、`addEventListener`/`removeEventListener`/`dispatchEvent`、`_swMsgQueue` 缓冲与 `setTimeout(0)` 自动排空语义）。
+  - `__capsurf_worker_deliver` 识别 `__sw_client__:` 前缀并分流至 `navigator.serviceWorker`。
+  - Host 端 `__capsurf_sw_host_client_post_message` 搜索 `g.__capsurf_worker_state.live_workers` 并缓存启动前早期消息，于 `JS_Eval` 后通过 `__capsurf_sw_flush_worker_early` FIFO 冲洗。
+- **🏆 `service-workers/service-worker/controlled-dedicatedworker-postMessage.https.html`**：`2/4 -> 4/4 PASS`（**+2**）。
+- 烟测全绿：`worker-interception.https.html` (`16/16`)、`local-url-inherit-controller.https.html` (`9/9`)、`static-router-main-resource.https.html` (`9/9`)。
+- `test/stats.db`：**`wpt-tier1` `1,892 / 1,939 (97.58%)`** | 子测试 **`9,070 / 9,156` (+2, `99.06%`!!)** | 剩 **47** 文件（含 4 过期路径 = **43** 真实文件）！
+
 ### Phase 3311 (2026-12-28) — **🎉🎉 `wpt-tier1` 子测试突破 `99.0%`！`custom-elements/upgrading/upgrading-enqueue-reactions.html` `0/5 -> 5/5 PASS`！**
 - `src/js/impl/html_image_iframe_impl.cp`：`iiApplyLoadedIframeHtml` 创建 `newDoc` 并补齐 `body` 后同步 `newDoc._children = [newDoc.documentElement]`（与 `iiCreateIframePlaceholderDoc` 对齐），确保 `srcdoc` iframe 的 `document.childNodes` 非空。
 - `src/js/impl/html_element_impl.cp`：`upgradeMatchingInShadowTreeDepth` 对 `nt == 9` 且 `kids.length == 0` 增加 `documentElement` 兜底遍历；`reportUpgradeError` 支持按 `ctor` 所属 realm 派发（`P3310` 基础）。
