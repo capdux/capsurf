@@ -1421,6 +1421,34 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
+    if (nt == 1) {
+        const tn_v = JS_GetPropertyStr(ctx, this_val, "tagName");
+        let is_object_el = false;
+        if (tn_v.tag == JS_TAG_STRING) {
+            let tlen: usize = 0;
+            const tptr = JS_ToCStringLen2(ctx, &tlen, tn_v, 0);
+            if (tptr != null) {
+                is_object_el = std.ascii.eqlIgnoreCase(unsafe { tptr.?[0..tlen] }, "object");
+                JS_FreeCString(ctx, tptr);
+            }
+        }
+        JS_FreeValue(ctx, tn_v);
+        if (is_object_el) {
+            const sa = JS_GetPropertyStr(ctx, this_val, "setAttribute");
+            if (JS_IsFunction(ctx, sa)) {
+                const key_v = jsNewString(ctx, "data");
+                let sargs: [2]JSValue = [key_v, str_val];
+                const sr = unsafe { JS_Call(ctx, sa, this_val, 2, @ptrCast(&sargs[0])) };
+                JS_FreeValue(ctx, key_v);
+                JS_FreeValue(ctx, sa);
+                if (jsIsException(sr)) return sr;
+                JS_FreeValue(ctx, sr);
+                return jsUndefined();
+            }
+            JS_FreeValue(ctx, sa);
+        }
+    }
+
     if (nt == 3 || nt == 8) {
         let cur_len: i32 = 0;
         const dv = JS_GetPropertyStr(ctx, this_val, "_data");

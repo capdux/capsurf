@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3271–3273 (2026-12-28) — **🏆 `postMessage-wasm-module.html` `1/1 PASS`！`CSP` 达 `96.33%`**
+- `window_kbd_focus_impl.cp`：`wkfDispatchPostMessageFn` 校验 `WebAssembly.Module` 与 `wasm-unsafe-eval` CSP 并派发 `securitypolicyviolation`。
+- `element_ext_impl.cp` + `html_image_iframe_impl.cp`：`<object>.data` 委托 `setAttribute("data", ...)`，`querySelectorAll` 补 `embed, object`。
+- **`wpt-tier1` `1,873 / 1,939 (96.60%)`** | 子测试 **`8,961 / 9,159 (97.84%)`** | 剩 **66** 文件（**62** 真实文件）！
+
 ### Phase 3270 (2026-12-28) — **🏆 +2 PASS！`trusted-types-navigation` 全分片 100% 通关！**
 - `wpt_native_runner.cp`：`HTMLAnchorElement.click` `javascript:` 改写分支改用 `with(window)` 绑定目标窗口（修复间接 `eval` 污染 `globalThis.location.href`）。
 - **`trusted-types-navigation?01-05` `5/5 PASS`！** **`?06-10` `5/5 PASS`！**

@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3271–3273 (2026-12-28) — 🏆 **`content-security-policy/wasm-unsafe-eval/postMessage-wasm-module.html` `0/1 -> 1/1 PASS`！`CSP` 达 `236/245 (96.33%)`！**
+- `src/js/impl/window_kbd_focus_impl.cp`：`wkfDispatchPostMessageFn` 在 structured clone 前检测 `WebAssembly.Module`，当接收端 `_cspHdr` 不含 `'unsafe-eval'` / `'wasm-unsafe-eval'` 时向 `target_win` 派发 `SecurityPolicyViolationEvent`（`violatedDirective: "script-src"`, `blockedURI: "wasm-eval"`）。
+- `src/js/impl/element_ext_impl.cp` + `src/js/impl/html_image_iframe_impl.cp`：`qjs_element_set_data` 对 `<object>` 委托 `setAttribute("data", ...)`（已验证 `<object data="/common/blank.html">` 正常触发 `connected`/`nav`/`fireLoad`）；3 处 `querySelectorAll("iframe, frame")` 补充 `embed, object`。
+- **`content-security-policy/wasm-unsafe-eval/postMessage-wasm-module.html`**：`0/1 -> 1/1 PASS`！
+- 烟测全绿：`inside-dedicated-worker.html` (`3/3`)、`static-router-cross-origin-navigation.https.html` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,873 / 1,939 (96.60%)`** | 子测试 **`8,961 / 9,159` (+1, `97.84%`)** | **`CSP` `236 / 245 (96.33%)`** | 剩 **66** 文件（含 4 过期路径 = **62** 真实文件）！
+
 ### Phase 3270 (2026-12-28) — 🏆 **+2 PASS！`trusted-types-navigation.html` 全分片 100% 通关！`wpt-tier1` 达 `1,872 / 1,939 (96.54%)`！**
 - `src/eval/wpt_native_runner.cp`：`HTMLAnchorElement.prototype.click` 的 `javascript:` URL 改写分支改用 `with(window)` 绑定目标窗口（并尊重 `target` 属性），彻底修复间接 `eval` 污染顶层 `globalThis.location.href` 导致后续 `window.open("support/...")` 变 404 的 Bug。
 - `src/js/impl/html_image_iframe_impl.cp`：`qjs_ii_on_iframe_attr_changed` 同步补充 `iiUrlLooksLikeDoc` 回退。

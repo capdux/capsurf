@@ -4531,6 +4531,66 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
     return jsUndefined();
 }
 
+fn wkfContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
+    if (needle.len == 0) return true;
+    if (haystack.len < needle.len) return false;
+    let i: usize = 0;
+    while (i + needle.len <= haystack.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(haystack[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
+fn wkfIsWasmModule(ctx: *JSContext, global: JSValue, val: JSValue): bool {
+    if (!wkfIsObj(val)) return false;
+    const wasm_ns = wkfGetStrProp(ctx, global, "WebAssembly");
+    defer JS_FreeValue(ctx, wasm_ns);
+    if (!wkfIsObj(wasm_ns)) return false;
+    const mod_ctor = wkfGetStrProp(ctx, wasm_ns, "Module");
+    defer JS_FreeValue(ctx, mod_ctor);
+    if (!JS_IsFunction(ctx, mod_ctor)) return false;
+    const r = unsafe { JS_IsInstanceOf(ctx, val, mod_ctor) };
+    if (r < 0) {
+        wkfClearExc(ctx);
+        return false;
+    }
+    return r > 0;
+}
+
+fn wkfDispatchWasmCspViolation(ctx: *JSContext, global: JSValue, target_win: JSValue, policy_val: JSValue) {
+    const spv_ctor = wkfGetStrProp(ctx, global, "SecurityPolicyViolationEvent");
+    defer JS_FreeValue(ctx, spv_ctor);
+    const has_spv = JS_IsFunction(ctx, spv_ctor);
+    const ev_ctor = if (has_spv) spv_ctor else wkfGetStrProp(ctx, global, "Event");
+    defer if (!has_spv) JS_FreeValue(ctx, ev_ctor);
+
+    const init_obj = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, init_obj);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true));
+        * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(false));
+        * = JS_SetPropertyStr(ctx, init_obj, "composed", jsBool(true));
+        * = JS_SetPropertyStr(ctx, init_obj, "violatedDirective", jsNewString(ctx, "script-src"));
+        * = JS_SetPropertyStr(ctx, init_obj, "effectiveDirective", jsNewString(ctx, "script-src"));
+        * = JS_SetPropertyStr(ctx, init_obj, "blockedURI", jsNewString(ctx, "wasm-eval"));
+        * = JS_SetPropertyStr(ctx, init_obj, "originalPolicy", JS_DupValue(ctx, policy_val));
+        * = JS_SetPropertyStr(ctx, init_obj, "disposition", jsNewString(ctx, "enforce"));
+        * = JS_SetPropertyStr(ctx, init_obj, "sample", jsNewString(ctx, ""));
+        * = JS_SetPropertyStr(ctx, init_obj, "statusCode", jsInt(200));
+    }
+    const ev = wkfNewEvent2(ctx, ev_ctor, "securitypolicyviolation", init_obj);
+    if (!wkfIsObj(ev)) return;
+    defer JS_FreeValue(ctx, ev);
+
+    const disp_fn = wkfGetStrProp(ctx, target_win, "dispatchEvent");
+    defer JS_FreeValue(ctx, disp_fn);
+    if (JS_IsFunction(ctx, disp_fn)) {
+        let dargs: [1]JSValue = [ev];
+        const dres = unsafe { JS_Call(ctx, disp_fn, target_win, 1, &dargs) };
+        if (jsIsException(dres)) wkfClearExc(ctx) else JS_FreeValue(ctx, dres);
+    }
+}
+
 @c fn wkfDispatchPostMessageFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1 || !wkfIsObj(unsafe { argv[0] })) return jsUndefined();
@@ -4619,6 +4679,19 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
         }
         if (parsed_orig.len == 0 || wkfEql(parsed_orig, "null") || !wkfEql(receiver_origin, parsed_orig)) {
             return jsUndefined();
+        }
+    }
+
+    if (wkfIsWasmModule(ctx, global, message)) {
+        const hdr_v = wkfGetStrProp(ctx, target_win, "_cspHdr");
+        defer JS_FreeValue(ctx, hdr_v);
+        if (hdr_v.tag == JS_TAG_STRING) {
+            const hdr_s = wkfToSlice(ctx, alloc, hdr_v);
+            defer wkfFreeSlice(alloc, hdr_s);
+            if (hdr_s.len > 0 && !wkfContainsIgnoreCase(hdr_s, "unsafe-eval") && !wkfContainsIgnoreCase(hdr_s, "wasm-unsafe-eval")) {
+                wkfDispatchWasmCspViolation(ctx, global, target_win, hdr_v);
+                return jsUndefined();
+            }
         }
     }
 

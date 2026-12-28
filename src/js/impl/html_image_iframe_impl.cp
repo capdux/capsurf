@@ -6815,7 +6815,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\            childWin = t[prop];
             \\          }
             \\          if (!childWin && t.document && t.document.documentElement && typeof t.document.querySelectorAll === "function") {
-            \\            var tnl = t.document.querySelectorAll("iframe, frame");
+            \\            var tnl = t.document.querySelectorAll("iframe, frame, embed, object");
             \\            if (tnl && fidx >= 0 && fidx < tnl.length) {
             \\              var tarr = [];
             \\              for (var ti = 0; ti < tnl.length; ti++) {
@@ -7044,7 +7044,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    get length() {
             \\      var d = this.document;
             \\      if (!d || !d.documentElement || typeof d.querySelectorAll !== "function") return 0;
-            \\      return d.querySelectorAll("iframe, frame").length;
+            \\      return d.querySelectorAll("iframe, frame, embed, object").length;
             \\    },
             \\    get frameElement() {
             \\      var stack = g.__capsurf_active_window_stack;
@@ -7399,7 +7399,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        if (idx >= 0 && idx < 4294967295) {
             \\          var d = Reflect.get(target, "document", contentWindow);
             \\          if (d && d.documentElement && typeof d.querySelectorAll === "function") {
-            \\            var nl = d.querySelectorAll("iframe, frame");
+            \\            var nl = d.querySelectorAll("iframe, frame, embed, object");
             \\            if (nl && idx < nl.length) {
             \\              var arr = [];
             \\              for (var i = 0; i < nl.length; i++) {
