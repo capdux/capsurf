@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3284 (2026-12-28) — **🏆 `static-router-fetch-event` `2/2 PASS` + `static-router-request-destination` `1/2` (+3)**
+- `html_image_iframe_impl.cp`：`_resourceType` 按 `_navTag === "IFRAME"` 传 `"iframe"`；回退 `session_hooks.cp`/`node_dom_core_impl.cp`。
+- **`wpt-tier1` `1,877 / 1,939 (96.80%)`** | 子测试 **`8,978 / 9,157 (98.05%)`** | 剩 **58** 真实文件！
+
 ### Phase 3282 (2026-12-28) — **🏆 `embed-and-object` `8/8 PASS`！`wpt-tier1` 子测破 `98.0%`、真实剩文件破 `60`**
 - `html_image_iframe_impl.cp`：`qjs_ii_on_iframe_connected` 对 `<embed>` 回退读取 own prop `src` 并同步 DOM 属性。
 - **`wpt-tier1` `1,876 / 1,939 (96.75%)`** | 子测试 **`8,975 / 9,157 (98.01%)`** | 剩 **59** 真实文件！

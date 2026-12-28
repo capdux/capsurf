@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3284 (2026-12-28) — 🏆 **`static-router-fetch-event.https.html` `2/2 PASS` + `static-router-request-destination.https.html` `0/2 -> 1/2` (+3 子测！`wpt-tier1` 达 `96.80%`！)**
+- `src/js/impl/html_image_iframe_impl.cp`：`fetchInit._resourceType` 按 `_navTag === "IFRAME"` 传 `"iframe"`（而非硬编码 `"document"`），并合入 SW 场景跳过全局 `__capsurf_loadedImages` 缓存。
+- **`service-workers/service-worker/static-router-fetch-event.https.html`**：`0/2 -> 2/2 PASS`！（零改动复测收割）
+- **`service-workers/service-worker/static-router-request-destination.https.html`**：`0/2 -> 1/2`！（+1，仅余第 2 子测）
+- 已回退 `session_hooks.cp`（`registration-attribute` `1/2 -> 0/2` 回归）与 `node_dom_core_impl.cp`（无收益）。
+- `test/stats.db`：**`wpt-tier1` `1,877 / 1,939 (96.80%)`** | 子测试 **`8,978 / 9,157` (+3, `98.05%`)** | 剩 **62** 文件（含 4 过期路径 = **58** 真实文件）！
+
 ### Phase 3282 (2026-12-28) — 🏆 **`service-workers/service-worker/embed-and-object-are-not-intercepted.https.html` `6/8 -> 8/8 PASS`！`wpt-tier1` 子测试破 `98.0%`！**
 - `src/js/impl/html_image_iframe_impl.cp`：`qjs_ii_on_iframe_connected` 对 `<embed>` 回退读取 JS own property `src` 并同步至 `setAttribute("src", ...)`，彻底打通 `<embed>` post-load 导航。
 - **`service-workers/service-worker/embed-and-object-are-not-intercepted.https.html`**：`6/8 -> 8/8 PASS`（自 `1/8` 累计 **+7**！）。

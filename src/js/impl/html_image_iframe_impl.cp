@@ -2305,7 +2305,60 @@ fn iiCheckAsisTaoAllowed(ctx: *JSContext, url: []const u8, url_val: JSValue, all
     unsafe { * = JS_SetPropertyStr(ctx, img, "_imgBytes", jsNull()); }
 
     // Available image cache hit: synchronously complete per HTML spec
-    const cache = iiGetLoadedImageCache(ctx, false);
+    // Skip global image cache when the image's window is controlled by a Service Worker
+    let skip_img_cache_sw = false;
+    {
+        const od_sw = unsafe { JS_GetPropertyStr(ctx, img, "ownerDocument") };
+        if (jsIsException(od_sw)) {
+            iiClearExc(ctx);
+        } else {
+            if (iiIsObjectOrFunction(od_sw)) {
+                const dv_sw = unsafe { JS_GetPropertyStr(ctx, od_sw, "defaultView") };
+                if (jsIsException(dv_sw)) {
+                    iiClearExc(ctx);
+                } else {
+                    if (iiIsObjectOrFunction(dv_sw)) {
+                        const cwid_v = unsafe { JS_GetPropertyStr(ctx, dv_sw, "__capsurf_sw_controller_wid") };
+                        if (jsIsException(cwid_v)) {
+                            iiClearExc(ctx);
+                        } else {
+                            let cwid_i: i32 = 0;
+                            if (!jsIsUndefined(cwid_v) && !jsIsNull(cwid_v)) {
+                                * = JS_ToInt32(ctx, &cwid_i, cwid_v);
+                            }
+                            if (cwid_i > 0) skip_img_cache_sw = true;
+                            JS_FreeValue(ctx, cwid_v);
+                        }
+                    }
+                    JS_FreeValue(ctx, dv_sw);
+                }
+            }
+            JS_FreeValue(ctx, od_sw);
+        }
+        if (!skip_img_cache_sw) {
+            const g_sw = JS_GetGlobalObject(ctx);
+            const find_fn = unsafe { JS_GetPropertyStr(ctx, g_sw, "__capsurf_sw_find_controller_for_url") };
+            if (JS_IsFunction(ctx, find_fn)) {
+                const ru_sw = iiResolveImageUrl(ctx, img, src_val);
+                let fargs: [1]JSValue = [ru_sw];
+                const fw_v = unsafe { JS_Call(ctx, find_fn, g_sw, 1, @ptrCast(&fargs[0])) };
+                if (jsIsException(fw_v)) {
+                    iiClearExc(ctx);
+                } else {
+                    let fw_i: i32 = 0;
+                    if (!jsIsUndefined(fw_v) && !jsIsNull(fw_v)) {
+                        * = JS_ToInt32(ctx, &fw_i, fw_v);
+                    }
+                    if (fw_i > 0) skip_img_cache_sw = true;
+                    JS_FreeValue(ctx, fw_v);
+                }
+                JS_FreeValue(ctx, ru_sw);
+            }
+            if (jsIsException(find_fn)) iiClearExc(ctx) else JS_FreeValue(ctx, find_fn);
+            JS_FreeValue(ctx, g_sw);
+        }
+    }
+    const cache = if (skip_img_cache_sw) jsUndefined() else iiGetLoadedImageCache(ctx, false);
     if (iiIsObjectOrFunction(cache)) {
         const resolved_val_c = iiResolveImageUrl(ctx, img, src_val);
         if (rkey_c := iiToSliceAlloc(ctx, resolved_val_c, alloc)) {
@@ -9737,8 +9790,8 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  } else {
             \\    var nativeFetch = globalThis.__capsurf_native_fetch || (typeof fetch === "function" ? fetch : null);
             \\    if (typeof nativeFetch === "function") {
-            \\      var fetchInit = { _resourceType: "document", _isNavigation: true, credentials: "include" };
             \\      var _navTag = String(iframeEl.tagName || "").toUpperCase();
+            \\      var fetchInit = { _resourceType: (_navTag === "IFRAME") ? "iframe" : "document", _isNavigation: true, credentials: "include" };
             \\      var _navOwnerWin = iframeEl.ownerDocument && iframeEl.ownerDocument.defaultView;
             \\      if (_navTag === "EMBED" || _navTag === "OBJECT" || (_navOwnerWin && _navOwnerWin.isSecureContext === false) || (typeof globalThis.isSecureContext === "boolean" && !globalThis.isSecureContext)) fetchInit._bypassServiceWorker = true;
             \\      if (navOpts && navOpts.method) fetchInit.method = navOpts.method;
@@ -12400,12 +12453,20 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\        var natH = (!isSvgNoNatH && density !== 1) ? Math.round(h / density) : h;
         \\        img._lastDims = { width: natW, height: natH };
         \\        img._imgBytes = b;
-        \\        if (!globalThis.__capsurf_loadedImages) globalThis.__capsurf_loadedImages = {};
-        \\        var cacheEntry = { width: w, height: h, bytes: b };
-        \\        if (isSvgNoNatW && isSvgNoNatH) cacheEntry.noDensity = true;
-        \\        if (isSvgNoNatW) cacheEntry.noDensityW = true;
-        \\        if (isSvgNoNatH) cacheEntry.noDensityH = true;
-        \\        globalThis.__capsurf_loadedImages[resolvedSrc] = cacheEntry;
+        \\        var _swControlledImg = false;
+        \\        try {
+        \\          var _imgDv = img.ownerDocument && img.ownerDocument.defaultView;
+        \\          if (_imgDv && _imgDv.__capsurf_sw_controller_wid > 0) _swControlledImg = true;
+        \\          if (!_swControlledImg && typeof globalThis.__capsurf_sw_find_controller_for_url === "function" && globalThis.__capsurf_sw_find_controller_for_url(resolvedSrc) > 0) _swControlledImg = true;
+        \\        } catch (_eSwImg) {}
+        \\        if (!_swControlledImg) {
+        \\          if (!globalThis.__capsurf_loadedImages) globalThis.__capsurf_loadedImages = {};
+        \\          var cacheEntry = { width: w, height: h, bytes: b };
+        \\          if (isSvgNoNatW && isSvgNoNatH) cacheEntry.noDensity = true;
+        \\          if (isSvgNoNatW) cacheEntry.noDensityW = true;
+        \\          if (isSvgNoNatH) cacheEntry.noDensityH = true;
+        \\          globalThis.__capsurf_loadedImages[resolvedSrc] = cacheEntry;
+        \\        }
         \\        if (typeof globalThis.__capsurf_ensureImgResourceTiming === "function") {
         \\          globalThis.__capsurf_ensureImgResourceTiming(resolvedSrc, _imgInitUrl);
         \\        }
