@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3203 (2026-12-28) — **🏆 SW 突破 `76.0%` (`147/193 = 76.17%`)！`NavigationPreloadManager` 落地**
+- `session_hooks.cp` + `web_apis_misc_impl.cp`：以宿主 `_swNavPreloadState[scope]` 零结构改动打通双端 `NavigationPreloadManager`（含 `ByteString` 与 `InvalidStateError` 校验），一次拿下 **`navigationPreload.https.html` (`1/1 PASS`)** 与 **`get-state.https.html` (`3/3 PASS`)**！
+- **`wpt-tier1` `1,828 / 1,938 (94.32%)`** | 子测试 **`8,742 / 9,136 (95.69%)`** | **`service-workers` `147/193 (597/748 = 79.81%)`**。
+
 ### Phase 3202 (2026-12-28) — **恢复 `clients-matchall-order` (`1/7 -> 4/7`)，`clients-matchall-frozen` `1/1 PASS`**
 - `history_location_impl.cp` 无条件派发 `focus` 事件；`html_image_iframe_impl.cp:7642` 非弹窗 `contentWindow.focus()` 恢复 `record_sw_focus = true`（弹窗初始化 `L7680` 保持 `false`）。
 - **`wpt-tier1` `1,826 / 1,938 (94.22%)`** | 子测试 **`8,738 / 9,136 (95.64%)`** | **`service-workers` `145/193 (593/748 = 79.28%)`**。

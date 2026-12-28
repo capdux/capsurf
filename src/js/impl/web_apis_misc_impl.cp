@@ -11036,6 +11036,49 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     JS_FreeValue(ctx, swr_ctor);
     JS_FreeValue(ctx, swr_proto);
 
+    const np_boot_js: []const u8 =
+        "(function(g){" ++
+        "if(typeof g.NavigationPreloadManager==='function')return;" ++
+        "var localNp=Object.create(null);" ++
+        "function _getState(k){" ++
+        "try{if(typeof g.__capsurf_sw_np_get_state==='function'){var raw=g.__capsurf_sw_np_get_state(k);if(raw&&typeof raw==='string'){var p=JSON.parse(raw);return{enabled:Boolean(p.enabled),headerValue:(typeof p.headerValue==='string')?p.headerValue:'true'};}}}catch(_e){}" ++
+        "var st=localNp[k];return st?{enabled:Boolean(st.enabled),headerValue:String(st.headerValue)}:{enabled:false,headerValue:'true'};" ++
+        "}" ++
+        "function _setState(k,en,hv){" ++
+        "localNp[k]={enabled:Boolean(en),headerValue:String(hv)};" ++
+        "try{if(typeof g.__capsurf_sw_np_set_state==='function')g.__capsurf_sw_np_set_state(k,Boolean(en),String(hv));}catch(_e){}" ++
+        "}" ++
+        "function NavigationPreloadManager(){throw new TypeError('Illegal constructor');}" ++
+        "NavigationPreloadManager.prototype._key=function(){return(this._reg&&this._reg.scope)?String(this._reg.scope):'';};" ++
+        "NavigationPreloadManager.prototype._hasActive=function(){return Boolean(this._reg&&this._reg.active);};" ++
+        "NavigationPreloadManager.prototype.getState=function(){return Promise.resolve(_getState(this._key()));};" ++
+        "NavigationPreloadManager.prototype.enable=function(){if(!this._hasActive())return Promise.reject(new DOMException(\"Failed to execute 'enable' on 'NavigationPreloadManager': No active worker.\",'InvalidStateError'));var s=_getState(this._key());_setState(this._key(),true,s.headerValue);return Promise.resolve(undefined);};" ++
+        "NavigationPreloadManager.prototype.disable=function(){if(!this._hasActive())return Promise.reject(new DOMException(\"Failed to execute 'disable' on 'NavigationPreloadManager': No active worker.\",'InvalidStateError'));var s=_getState(this._key());_setState(this._key(),false,s.headerValue);return Promise.resolve(undefined);};" ++
+        "NavigationPreloadManager.prototype.setHeaderValue=function(value){" ++
+        "if(arguments.length<1||value===undefined)return Promise.reject(new TypeError(\"Failed to execute 'setHeaderValue' on 'NavigationPreloadManager': 1 argument required.\"));" ++
+        "var hv=String(value);" ++
+        "for(var i=0;i<hv.length;i++){var c=hv.charCodeAt(i);if(c>0xFF||c===0x00||c===0x0A||c===0x0D)return Promise.reject(new TypeError(\"Failed to execute 'setHeaderValue' on 'NavigationPreloadManager': Invalid header value.\"));}" ++
+        "if(!this._hasActive())return Promise.reject(new DOMException(\"Failed to execute 'setHeaderValue' on 'NavigationPreloadManager': No active worker.\",'InvalidStateError'));" ++
+        "var s=_getState(this._key());_setState(this._key(),s.enabled,hv);return Promise.resolve(undefined);" ++
+        "};" ++
+        "Object.defineProperty(NavigationPreloadManager.prototype,Symbol.toStringTag,{value:'NavigationPreloadManager',configurable:true});" ++
+        "g.NavigationPreloadManager=NavigationPreloadManager;" ++
+        "if(g.ServiceWorkerRegistration&&g.ServiceWorkerRegistration.prototype&&!Object.prototype.hasOwnProperty.call(g.ServiceWorkerRegistration.prototype,'navigationPreload')){" ++
+        "Object.defineProperty(g.ServiceWorkerRegistration.prototype,'navigationPreload',{" ++
+        "configurable:true,enumerable:true," ++
+        "get:function(){if(!this._navigationPreload){var np=Object.create(NavigationPreloadManager.prototype);np._reg=this;this._navigationPreload=np;}return this._navigationPreload;}" ++
+        "});}" ++
+        "})(globalThis);";
+    const np_eval_fn = unsafe { JS_GetPropertyStr(ctx, global_obj, "eval") };
+    if (JS_IsFunction(ctx, np_eval_fn)) {
+        const np_code_v = jsNewString(ctx, np_boot_js);
+        let np_args: [1]JSValue = [np_code_v];
+        const np_r = unsafe { JS_Call(ctx, np_eval_fn, global_obj, 1, @ptrCast(&np_args[0])) };
+        JS_FreeValue(ctx, np_code_v);
+        if (jsIsException(np_r)) swClearExc(ctx) else JS_FreeValue(ctx, np_r);
+    }
+    JS_FreeValue(ctx, np_eval_fn);
+
     // 4. VisualViewport + global.visualViewport
     if (g_visual_viewport_class_id == 0) * = JS_NewClassID(rt, &g_visual_viewport_class_id);
     let vv_def = JSClassDef{ class_name: "VisualViewport", finalizer: null, gc_mark: null, call_fn: null, exotic: null };

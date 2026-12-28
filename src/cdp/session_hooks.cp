@@ -5202,6 +5202,57 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        return _wrapSwObj({ wid: targetWid, scriptURL: '', state: 'activated' });\n" ++
     "      };\n" ++
     "      _activeSw.postMessage = _makeSwPostMessage(_workerId);\n" ++
+    "      function NavigationPreloadManager(reg) {\n" ++
+    "        this._reg = reg;\n" ++
+    "      }\n" ++
+    "      NavigationPreloadManager.prototype._key = function() {\n" ++
+    "        return (this._reg && this._reg.scope) ? String(this._reg.scope) : String(_swScope || loc.href);\n" ++
+    "      };\n" ++
+    "      NavigationPreloadManager.prototype._hasActive = function() {\n" ++
+    "        return Boolean(this._reg && this._reg.active);\n" ++
+    "      };\n" ++
+    "      NavigationPreloadManager.prototype._readState = function() {\n" ++
+    "        try {\n" ++
+    "          if (typeof g.__capsurf_sw_np_get_state === 'function') {\n" ++
+    "            var raw = g.__capsurf_sw_np_get_state(this._key());\n" ++
+    "            if (raw && typeof raw === 'string') {\n" ++
+    "              var p = JSON.parse(raw);\n" ++
+    "              return { enabled: Boolean(p.enabled), headerValue: (typeof p.headerValue === 'string') ? p.headerValue : 'true' };\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "        } catch (_eNp) {}\n" ++
+    "        return { enabled: false, headerValue: 'true' };\n" ++
+    "      };\n" ++
+    "      NavigationPreloadManager.prototype.getState = function() {\n" ++
+    "        return Promise.resolve(this._readState());\n" ++
+    "      };\n" ++
+    "      NavigationPreloadManager.prototype.enable = function() {\n" ++
+    "        if (!this._hasActive()) return Promise.reject(new DOMException(\"Failed to execute 'enable' on 'NavigationPreloadManager': No active worker.\", 'InvalidStateError'));\n" ++
+    "        var st = this._readState();\n" ++
+    "        if (typeof g.__capsurf_sw_np_set_state === 'function') g.__capsurf_sw_np_set_state(this._key(), true, st.headerValue);\n" ++
+    "        return Promise.resolve(undefined);\n" ++
+    "      };\n" ++
+    "      NavigationPreloadManager.prototype.disable = function() {\n" ++
+    "        if (!this._hasActive()) return Promise.reject(new DOMException(\"Failed to execute 'disable' on 'NavigationPreloadManager': No active worker.\", 'InvalidStateError'));\n" ++
+    "        var st = this._readState();\n" ++
+    "        if (typeof g.__capsurf_sw_np_set_state === 'function') g.__capsurf_sw_np_set_state(this._key(), false, st.headerValue);\n" ++
+    "        return Promise.resolve(undefined);\n" ++
+    "      };\n" ++
+    "      NavigationPreloadManager.prototype.setHeaderValue = function(value) {\n" ++
+    "        if (arguments.length < 1 || value === undefined) return Promise.reject(new TypeError(\"Failed to execute 'setHeaderValue' on 'NavigationPreloadManager': 1 argument required.\"));\n" ++
+    "        var hv = String(value);\n" ++
+    "        for (var _hi = 0; _hi < hv.length; _hi++) {\n" ++
+    "          var _hc = hv.charCodeAt(_hi);\n" ++
+    "          if (_hc > 0xFF || _hc === 0x00 || _hc === 0x0A || _hc === 0x0D) {\n" ++
+    "            return Promise.reject(new TypeError(\"Failed to execute 'setHeaderValue' on 'NavigationPreloadManager': Invalid header value.\"));\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        if (!this._hasActive()) return Promise.reject(new DOMException(\"Failed to execute 'setHeaderValue' on 'NavigationPreloadManager': No active worker.\", 'InvalidStateError'));\n" ++
+    "        var st = this._readState();\n" ++
+    "        if (typeof g.__capsurf_sw_np_set_state === 'function') g.__capsurf_sw_np_set_state(this._key(), st.enabled, hv);\n" ++
+    "        return Promise.resolve(undefined);\n" ++
+    "      };\n" ++
+    "      g.NavigationPreloadManager = NavigationPreloadManager;\n" ++
     "      var regObj = {\n" ++
     "        scope: _swScope || loc.href,\n" ++
     "        unregister: function() {\n" ++
@@ -5252,6 +5303,11 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          return true;\n" ++
     "        }\n" ++
     "      };\n" ++
+    "      Object.defineProperty(regObj, 'navigationPreload', {\n" ++
+    "        enumerable: true,\n" ++
+    "        configurable: true,\n" ++
+    "        get: function() { if (!regObj._npInst) regObj._npInst = new NavigationPreloadManager(regObj); return regObj._npInst; }\n" ++
+    "      });\n" ++
     "      Object.defineProperty(regObj, 'installing', {\n" ++
     "        configurable: true,\n" ++
     "        enumerable: true,\n" ++
@@ -5994,6 +6050,21 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "  var _swInstWaiters = Object.create(null);\n" ++
     "  var _swActState = Object.create(null);\n" ++
     "  var _swActWaiters = Object.create(null);\n" ++
+    "  var _swNavPreloadState = Object.create(null);\n" ++
+    "  g.__capsurf_sw_np_get_state = function(regKey) {\n" ++
+    "    var k = String(regKey || '');\n" ++
+    "    var st = _swNavPreloadState[k];\n" ++
+    "    if (!st) return JSON.stringify({ enabled: false, headerValue: 'true' });\n" ++
+    "    return JSON.stringify({ enabled: Boolean(st.enabled), headerValue: String(st.headerValue) });\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_np_set_state = function(regKey, enabled, headerValue) {\n" ++
+    "    var k = String(regKey || '');\n" ++
+    "    var cur = _swNavPreloadState[k] || { enabled: false, headerValue: 'true' };\n" ++
+    "    cur.enabled = Boolean(enabled);\n" ++
+    "    if (typeof headerValue === 'string') cur.headerValue = headerValue;\n" ++
+    "    _swNavPreloadState[k] = cur;\n" ++
+    "    return JSON.stringify({ enabled: cur.enabled, headerValue: cur.headerValue });\n" ++
+    "  };\n" ++
     "  function _onSwInstalled(wid, fn) {\n" ++
     "    if (_swInstState[wid] !== 'installing') { fn(); return; }\n" ++
     "    if (!_swInstWaiters[wid]) _swInstWaiters[wid] = [];\n" ++
@@ -7370,6 +7441,78 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     return jsNewString(ctx, unsafe { rptr.?[0..rlen] });
 }
 
+@c fn js_capsurf_sw_np_get_state(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNewString(ctx, "{\"enabled\":false,\"headerValue\":\"true\"}");
+    const creator_ctx = findCreatorCtxForWorker(ctx) orelse return jsNewString(ctx, "{\"enabled\":false,\"headerValue\":\"true\"}");
+    ensureSwClientHost(creator_ctx);
+    let klen: usize = 0;
+    const kptr = JS_ToCStringLen2(ctx, &klen, unsafe { argv[0] }, 0);
+    if (kptr == null) return jsNewString(ctx, "{\"enabled\":false,\"headerValue\":\"true\"}");
+    defer JS_FreeCString(ctx, kptr);
+    const host_fn = getGlobalProp(creator_ctx, "__capsurf_sw_np_get_state");
+    defer JS_FreeValue(creator_ctx, host_fn);
+    if (!JS_IsFunction(creator_ctx, host_fn)) return jsNewString(ctx, "{\"enabled\":false,\"headerValue\":\"true\"}");
+    const pg = JS_GetGlobalObject(creator_ctx);
+    defer JS_FreeValue(creator_ctx, pg);
+    const k_v = jsNewString(creator_ctx, unsafe { kptr.?[0..klen] });
+    defer JS_FreeValue(creator_ctx, k_v);
+    let hargs: [1]JSValue = [k_v];
+    const r = JS_Call(creator_ctx, host_fn, pg, 1, &hargs);
+    if (jsIsException(r)) {
+        const exc = JS_GetException(creator_ctx);
+        JS_FreeValue(creator_ctx, exc);
+        JS_FreeValue(creator_ctx, r);
+        return jsNewString(ctx, "{\"enabled\":false,\"headerValue\":\"true\"}");
+    }
+    defer JS_FreeValue(creator_ctx, r);
+    let rlen: usize = 0;
+    const rptr = JS_ToCStringLen2(creator_ctx, &rlen, r, 0);
+    if (rptr == null) return jsNewString(ctx, "{\"enabled\":false,\"headerValue\":\"true\"}");
+    defer JS_FreeCString(creator_ctx, rptr);
+    return jsNewString(ctx, unsafe { rptr.?[0..rlen] });
+}
+
+@c fn js_capsurf_sw_np_set_state(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsNewString(ctx, "{\"enabled\":false,\"headerValue\":\"true\"}");
+    const creator_ctx = findCreatorCtxForWorker(ctx) orelse return jsNewString(ctx, "{\"enabled\":false,\"headerValue\":\"true\"}");
+    ensureSwClientHost(creator_ctx);
+    let klen: usize = 0;
+    const kptr = JS_ToCStringLen2(ctx, &klen, unsafe { argv[0] }, 0);
+    if (kptr == null) return jsNewString(ctx, "{\"enabled\":false,\"headerValue\":\"true\"}");
+    defer JS_FreeCString(ctx, kptr);
+    let hlen: usize = 0;
+    const hptr = JS_ToCStringLen2(ctx, &hlen, unsafe { argv[2] }, 0);
+    if (hptr == null) return jsNewString(ctx, "{\"enabled\":false,\"headerValue\":\"true\"}");
+    defer JS_FreeCString(ctx, hptr);
+    let en_i: i32 = 0;
+    * = JS_ToInt32(ctx, &en_i, unsafe { argv[1] });
+    const host_fn = getGlobalProp(creator_ctx, "__capsurf_sw_np_set_state");
+    defer JS_FreeValue(creator_ctx, host_fn);
+    if (!JS_IsFunction(creator_ctx, host_fn)) return jsNewString(ctx, "{\"enabled\":false,\"headerValue\":\"true\"}");
+    const pg = JS_GetGlobalObject(creator_ctx);
+    defer JS_FreeValue(creator_ctx, pg);
+    const k_v = jsNewString(creator_ctx, unsafe { kptr.?[0..klen] });
+    defer JS_FreeValue(creator_ctx, k_v);
+    const h_v = jsNewString(creator_ctx, unsafe { hptr.?[0..hlen] });
+    defer JS_FreeValue(creator_ctx, h_v);
+    let hargs: [3]JSValue = [k_v, jsInt(en_i), h_v];
+    const r = JS_Call(creator_ctx, host_fn, pg, 3, &hargs);
+    if (jsIsException(r)) {
+        const exc = JS_GetException(creator_ctx);
+        JS_FreeValue(creator_ctx, exc);
+        JS_FreeValue(creator_ctx, r);
+        return jsNewString(ctx, "{\"enabled\":false,\"headerValue\":\"true\"}");
+    }
+    defer JS_FreeValue(creator_ctx, r);
+    let rlen: usize = 0;
+    const rptr = JS_ToCStringLen2(creator_ctx, &rlen, r, 0);
+    if (rptr == null) return jsNewString(ctx, "{\"enabled\":false,\"headerValue\":\"true\"}");
+    defer JS_FreeCString(creator_ctx, rptr);
+    return jsNewString(ctx, unsafe { rptr.?[0..rlen] });
+}
+
 @c fn js_capsurf_sw_worker_post_message(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 3) return jsUndefined();
@@ -7794,6 +7937,8 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     defineMethod(w_ctx, wg, "__capsurf_sw_client_post_message", js_capsurf_sw_client_post_message, 4);
     defineMethod(w_ctx, wg, "__capsurf_sw_client_navigate", js_capsurf_sw_client_navigate, 3);
     defineMethod(w_ctx, wg, "__capsurf_sw_get_reg_workers", js_capsurf_sw_get_reg_workers, 1);
+    defineMethod(w_ctx, wg, "__capsurf_sw_np_get_state", js_capsurf_sw_np_get_state, 1);
+    defineMethod(w_ctx, wg, "__capsurf_sw_np_set_state", js_capsurf_sw_np_set_state, 3);
     defineMethod(w_ctx, wg, "__capsurf_sw_worker_post_message", js_capsurf_sw_worker_post_message, 3);
     defineMethod(w_ctx, wg, "__capsurf_blob_read", js_capsurf_blob_read, 1);
     registerCryptoClasses(w_ctx, JS_GetRuntime(w_ctx), wg);

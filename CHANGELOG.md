@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3203 (2026-12-28) — 🏆 **`service-workers` 突破 `76.0%` (`147/193 = 76.17%`)！`NavigationPreloadManager` 落地，`navigationPreload` `1/1` + `get-state` `3/3` PASS！**
+- `src/cdp/session_hooks.cp`：在 `SW_CLIENT_HOST_JS` 新增 `_swNavPreloadState`（以 `scope` 为键）及 `g.__capsurf_sw_np_{get,set}_state` 宿主/Worker C 桥接，并在 Worker 全局注册 `NavigationPreloadManager` 与 `regObj.navigationPreload`（含完整 WebIDL `ByteString` 与 `active` worker 校验）。
+- `src/js/impl/web_apis_misc_impl.cp`：在主线程注册 `NavigationPreloadManager` 并挂载 `ServiceWorkerRegistration.prototype.navigationPreload` 只读 getter，与 Worker 共享同一份注册状态。
+- **`service-workers/service-worker/navigation-preload/navigationPreload.https.html`**：`0/1 -> 1/1 PASS`！
+- **`service-workers/service-worker/navigation-preload/get-state.https.html`**：`0/3 -> 3/3 PASS`！
+- `test/stats.db`：`wpt-tier1` **`1,828 / 1,938 (94.32%)`** | 子测试 **`8,742 / 9,136` (+4, 95.69%)** | `service-workers` **`147 / 193 (76.17%, 597/748 = 79.81%)`**！
+
 ### Phase 3202 (2026-12-28) — **恢复 `clients-matchall-order` (`1/7 -> 4/7`, +3) 且保持 `clients-matchall-frozen` `1/1 PASS`**
 - `src/js/impl/history_location_impl.cp`：`hlSwitchFocusedWindow` 不再用 `record_sw_focus` 门控 DOM `focus` 事件派发。
 - `src/js/impl/html_image_iframe_impl.cp`：非弹窗 `contentWindow.focus()`（`L7642`）恢复传递 `record_sw_focus = true`，仅弹窗初始化（`L7680`）与 `wtgResetFocusedWindow` 传 `false`。
