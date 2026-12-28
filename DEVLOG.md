@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3246–3249 (2026-12-28) — **🏆 `secure-context.https.html` `1/1 PASS`！消除 CE 17 处假 `Illegal invocation`**
+- `html_image_iframe_impl.cp` + `fetch_core_impl.cp`：`isSecureContext` 向上校验祖先链，非安全上下文置 `_bypassServiceWorker = true`。
+- `wpt_native_runner.cp`：`format_value` 安全读取 `val.nodeType`；`wptNativeModuleLoader2` 接入 `wptTryFetchModuleViaServiceWorker`。
+- `trusted_types_impl.cp`：`ttParseCspHeaderIntoState` 按 `,`/`\n`/`\r` 拆分多条 CSP。
+- **`wpt-tier1` `1,863 / 1,939 (96.08%)`** | 子测试 **`8,909 / 9,159 (97.27%)`** | 剩 **76** 文件（含 4 过期路径 = **72** 真实文件）！
+
 ### Phase 3244–3245 (2026-12-28) — **🏆 `resource-timing/initiator-type/workers.html` `2/2 PASS`！`wpt-tier1` 突破 `96.0%`**
 - `window_hit_pointer_impl.cp`：`whpWorkerFallbackFetch` 记录 classic/module worker RT（含 `!got_src` 404 分支），`workers.html` `0/2 -> 2/2 PASS`！
 - `wpt_native_runner.cp`：`wptExecuteHttpWithCache` 跳过显式条件请求的 304→200 合并（`connection-reuse.html` 已正确返回 `304 SUPERCOOL`）。

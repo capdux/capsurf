@@ -2150,7 +2150,7 @@ fn ttParseCspHeaderIntoState(csp: *TrustedTypesCspState, header_val: []const u8,
     let pol_start: usize = 0;
     let i: usize = 0;
     while (i <= header_val.len) : (i += 1) {
-        if (i == header_val.len || header_val[i] == ',') {
+        if (i == header_val.len || header_val[i] == ',' || header_val[i] == '\n' || header_val[i] == '\r') {
             const pol_raw = ttTrimAsciiWhitespace(header_val[pol_start..i]);
             pol_start = i + 1;
             if (pol_raw.len > 0) {

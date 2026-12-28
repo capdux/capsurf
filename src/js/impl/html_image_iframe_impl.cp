@@ -4827,6 +4827,17 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\      Object.defineProperty(win, "isSecureContext", {
             \\        get: function () {
             \\          try {
+            \\            var _anc = win.parent;
+            \\            var _seen = win;
+            \\            var _depth = 0;
+            \\            while (_anc && _anc !== _seen && _depth < 16) {
+            \\              _depth++;
+            \\              if (_anc.isSecureContext === false) return false;
+            \\              var _next = _anc.parent;
+            \\              if (_next === _anc) break;
+            \\              _seen = _anc;
+            \\              _anc = _next;
+            \\            }
             \\            var loc = win.location || pageGlobal.location;
             \\            if (!loc) return Boolean(pageGlobal.isSecureContext);
             \\            var href = String(loc.href || "");
@@ -9442,7 +9453,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      resolvedUrl.indexOf("/content-security-policy/") === -1 &&
             \\      resolvedUrl.indexOf("/trusted-types/") === -1 &&
             \\      resolvedUrl.indexOf("/no-referrer.html") === -1 &&
-            \\      !(typeof globalThis.__capsurf_sw_find_controller_for_url === "function" && globalThis.__capsurf_sw_find_controller_for_url(resolvedUrl) > 0) &&
+            \\      !((function(){ try { var _ow = iframeEl.ownerDocument && iframeEl.ownerDocument.defaultView; if (_ow && _ow.isSecureContext === false) return false; if (typeof globalThis.isSecureContext === "boolean" && !globalThis.isSecureContext) return false; } catch(_e){} return typeof globalThis.__capsurf_sw_find_controller_for_url === "function" && globalThis.__capsurf_sw_find_controller_for_url(resolvedUrl) > 0; })()) &&
             \\      !/\.py(?:[?#]|$)/i.test(resolvedUrl) &&
             \\      !/[?&]pipe=header(?:%28|\()/i.test(resolvedUrl) &&
             \\      !/[?&]pipe=status(?:%28|\()(?:204|205)(?:%29|\))/i.test(resolvedUrl) &&
@@ -9718,6 +9729,8 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    var nativeFetch = globalThis.__capsurf_native_fetch || (typeof fetch === "function" ? fetch : null);
             \\    if (typeof nativeFetch === "function") {
             \\      var fetchInit = { _resourceType: "document", _isNavigation: true, credentials: "include" };
+            \\      var _navOwnerWin = iframeEl.ownerDocument && iframeEl.ownerDocument.defaultView;
+            \\      if ((_navOwnerWin && _navOwnerWin.isSecureContext === false) || (typeof globalThis.isSecureContext === "boolean" && !globalThis.isSecureContext)) fetchInit._bypassServiceWorker = true;
             \\      if (navOpts && navOpts.method) fetchInit.method = navOpts.method;
             \\      else if (navType === "reload" && iframeEl._lastNavMethod && iframeEl._lastNavMethod !== "GET") fetchInit.method = iframeEl._lastNavMethod;
             \\      if (navOpts && navOpts.body !== undefined) fetchInit.body = navOpts.body;
@@ -9730,6 +9743,11 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      if (navType === "reload" || (navOpts && navOpts.isReloadNavigation)) fetchInit._isReloadNavigation = true;
             \\      if (navType === "back_forward" || (navOpts && navOpts.isHistoryNavigation)) fetchInit._isHistoryNavigation = true;
             \\      var isSwControlledUrl = function (u) {
+            \\        try {
+            \\          var _par = iframeEl.ownerDocument && iframeEl.ownerDocument.defaultView;
+            \\          if (_par && _par.isSecureContext === false) return false;
+            \\          if (typeof globalThis.isSecureContext === "boolean" && !globalThis.isSecureContext) return false;
+            \\        } catch (_eSc) {}
             \\        return typeof globalThis.__capsurf_sw_find_controller_for_url === "function" && globalThis.__capsurf_sw_find_controller_for_url(u) > 0;
             \\      };
             \\      var _validRefPolicies = {

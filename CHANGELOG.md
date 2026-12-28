@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3246–3249 (2026-12-28) — 🏆 **`service-workers/service-worker/secure-context.https.html` `0/1 -> 1/1 PASS`！消除 `custom-elements` 17 处假 `Illegal invocation`！**
+- `src/js/impl/html_image_iframe_impl.cp` + `src/js/impl/fetch_core_impl.cp`：`win.isSecureContext` 向上校验祖先 `win.parent` 链；导航 fetch 在非安全上下文置 `_bypassServiceWorker = true`，`fetch_core_impl.cp` 识别 `_bypassServiceWorker` 并检查 `ctrl_win.isSecureContext`（**`secure-context.https.html` `0/1 -> 1/1 PASS`**）。
+- `src/eval/wpt_native_runner.cp`：`testharness.js` shim `format_value` 为 `val.nodeType` 补 `try/catch`，消除 `custom-elements` 3 文件共 17 处假 `Illegal invocation` 遮蔽；`wptNativeModuleLoader2` 接入 `wptTryFetchModuleViaServiceWorker`。
+- `src/js/impl/trusted_types_impl.cp`：`ttParseCspHeaderIntoState` 支持按 `\n`/`\r` 拆分多条拼接 CSP 头。
+- 烟测全绿：`static-router-cross-origin-navigation` (`1/1`)、`fetch-event-within-sw` (`2/2`)、`trusted-types-navigation` (`?26-30`/`?31-35` 全 `5/5`)。
+- `test/stats.db`：**`wpt-tier1` `1,863 / 1,939 (96.08%)`** | 子测试 **`8,909 / 9,159` (+1, `97.27%`)** | **`service-workers` `162 / 196`** | 剩 **76** 文件（含 4 过期路径 = **72** 真实文件）！
+
 ### Phase 3244–3245 (2026-12-28) — 🏆 **`resource-timing/initiator-type/workers.html` `0/2 -> 2/2 PASS`！`wpt-tier1` 突破 `96.0%` (`96.03%`)！**
 - `src/js/impl/window_hit_pointer_impl.cp`：`whpWorkerFallbackFetch` 在 `!got_src` 404 分支与 `whpStartNativeWorker` 前均调用 `recordResourceTimingForWindow` 记录 classic (`"other"`) 与 module (`"script"`) worker RT 条目。
 - `src/eval/wpt_native_runner.cp`：`wptExecuteHttpWithCache` 仅在调用方未显式携带 `If-None-Match`/`If-Modified-Since` 时将 `304` 与缓存 `200` 合并（`connection-reuse.html` HTTP/HTTPS 304 子测推进至 `304 SUPERCOOL` 返回正确，剩余 `transferSize > 0` 与同步 XHR 302 跟随）。

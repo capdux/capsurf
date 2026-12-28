@@ -24,6 +24,10 @@ import {
     JS_DupValue,
     JS_FreeValue,
     JS_GetException,
+    JS_GetRuntime,
+    JS_ExecutePendingJob,
+    JS_PromiseState,
+    JS_PromiseResult,
     JS_GetImportMeta,
     JS_GetGlobalObject,
     JS_GetPropertyStr,
@@ -700,17 +704,19 @@ const WPT_SHIM_P0: []const u8 =
     "      seen.pop();\n" ++
     "      return '[' + parts.join(', ') + ']';\n" ++
     "    }\n" ++
-    "    if (t === 'object' && typeof val.nodeType === 'number') {\n" ++
-    "      if (val.nodeType === 1) {\n" ++
+    "    var _nt = null;\n" ++
+    "    if (t === 'object') { try { _nt = val.nodeType; } catch (_eNt) { _nt = null; } }\n" ++
+    "    if (t === 'object' && typeof _nt === 'number') {\n" ++
+    "      if (_nt === 1) {\n" ++
     "        var out = '<' + String(val.localName || val.tagName || '').toLowerCase();\n" ++
     "        if (val.id) out += ' id=\"' + val.id + '\"';\n" ++
     "        if (val.className) out += ' class=\"' + val.className + '\"';\n" ++
     "        return out + '>';\n" ++
     "      }\n" ++
-    "      if (val.nodeType === 3) return 'Text node ' + JSON.stringify(String(val.data || val.textContent || ''));\n" ++
-    "      if (val.nodeType === 8) return 'Comment node ' + JSON.stringify(String(val.data || ''));\n" ++
-    "      if (val.nodeType === 9) return 'Document node';\n" ++
-    "      if (val.nodeType === 11) return 'DocumentFragment node';\n" ++
+    "      if (_nt === 3) return 'Text node ' + JSON.stringify(String(val.data || val.textContent || ''));\n" ++
+    "      if (_nt === 8) return 'Comment node ' + JSON.stringify(String(val.data || ''));\n" ++
+    "      if (_nt === 9) return 'Document node';\n" ++
+    "      if (_nt === 11) return 'DocumentFragment node';\n" ++
     "    }\n" ++
     "    try { return String(val); } catch (e) { return '[object]'; }\n" ++
     "  }\n" ++
@@ -10345,6 +10351,219 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
     return jsUndefined();
 }
 
+fn wptTryFetchModuleViaServiceWorker(
+    ctx: *JSContext,
+    allocator: std.mem.Allocator,
+    full_url: []const u8,
+): ([]u8)? {
+    const g_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g_obj);
+
+    const sc_v = unsafe { JS_GetPropertyStr(ctx, g_obj, "isSecureContext") };
+    if (jsIsException(sc_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else {
+        if (!jsIsUndefined(sc_v) && !jsIsNull(sc_v) && !jsToBool(ctx, sc_v)) {
+            JS_FreeValue(ctx, sc_v);
+            return null;
+        }
+        JS_FreeValue(ctx, sc_v);
+    }
+
+    let sw_wid: i32 = 0;
+    let use_active_mod_cid = false;
+    const amwid_v = unsafe { JS_GetPropertyStr(ctx, g_obj, "__capsurf_active_mod_sw_wid") };
+    if (!jsIsException(amwid_v)) {
+        if (!jsIsUndefined(amwid_v) && !jsIsNull(amwid_v)) {
+            * = unsafe { JS_ToInt32(ctx, &sw_wid, amwid_v) };
+            if (sw_wid > 0) use_active_mod_cid = true;
+        }
+        JS_FreeValue(ctx, amwid_v);
+    } else {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    if (sw_wid <= 0) {
+        const cwid_v = unsafe { JS_GetPropertyStr(ctx, g_obj, "__capsurf_sw_controller_wid") };
+        if (!jsIsException(cwid_v)) {
+            if (!jsIsUndefined(cwid_v) && !jsIsNull(cwid_v)) {
+                * = unsafe { JS_ToInt32(ctx, &sw_wid, cwid_v) };
+            }
+            JS_FreeValue(ctx, cwid_v);
+        } else {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+    }
+    if (sw_wid <= 0) {
+        const find_fn = unsafe { JS_GetPropertyStr(ctx, g_obj, "__capsurf_sw_find_controller_for_url") };
+        if (!jsIsException(find_fn)) {
+            defer JS_FreeValue(ctx, find_fn);
+            if (JS_IsFunction(ctx, find_fn)) {
+                const lu_v = jsNewString(ctx, full_url);
+                let fargs: [1]JSValue = [lu_v];
+                const wid_v = unsafe { JS_Call(ctx, find_fn, g_obj, 1, @ptrCast(&fargs[0])) };
+                JS_FreeValue(ctx, lu_v);
+                if (!jsIsException(wid_v)) {
+                    * = unsafe { JS_ToInt32(ctx, &sw_wid, wid_v) };
+                    JS_FreeValue(ctx, wid_v);
+                } else {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                }
+            }
+        } else {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+    }
+    if (sw_wid <= 0) return null;
+
+    const sw_fn = unsafe { JS_GetPropertyStr(ctx, g_obj, "__capsurf_sw_host_fetch") };
+    if (jsIsException(sw_fn)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return null;
+    }
+    defer JS_FreeValue(ctx, sw_fn);
+    if (!JS_IsFunction(ctx, sw_fn)) return null;
+
+    let cid_v = if (use_active_mod_cid)
+        unsafe { JS_GetPropertyStr(ctx, g_obj, "__capsurf_active_mod_client_id") }
+    else
+        unsafe { JS_GetPropertyStr(ctx, g_obj, "__capsurf_sw_client_id") };
+    if (jsIsException(cid_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        cid_v = jsNewString(ctx, "");
+    } else if (cid_v.tag != JS_TAG_STRING) {
+        JS_FreeValue(ctx, cid_v);
+        cid_v = jsNewString(ctx, "");
+    }
+    defer JS_FreeValue(ctx, cid_v);
+
+    let integrity: []const u8 = "";
+    let pin_cstr: ([*c]const u8)? = null;
+    defer if (pin_cstr != null) JS_FreeCString(ctx, pin_cstr);
+    const pins_obj = unsafe { JS_GetPropertyStr(ctx, g_obj, "__capsurf_modulepreload_pins") };
+    if (!jsIsException(pins_obj) && pins_obj.tag == JS_TAG_OBJECT && !jsIsNull(pins_obj)) {
+        let key_buf: [1024]u8 = [0; 1024];
+        const klen = @min(full_url.len, key_buf.len - 1);
+        @memcpy(key_buf[0..klen], full_url[0..klen]);
+        key_buf[klen] = 0;
+        const pv = unsafe { JS_GetPropertyStr(ctx, pins_obj, @ptrCast(&key_buf[0])) };
+        if (!jsIsException(pv) && pv.tag == JS_TAG_STRING) {
+            let plen: usize = 0;
+            pin_cstr = JS_ToCStringLen2(ctx, &plen, pv, 0);
+            if (pin_cstr != null) integrity = unsafe { pin_cstr.?[0..plen] };
+        } else if (jsIsException(pv)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+        JS_FreeValue(ctx, pv);
+    } else if (jsIsException(pins_obj)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    if (!jsIsException(pins_obj)) JS_FreeValue(ctx, pins_obj);
+
+    if (integrity.len == 0) {
+        const imp_obj = unsafe { JS_GetPropertyStr(ctx, g_obj, "__capsurf_importmap_integrity") };
+        if (!jsIsException(imp_obj) && imp_obj.tag == JS_TAG_OBJECT && !jsIsNull(imp_obj)) {
+            let ikey_buf: [1024]u8 = [0; 1024];
+            const iklen = @min(full_url.len, ikey_buf.len - 1);
+            @memcpy(ikey_buf[0..iklen], full_url[0..iklen]);
+            ikey_buf[iklen] = 0;
+            const ipv = unsafe { JS_GetPropertyStr(ctx, imp_obj, @ptrCast(&ikey_buf[0])) };
+            if (!jsIsException(ipv) && ipv.tag == JS_TAG_STRING) {
+                let iplen: usize = 0;
+                pin_cstr = JS_ToCStringLen2(ctx, &iplen, ipv, 0);
+                if (pin_cstr != null) integrity = unsafe { pin_cstr.?[0..iplen] };
+            } else if (jsIsException(ipv)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+            JS_FreeValue(ctx, ipv);
+        } else if (jsIsException(imp_obj)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+        if (!jsIsException(imp_obj)) JS_FreeValue(ctx, imp_obj);
+    }
+
+    const opts_obj = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, opts_obj);
+    * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "mode", jsNewString(ctx, "cors")) };
+    * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "credentials", jsNewString(ctx, "same-origin")) };
+    * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "redirect", jsNewString(ctx, "follow")) };
+    * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "destination", jsNewString(ctx, "script")) };
+    if (integrity.len > 0) {
+        * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "integrity", jsNewString(ctx, integrity)) };
+    }
+
+    const json_obj = unsafe { JS_GetPropertyStr(ctx, g_obj, "JSON") };
+    defer JS_FreeValue(ctx, json_obj);
+    if (json_obj.tag != JS_TAG_OBJECT || jsIsNull(json_obj)) return null;
+    const str_fn = unsafe { JS_GetPropertyStr(ctx, json_obj, "stringify") };
+    defer JS_FreeValue(ctx, str_fn);
+    if (!JS_IsFunction(ctx, str_fn)) return null;
+    let sargs: [1]JSValue = [opts_obj];
+    const opts_json_v = unsafe { JS_Call(ctx, str_fn, json_obj, 1, @ptrCast(&sargs[0])) };
+    if (jsIsException(opts_json_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return null;
+    }
+    defer JS_FreeValue(ctx, opts_json_v);
+
+    const url_v = jsNewString(ctx, full_url);
+    const method_v = jsNewString(ctx, "GET");
+    const hdrs_v = jsNewString(ctx, "{}");
+    let sw_args: [6]JSValue = [jsInt(sw_wid), url_v, method_v, hdrs_v, cid_v, opts_json_v];
+    const sw_prom = unsafe { JS_Call(ctx, sw_fn, g_obj, 6, @ptrCast(&sw_args[0])) };
+    JS_FreeValue(ctx, url_v);
+    JS_FreeValue(ctx, method_v);
+    JS_FreeValue(ctx, hdrs_v);
+    if (jsIsException(sw_prom)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return null;
+    }
+    if (sw_prom.tag != JS_TAG_OBJECT || jsIsNull(sw_prom)) {
+        JS_FreeValue(ctx, sw_prom);
+        return null;
+    }
+    defer JS_FreeValue(ctx, sw_prom);
+
+    const rt = JS_GetRuntime(ctx);
+    let limit: i32 = 2000;
+    while (JS_PromiseState(ctx, sw_prom) == 0 && limit > 0) : (limit -= 1) {
+        let pctx: (*JSContext)? = null;
+        const rc = JS_ExecutePendingJob(rt, &pctx);
+        if (rc < 0) {
+            if (pc := pctx) JS_FreeValue(pc, JS_GetException(pc));
+            break;
+        }
+        if (rc == 0) break;
+    }
+    if (JS_PromiseState(ctx, sw_prom) != 1) return null;
+
+    const res = JS_PromiseResult(ctx, sw_prom);
+    defer JS_FreeValue(ctx, res);
+    if (res.tag != JS_TAG_OBJECT || jsIsNull(res)) return null;
+
+    const resp_v = unsafe { JS_GetPropertyStr(ctx, res, "responded") };
+    if (jsIsException(resp_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return null;
+    }
+    const responded = jsToBool(ctx, resp_v);
+    JS_FreeValue(ctx, resp_v);
+    if (!responded) return null;
+
+    const body_v = unsafe { JS_GetPropertyStr(ctx, res, "body") };
+    if (jsIsException(body_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return null;
+    }
+    defer JS_FreeValue(ctx, body_v);
+    if (body_v.tag != JS_TAG_STRING) return null;
+
+    let blen: usize = 0;
+    const bptr = JS_ToCStringLen2(ctx, &blen, body_v, 0);
+    if (bptr == null) return null;
+    defer JS_FreeCString(ctx, bptr);
+    return unsafe { allocator.dupe(u8, bptr.?[0..blen]) } catch null;
+}
+
 @c fn wptNativeModuleLoader2(raw_ctx: *JSContext, module_name: [*c]const u8, opaque_ptr: *!?, attributes: JSValue): (*JSModuleDef)? {
     * = opaque_ptr;
     if (g_wpt_fixture_root.len == 0) {
@@ -10511,45 +10730,56 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
                 }
             }
         }
-        const mock_res = wptHandleScriptModulePy(allocator, rel, query_s);
-        if (mock_res.handled) {
+        let sw_intercepted = false;
+        if (sw_body := wptTryFetchModuleViaServiceWorker(raw_ctx, allocator, raw_name)) {
+            raw_code_owned = sw_body;
+            raw_code = sw_body;
+            sw_intercepted = true;
             if (!wptIsSkippableRtUrl(raw_name)) {
                 recordResourceTiming(raw_ctx, raw_name, "script");
             }
-            if (mock_res.network_error || mock_res.status >= 400) {
-                * = JS_ThrowTypeError(raw_ctx, "Module fetch failed");
-                return null;
-            }
-            raw_code_owned = unsafe { allocator.dupe(u8, mock_res.body_buf[0..mock_res.body_len]) } catch {
-                * = JS_ThrowTypeError(raw_ctx, "Out of memory");
-                return null;
-            };
-            raw_code = raw_code_owned.?;
-            if (mock_res.ct_len > 0) {
-                resp_ct_owned = unsafe { allocator.dupe(u8, mock_res.ct_buf[0..mock_res.ct_len]) } catch null;
-                if (rcto := resp_ct_owned) {
-                    resp_ct = rcto;
+        }
+        if (!sw_intercepted) {
+            const mock_res = wptHandleScriptModulePy(allocator, rel, query_s);
+            if (mock_res.handled) {
+                if (!wptIsSkippableRtUrl(raw_name)) {
+                    recordResourceTiming(raw_ctx, raw_name, "script");
+                }
+                if (mock_res.network_error || mock_res.status >= 400) {
+                    * = JS_ThrowTypeError(raw_ctx, "Module fetch failed");
+                    return null;
+                }
+                raw_code_owned = unsafe { allocator.dupe(u8, mock_res.body_buf[0..mock_res.body_len]) } catch {
+                    * = JS_ThrowTypeError(raw_ctx, "Out of memory");
+                    return null;
+                };
+                raw_code = raw_code_owned.?;
+                if (mock_res.ct_len > 0) {
+                    resp_ct_owned = unsafe { allocator.dupe(u8, mock_res.ct_buf[0..mock_res.ct_len]) } catch null;
+                    if (rcto := resp_ct_owned) {
+                        resp_ct = rcto;
+                        has_resp_ct = true;
+                    }
+                }
+            } else {
+                const full_path = wptJoinPath(allocator, g_wpt_fixture_root, rel) catch {
+                    * = JS_ThrowTypeError(raw_ctx, "Failed to resolve module path");
+                    return null;
+                };
+                defer unsafe { allocator.free(full_path); }
+                if (!wptIsSkippableRtUrl(raw_name)) {
+                    recordResourceTiming(raw_ctx, raw_name, "script");
+                }
+                raw_code_owned = wptReadFileAlloc(allocator, full_path) catch {
+                    * = JS_ThrowTypeError(raw_ctx, "Failed to load module file");
+                    return null;
+                };
+                raw_code = raw_code_owned.?;
+                if (pipe_ct := wptExtractPipeContentTypeAlloc(allocator, raw_name)) {
+                    resp_ct_owned = pipe_ct;
+                    resp_ct = pipe_ct;
                     has_resp_ct = true;
                 }
-            }
-        } else {
-            const full_path = wptJoinPath(allocator, g_wpt_fixture_root, rel) catch {
-                * = JS_ThrowTypeError(raw_ctx, "Failed to resolve module path");
-                return null;
-            };
-            defer unsafe { allocator.free(full_path); }
-            if (!wptIsSkippableRtUrl(raw_name)) {
-                recordResourceTiming(raw_ctx, raw_name, "script");
-            }
-            raw_code_owned = wptReadFileAlloc(allocator, full_path) catch {
-                * = JS_ThrowTypeError(raw_ctx, "Failed to load module file");
-                return null;
-            };
-            raw_code = raw_code_owned.?;
-            if (pipe_ct := wptExtractPipeContentTypeAlloc(allocator, raw_name)) {
-                resp_ct_owned = pipe_ct;
-                resp_ct = pipe_ct;
-                has_resp_ct = true;
             }
         }
     }

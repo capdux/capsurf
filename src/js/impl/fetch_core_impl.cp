@@ -3627,27 +3627,48 @@ fn fcExecuteHttpFetch(
             }
         }
     } else {
-        const find_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_find_controller_for_url") };
-        if (JS_IsFunction(ctx, find_fn)) {
-            let fargs: [1]JSValue = [jsNewString(ctx, url_s)];
-            const res = JS_Call(ctx, find_fn, global, 1, unsafe { @ptrCast(&fargs[0]) });
-            JS_FreeValue(ctx, fargs[0]);
-            if (jsIsException(res)) {
+        let is_secure_ctx = true;
+        if (init_val.tag == JS_TAG_OBJECT && !jsIsNull(init_val)) {
+            const bsw_v = unsafe { JS_GetPropertyStr(ctx, init_val, "_bypassServiceWorker") };
+            if (jsIsException(bsw_v)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else {
+                if (jsToBool(ctx, bsw_v)) is_secure_ctx = false;
+                JS_FreeValue(ctx, bsw_v);
+            }
+        }
+        if (is_secure_ctx) {
+            const sc_v = unsafe { JS_GetPropertyStr(ctx, ctrl_win, "isSecureContext") };
+            if (jsIsException(sc_v)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else {
+                if (!jsIsUndefined(sc_v) && !jsIsNull(sc_v) && !jsToBool(ctx, sc_v)) is_secure_ctx = false;
+                JS_FreeValue(ctx, sc_v);
+            }
+        }
+        if (is_secure_ctx) {
+            const find_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_find_controller_for_url") };
+            if (JS_IsFunction(ctx, find_fn)) {
+                let fargs: [1]JSValue = [jsNewString(ctx, url_s)];
+                const res = JS_Call(ctx, find_fn, global, 1, unsafe { @ptrCast(&fargs[0]) });
+                JS_FreeValue(ctx, fargs[0]);
+                if (jsIsException(res)) {
+                    const exc = JS_GetException(ctx);
+                    JS_FreeValue(ctx, exc);
+                    JS_FreeValue(ctx, res);
+                } else {
+                    let wid_f: f64 = 0.0;
+                    if (JS_ToFloat64(ctx, &wid_f, res) == 0 && wid_f > 0.0) {
+                        sw_wid = @as(i32, @intFromFloat(wid_f));
+                    }
+                    JS_FreeValue(ctx, res);
+                }
+            } else if (jsIsException(find_fn)) {
                 const exc = JS_GetException(ctx);
                 JS_FreeValue(ctx, exc);
-                JS_FreeValue(ctx, res);
-            } else {
-                let wid_f: f64 = 0.0;
-                if (JS_ToFloat64(ctx, &wid_f, res) == 0 && wid_f > 0.0) {
-                    sw_wid = @as(i32, @intFromFloat(wid_f));
-                }
-                JS_FreeValue(ctx, res);
             }
-        } else if (jsIsException(find_fn)) {
-            const exc = JS_GetException(ctx);
-            JS_FreeValue(ctx, exc);
+            JS_FreeValue(ctx, find_fn);
         }
-        JS_FreeValue(ctx, find_fn);
     }
 
     return fcExecuteHttpFetch(
