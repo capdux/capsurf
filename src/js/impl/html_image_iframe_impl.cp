@@ -4104,6 +4104,9 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    Object.defineProperty(FrameElement.prototype, "constructor", { value: FrameElement, writable: true, enumerable: false, configurable: true });
             \\    markNativeFn(FrameElement, "Element");
             \\    Object.defineProperty(win, "Element", { value: FrameElement, writable: true, enumerable: false, configurable: true });
+            \\    if (win.__capsurf_realm_protos && typeof win.__capsurf_realm_protos.registerProto === "function") {
+            \\      try { win.__capsurf_realm_protos.registerProto(pageGlobal.Element.prototype, FrameElement.prototype); } catch (_eRp0) {}
+            \\    }
             \\  }
             \\  if (typeof pageGlobal.HTMLElement === "function" && (!win.HTMLElement || win.HTMLElement === pageGlobal.HTMLElement)) {
             \\    var BaseHTMLElement = pageGlobal.HTMLElement;
@@ -4116,6 +4119,9 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    Object.setPrototypeOf(FrameHTMLElement, BaseHTMLElement);
             \\    markNativeFn(FrameHTMLElement, "HTMLElement");
             \\    Object.defineProperty(win, "HTMLElement", { value: FrameHTMLElement, writable: true, enumerable: false, configurable: true });
+            \\    if (win.__capsurf_realm_protos && typeof win.__capsurf_realm_protos.registerProto === "function") {
+            \\      try { win.__capsurf_realm_protos.registerProto(BaseHTMLElement.prototype, FrameHTMLElement.prototype); } catch (_eRp1) {}
+            \\    }
             \\  }
             \\  if (typeof pageGlobal.HTMLParagraphElement === "function" && (!win.HTMLParagraphElement || win.HTMLParagraphElement === pageGlobal.HTMLParagraphElement)) {
             \\    var BaseHTMLParagraphElement = pageGlobal.HTMLParagraphElement;
@@ -4128,6 +4134,9 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    Object.setPrototypeOf(FrameHTMLParagraphElement, BaseHTMLParagraphElement);
             \\    markNativeFn(FrameHTMLParagraphElement, "HTMLParagraphElement");
             \\    Object.defineProperty(win, "HTMLParagraphElement", { value: FrameHTMLParagraphElement, writable: true, enumerable: false, configurable: true });
+            \\    if (win.__capsurf_realm_protos && typeof win.__capsurf_realm_protos.registerProto === "function") {
+            \\      try { win.__capsurf_realm_protos.registerProto(BaseHTMLParagraphElement.prototype, FrameHTMLParagraphElement.prototype); } catch (_eRp2) {}
+            \\    }
             \\  }
             \\  if (typeof pageGlobal.DOMParser === "function" && (!win.DOMParser || win.DOMParser === pageGlobal.DOMParser)) {
             \\    var BaseDP = pageGlobal.DOMParser;
@@ -9777,11 +9786,16 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      var processNavRes = function (res, curUrl, redirCount) {
             \\        var finalResUrl = (res && res.url) ? String(res.url) : curUrl;
             \\        if (res && res.type === "opaqueredirect") {
-            \\          var redirRp = (res.headers && typeof res.headers.get === "function") ? _parseNavRefPolicy(res.headers.get("referrer-policy")) : "";
+            \\          var _rhMap = (res._capsurf_redir_headers && typeof res._capsurf_redir_headers === "object") ? res._capsurf_redir_headers : null;
+            \\          var _getRh = function (k) {
+            \\            if (_rhMap && _rhMap[k]) return String(_rhMap[k]);
+            \\            return (res.headers && typeof res.headers.get === "function") ? res.headers.get(k) : null;
+            \\          };
+            \\          var redirRp = _parseNavRefPolicy(_getRh("referrer-policy"));
             \\          if (redirRp) {
             \\            navActiveRefPolicy = redirRp;
             \\          }
-            \\          var locHdr = (res.headers && typeof res.headers.get === "function") ? res.headers.get("location") : null;
+            \\          var locHdr = _getRh("location");
             \\          var nextUrl = null;
             \\          if (locHdr) {
             \\            try { nextUrl = new URL(String(locHdr), finalResUrl).href; } catch (_eLoc) { nextUrl = String(locHdr); }

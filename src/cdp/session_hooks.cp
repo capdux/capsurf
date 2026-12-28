@@ -4410,6 +4410,30 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (!reqHeaders['referer']) {\n" ++
     "        var refUrl = (resource && typeof resource === 'object' && resource.referrer && resource.referrer !== 'about:client') ? String(resource.referrer) : (_fetchInitiatorUrl || _scriptUrl || '');\n" ++
     "        var effPolicy = (init && init.referrerPolicy) ? String(init.referrerPolicy) : ((resource && typeof resource === 'object' && resource.referrerPolicy) ? String(resource.referrerPolicy) : '');\n" ++
+    "        if (!effPolicy && _isServiceWorker && _scriptUrl && typeof g.__capsurf_http_request === 'function') {\n" ++
+    "          if (_workerReferrerPolicy === null) {\n" ++
+    "            _workerReferrerPolicy = '';\n" ++
+    "            try {\n" ++
+    "              var _srRaw = g.__capsurf_http_request(_scriptUrl, 'GET', '', '', '{}');\n" ++
+    "              if (typeof _srRaw === 'string' && _srRaw.length > 0 && _srRaw.charAt(0) === '{') {\n" ++
+    "                var _srMeta = JSON.parse(_srRaw);\n" ++
+    "                if (_srMeta && _srMeta.headers && typeof _srMeta.headers === 'object') {\n" ++
+    "                  var _srk = Object.keys(_srMeta.headers);\n" ++
+    "                  for (var _sri = 0; _sri < _srk.length; _sri++) {\n" ++
+    "                    if (String(_srk[_sri]).toLowerCase() === 'referrer-policy') {\n" ++
+    "                      var _srp = String(_srMeta.headers[_srk[_sri]] || '').split(',');\n" ++
+    "                      for (var _srpi = 0; _srpi < _srp.length; _srpi++) {\n" ++
+    "                        var _srtok = _srp[_srpi].trim().toLowerCase();\n" ++
+    "                        if (_srtok) _workerReferrerPolicy = _srtok;\n" ++
+    "                      }\n" ++
+    "                    }\n" ++
+    "                  }\n" ++
+    "                }\n" ++
+    "              }\n" ++
+    "            } catch (_eSrp) {}\n" ++
+    "          }\n" ++
+    "          if (_workerReferrerPolicy) effPolicy = _workerReferrerPolicy;\n" ++
+    "        }\n" ++
     "        if (refUrl && refUrl !== 'about:client' && refUrl !== 'no-referrer') {\n" ++
     "          var normFetchRef = (typeof _swApplyReferrerPolicy === 'function') ? _swApplyReferrerPolicy(refUrl, effPolicy, absUrl).referrer : refUrl;\n" ++
     "          if (normFetchRef) reqHeaders['referer'] = normFetchRef;\n" ++
@@ -4465,6 +4489,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "            url: finalUrl,\n" ++
     "            redirected: false,\n" ++
     "            type: 'opaqueredirect',\n" ++
+    "            _capsurf_redir_headers: { location: hdrMap['location'] || '', 'referrer-policy': hdrMap['referrer-policy'] || '' },\n" ++
     "            headers: (typeof g.Headers === 'function') ? new g.Headers() : { get: function() { return null; }, has: function() { return false; }, forEach: function() {} },\n" ++
     "            text: function() { return Promise.resolve(''); },\n" ++
     "            json: function() { return Promise.reject(new TypeError('Cannot parse opaqueredirect response as JSON')); },\n" ++
@@ -4897,6 +4922,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  g.ServiceWorkerGlobalScope = ServiceWorkerGlobalScope;\n" ++
     "  g.self = g;\n" ++
     "  var _workerCsp = '';\n" ++
+    "  var _workerReferrerPolicy = null;\n" ++
     "  function _checkWorkerConnectCsp(targetUrl, blockedUri) {\n" ++
     "    if (!_workerCsp) return null;\n" ++
     "    var targetOrigin = '';\n" ++
@@ -6216,7 +6242,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        }\n" ++
     "      }\n" ++
     "      if (rtype === 'opaqueredirect') {\n" ++
-    "        return { responded: true, status: 0, statusText: '', url: rurl, type: 'opaqueredirect', redirected: false, headers: {}, body: null };\n" ++
+    "        var _rh = (resp._capsurf_redir_headers && typeof resp._capsurf_redir_headers === 'object') ? resp._capsurf_redir_headers : { location: hdrs['location'] || '', 'referrer-policy': hdrs['referrer-policy'] || '' };\n" ++
+    "        return { responded: true, status: 0, statusText: '', url: rurl, type: 'opaqueredirect', redirected: false, headers: {}, _capsurf_redir_headers: _rh, body: null };\n" ++
     "      }\n" ++
     "      if (rtype === 'opaque') {\n" ++
     "        if (typeof resp._capsurf_opaque_body_b64 === 'string' && resp._capsurf_opaque_body_b64.length > 0) {\n" ++

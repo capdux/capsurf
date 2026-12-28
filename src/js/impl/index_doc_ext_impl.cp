@@ -6307,6 +6307,7 @@ fn deHasOwnCtor(ctx: *JSContext, this_val: JSValue): bool {
     const el = JS_Call(ctx, orig_ce, this_val, argc, argv);
     if (jsIsException(el)) return el;
     if (deIsObj(el)) {
+        deSetOwnerDoc(ctx, global, el, this_val);
         const upgraded = deCallUpgradeElement(ctx, global, el);
         JS_FreeValue(ctx, el);
         deSetOwnerDoc(ctx, global, upgraded, this_val);

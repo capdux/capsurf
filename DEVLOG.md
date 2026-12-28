@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3276–3277 (2026-12-28) — **`upgrading.html` `21/28 -> 24/28` (+3！`CE` 子测达 `99.28%`)**
+- `html_image_iframe_impl.cp` + `realm_proto_impl.cp` + `index_doc_ext_impl.cp`：补齐 `registerProto` 并前置 `deSetOwnerDoc`，消除 iframe `HTMLElement.prototype` 二次包裹。
+- `session_hooks.cp` + `fetch_core_impl.cp`：`opaqueredirect` 透传 `_capsurf_redir_headers` 与 SW `_workerReferrerPolicy` 懒加载。
+- **`wpt-tier1` `1,874 / 1,939 (96.65%)`** | 子测试 **`8,967 / 9,159 (97.90%)`**！
+
 ### Phase 3275 (2026-12-28) — **🏆 `document-write-iframe.html` `3/3 PASS`！`CSP` 达 `96.73%`**
 - `index_doc_ext_impl.cp`：`qjs_de_doc_open` 递增 `frameElement._navSeq` 取消进行中的 iframe 导航，确保 `document.open()` 保留继承 CSP。
 - **`wpt-tier1` `1,874 / 1,939 (96.65%)`** | 子测试 **`8,964 / 9,159 (97.87%)`** | **`CSP` `237 / 245 (96.73%)`** | 剩 **65** 文件（**61** 真实文件）！

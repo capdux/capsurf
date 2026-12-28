@@ -480,6 +480,16 @@ pub fn webidlInstallIframeRealm(ctx: *JSContext, win: JSValue) {
             \\      }
             \\    } catch (e) {}
             \\  }
+            \\  if (realmProtoFn && typeof realmProtoFn.registerProto === "function") {
+            \\    try {
+            \\      if (win.HTMLElement && win.HTMLElement.prototype && globalThis.HTMLElement && win.HTMLElement.prototype !== globalThis.HTMLElement.prototype) {
+            \\        realmProtoFn.registerProto(globalThis.HTMLElement.prototype, win.HTMLElement.prototype);
+            \\      }
+            \\      if (win.Element && win.Element.prototype && globalThis.Element && win.Element.prototype !== globalThis.Element.prototype) {
+            \\        realmProtoFn.registerProto(globalThis.Element.prototype, win.Element.prototype);
+            \\      }
+            \\    } catch (e) {}
+            \\  }
             \\
             \\  var pageGlobal = typeof window !== "undefined" ? window : globalThis;
             \\

@@ -1910,15 +1910,25 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                         return 0;
                     }
                     if (std.mem.eql(u8, st.redirect_mode, "manual")) {
+                        const empty_h = JS_NewObject(ctx);
+                        const op_redir = fcMakeFetchedResponse(ctx, jsNull(), 0, "", "", "opaqueredirect", false, empty_h);
+                        JS_FreeValue(ctx, empty_h);
+                        if (op_redir.tag == JS_TAG_OBJECT && !jsIsNull(op_redir)) {
+                            const rh_obj = JS_NewObject(ctx);
+                            if (loc_v := fcFindHeader(resp_hdrs.items, "location")) {
+                                * = unsafe { JS_SetPropertyStr(ctx, rh_obj, "location", jsNewString(ctx, loc_v)) };
+                            }
+                            if (rp_v := fcFindHeader(resp_hdrs.items, "referrer-policy")) {
+                                * = unsafe { JS_SetPropertyStr(ctx, rh_obj, "referrer-policy", jsNewString(ctx, rp_v)) };
+                            }
+                            * = unsafe { JS_DefinePropertyValueStr(ctx, op_redir, "_capsurf_redir_headers", rh_obj, JS_PROP_C_W_E) };
+                        }
                         fcFreeHeaderEntries(alloc, &resp_hdrs);
                         JS_FreeValue(ctx, resp_hdrs_obj);
                         JS_FreeValue(ctx, b64_val);
                         JS_FreeValue(ctx, meta);
                         fcFreeSlice(alloc, st_text);
                         fcFreeSlice(alloc, final_url);
-                        const empty_h = JS_NewObject(ctx);
-                        const op_redir = fcMakeFetchedResponse(ctx, jsNull(), 0, "", "", "opaqueredirect", false, empty_h);
-                        JS_FreeValue(ctx, empty_h);
                         fcResolveFetchState(ctx, st, op_redir);
                         return 0;
                     }
@@ -2789,6 +2799,14 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                             * = unsafe { JS_DefinePropertyValueStr(ctx, built, "_swFetchStart", sw_fs_v, JS_PROP_C_W_E) };
                         } else {
                             if (jsIsException(sw_fs_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, sw_fs_v);
+                        }
+                        if (is_sw_opaque_redirect) {
+                            const redir_hdrs_v = unsafe { JS_GetPropertyStr(ctx, res, "_capsurf_redir_headers") };
+                            if (!jsIsException(redir_hdrs_v) && redir_hdrs_v.tag == JS_TAG_OBJECT && !jsIsNull(redir_hdrs_v)) {
+                                * = unsafe { JS_DefinePropertyValueStr(ctx, built, "_capsurf_redir_headers", redir_hdrs_v, JS_PROP_C_W_E) };
+                            } else {
+                                if (jsIsException(redir_hdrs_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, redir_hdrs_v);
+                            }
                         }
                         st.is_sw_response = true;
                         fcResolveFetchState(ctx, st, built);

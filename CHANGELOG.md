@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3276–3277 (2026-12-28) — **`custom-elements/upgrading.html` `21/28 -> 24/28` (+3！全部 3 条 iframe 测试通过) + `opaqueredirect` 内部头基础**
+- `src/js/impl/html_image_iframe_impl.cp` + `src/js/impl/realm_proto_impl.cp`：`FrameElement`/`FrameHTMLElement`/`FrameHTMLParagraphElement` 补调 `win.__capsurf_realm_protos.registerProto(...)`，消除 `webidlBindReceiverRealmProto` 对 iframe 原型二次包裹；`processNavRes` 支持从 `_capsurf_redir_headers` 读取 `location`/`referrer-policy`。
+- `src/js/impl/index_doc_ext_impl.cp`：`qjs_de_html_doc_create_element` 中将 `deSetOwnerDoc(el, this_val)` 移至 `deCallUpgradeElement` 之前。
+- `src/cdp/session_hooks.cp` + `src/js/impl/fetch_core_impl.cp`：`opaqueredirect` 响应保留内部 `_capsurf_redir_headers`（`location`/`referrer-policy`），SW `fetch()` 支持懒加载 `_workerReferrerPolicy`（`referrer-policy-header.https.html` 待继续排查）。
+- **`custom-elements/upgrading.html`**：`21/28 -> 24/28`（+3，`custom-elements` 子测试达 **`4,277 / 4,308 (99.28%)`**）。
+- 烟测全绿：`secure-context.https.html` (`1/1`)、`redirected-response.https.html` (`26/26`)。
+- `test/stats.db`：**`wpt-tier1` `1,874 / 1,939 (96.65%)`** | 子测试 **`8,967 / 9,159` (+3, `97.90%`)**！
+
 ### Phase 3275 (2026-12-28) — 🏆 **`content-security-policy/inheritance/document-write-iframe.html` `2/3 -> 3/3 PASS`！`CSP` 达 `237/245 (96.73%)`！**
 - `src/js/impl/index_doc_ext_impl.cp`：`qjs_de_doc_open` 在子帧 `iframe.contentWindow.document.open()` 调用时查找 `this_val._iframeElement`（回退 `this_val.defaultView.frameElement`）并递增 `fe._navSeq`，取消进行中的 transient `about:blank` / iframe 导航，保留继承 CSP。
 - **`content-security-policy/inheritance/document-write-iframe.html`**：`2/3 -> 3/3 PASS`！（+1，全部 3 子测通过）。
