@@ -1294,6 +1294,14 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
     lwCallHandlerAndDispatch(ctx, ws_obj, "onopen", open_evt);
     JS_FreeValue(ctx, open_evt);
 
+    const rs_after_val = unsafe { JS_GetPropertyStr(ctx, ws_obj, "readyState") };
+    let rs_after: i32 = 0;
+    if (rs_after_val.tag == 0) {
+        * = JS_ToInt32(ctx, &rs_after, rs_after_val);
+    }
+    JS_FreeValue(ctx, rs_after_val);
+    if (rs_after != 1) return jsUndefined();
+
     const msg_evt = lwCreateEvent(ctx, "message");
     * = unsafe { JS_SetPropertyStr(ctx, msg_evt, "data", JS_DupValue(ctx, payload)) };
     * = unsafe { JS_SetPropertyStr(ctx, msg_evt, "target", JS_DupValue(ctx, ws_obj)) };
@@ -1330,6 +1338,48 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
     * = unsafe { JS_SetPropertyStr(ctx, close_evt, "code", jsInt(1006)) };
     * = unsafe { JS_SetPropertyStr(ctx, close_evt, "reason", jsNewString(ctx, "")) };
     * = unsafe { JS_SetPropertyStr(ctx, close_evt, "wasClean", jsBool(false)) };
+    * = unsafe { JS_SetPropertyStr(ctx, close_evt, "target", JS_DupValue(ctx, ws_obj)) };
+    * = unsafe { JS_SetPropertyStr(ctx, close_evt, "currentTarget", JS_DupValue(ctx, ws_obj)) };
+    lwCallHandlerAndDispatch(ctx, ws_obj, "onclose", close_evt);
+    JS_FreeValue(ctx, close_evt);
+
+    return jsUndefined();
+}
+
+@c fn qjs_ws_async_close_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const ws_obj = unsafe { func_data[0] };
+    const code_val = unsafe { func_data[1] };
+    const reason_val = unsafe { func_data[2] };
+    const rs_val = unsafe { JS_GetPropertyStr(ctx, ws_obj, "readyState") };
+    let rs: i32 = 0;
+    if (rs_val.tag == 0) {
+        * = JS_ToInt32(ctx, &rs, rs_val);
+    }
+    JS_FreeValue(ctx, rs_val);
+    if (rs == 3) return jsUndefined();
+
+    * = unsafe { JS_SetPropertyStr(ctx, ws_obj, "readyState", jsInt(3)) };
+
+    let code_num: i32 = 1000;
+    if (!jsIsUndefined(code_val) && !jsIsNull(code_val)) {
+        let parsed: i32 = 1000;
+        if (JS_ToInt32(ctx, &parsed, code_val) == 0) {
+            code_num = parsed;
+        }
+    }
+    const reason_js = if (!jsIsUndefined(reason_val) && !jsIsNull(reason_val))
+        JS_DupValue(ctx, reason_val)
+    else
+        jsNewString(ctx, "");
+
+    const close_evt = lwCreateEvent(ctx, "close");
+    * = unsafe { JS_SetPropertyStr(ctx, close_evt, "code", jsInt(code_num)) };
+    * = unsafe { JS_SetPropertyStr(ctx, close_evt, "reason", reason_js) };
+    * = unsafe { JS_SetPropertyStr(ctx, close_evt, "wasClean", jsBool(true)) };
     * = unsafe { JS_SetPropertyStr(ctx, close_evt, "target", JS_DupValue(ctx, ws_obj)) };
     * = unsafe { JS_SetPropertyStr(ctx, close_evt, "currentTarget", JS_DupValue(ctx, ws_obj)) };
     lwCallHandlerAndDispatch(ctx, ws_obj, "onclose", close_evt);
@@ -1710,9 +1760,20 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
 }
 
 @c fn qjs_ws_close(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = argc;
-    * = argv;
-    * = unsafe { JS_SetPropertyStr(ctx, this_val, "readyState", jsInt(3)) };
+    const rs_val = unsafe { JS_GetPropertyStr(ctx, this_val, "readyState") };
+    let rs: i32 = -1;
+    if (rs_val.tag == 0) * = JS_ToInt32(ctx, &rs, rs_val);
+    JS_FreeValue(ctx, rs_val);
+    if (rs == 2 || rs == 3) return jsUndefined();
+
+    * = unsafe { JS_SetPropertyStr(ctx, this_val, "readyState", jsInt(2)) };
+
+    const code_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const reason_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    let fd: [3]JSValue = [this_val, code_arg, reason_arg];
+    const close_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_ws_async_close_cb, "wsAsyncClose", 0, 0, 3, @ptrCast(&fd[0])) };
+    lwScheduleTimeout0(ctx, close_cb);
+    JS_FreeValue(ctx, close_cb);
     return jsUndefined();
 }
 

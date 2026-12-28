@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3143 (2026-12-28) — **🏆 `websocket.https.html` `1/1 PASS`（SW 破 `67%`, `130/193`）**
+- `locks_ws_impl.cp` 补齐 `qjs_ws_close` 异步派发 `'close'` 事件与 `qjs_ws_async_echo_cb` 状态复查，收官 `websocket.https.html`。
+- `wpt-tier1` **`1,784 / 1,936 (92.15%)`** | 子测试 **`8,536 / 9,109 (93.71%)`**。
+
 ### Phase 3142 (2026-12-28) — **SW 内联 CSS 图片触发 `__capsurf_sw_host_fetch`**
 - `element_style_dir_impl.cp` 在 `qjs_inline_style_set_property` 与 `qjs_style_proxy_set` 为活跃 SW 窗口异步派发 `background-image`/`shape-outside` 图片请求，`fetch-request-css-images.https.html` 全 4/4 子测均已收到 `FetchEvent`。
 

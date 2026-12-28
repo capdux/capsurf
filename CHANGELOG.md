@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3143 (2026-12-28) — 🏆 **SW `websocket.https.html` `1/1 PASS`！`service-workers` 破 `67%` (`130/193`)！**
+- `src/js/impl/locks_ws_impl.cp`：`qjs_ws_async_echo_cb` 派发 `open` 后复查 `readyState`（已关闭则跳过 `message`）；新增 `qjs_ws_async_close_cb`；`qjs_ws_close` 置 `CLOSING (2)` 并异步派发 `close` 事件（`code`/`reason`/`wasClean: true`）。
+- **`service-workers/service-worker/websocket.https.html`**：`0/1 -> 1/1 PASS`（192ms）！
+- 3/3 核心 SW 回归全绿（`fetch-event-respond-with-body-loaded-in-chunk` **1/1**、`fetch-request-css-cross-origin` **4/4**、`fetch-request-xhr-sync` **1/1**）。
+- `test/stats.db`：`wpt-tier1` **`1,784 / 1,936 (92.15%)`** | 子测试 **`8,536 / 9,109` (+1, 93.71%)** | `service-workers` **130/193 (67.36%, 518/724 = 71.55%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3142 (2026-12-28) — **SW 内联样式 `background-image`/`shape-outside` 触发 `__capsurf_sw_host_fetch`**
 - `src/js/impl/element_style_dir_impl.cp`：新增 `maybeTriggerSwCssImageFetch` 并接入 `qjs_inline_style_set_property` 与 `qjs_style_proxy_set`（无 SW 控制窗口零开销跳过；支持 `url(...)`/`image-set(...)`/`-webkit-image-set(...)`）。
 - **`service-workers/service-worker/fetch-request-css-images.https.html`**：全 4/4 子测从 `promise did not settle` 推进至全部收到 `FetchEvent`（3/3 核心 SW CSS 回归全绿）。
