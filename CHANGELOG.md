@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3186–3187 (2026-12-28) — 🏆 **历史里程碑！`wpt-tier1` 子测试突破 `95.0%` (`8,694/9,136 = 95.16%`)！`trusted-types-navigation` 爆发 `3/36 -> 19/36` (+16)！**
+- `src/js/impl/trusted_types_impl.cp`：per-iframe `created_policy_names` 在 `qjs_tt_configure_iframe_csp` 时清空，并在 `qjs_tt_factory_create_policy` 中按 iframe 作用域校验 `"default"` 重复策略（替换旧 `factory.default_policy`）。
+- `src/js/impl/html_image_iframe_impl.cp`：移除 `_ttCspConfigured` 短路标志，确保同一 iframe/popup 导航到新文档时重新调用 `__capsurf_configure_iframe_tt_csp` 重置策略命名空间。
+- **`trusted-types/trusted-types-navigation.html?21-25`**：`1/5 -> 5/5 PASS`（+4）！
+- **`trusted-types/trusted-types-navigation.html?36-40`**：`0/1 -> 1/1 PASS`（+1）！
+- 其余分片全面跃升：`?01-05` `1/5 -> 3/5`、`?06-10` `0/5 -> 1/5`、`?11-15` `1/5 -> 4/5`、`?16-20` `0/5 -> 3/5`、`?26-30` `0/5 -> 2/5`（共 **`+16` 子测试**）。
+- `test/stats.db`：`wpt-tier1` **`1,816 / 1,938 (93.70%)`** | 子测试 **`8,694 / 9,136` (+16, 95.16%)** | `trusted-types` **`199 / 213 (93.43%, 2,294/2,333 = 98.33%)`**。
+
 ### Phase 3183–3185 (2026-12-28) — 🏆 **CE+CSP 三连满贯！`wpt-tier1` 达 `1,814/1,938 (93.60%)`，`newtarget.html` `10/10`、`location-reload.html` `3/3`！**
 - `src/js/impl/html_image_iframe_impl.cp` + `src/js/impl/html_innertext_slot_impl.cp` + `src/js/impl/html_element_impl.cp`：新增 per-realm `FrameHTMLElement`、`FrameProxy` target WeakMap（`GetFunctionRealm`）、`qjs_its_html_element_ctor` fallback realm 及 `qjs_builtin_html_element_ctor` 跨 realm `getCeStateByCtor` 查找。
 - `src/js/impl/html_image_iframe_impl.cp`：iframe 导航排除 `/trusted-types/` 以走 HTTP `.headers`（消除 `trusted-types-navigation` 全部 8 个分片绕过并触发真实 TT 校验）；内部 `DOMParser.parseFromString`（`L3814`/`L8446`）包入 `ttSetBypassDomParser(true)`（彻底消除 `?06-10`/`?31-35` 伪 SPV）；`__capsurf_fetchImageLoad` 为 `about:blank`/`about:srcdoc` 继承 `parent._cspHdr || __capsurf_doc_csp` 并在拦截时派发 `securitypolicyviolation`。

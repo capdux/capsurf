@@ -1313,9 +1313,16 @@ fn ttReadOptionalCallback(ctx: *JSContext, opts: JSValue, prop_name: [*:0]const 
         return webidlThrowTypeError(ctx, "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with the given name already exists.");
     }
 
-    if (is_default && !jsIsNull(factory.default_policy)) {
-        JS_FreeValue(ctx, name_val);
-        return webidlThrowTypeError(ctx, "Policy with name \"default\" already exists.");
+    if (is_default) {
+        if (idx := active_iframe_idx) {
+            if (ttVecContainsBytes(&factory.iframe_csp_states.items[idx].created_policy_names, "default")) {
+                JS_FreeValue(ctx, name_val);
+                return webidlThrowTypeError(ctx, "Policy with name \"default\" already exists.");
+            }
+        } else if (!jsIsNull(factory.default_policy)) {
+            JS_FreeValue(ctx, name_val);
+            return webidlThrowTypeError(ctx, "Policy with name \"default\" already exists.");
+        }
     }
 
     let name_owned = OwnedBytes.fromSlice(std.heap.c_allocator, name_slice) catch {
@@ -1399,6 +1406,9 @@ fn ttReadOptionalCallback(ctx: *JSContext, opts: JSValue, prop_name: [*:0]const 
     }
 
     if (is_default) {
+        if (!jsIsNull(factory.default_policy) && !jsIsUndefined(factory.default_policy)) {
+            JS_FreeValue(ctx, factory.default_policy);
+        }
         factory.default_policy = JS_DupValue(ctx, policy_obj);
     }
     return policy_obj;
@@ -2223,6 +2233,10 @@ fn ttParseCspHeaderIntoState(csp: *TrustedTypesCspState, header_val: []const u8,
     if (existing_idx := ttFindIframeCspIndex(factory, win_key)) {
         idx = existing_idx;
         ttFreeCspStatePolicies(&factory.iframe_csp_states.items[idx].csp_state);
+        for (*pn of factory.iframe_csp_states.items[idx].created_policy_names.items) {
+            pn.deinit();
+        }
+        factory.iframe_csp_states.items[idx].created_policy_names.clear();
     } else {
         let entry = IframeCspEntry{
             win_key: win_key,

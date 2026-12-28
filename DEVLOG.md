@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3186–3187 (2026-12-28) — **🏆 `wpt-tier1` 子测试突破 `95.0%`！`trusted-types-navigation` `3/36 -> 19/36` (+16)**
+- `trusted_types_impl.cp` + `html_image_iframe_impl.cp`：按 iframe 作用域校验 `"default"` 重复策略并在新文档导航时移除 `_ttCspConfigured` 短路以清空 `created_policy_names`。
+- **`?21-25` `5/5 PASS`**、**`?36-40` `1/1 PASS`**；**`wpt-tier1` `1,816 / 1,938 (93.70%)`** | 子测试 **`8,694 / 9,136 (95.16%)`** | **`trusted-types` `199/213 (2,294/2,333 = 98.33%)`**。
+
 ### Phase 3183–3185 (2026-12-28) — **🏆 CE+CSP 三连满贯：`newtarget` `10/10` + `location-reload` `3/3` + `srcdoc` `1/1`**
 - `html_image_iframe_impl.cp` + `html_innertext_slot_impl.cp` + `html_element_impl.cp`：新增 `FrameHTMLElement`、`FrameProxy` target WeakMap、`GetFunctionRealm` fallback 及 `getCeStateByCtor` 跨 realm 查找。
 - `html_image_iframe_impl.cp`：排除 `/trusted-types/` 走 HTTP `.headers`、内部 `DOMParser` 加 `ttSetBypassDomParser(true)`、`__capsurf_fetchImageLoad` 补齐 `parent` CSP 继承与 SPV 派发。
