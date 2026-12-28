@@ -877,6 +877,7 @@ fn swNotifyWorkerUpdateFoundOnce(ctx: *JSContext, reg: JSValue, sw: JSValue) {
         swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 1);
     } else if (magic == 1) {
         if (!swStrPropEquals(ctx, sw, "state", "installing")) return jsUndefined();
+        if (swWaitForHostInstalled(ctx, reg, sw, store, storage_key_v)) return jsUndefined();
         unsafe {
             * = JS_SetPropertyStr(ctx, sw, "state", jsNewString(ctx, "installed"));
             * = JS_SetPropertyStr(ctx, reg, "installing", jsNull());
@@ -1017,6 +1018,53 @@ fn swIsHostWaiting(ctx: *JSContext, reg: JSValue, sw: JSValue): bool {
     const is_waiting = jsToBool(ctx, is_wait_v);
     JS_FreeValue(ctx, is_wait_v);
     return is_waiting;
+}
+
+fn swWaitForHostInstalled(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSValue, storage_key_v: JSValue): bool {
+    const wid = swGetGenProp(ctx, sw, "_sw_worker_id");
+    if (wid <= 0) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const is_inst_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_host_is_installing") };
+    if (jsIsException(is_inst_fn)) {
+        swClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, is_inst_fn);
+    if (!JS_IsFunction(ctx, is_inst_fn)) return false;
+    let qargs: [1]JSValue = [jsInt(wid)];
+    const is_inst_v = unsafe { JS_Call(ctx, is_inst_fn, g, 1, @ptrCast(&qargs[0])) };
+    if (jsIsException(is_inst_v)) {
+        swClearExc(ctx);
+        return false;
+    }
+    const is_installing = jsToBool(ctx, is_inst_v);
+    JS_FreeValue(ctx, is_inst_v);
+    if (!is_installing) return false;
+
+    const on_inst_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_host_on_installed") };
+    if (jsIsException(on_inst_fn)) {
+        swClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, on_inst_fn);
+    if (!JS_IsFunction(ctx, on_inst_fn)) return false;
+
+    let fd: [4]JSValue = [reg, sw, store, storage_key_v];
+    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_sw_state_advance_cb, "swStateAdvance", 0, 1, 4, @ptrCast(&fd[0])) };
+    if (jsIsException(cb)) {
+        swClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, cb);
+    let wargs: [2]JSValue = [jsInt(wid), cb];
+    const r = unsafe { JS_Call(ctx, on_inst_fn, g, 2, @ptrCast(&wargs[0])) };
+    if (jsIsException(r)) {
+        swClearExc(ctx);
+        return false;
+    }
+    JS_FreeValue(ctx, r);
+    return true;
 }
 
 fn swWaitForHostActivated(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSValue, storage_key_v: JSValue): bool {

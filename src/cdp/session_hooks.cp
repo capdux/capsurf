@@ -4840,6 +4840,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          return Promise.resolve(true);\n" ++
     "        },\n" ++
     "        update: function() {\n" ++
+    "          if (_isServiceWorker && _swState === 'installing') {\n" ++
+    "            return Promise.reject(new DOMException(\"Failed to execute 'update' on 'ServiceWorkerRegistration': Update called on an installing worker.\", 'InvalidStateError'));\n" ++
+    "          }\n" ++
     "          if (!_swEvalDone) return Promise.resolve(regObj);\n" ++
     "          if (typeof g.__capsurf_sw_reg_update === 'function') {\n" ++
     "            g.__capsurf_sw_reg_update(_workerId, _swScope || loc.href);\n" ++
@@ -5498,10 +5501,12 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    Promise.resolve().then(function() {\n" ++
     "      if (_closing) return;\n" ++
     "      _swState = 'installing';\n" ++
+    "      if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'installing');\n" ++
     "      var ie = new InstallEvent('install', { _trusted: true });\n" ++
     "      dispatchOnScope('install', ie);\n" ++
     "      return _waitAll(ie).then(function() {\n" ++
     "        if (_closing) return;\n" ++
+    "        if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'installed');\n" ++
     "        if (waitForActive && !_skipWaitingRequested) {\n" ++
     "          _swState = 'installed';\n" ++
     "          return;\n" ++
@@ -5555,13 +5560,26 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "  var _nextCid = 1;\n" ++
     "  var _focusSeq = 0;\n" ++
     "  var _pendingResulting = Object.create(null);\n" ++
+    "  var _swInstState = Object.create(null);\n" ++
+    "  var _swInstWaiters = Object.create(null);\n" ++
     "  var _swActState = Object.create(null);\n" ++
     "  var _swActWaiters = Object.create(null);\n" ++
+    "  function _onSwInstalled(wid, fn) {\n" ++
+    "    if (_swInstState[wid] !== 'installing') { fn(); return; }\n" ++
+    "    if (!_swInstWaiters[wid]) _swInstWaiters[wid] = [];\n" ++
+    "    _swInstWaiters[wid].push(fn);\n" ++
+    "  }\n" ++
     "  function _onSwActivated(wid, fn) {\n" ++
     "    if (_swActState[wid] !== 'activating') { fn(); return; }\n" ++
     "    if (!_swActWaiters[wid]) _swActWaiters[wid] = [];\n" ++
     "    _swActWaiters[wid].push(fn);\n" ++
     "  }\n" ++
+    "  g.__capsurf_sw_host_is_installing = function(wid) {\n" ++
+    "    return _swInstState[wid] === 'installing';\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_host_on_installed = function(wid, fn) {\n" ++
+    "    if (typeof fn === 'function') _onSwInstalled(wid, fn);\n" ++
+    "  };\n" ++
     "  g.__capsurf_sw_host_is_activating = function(wid) {\n" ++
     "    return _swActState[wid] === 'activating';\n" ++
     "  };\n" ++
@@ -6124,6 +6142,21 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "  };\n" ++
     "  g.__capsurf_sw_host_set_state = function(wid, newState) {\n" ++
     "    var st = String(newState || '');\n" ++
+    "    if (st === 'installing') {\n" ++
+    "      _swInstState[wid] = 'installing';\n" ++
+    "      return;\n" ++
+    "    }\n" ++
+    "    if (st === 'installed') {\n" ++
+    "      _swInstState[wid] = 'installed';\n" ++
+    "      var instWaiters = _swInstWaiters[wid];\n" ++
+    "      if (instWaiters) {\n" ++
+    "        delete _swInstWaiters[wid];\n" ++
+    "        for (var iwi = 0; iwi < instWaiters.length; iwi++) {\n" ++
+    "          try { instWaiters[iwi](); } catch (e) {}\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      return;\n" ++
+    "    }\n" ++
     "    if (st === 'activating') {\n" ++
     "      _swActState[wid] = 'activating';\n" ++
     "      return;\n" ++
@@ -6146,6 +6179,24 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        }\n" ++
     "      }\n" ++
     "      return;\n" ++
+    "    }\n" ++
+    "    if (st === 'redundant') {\n" ++
+    "      _swInstState[wid] = 'redundant';\n" ++
+    "      _swActState[wid] = 'redundant';\n" ++
+    "      var rInstWaiters = _swInstWaiters[wid];\n" ++
+    "      if (rInstWaiters) {\n" ++
+    "        delete _swInstWaiters[wid];\n" ++
+    "        for (var riwi = 0; riwi < rInstWaiters.length; riwi++) {\n" ++
+    "          try { rInstWaiters[riwi](); } catch (e) {}\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      var rActWaiters = _swActWaiters[wid];\n" ++
+    "      if (rActWaiters) {\n" ++
+    "        delete _swActWaiters[wid];\n" ++
+    "        for (var rawi = 0; rawi < rActWaiters.length; rawi++) {\n" ++
+    "          try { rActWaiters[rawi](); } catch (e) {}\n" ++
+    "        }\n" ++
+    "      }\n" ++
     "    }\n" ++
     "    var found = _findSwReg(wid);\n" ++
     "    if (!found || !found.sw) return;\n" ++

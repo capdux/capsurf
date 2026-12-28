@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3096 (2026-12-28) — **SW `installing -> installed` 屏障上线！`update-not-allowed` `0/3 -> 1/3` & `skip-waiting` 提速 `34×`（`6,350ms -> 185ms`）！**
+- `src/cdp/session_hooks.cp`：派发 `install` 前后 emit `'installing'` / `'installed'`，镜像 `_swInstState` / `_swInstWaiters` 与 `__capsurf_sw_host_is_installing` / `__capsurf_sw_host_on_installed`（并在 `'redundant'` 时唤醒等待者）；worker 侧 `regObj.update()` 在 `_swState === 'installing'` 时直接 reject `InvalidStateError`。
+- `src/js/impl/web_apis_misc_impl.cp`：镜像 `swWaitForHostActivated` 新增 `swWaitForHostInstalled`，在 `qjs_sw_state_advance_cb` `magic == 1` 等待 worker 完成 `installing`。
+- **`service-workers/service-worker/update-not-allowed.https.html`**：`0/3 -> 1/3`！
+- 4/4 核心 SW 回归全绿（`skip-waiting-without-using-registration` **2/2, 185ms**、`getregistration` **6/6**、`unregister` **4/4**、`register-same-scope-different-script-url` **5/5**）。
+
 ### Phase 3095 (2026-12-28) — 🏆 **`SW skip-waiting-without-using-registration.https.html` `0/1 -> 2/2 PASS`！`service-workers` `110 / 193 (56.99%)`！`wpt-tier1` `1,757 / 1,936 (90.75%)`！**
 - `src/eval/wpt_native_runner.cp`：`fetch_tests_from_worker(worker)` 识别 `ServiceWorker`，同时监听 `navigator.serviceWorker` 与 `worker` 上的 `message` 事件（`finish()` 去重清理），并发送 `{ type: 'connect' }` 握手消息激活 SW 内原版 `testharness.js` 回传通道。
 - **`service-workers/service-worker/skip-waiting-without-using-registration.https.html`**：`0/1 -> 2/2 PASS`！
