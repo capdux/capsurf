@@ -1640,6 +1640,25 @@ fn getCallbackRealmNative(ctx: *JSContext, cb: JSValue): JSValue {
         if (jsIsException(prop)) clearPendingException(ctx) else JS_FreeValue(ctx, prop);
     }
     const global = JS_GetGlobalObject(ctx);
+    const aw_stk = getPropStr(ctx, global, "__capsurf_active_window_stack");
+    if (!jsIsException(aw_stk) && aw_stk.tag == JS_TAG_OBJECT) {
+        const len_v = getPropStr(ctx, aw_stk, "length");
+        let stk_len: i32 = 0;
+        if (!jsIsException(len_v) && !jsIsUndefined(len_v) && !jsIsNull(len_v)) {
+            * = unsafe { JS_ToInt32(ctx, &stk_len, len_v) };
+        }
+        if (jsIsException(len_v)) clearPendingException(ctx) else JS_FreeValue(ctx, len_v);
+        if (stk_len > 0) {
+            const top_w = JS_GetPropertyUint32(ctx, aw_stk, @as(u32, @intCast(stk_len - 1)));
+            if (!jsIsException(top_w) && top_w.tag == JS_TAG_OBJECT) {
+                JS_FreeValue(ctx, aw_stk);
+                JS_FreeValue(ctx, global);
+                return top_w;
+            }
+            if (jsIsException(top_w)) clearPendingException(ctx) else JS_FreeValue(ctx, top_w);
+        }
+    }
+    if (jsIsException(aw_stk)) clearPendingException(ctx) else JS_FreeValue(ctx, aw_stk);
     const win = getPropStr(ctx, global, "window");
     if (win.tag == JS_TAG_OBJECT) {
         JS_FreeValue(ctx, global);

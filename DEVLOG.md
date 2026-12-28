@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3318 (2026-12-28) — **`opaque-script` `0/4 -> 2/4` + `ServiceWorkerContainer.startMessages` 与消息队列**
+- `html_image_iframe_impl.cp` + `events_core_impl.cp`：外链 `<script>` `load` 维护 `__capsurf_active_window_stack`，`getCallbackRealmNative` 读栈顶 -> `opaque-script` `2/4`（烟测 `4/4`、`3/3`、`9/9`、`16/16` 全绿）。
+- `web_apis_misc_impl.cp` + `session_hooks.cp`：补齐 `startMessages` 与 `WeakMap` client message queue。
+- **`wpt-tier1` `1,893 / 1,939 (97.63%)`** | 子测试 **`9,077 / 9,157 (99.13%)`**。
+
 ### Phase 3316 (2026-12-28) — **🏆 `referrer-policy-header` `3/3 PASS`！`wpt-tier1` `97.63%` / 子测 `99.10%`！**
 - `html_image_iframe_impl.cp`：`fetchInit` 补 `redirect: "manual"`；`session_hooks.cp`：Worker `Request.referrerPolicy` 默认改为 `''` -> `referrer-policy-header.https.html` `3/3 PASS`！
 - 烟测全绿（`26/26`、`9/9`、`16/16`、`2/2`），剩 **42** 真实文件！

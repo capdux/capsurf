@@ -6159,7 +6159,16 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\  }
             \\  function fetchExternalScript(resolvedSrc, sc) {
             \\    if (resolvedSrc.startsWith("data:")) return Promise.resolve(decodeDataUrlText(resolvedSrc));
-            \\    if (typeof globalThis.__capsurf_native_load_fixture === "function") {
+            \\    var _skipFixtureSw = false;
+            \\    try {
+            \\      var _scSec = (win && typeof win.isSecureContext === "boolean") ? win.isSecureContext : (typeof globalThis.isSecureContext === "boolean" ? globalThis.isSecureContext : true);
+            \\      if (_scSec) {
+            \\        if (win && win.__capsurf_sw_controller_wid > 0) _skipFixtureSw = true;
+            \\        else if (win && win.navigator && win.navigator.serviceWorker && win.navigator.serviceWorker.controller && win.navigator.serviceWorker.controller._sw_worker_id > 0) _skipFixtureSw = true;
+            \\        else if (typeof globalThis.__capsurf_sw_find_controller_for_url === "function" && globalThis.__capsurf_sw_find_controller_for_url(resolvedSrc) > 0) _skipFixtureSw = true;
+            \\      }
+            \\    } catch (_eSkipFx) {}
+            \\    if (!_skipFixtureSw && typeof globalThis.__capsurf_native_load_fixture === "function") {
             \\      var fx = globalThis.__capsurf_native_load_fixture(resolvedSrc);
             \\      if (fx !== null && fx !== undefined) return Promise.resolve(String(fx));
             \\    }
@@ -6211,12 +6220,17 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\          return fetchExternalScript(resolvedSrc, sc).then(function (code) {
             \\            runCode(code, isModule, resolvedSrc);
             \\            if (opts && opts.fireScriptLoad) {
+            \\              var _lStk = globalThis.__capsurf_active_window_stack;
+            \\              var _lPushed = false;
             \\              try {
+            \\                if (Array.isArray(_lStk)) { _lStk.push(win); _lPushed = true; }
             \\                var EvCtor = win.Event || globalThis.Event;
             \\                var le = typeof EvCtor === "function" ? new EvCtor("load") : { type: "load", target: sc };
             \\                if (typeof sc.dispatchEvent === "function") sc.dispatchEvent(le);
             \\                else if (typeof sc.onload === "function") sc.onload.call(sc, le);
-            \\              } catch (_le) {}
+            \\              } catch (_le) {} finally {
+            \\                if (_lPushed && _lStk[_lStk.length - 1] === win) _lStk.pop();
+            \\              }
             \\            }
             \\          });
             \\        });
@@ -6382,6 +6396,40 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
                 JS_FreeValue(ctx, dcl_ev);
                 JS_FreeValue(ctx, dcl_opts);
                 JS_FreeValue(ctx, dcl_name);
+                // Spec: after DOMContentLoaded, start the Window's ServiceWorkerContainer client message queue
+                const win_dcl = unsafe { JS_GetPropertyStr(ctx, cd_load, "defaultView") };
+                if (jsIsException(win_dcl)) {
+                    iiClearExc(ctx);
+                } else {
+                    if (iiIsObjectOrFunction(win_dcl)) {
+                        const nav_dcl = unsafe { JS_GetPropertyStr(ctx, win_dcl, "navigator") };
+                        if (jsIsException(nav_dcl)) {
+                            iiClearExc(ctx);
+                        } else {
+                            if (iiIsObjectOrFunction(nav_dcl)) {
+                                const sw_dcl = unsafe { JS_GetPropertyStr(ctx, nav_dcl, "serviceWorker") };
+                                if (jsIsException(sw_dcl)) {
+                                    iiClearExc(ctx);
+                                } else {
+                                    if (iiIsObjectOrFunction(sw_dcl)) {
+                                        const g_sm = JS_GetGlobalObject(ctx);
+                                        const sm_fn = unsafe { JS_GetPropertyStr(ctx, g_sm, "__capsurf_sw_start_messages") };
+                                        if (JS_IsFunction(ctx, sm_fn)) {
+                                            let sm_args: [1]JSValue = [sw_dcl];
+                                            const sm_r = unsafe { JS_Call(ctx, sm_fn, g_sm, 1, @ptrCast(&sm_args[0])) };
+                                            if (jsIsException(sm_r)) iiClearExc(ctx) else JS_FreeValue(ctx, sm_r);
+                                        }
+                                        if (jsIsException(sm_fn)) iiClearExc(ctx) else JS_FreeValue(ctx, sm_fn);
+                                        JS_FreeValue(ctx, g_sm);
+                                    }
+                                    JS_FreeValue(ctx, sw_dcl);
+                                }
+                            }
+                            JS_FreeValue(ctx, nav_dcl);
+                        }
+                    }
+                    JS_FreeValue(ctx, win_dcl);
+                }
             }
 
             // 3. readyState = "complete" + readystatechange

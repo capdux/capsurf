@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3318 (2026-12-28) — **`opaque-script.https.html` `0/4 -> 2/4` (+2) + Window 侧 `ServiceWorkerContainer.startMessages` 与 client message queue 基础设施**
+- `src/js/impl/html_image_iframe_impl.cp`：外链 `<script>` `load` 事件派发期间 push/pop `__capsurf_active_window_stack`；`fetchExternalScript` 对受控 iframe 跳过 fixture 缓存走 SW；`DOMContentLoaded` 后调用 `__capsurf_sw_start_messages`。
+- `src/js/impl/events_core_impl.cp`：`getCallbackRealmNative` 优先读 `__capsurf_active_window_stack` 栈顶。
+- `src/js/impl/web_apis_misc_impl.cp` + `src/cdp/session_hooks.cp`：注册 `ServiceWorkerContainer.prototype.startMessages` 并实现按实例隔离的 `WeakMap` client message queue。
+- **`service-workers/service-worker/opaque-script.https.html`**：`0/4 -> 2/4`（**+2**，同源大小脚本均 PASS！）。
+- 烟测全绿：`controlled-dedicatedworker-postMessage` (`4/4`)、`referrer-policy-header` (`3/3`)、`local-url-inherit-controller` (`9/9`)、`worker-interception` (`16/16`)。
+- `test/stats.db`：**`wpt-tier1` `1,893 / 1,939 (97.63%)`** | 子测试 **`9,077 / 9,157` (+2, `99.13%`!!)** | 剩 **46** 文件（含 4 过期路径 = **42** 真实文件）！
+
 ### Phase 3316 (2026-12-28) — **🏆 `service-workers/service-worker/referrer-policy-header.https.html` `0/3 -> 3/3 PASS`！`wpt-tier1` 达 `1,893 / 1,939 (97.63%)`！**
 - `src/js/impl/html_image_iframe_impl.cp`：iframe 导航 `fetchInit` 补齐 `redirect: "manual"`，激活 `processNavRes` 的 `opaqueredirect` 重定向循环与 `navActiveRefPolicy` 裁剪（不再误触发 reject 回退裸 HTTP）。
 - `src/cdp/session_hooks.cp`：Worker `g.Request` 构造函数的 `referrerPolicy` 默认值按 Fetch 规范修正为 `''`，使未显式指定时正确继承 SW 响应头 `Referrer-Policy: origin`。

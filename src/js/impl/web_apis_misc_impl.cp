@@ -2186,12 +2186,41 @@ fn swGetOrCreateRealmReg(ctx: *JSContext, g: JSValue, owner_win: JSValue, doc_ge
     return swGetEventHandler(ctx, this_val, "_onmessage");
 }
 
+@c fn qjs_sw_container_start_messages(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const g_sm = JS_GetGlobalObject(ctx);
+    const sm_fn = unsafe { JS_GetPropertyStr(ctx, g_sm, "__capsurf_sw_start_messages") };
+    if (JS_IsFunction(ctx, sm_fn)) {
+        let sargs: [1]JSValue = [this_val];
+        const sr = unsafe { JS_Call(ctx, sm_fn, g_sm, 1, @ptrCast(&sargs[0])) };
+        if (jsIsException(sr)) swClearExc(ctx) else JS_FreeValue(ctx, sr);
+    }
+    JS_FreeValue(ctx, sm_fn);
+    const fl_fn = unsafe { JS_GetPropertyStr(ctx, g_sm, "__capsurf_sw_flush_early_msgs") };
+    if (JS_IsFunction(ctx, fl_fn)) {
+        let fargs: [1]JSValue = [this_val];
+        const fr = unsafe { JS_Call(ctx, fl_fn, g_sm, 1, @ptrCast(&fargs[0])) };
+        if (jsIsException(fr)) swClearExc(ctx) else JS_FreeValue(ctx, fr);
+    }
+    JS_FreeValue(ctx, fl_fn);
+    JS_FreeValue(ctx, g_sm);
+    return jsUndefined();
+}
+
 @c fn qjs_sw_container_set_onmessage(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ret = swSetEventHandler(ctx, this_val, "_onmessage", "message", argc, argv);
     if (!jsIsException(ret)) {
         const val = wmGetArg(argc, argv, 0);
         if (JS_IsFunction(ctx, val)) {
             const g_fl = JS_GetGlobalObject(ctx);
+            const sm_fn = unsafe { JS_GetPropertyStr(ctx, g_fl, "__capsurf_sw_start_messages") };
+            if (JS_IsFunction(ctx, sm_fn)) {
+                let sargs: [1]JSValue = [this_val];
+                const sr = unsafe { JS_Call(ctx, sm_fn, g_fl, 1, @ptrCast(&sargs[0])) };
+                if (jsIsException(sr)) swClearExc(ctx) else JS_FreeValue(ctx, sr);
+            }
+            JS_FreeValue(ctx, sm_fn);
             const fl_fn = unsafe { JS_GetPropertyStr(ctx, g_fl, "__capsurf_sw_flush_early_msgs") };
             if (JS_IsFunction(ctx, fl_fn)) {
                 let fargs: [1]JSValue = [this_val];
@@ -11810,6 +11839,7 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     webidlDefineMethod(ctx, swc_proto, "getRegistration", qjs_sw_container_get_registration, 0);
     webidlDefineMethod(ctx, swc_proto, "getRegistrations", qjs_sw_container_get_registrations, 0);
     webidlDefineMethod(ctx, swc_proto, "register", qjs_sw_container_register, 1);
+    webidlDefineMethod(ctx, swc_proto, "startMessages", qjs_sw_container_start_messages, 0);
     webidlDefineToStringTag(ctx, swc_proto, "ServiceWorkerContainer");
     JS_SetClassProto(ctx, g_sw_container_class_id, JS_DupValue(ctx, swc_proto));
     const swc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_sw_container_ctor, "ServiceWorkerContainer", 0, JS_CFUNC_constructor, 0) };

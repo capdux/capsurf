@@ -1206,7 +1206,6 @@ pub fn registerDialogHook(session_ptr: *void, hook: DialogHookFn) {
     if (JS_IsPromise(exec_res)) {
         let iter: usize = 0;
         while (iter < 50) : (iter += 1) {
-            if (JS_PromiseState(ctx, exec_res) != 0) break;
             let jobs: usize = 256;
             while (jobs > 0) : (jobs -= 1) {
                 const rc = JS_ExecutePendingJob(JS_GetRuntime(ctx), &pctx);
@@ -1219,6 +1218,7 @@ pub fn registerDialogHook(session_ptr: *void, hook: DialogHookFn) {
                 }
                 break;
             }
+            if (JS_PromiseState(ctx, exec_res) != 0) break;
         }
     } else {
         let jobs2: usize = 256;
@@ -7534,9 +7534,47 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "          try { curNavSw.onmessage.call(curNavSw, ev); } catch (e) {}\n" ++
     "        }\n" ++
     "      };\n" ++
+    "      var _qMap = g.__capsurf_sw_client_msg_queues;\n" ++
+    "      if (!_qMap) { _qMap = new WeakMap(); g.__capsurf_sw_client_msg_queues = _qMap; }\n" ++
+    "      var _qTarget = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : navSw;\n" ++
+    "      var _qs = _qMap.get(_qTarget);\n" ++
+    "      if (!_qs) { _qs = { started: false, queue: [], flushScheduled: false }; _qMap.set(_qTarget, _qs); }\n" ++
+    "      if (!_qs.started || _qs.queue.length > 0 || _qs.flushScheduled) {\n" ++
+    "        _qs.queue.push(_deliverSwClientMsg);\n" ++
+    "        if (_qs.started && !_qs.flushScheduled) {\n" ++
+    "          _qs.flushScheduled = true;\n" ++
+    "          var _drainQ = function() {\n" ++
+    "            _qs.flushScheduled = false;\n" ++
+    "            var batch = _qs.queue.splice(0, _qs.queue.length);\n" ++
+    "            for (var bi = 0; bi < batch.length; bi++) batch[bi]();\n" ++
+    "          };\n" ++
+    "          if (typeof g.setTimeout === 'function') g.setTimeout(_drainQ, 0);\n" ++
+    "          else _drainQ();\n" ++
+    "        }\n" ++
+    "        return;\n" ++
+    "      }\n" ++
     "      if (typeof g.setTimeout === 'function') g.setTimeout(_deliverSwClientMsg, 0);\n" ++
     "      else _deliverSwClientMsg();\n" ++
     "      return;\n" ++
+    "    }\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_start_messages = function(navSwObj) {\n" ++
+    "    if (!navSwObj || (typeof navSwObj !== 'object' && typeof navSwObj !== 'function')) return;\n" ++
+    "    var _qMap = g.__capsurf_sw_client_msg_queues;\n" ++
+    "    if (!_qMap) { _qMap = new WeakMap(); g.__capsurf_sw_client_msg_queues = _qMap; }\n" ++
+    "    var _qs = _qMap.get(navSwObj);\n" ++
+    "    if (!_qs) { _qs = { started: true, queue: [], flushScheduled: false }; _qMap.set(navSwObj, _qs); return; }\n" ++
+    "    if (_qs.started && _qs.queue.length === 0) return;\n" ++
+    "    _qs.started = true;\n" ++
+    "    if (_qs.queue.length > 0 && !_qs.flushScheduled) {\n" ++
+    "      _qs.flushScheduled = true;\n" ++
+    "      var _drainQ = function() {\n" ++
+    "        _qs.flushScheduled = false;\n" ++
+    "        var batch = _qs.queue.splice(0, _qs.queue.length);\n" ++
+    "        for (var bi = 0; bi < batch.length; bi++) batch[bi]();\n" ++
+    "      };\n" ++
+    "      if (typeof g.setTimeout === 'function') g.setTimeout(_drainQ, 0);\n" ++
+    "      else _drainQ();\n" ++
     "    }\n" ++
     "  };\n" ++
     "  g.__capsurf_sw_flush_worker_early = function(targetWid) {\n" ++
