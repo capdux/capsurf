@@ -2714,6 +2714,58 @@ fn findPoolForNativeWid(wid: i32): (*DedicatedWorkerPool)? {
             JS_FreeValue(c_ctx, set_fn);
         }
     }
+    if (std.mem.eql(u8, ev_name, "port.message") || std.mem.eql(u8, ev_name, "port.close")) {
+        if (c_ctx := findCreatorCtxForWorker(ctx)) {
+            const route_fn = getGlobalProp(c_ctx, "__capsurf_sw_host_route_port");
+            if (JS_IsFunction(c_ctx, route_fn)) {
+                const pg = JS_GetGlobalObject(c_ctx);
+                let rargs: [3]JSValue = [jsInt(wid), jsNewString(c_ctx, ev_name), jsNewString(c_ctx, payload)];
+                const rr = JS_Call(c_ctx, route_fn, pg, 3, &rargs);
+                JS_FreeValue(c_ctx, rargs[1]);
+                JS_FreeValue(c_ctx, rargs[2]);
+                let peer_wid: i32 = 0;
+                if (jsIsException(rr)) {
+                    const exc = JS_GetException(c_ctx);
+                    JS_FreeValue(c_ctx, exc);
+                } else {
+                    * = JS_ToInt32(c_ctx, &peer_wid, rr);
+                }
+                JS_FreeValue(c_ctx, rr);
+                JS_FreeValue(c_ctx, pg);
+                JS_FreeValue(c_ctx, route_fn);
+                if (peer_wid > 0) {
+                    const is_close = std.mem.eql(u8, ev_name, "port.close");
+                    const info = unsafe { JS_ParseJSON(ctx, pay_ptr.?, pay_len, "<w2w_port>") };
+                    if (!jsIsException(info) && info.tag == JS_TAG_OBJECT && !jsIsNull(info)) {
+                        const bid_v = unsafe { JS_GetPropertyStr(ctx, info, "id") };
+                        let bid_i: i32 = 0;
+                        * = JS_ToInt32(ctx, &bid_i, bid_v);
+                        JS_FreeValue(ctx, bid_v);
+                        if (bid_i > 0) {
+                            if (is_close) {
+                                deliverPortEventToWorker(peer_wid, @as(u32, @intCast(bid_i)), true, "");
+                            } else {
+                                const raw_d = unsafe { JS_GetPropertyStr(ctx, info, "data") };
+                                let dlen: usize = 0;
+                                const dptr = JS_ToCStringLen2(ctx, &dlen, raw_d, 0);
+                                const ds = if (dptr != null) unsafe { dptr.?[0..dlen] } else "";
+                                deliverPortEventToWorker(peer_wid, @as(u32, @intCast(bid_i)), false, ds);
+                                if (dptr != null) JS_FreeCString(ctx, dptr);
+                                JS_FreeValue(ctx, raw_d);
+                            }
+                        }
+                    } else if (jsIsException(info)) {
+                        const exc2 = JS_GetException(ctx);
+                        JS_FreeValue(ctx, exc2);
+                    }
+                    JS_FreeValue(ctx, info);
+                    return jsUndefined();
+                }
+            } else {
+                JS_FreeValue(c_ctx, route_fn);
+            }
+        }
+    }
     pushWorkerUpstream(wid, ev_name, payload);
     if (c_ctx := findCreatorCtxForWorker(ctx)) {
         scheduleWorkerPumpOnMainCtx(c_ctx, 0);
@@ -3631,6 +3683,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  }\n" ++
     "  g.__capsurf_worker_report_exception = reportException;\n" ++
     "  var _swWrapClientFn = null;\n" ++
+    "  var _swFindWrapperByWidFn = null;\n" ++
     "  g.__capsurf_worker_deliver = function(jsonStr, includeUserActivation, srcClientId) {\n" ++
     "    if (_closing) return;\n" ++
     "    if (_isShared && _sharedPort) {\n" ++
@@ -3654,7 +3707,10 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    }\n" ++
     "    if (_isServiceWorker) {\n" ++
     "      var srcClient = null;\n" ++
-    "      if (srcClientId && typeof g.__capsurf_sw_clients_get === 'function' && _swWrapClientFn) {\n" ++
+    "      if (srcClientId && String(srcClientId).indexOf('__sw__:') === 0) {\n" ++
+    "        var srcSwWid = parseInt(String(srcClientId).slice(7), 10) || 0;\n" ++
+    "        if (srcSwWid > 0 && _swFindWrapperByWidFn) srcClient = _swFindWrapperByWidFn(srcSwWid);\n" ++
+    "      } else if (srcClientId && typeof g.__capsurf_sw_clients_get === 'function' && _swWrapClientFn) {\n" ++
     "        var rawSrc = g.__capsurf_sw_clients_get(_workerId, String(srcClientId));\n" ++
     "        if (rawSrc && typeof rawSrc === 'string') {\n" ++
     "          try { srcClient = _swWrapClientFn(JSON.parse(rawSrc)) || null; } catch (_eSrc) {}\n" ++
@@ -3854,6 +3910,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        if (pid < 0) {\n" ++
     "          var lp = _localPortMap.get(pid);\n" ++
     "          _localPortMap.delete(pid);\n" ++
+    "          if (_nextSwPortBridgeId === 1000000 && _workerId > 0) _nextSwPortBridgeId = 1000000 + ((_workerId % 1000) * 10000);\n" ++
     "          var bid = _nextSwPortBridgeId++;\n" ++
     "          if (lp && lp._peer) {\n" ++
     "            var wport = lp._peer;\n" ++
@@ -4814,35 +4871,78 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      var _ServiceWorkerCtor = (typeof g.ServiceWorker === 'function') ? g.ServiceWorker : function ServiceWorker() {};\n" ++
     "      if (typeof g.ServiceWorker !== 'function') g.ServiceWorker = _ServiceWorkerCtor;\n" ++
     "      var _activeSw = Object.create(_ServiceWorkerCtor.prototype);\n" ++
+    "      _activeSw._sw_worker_id = _workerId;\n" ++
     "      _activeSw.scriptURL = loc.href;\n" ++
     "      _activeSw.state = 'activated';\n" ++
-    "      _activeSw.postMessage = function(msg, transferOrOpts) {\n" ++
-    "        if (arguments.length === 0) throw new TypeError(\"Failed to execute 'postMessage' on 'ServiceWorker': 1 argument required, but only 0 present.\");\n" ++
-    "        var encRes = _encodePayloadImpl(msg, transferOrOpts);\n" ++
-    "        g.setTimeout(function() {\n" ++
-    "          if (_closing) return;\n" ++
-    "          var portCache = new Map();\n" ++
-    "          var data = _decodePayload(encRes.data, portCache);\n" ++
-    "          var decodedPorts = [];\n" ++
-    "          for (var pi = 0; pi < encRes.portIds.length; pi++) {\n" ++
-    "            var pid = encRes.portIds[pi];\n" ++
-    "            decodedPorts.push(_getOrCreateBridgePort(pid, portCache));\n" ++
-    "            if (pid < 0) _localPortMap.delete(pid);\n" ++
+    "      function _makeSwPostMessage(targetWid) {\n" ++
+    "        return function(msg, transferOrOpts) {\n" ++
+    "          if (arguments.length === 0) throw new TypeError(\"Failed to execute 'postMessage' on 'ServiceWorker': 1 argument required, but only 0 present.\");\n" ++
+    "          var encRes = _encodePayloadImpl(msg, transferOrOpts);\n" ++
+    "          if (!targetWid || targetWid === _workerId) {\n" ++
+    "            g.setTimeout(function() {\n" ++
+    "              if (_closing) return;\n" ++
+    "              var portCache = new Map();\n" ++
+    "              var data = _decodePayload(encRes.data, portCache);\n" ++
+    "              var decodedPorts = [];\n" ++
+    "              for (var pi = 0; pi < encRes.portIds.length; pi++) {\n" ++
+    "                var pid = encRes.portIds[pi];\n" ++
+    "                decodedPorts.push(_getOrCreateBridgePort(pid, portCache));\n" ++
+    "                if (pid < 0) _localPortMap.delete(pid);\n" ++
+    "              }\n" ++
+    "              var ev = new ExtendableMessageEvent('message', {\n" ++
+    "                data: data,\n" ++
+    "                origin: (g.location && g.location.origin) ? g.location.origin : _creatorOrigin,\n" ++
+    "                source: regObj.active,\n" ++
+    "                ports: decodedPorts,\n" ++
+    "                _trusted: true\n" ++
+    "              });\n" ++
+    "              dispatchOnScope('message', ev);\n" ++
+    "            }, 0);\n" ++
+    "            return;\n" ++
     "          }\n" ++
-    "          var ev = new ExtendableMessageEvent('message', {\n" ++
-    "            data: data,\n" ++
-    "            origin: (g.location && g.location.origin) ? g.location.origin : _creatorOrigin,\n" ++
-    "            source: regObj.active,\n" ++
-    "            ports: decodedPorts,\n" ++
-    "            _trusted: true\n" ++
-    "          });\n" ++
-    "          dispatchOnScope('message', ev);\n" ++
-    "        }, 0);\n" ++
+    "          var promoted = _promoteSwPortsForHost(encRes);\n" ++
+    "          var envJson = JSON.stringify({ __t: 'capsurf_env', d: promoted.data, ports: promoted.portIds });\n" ++
+    "          g.setTimeout(function() {\n" ++
+    "            if (_closing) return;\n" ++
+    "            if (typeof g.__capsurf_sw_worker_post_message === 'function') {\n" ++
+    "              g.__capsurf_sw_worker_post_message(targetWid, _workerId, envJson);\n" ++
+    "            }\n" ++
+    "          }, 0);\n" ++
+    "        };\n" ++
+    "      }\n" ++
+    "      function _wrapSwObj(info) {\n" ++
+    "        if (!info || !info.wid) return null;\n" ++
+    "        if (info.wid === _workerId) {\n" ++
+    "          if (info.scriptURL) _activeSw.scriptURL = info.scriptURL;\n" ++
+    "          if (info.state) _activeSw.state = info.state;\n" ++
+    "          return _activeSw;\n" ++
+    "        }\n" ++
+    "        var sw = Object.create(_ServiceWorkerCtor.prototype);\n" ++
+    "        sw._sw_worker_id = info.wid;\n" ++
+    "        sw.scriptURL = info.scriptURL || '';\n" ++
+    "        sw.state = info.state || 'parsed';\n" ++
+    "        sw.postMessage = _makeSwPostMessage(info.wid);\n" ++
+    "        return sw;\n" ++
+    "      }\n" ++
+    "      function _getRegWorkersObj() {\n" ++
+    "        if (typeof g.__capsurf_sw_get_reg_workers !== 'function') return null;\n" ++
+    "        var raw = g.__capsurf_sw_get_reg_workers(_workerId);\n" ++
+    "        if (!raw || typeof raw !== 'string') return null;\n" ++
+    "        try { return JSON.parse(raw); } catch (_eRw) { return null; }\n" ++
+    "      }\n" ++
+    "      _swFindWrapperByWidFn = function(targetWid) {\n" ++
+    "        if (targetWid === _workerId) return _activeSw;\n" ++
+    "        var info = _getRegWorkersObj();\n" ++
+    "        if (info) {\n" ++
+    "          if (info.active && info.active.wid === targetWid) return _wrapSwObj(info.active);\n" ++
+    "          if (info.waiting && info.waiting.wid === targetWid) return _wrapSwObj(info.waiting);\n" ++
+    "          if (info.installing && info.installing.wid === targetWid) return _wrapSwObj(info.installing);\n" ++
+    "        }\n" ++
+    "        return _wrapSwObj({ wid: targetWid, scriptURL: '', state: 'activated' });\n" ++
     "      };\n" ++
+    "      _activeSw.postMessage = _makeSwPostMessage(_workerId);\n" ++
     "      var regObj = {\n" ++
     "        scope: _swScope || loc.href,\n" ++
-    "        installing: null,\n" ++
-    "        waiting: null,\n" ++
     "        active: _activeSw,\n" ++
     "        unregister: function() {\n" ++
     "          if (typeof g.__capsurf_sw_reg_unregister === 'function') {\n" ++
@@ -4892,6 +4992,24 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          return true;\n" ++
     "        }\n" ++
     "      };\n" ++
+    "      Object.defineProperty(regObj, 'installing', {\n" ++
+    "        configurable: true,\n" ++
+    "        enumerable: true,\n" ++
+    "        get: function() {\n" ++
+    "          var rw = _getRegWorkersObj();\n" ++
+    "          return (rw && rw.installing) ? _wrapSwObj(rw.installing) : null;\n" ++
+    "        },\n" ++
+    "        set: function() {}\n" ++
+    "      });\n" ++
+    "      Object.defineProperty(regObj, 'waiting', {\n" ++
+    "        configurable: true,\n" ++
+    "        enumerable: true,\n" ++
+    "        get: function() {\n" ++
+    "          var rw = _getRegWorkersObj();\n" ++
+    "          return (rw && rw.waiting) ? _wrapSwObj(rw.waiting) : null;\n" ++
+    "        },\n" ++
+    "        set: function() {}\n" ++
+    "      });\n" ++
     "      g.registration = regObj;\n" ++
     "      if (typeof g.Headers !== 'function') {\n" ++
     "        g.Headers = function(init) {\n" ++
@@ -6313,6 +6431,48 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      return;\n" ++
     "    }\n" ++
     "  };\n" ++
+    "  g.__capsurf_sw_host_get_reg_workers = function(wid) {\n" ++
+    "    var found = _findSwReg(wid);\n" ++
+    "    if (!found || !found.reg) return '';\n" ++
+    "    function _packSw(sw) {\n" ++
+    "      if (!sw) return null;\n" ++
+    "      return { wid: sw._sw_worker_id || 0, scriptURL: sw.scriptURL || '', state: sw.state || 'parsed' };\n" ++
+    "    }\n" ++
+    "    return JSON.stringify({\n" ++
+    "      installing: _packSw(found.reg.installing),\n" ++
+    "      waiting: _packSw(found.reg.waiting),\n" ++
+    "      active: _packSw(found.reg.active)\n" ++
+    "    });\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_host_worker_post_message = function(targetWid, fromWid, payloadJson) {\n" ++
+    "    if (!targetWid || targetWid <= 0) return false;\n" ++
+    "    if (!g.__capsurf_sw_port_peers) g.__capsurf_sw_port_peers = Object.create(null);\n" ++
+    "    if (typeof payloadJson === 'string' && payloadJson.length > 0) {\n" ++
+    "      try {\n" ++
+    "        var env = JSON.parse(payloadJson);\n" ++
+    "        if (env && Array.isArray(env.ports)) {\n" ++
+    "          for (var pi = 0; pi < env.ports.length; pi++) {\n" ++
+    "            var bid = env.ports[pi];\n" ++
+    "            if (bid > 0) g.__capsurf_sw_port_peers[bid] = [fromWid, targetWid];\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      } catch (_eWp) {}\n" ++
+    "    }\n" ++
+    "    return true;\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_host_route_port = function(fromWid, evName, payloadJson) {\n" ++
+    "    var peers = g.__capsurf_sw_port_peers;\n" ++
+    "    if (!peers || typeof payloadJson !== 'string') return 0;\n" ++
+    "    var info = null;\n" ++
+    "    try { info = JSON.parse(payloadJson); } catch (_eRp) { return 0; }\n" ++
+    "    if (!info || !(info.id > 0)) return 0;\n" ++
+    "    var pair = peers[info.id];\n" ++
+    "    if (!pair) return 0;\n" ++
+    "    if (evName === 'port.close') delete peers[info.id];\n" ++
+    "    if (pair[0] === fromWid) return pair[1] || 0;\n" ++
+    "    if (pair[1] === fromWid) return pair[0] || 0;\n" ++
+    "    return 0;\n" ++
+    "  };\n" ++
     "})(globalThis);\n";
 
 fn ensureSwClientHost(creator_ctx: *JSContext) {
@@ -6662,6 +6822,74 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
         JS_FreeValue(creator_ctx, exc);
     }
     JS_FreeValue(creator_ctx, r);
+    return jsUndefined();
+}
+
+@c fn js_capsurf_sw_get_reg_workers(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNewString(ctx, "");
+    const creator_ctx = findCreatorCtxForWorker(ctx) orelse return jsNewString(ctx, "");
+    ensureSwClientHost(creator_ctx);
+
+    let wid: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+
+    const host_fn = getGlobalProp(creator_ctx, "__capsurf_sw_host_get_reg_workers");
+    defer JS_FreeValue(creator_ctx, host_fn);
+    if (!JS_IsFunction(creator_ctx, host_fn)) return jsNewString(ctx, "");
+    const pg = JS_GetGlobalObject(creator_ctx);
+    defer JS_FreeValue(creator_ctx, pg);
+    let hargs: [1]JSValue = [jsInt(wid)];
+    const r = JS_Call(creator_ctx, host_fn, pg, 1, &hargs);
+    if (jsIsException(r)) {
+        const exc = JS_GetException(creator_ctx);
+        JS_FreeValue(creator_ctx, exc);
+        JS_FreeValue(creator_ctx, r);
+        return jsNewString(ctx, "");
+    }
+    defer JS_FreeValue(creator_ctx, r);
+    let rlen: usize = 0;
+    const rptr = JS_ToCStringLen2(creator_ctx, &rlen, r, 0);
+    if (rptr == null) return jsNewString(ctx, "");
+    defer JS_FreeCString(creator_ctx, rptr);
+    return jsNewString(ctx, unsafe { rptr.?[0..rlen] });
+}
+
+@c fn js_capsurf_sw_worker_post_message(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsUndefined();
+    const creator_ctx = findCreatorCtxForWorker(ctx) orelse return jsUndefined();
+    ensureSwClientHost(creator_ctx);
+
+    let target_wid: i32 = 0;
+    let from_wid: i32 = 0;
+    * = JS_ToInt32(ctx, &target_wid, unsafe { argv[0] });
+    * = JS_ToInt32(ctx, &from_wid, unsafe { argv[1] });
+    if (target_wid <= 0) return jsUndefined();
+
+    let pay_len: usize = 0;
+    const pay_ptr = JS_ToCStringLen2(ctx, &pay_len, unsafe { argv[2] }, 0);
+    defer if (pay_ptr != null) JS_FreeCString(ctx, pay_ptr);
+    const pay_s = if (pay_ptr != null) unsafe { pay_ptr.?[0..pay_len] } else "";
+
+    const host_fn = getGlobalProp(creator_ctx, "__capsurf_sw_host_worker_post_message");
+    if (JS_IsFunction(creator_ctx, host_fn)) {
+        const pg = JS_GetGlobalObject(creator_ctx);
+        let hargs: [3]JSValue = [jsInt(target_wid), jsInt(from_wid), jsNewString(creator_ctx, pay_s)];
+        const r = JS_Call(creator_ctx, host_fn, pg, 3, &hargs);
+        JS_FreeValue(creator_ctx, hargs[2]);
+        if (jsIsException(r)) {
+            const exc = JS_GetException(creator_ctx);
+            JS_FreeValue(creator_ctx, exc);
+        }
+        JS_FreeValue(creator_ctx, r);
+        JS_FreeValue(creator_ctx, pg);
+    }
+    JS_FreeValue(creator_ctx, host_fn);
+
+    let src_buf: [32]u8 = [0; 32];
+    const src_tag = std.fmt.bufPrint(&src_buf, "__sw__:{d}", .{from_wid}) catch "";
+    deliverWorkerPayload(target_wid, pay_s, false, src_tag);
     return jsUndefined();
 }
 
@@ -7032,6 +7260,8 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     defineMethod(w_ctx, wg, "__capsurf_sw_reg_update", js_capsurf_sw_reg_update, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_reg_unregister", js_capsurf_sw_reg_unregister, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_client_post_message", js_capsurf_sw_client_post_message, 4);
+    defineMethod(w_ctx, wg, "__capsurf_sw_get_reg_workers", js_capsurf_sw_get_reg_workers, 1);
+    defineMethod(w_ctx, wg, "__capsurf_sw_worker_post_message", js_capsurf_sw_worker_post_message, 3);
     defineMethod(w_ctx, wg, "__capsurf_blob_read", js_capsurf_blob_read, 1);
     registerCryptoClasses(w_ctx, JS_GetRuntime(w_ctx), wg);
     registerIndexedDBClasses(w_ctx, JS_GetRuntime(w_ctx), wg);

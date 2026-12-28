@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3107 (2026-12-28) — 🎉 **`service-workers` 正式突破 `60.0%`（`116 / 193 = 60.10%`）！`postmessage.https.html` `2/2 PASS`！`wpt-tier1` `1,763 / 1,936 (91.06%)`！**
+- `src/cdp/session_hooks.cp`：新增宿主 `__capsurf_sw_host_get_reg_workers` / `__capsurf_sw_host_worker_post_message` / `__capsurf_sw_host_route_port` 与原生桥接，将 `regObj.installing` / `regObj.waiting` 设为动态 getter，并打通 worker-to-worker `postMessage` 与桥接 `MessagePort` 对端直路由（按 `_workerId` 偏移分配 `bridgeId` 防碰撞）。
+- **`service-workers/service-worker/ServiceWorkerGlobalScope/postmessage.https.html`**：`1/2 -> 2/2 PASS`！
+- 3/3 回归全绿（`update-not-allowed` **3/3**、`skip-waiting` **1/1**、`fetch-request-css-base-url` **5/5**）。
+- `test/stats.db`：`wpt-tier1` **`1,763 / 1,936 (91.06%)`** | 子测试 **`7,891 / 9,108` (86.64%)** | `service-workers` **116 / 193 (60.10%, 449/724 = 62.02%)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3106 (2026-12-28) — 🎉 **里程碑突破！`wpt-tier1` 正式突破 `91.0%`（`1,762 / 1,936 = 91.01%`）！`fetch-request-css-base-url` `5/5 PASS`！**
 - `src/js/impl/fetch_core_impl.cp`：`qjs_fetch` 对内部 CSS 子资源图片（`_resourceType === "image"` 且 `init_val.referrer` 为 `http(s)` 绝对 URL）保留被 `new Request` 降级前的原始 `init_val.referrer`，避免跨域重定向样式表子资源误落父文档 origin。
 - **`service-workers/service-worker/fetch-request-css-base-url.https.html`**：`4/5 -> 5/5 PASS`！

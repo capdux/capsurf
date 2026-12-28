@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3107 (2026-12-28) — **🎉 `service-workers` 突破 `60.0%`（`116 / 193 = 60.10%`），`wpt-tier1` `1,763 / 1,936 (91.06%)`**
+- 打通 `self.registration.{installing,waiting,active}` 动态读取与 worker-to-worker `postMessage` + 桥接 `MessagePort` 对端直路由，一次收官 **`postmessage.https.html` `2/2 PASS`**。
+
 ### Phase 3106 (2026-12-28) — **🎉 `wpt-tier1` 突破 `91.0%`（`1,762 / 1,936 = 91.01%`）！`fetch-request-css-base-url` `5/5 PASS`！**
 - `qjs_fetch` 对内部 CSS 子资源保留原始 `init_val.referrer`，一次收官 **`fetch-request-css-base-url.https.html` `5/5 PASS`**，`service-workers` 跃升至 **`115 / 193 (59.59%)`**（距 `60%` 仅差 **1 个文件**）。
 
