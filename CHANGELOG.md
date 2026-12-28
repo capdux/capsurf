@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3285 (2026-12-28) — **iframe 内联 `module` 脚本支持 `synth.type` 与透传 `__capsurf_active_mod_sw_wid` / `__capsurf_active_mod_client_id`**
+- `src/js/impl/html_image_iframe_impl.cp`：`__capsurf_executeIframeInlineScriptsImpl` 读取 `type` 时兼容无 `getAttribute` 的合成 `synth` script 对象（回退 `sc.type`）；调用 `modEvalFn` 前按 `session_hooks.cp` 同款逻辑设置并恢复 `globalThis.__capsurf_active_mod_sw_wid` / `__capsurf_active_mod_client_id`。
+- 烟测全绿：`static-router-fetch-event.https.html` (`2/2`)、`static-router-request-destination.https.html` (`1/2`)。
+
 ### Phase 3284 (2026-12-28) — 🏆 **`static-router-fetch-event.https.html` `2/2 PASS` + `static-router-request-destination.https.html` `0/2 -> 1/2` (+3 子测！`wpt-tier1` 达 `96.80%`！)**
 - `src/js/impl/html_image_iframe_impl.cp`：`fetchInit._resourceType` 按 `_navTag === "IFRAME"` 传 `"iframe"`（而非硬编码 `"document"`），并合入 SW 场景跳过全局 `__capsurf_loadedImages` 缓存。
 - **`service-workers/service-worker/static-router-fetch-event.https.html`**：`0/2 -> 2/2 PASS`！（零改动复测收割）

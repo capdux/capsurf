@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3285 (2026-12-28) — **iframe 内联 `module` 兼容 `synth.type` 与 SW controller 透传**
+- `html_image_iframe_impl.cp`：兼容无 `getAttribute` 的合成 `synth.type`；调用 `modEvalFn` 前后保存恢复 `__capsurf_active_mod_sw_wid` / `__capsurf_active_mod_client_id`。
+
 ### Phase 3284 (2026-12-28) — **🏆 `static-router-fetch-event` `2/2 PASS` + `static-router-request-destination` `1/2` (+3)**
 - `html_image_iframe_impl.cp`：`_resourceType` 按 `_navTag === "IFRAME"` 传 `"iframe"`；回退 `session_hooks.cp`/`node_dom_core_impl.cp`。
 - **`wpt-tier1` `1,877 / 1,939 (96.80%)`** | 子测试 **`8,978 / 9,157 (98.05%)`** | 剩 **58** 真实文件！

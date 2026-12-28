@@ -6049,6 +6049,18 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\            try { doc.open = function () { return doc; }; } catch (e) {}
             \\            try { doc.close = function () {}; } catch (e) {}
             \\          }
+            \\          var _mSwWid = 0;
+            \\          try {
+            \\            if (win && win.__capsurf_sw_controller_wid > 0) _mSwWid = Number(win.__capsurf_sw_controller_wid) || 0;
+            \\            else if (win && win.navigator && win.navigator.serviceWorker && win.navigator.serviceWorker.controller && win.navigator.serviceWorker.controller._sw_worker_id > 0) _mSwWid = Number(win.navigator.serviceWorker.controller._sw_worker_id) || 0;
+            \\            else if (typeof globalThis.__capsurf_sw_find_controller_for_url === "function") _mSwWid = Number(globalThis.__capsurf_sw_find_controller_for_url(scriptUrl || docUrl)) || 0;
+            \\          } catch (_eMs) {}
+            \\          var _prevModWid = globalThis.__capsurf_active_mod_sw_wid;
+            \\          var _prevModCid = globalThis.__capsurf_active_mod_client_id;
+            \\          if (_mSwWid > 0) {
+            \\            globalThis.__capsurf_active_mod_sw_wid = _mSwWid;
+            \\            globalThis.__capsurf_active_mod_client_id = (win && typeof win.__capsurf_sw_client_id === "string") ? win.__capsurf_sw_client_id : "";
+            \\          }
             \\          globalThis.__capsurf_in_module_script = (globalThis.__capsurf_in_module_script || 0) + 1;
             \\          try {
             \\            if (modEvalFn) {
@@ -6059,6 +6071,8 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\              try { (0, eval)(code); } catch (e) { if (dbgLog) dbgLog("module_eval_err url=" + String(scriptUrl || docUrl) + " err=" + String(e && e.stack ? e.stack : e)); if (typeof console !== "undefined" && console.error) { try { console.error(e); } catch (_) {} } }
             \\            }
             \\          } finally {
+            \\            globalThis.__capsurf_active_mod_sw_wid = _prevModWid;
+            \\            globalThis.__capsurf_active_mod_client_id = _prevModCid;
             \\            globalThis.__capsurf_in_module_script = Math.max(0, (globalThis.__capsurf_in_module_script || 1) - 1);
             \\            if (doc) {
             \\              try { if (_docOwnWrite) doc.write = _savedDocWrite; else delete doc.write; } catch (e) {}
@@ -6114,7 +6128,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\  for (var i = 0; i < scripts.length; i++) {
             \\    (function (idx) {
             \\      var sc = scripts[idx];
-            \\      var rawType = sc.getAttribute ? String(sc.getAttribute("type") || "").trim().toLowerCase() : "";
+            \\      var rawType = String((sc.getAttribute ? sc.getAttribute("type") : sc.type) || "").trim().toLowerCase();
             \\      if (rawType === "importmap") {
             \\        var imCode = sc.textContent || "";
             \\        if (imCode.trim() && typeof globalThis.__capsurf_process_importmap === "function") {
