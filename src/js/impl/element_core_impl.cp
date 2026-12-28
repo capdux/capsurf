@@ -69,7 +69,7 @@ import {
     webidlThrowDOMException,
     webidlDefineMethod,
 } from "../webidl_runtime.cp";
-import { ttRequireHtml, ttRequireAttrValue, ttRequireAttrValueNS, ttConfigureCspFromHeader } from "./trusted_types_impl.cp";
+import { ttRequireHtml, ttRequireAttrValue, ttRequireAttrValueNS, ttRequireAttrValueNSForElem, ttConfigureCspFromHeader } from "./trusted_types_impl.cp";
 import { registerScopedRegistryDoc } from "./html_element_impl.cp";
 
 @c {
@@ -1057,7 +1057,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
             elem_ns_ob = en_ob;
         }
     }
-    const checked_val = ttRequireAttrValueNS(ctx, elem_tag_ob.asSlice(), elem_ns_ob.asSlice(), key, "", val_arg);
+    const checked_val = ttRequireAttrValueNSForElem(ctx, this_val, elem_tag_ob.asSlice(), elem_ns_ob.asSlice(), key, "", val_arg);
     if (jsIsException(checked_val)) return jsException();
     defer JS_FreeValue(ctx, checked_val);
     const val_str_ob = jsValToAllocSlice(ctx, checked_val, alloc) orelse return jsException();
@@ -1727,7 +1727,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
             attr_ns_ob = an_ob;
         }
     }
-    const checked_val = ttRequireAttrValueNS(ctx, elem_tag_ob.asSlice(), elem_ns_ob.asSlice(), attr_local, attr_ns_ob.asSlice(), val_arg);
+    const checked_val = ttRequireAttrValueNSForElem(ctx, this_val, elem_tag_ob.asSlice(), elem_ns_ob.asSlice(), attr_local, attr_ns_ob.asSlice(), val_arg);
     if (jsIsException(checked_val)) return jsException();
     defer JS_FreeValue(ctx, checked_val);
     const val_str_ob = jsValToAllocSlice(ctx, checked_val, alloc) orelse return jsException();

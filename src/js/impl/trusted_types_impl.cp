@@ -376,6 +376,37 @@ fn ttGetActiveCspState(ctx: *JSContext, global_obj: JSValue, factory: *TrustedTy
     return &factory.csp_state;
 }
 
+fn ttGetCspStateForElement(ctx: *JSContext, global_obj: JSValue, factory: *TrustedTypePolicyFactoryData, elem: JSValue): (*TrustedTypesCspState)? {
+    if (elem.tag == JS_TAG_OBJECT && !jsIsNull(elem)) {
+        const od = unsafe { JS_GetPropertyStr(ctx, elem, "ownerDocument") };
+        if (jsIsException(od)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            if (od.tag == JS_TAG_OBJECT && !jsIsNull(od)) {
+                const dv = unsafe { JS_GetPropertyStr(ctx, od, "defaultView") };
+                if (jsIsException(dv)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else {
+                    if (dv.tag == JS_TAG_OBJECT && !jsIsNull(dv)) {
+                        const win_key = dv.u.uint64;
+                        const is_top = (win_key == global_obj.u.uint64);
+                        JS_FreeValue(ctx, dv);
+                        JS_FreeValue(ctx, od);
+                        if (idx := ttFindIframeCspIndex(factory, win_key)) {
+                            return &factory.iframe_csp_states.items[idx].csp_state;
+                        }
+                        if (!is_top) return null;
+                        return &factory.csp_state;
+                    }
+                    JS_FreeValue(ctx, dv);
+                }
+            }
+            JS_FreeValue(ctx, od);
+        }
+    }
+    return ttGetActiveCspState(ctx, global_obj, factory);
+}
+
 fn ttVecContainsBytes(vec: *ManagedVec<OwnedBytes>, needle: []const u8): bool {
     for (ob of vec.items) {
         if (ttEql(ob.asSlice(), needle)) return true;
@@ -2647,6 +2678,10 @@ pub fn ttRequireAttrValue(ctx: *JSContext, elem_tag: []const u8, attr_name: []co
 }
 
 pub fn ttRequireAttrValueNS(ctx: *JSContext, elem_tag: []const u8, elem_ns: []const u8, attr_name: []const u8, attr_ns: []const u8, val: JSValue): JSValue {
+    return ttRequireAttrValueNSForElem(ctx, jsUndefined(), elem_tag, elem_ns, attr_name, attr_ns, val);
+}
+
+pub fn ttRequireAttrValueNSForElem(ctx: *JSContext, elem: JSValue, elem_tag: []const u8, elem_ns: []const u8, attr_name: []const u8, attr_ns: []const u8, val: JSValue): JSValue {
     if (g_tt_bypass_next_attr_check) {
         g_tt_bypass_next_attr_check = false;
         return JS_DupValue(ctx, val);
@@ -2701,7 +2736,7 @@ pub fn ttRequireAttrValueNS(ctx: *JSContext, elem_tag: []const u8, elem_ns: []co
     }
     const ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id) ?? return JS_DupValue(ctx, val);
     let factory = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(ptr)) };
-    let active_csp = ttGetActiveCspState(ctx, global_obj, factory);
+    let active_csp = ttGetCspStateForElement(ctx, global_obj, factory, elem) ?? return JS_DupValue(ctx, val);
     if (!ttCspRequiresScript(active_csp)) {
         return JS_DupValue(ctx, val);
     }

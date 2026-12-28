@@ -3,7 +3,7 @@
 
 import { OwnedBytes, ManagedVec } from "cap:col";
 import { webidlBindReceiverRealmProto } from "./realm_proto_impl.cp";
-import { ttRequireAttrValueNS, ttSetBypassNextAttrCheck } from "./trusted_types_impl.cp";
+import { ttRequireAttrValueNS, ttRequireAttrValueNSForElem, ttSetBypassNextAttrCheck } from "./trusted_types_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -1327,7 +1327,7 @@ fn ttCheckAttrForOwner(ctx: *JSContext, owner: JSValue, attr_local: []const u8, 
 
     const check_val = jsNewString(ctx, attr_val_s);
     defer JS_FreeValue(ctx, check_val);
-    const checked_val = ttRequireAttrValueNS(ctx, tag_ob.asSlice(), ns_ob.asSlice(), attr_local, attr_ns, check_val);
+    const checked_val = ttRequireAttrValueNSForElem(ctx, owner, tag_ob.asSlice(), ns_ob.asSlice(), attr_local, attr_ns, check_val);
     if (jsIsException(checked_val)) return null;
     return checked_val;
 }

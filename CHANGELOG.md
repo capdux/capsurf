@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3279 (2026-12-28) — **`Element-setAttribute-respects-...` `0/4 -> 1/4` (+1！`wpt-tier1` 子测试破 `8,970`！)**
+- `src/js/impl/trusted_types_impl.cp`：新增 `ttGetCspStateForElement` 与 `ttRequireAttrValueNSForElem`，按目标元素自身 `ownerDocument.defaultView` 解析 Trusted Types CSP（未注册的非顶层 iframe 视为无 TT CSP）。
+- `src/js/impl/element_core_impl.cp` + `src/js/impl/attr_map_impl.cp`：`setAttribute`/`setAttributeNS`/`setAttributeNode` 统一传入元素接收者给 `ttRequireAttrValueNSForElem`。
+- **`trusted-types/Element-setAttribute-respects-Elements-node-documents-globals-CSP-after-adoption-from-non-TT-realm.html`**：`0/4 -> 1/4`（+1，`iframe/div/srcdoc` PASS！余 3 项均为 `document.write` 剥离 `<script>` 节点导致 `querySelector("script") === null`）。
+- 烟测全绿：`trusted-types-navigation.html?26-30` (`5/5`)。
+- `test/stats.db`：**`wpt-tier1` `1,874 / 1,939 (96.65%)`** | 子测试 **`8,970 / 9,159` (+1, `97.94%`)**！
+
 ### Phase 3278 (2026-12-28) — **`embed-and-object` `5/8 -> 6/8` (+1，`OBJECT` 全绿！) + `resource-timing-cross-origin` `0/2 -> 1/2` (+1，`cors` PASS！)**
 - `src/js/impl/html_image_iframe_impl.cp`：`contentWindow` Proxy 数值索引 `window[0]` 回退读取 `fe._contentWindow`，打通 `OBJECT` 二次导航。
 - `src/js/impl/fetch_core_impl.cp` + `src/js/impl/performance_impl.cp`：新增 `sw_cross_origin` 标志并在 `recordResourceTimingIntoPerfWithOwnerAndSwCrossOrigin` 对 SW 跨源 TAO 失败场景写入规范值（`domainLookup`/`connect`/`secureConnection`/`responseStart = start_ms`、`transferSize = 300`）。
