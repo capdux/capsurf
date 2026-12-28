@@ -2587,6 +2587,7 @@ pub fn ttRequireScriptForNavigation(ctx: *JSContext, code: []const u8, sink_name
                     return jsNull();
                 }
                 let url_buf = OwnedBytes.init(std.heap.c_allocator);
+                defer url_buf.deinit();
                 let url_ok = true;
                 url_buf.appendSlice("javascript:") catch { url_ok = false; };
                 if (url_ok) {

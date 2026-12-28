@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3200–3201 (2026-12-28) — **🏆 SW 突破 `75.0%` (`145/193 = 75.13%`)！`respond-with-body` `20/20` + `mixed-content-inscope` `1/1`**
+- `session_hooks.cp`：Worker/SW `g.fetch` 补齐 Mixed Content 拦截；`_resp` 抽为 `_makeResp()` 并补齐 `clone()`。
+- `html_image_iframe_impl.cp` + `trusted_types_impl.cp`：`evalRes` 增加 `iframeEl._navSeq === seq` 守卫并补 `defer url_buf.deinit()`。
+- **`wpt-tier1` `1,826 / 1,938 (94.22%)`** | 子测试 **`8,735 / 9,136 (95.61%)`** | **`service-workers` `145/193 (590/748 = 78.88%)`**。
+
 ### Phase 3199 (2026-12-28) — **🏆 SW 破 `74.0%` (`143/193 = 74.09%`)！`mixed-content-outscope` `1/1` + `rt-fetch-variants` `5/5`**
 - `wpt_native_runner.cp`：`fetch-access-control.py` 补齐 `?PNGIMAGE`；`fetch_core_impl.cp` 新增最小 Mixed Content 拦截。
 - **`wpt-tier1` `1,824 / 1,938 (94.12%)`** | 子测试 **`8,721 / 9,136 (95.46%)`** | **`service-workers` `143/193 (74.09%)`**。

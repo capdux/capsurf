@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3200–3201 (2026-12-28) — 🏆 **历史里程碑！`service-workers` 正式突破 `75.0%` (`145/193 = 75.13%`)！`respond-with-body-accessed-response` `20/20` + `fetch-mixed-content-to-inscope` `1/1`！**
+- `src/cdp/session_hooks.cp`：Worker/SW `g.fetch` 补齐与主线程对齐的 Mixed Content 拦截；`_resp` 重构为 `_makeResp()` 工厂函数并补齐 `clone()`（含独立 `bodyUsed` 与惰性 `ReadableStream`）。
+- `src/js/impl/html_image_iframe_impl.cp`：`javascript:` URL 返回字符串前守卫 `iframeEl._navSeq === seq`；`src/js/impl/trusted_types_impl.cp`：补齐 `defer url_buf.deinit()`。
+- **`service-workers/service-worker/fetch-mixed-content-to-inscope.https.html`**：`0/1 -> 1/1 PASS`（333ms，Mixed Content 双杀收官！）
+- **`service-workers/service-worker/respond-with-body-accessed-response.https.html`**：`2/20 -> 16/20 -> 20/20 PASS`（+18）！
+- `test/stats.db`：`wpt-tier1` **`1,826 / 1,938 (94.22%)`** | 子测试 **`8,735 / 9,136` (+14, 95.61%)** | `service-workers` **`145 / 193 (75.13%, 590/748 = 78.88%)`**！
+
 ### Phase 3199 (2026-12-28) — 🏆 **`service-workers` 突破 `74.0%` (`143/193 = 74.09%`)！`fetch-mixed-content-to-outscope` `1/1` + 零重编收割 `resource-timing-fetch-variants` `5/5`！**
 - `src/eval/wpt_native_runner.cp`：`fetch-access-control.py` 模拟处理器补齐 `?PNGIMAGE` 分支（零堆栈解码返回 16×16 `image/png`）。
 - `src/js/impl/fetch_core_impl.cp`：`fetch()` 入口新增最小 Mixed Content 拦截（`https://` 页面/Worker 发起的非 loopback `http://` 子资源请求直接 reject）。

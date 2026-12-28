@@ -4235,6 +4235,18 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      return Promise.resolve(bResp);\n" ++
     "    }\n" ++
     "    var isHttp = absUrl.indexOf('http://') === 0 || absUrl.indexOf('https://') === 0;\n" ++
+    "    if (isHttp && absUrl.toLowerCase().indexOf('http://') === 0) {\n" ++
+    "      var _mcOrigin = (g.location && g.location.origin && g.location.origin !== 'null') ? String(g.location.origin) : String(_creatorOrigin || '');\n" ++
+    "      var _mcHref = (g.location && g.location.href) ? String(g.location.href) : '';\n" ++
+    "      if (_mcOrigin.toLowerCase().indexOf('https://') === 0 || _mcHref.toLowerCase().indexOf('https://') === 0) {\n" ++
+    "        var _mcHost = '';\n" ++
+    "        try { _mcHost = new URL(absUrl).hostname.toLowerCase(); } catch (e) {}\n" ++
+    "        var _mcLoopback = (_mcHost === 'localhost' || _mcHost === '127.0.0.1' || _mcHost === '[::1]' || _mcHost === '::1' || _mcHost.slice(-10) === '.localhost');\n" ++
+    "        if (!_mcLoopback) {\n" ++
+    "          return Promise.reject(new TypeError('Failed to fetch: Mixed Content blocked'));\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
     "    if (!_isServiceWorker && isHttp && !(init && init._swBypass) && typeof g.__capsurf_sw_worker_fetch === 'function') {\n" ++
     "      var swHdrJson = '{}';\n" ++
     "      try { swHdrJson = JSON.stringify(reqHeaders); } catch (e) {}\n" ++
@@ -4423,50 +4435,57 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          return Promise.reject(new TypeError('Failed to fetch: CORS header missing'));\n" ++
     "        }\n" ++
     "      }\n" ++
-    "      var _resp = {\n" ++
-    "        ok: st >= 200 && st < 300,\n" ++
-    "        status: st,\n" ++
-    "        statusText: stText,\n" ++
-    "        url: finalUrl,\n" ++
-    "        redirected: didRedir,\n" ++
-    "        type: finalSameOrig ? 'basic' : 'cors',\n" ++
-    "        bodyUsed: false,\n" ++
-    "        headers: {\n" ++
-    "          get: function(n) { var k = String(n).toLowerCase(); return Object.prototype.hasOwnProperty.call(hdrMap, k) ? hdrMap[k] : null; },\n" ++
-    "          has: function(n) { return Object.prototype.hasOwnProperty.call(hdrMap, String(n).toLowerCase()); },\n" ++
-    "          forEach: function(cb, thisArg) { var ks = Object.keys(hdrMap); for (var i = 0; i < ks.length; i++) cb.call(thisArg, hdrMap[ks[i]], ks[i], this); }\n" ++
-    "        },\n" ++
-    "        text: function() { this.bodyUsed = true; return Promise.resolve(mtxt); },\n" ++
-    "        json: function() { this.bodyUsed = true; return Promise.resolve(JSON.parse(mtxt)); },\n" ++
-    "        arrayBuffer: function() { this.bodyUsed = true; return Promise.resolve(u8.slice(0).buffer); },\n" ++
-    "        blob: function() { this.bodyUsed = true; return Promise.resolve(typeof Blob !== 'undefined' ? new Blob([u8.slice(0)], { type: hdrMap['content-type'] || '' }) : { size: u8.length, type: hdrMap['content-type'] || '', text: function() { return Promise.resolve(mtxt); } }); }\n" ++
-    "      };\n" ++
-    "      var _bodyStream = null;\n" ++
-    "      var _bodyStreamCreated = false;\n" ++
-    "      Object.defineProperty(_resp, 'body', {\n" ++
-    "        configurable: true,\n" ++
-    "        enumerable: true,\n" ++
-    "        get: function() {\n" ++
-    "          if (_bodyStreamCreated) return _bodyStream;\n" ++
-    "          _bodyStreamCreated = true;\n" ++
-    "          if (typeof g.ReadableStream !== 'function' || this.bodyUsed) return null;\n" ++
-    "          var _bytes = u8;\n" ++
-    "          _bodyStream = new g.ReadableStream({\n" ++
-    "            start: function(controller) {\n" ++
-    "              if (_bytes && _bytes.byteLength > 0) {\n" ++
-    "                controller.enqueue(_bytes.slice(0));\n" ++
+    "      function _makeResp() {\n" ++
+    "        var _r = {\n" ++
+    "          ok: st >= 200 && st < 300,\n" ++
+    "          status: st,\n" ++
+    "          statusText: stText,\n" ++
+    "          url: finalUrl,\n" ++
+    "          redirected: didRedir,\n" ++
+    "          type: finalSameOrig ? 'basic' : 'cors',\n" ++
+    "          bodyUsed: false,\n" ++
+    "          headers: {\n" ++
+    "            get: function(n) { var k = String(n).toLowerCase(); return Object.prototype.hasOwnProperty.call(hdrMap, k) ? hdrMap[k] : null; },\n" ++
+    "            has: function(n) { return Object.prototype.hasOwnProperty.call(hdrMap, String(n).toLowerCase()); },\n" ++
+    "            forEach: function(cb, thisArg) { var ks = Object.keys(hdrMap); for (var i = 0; i < ks.length; i++) cb.call(thisArg, hdrMap[ks[i]], ks[i], this); }\n" ++
+    "          },\n" ++
+    "          clone: function() {\n" ++
+    "            if (this.bodyUsed) throw new TypeError(\"Failed to execute 'clone' on 'Response': Response body is already used\");\n" ++
+    "            return _makeResp();\n" ++
+    "          },\n" ++
+    "          text: function() { this.bodyUsed = true; return Promise.resolve(mtxt); },\n" ++
+    "          json: function() { this.bodyUsed = true; return Promise.resolve(JSON.parse(mtxt)); },\n" ++
+    "          arrayBuffer: function() { this.bodyUsed = true; return Promise.resolve(u8.slice(0).buffer); },\n" ++
+    "          blob: function() { this.bodyUsed = true; return Promise.resolve(typeof Blob !== 'undefined' ? new Blob([u8.slice(0)], { type: hdrMap['content-type'] || '' }) : { size: u8.length, type: hdrMap['content-type'] || '', text: function() { return Promise.resolve(mtxt); } }); }\n" ++
+    "        };\n" ++
+    "        var _bs = null;\n" ++
+    "        var _bsCreated = false;\n" ++
+    "        Object.defineProperty(_r, 'body', {\n" ++
+    "          configurable: true,\n" ++
+    "          enumerable: true,\n" ++
+    "          get: function() {\n" ++
+    "            if (_bsCreated) return _bs;\n" ++
+    "            _bsCreated = true;\n" ++
+    "            if (typeof g.ReadableStream !== 'function' || this.bodyUsed) return null;\n" ++
+    "            var _bytes = u8;\n" ++
+    "            _bs = new g.ReadableStream({\n" ++
+    "              start: function(controller) {\n" ++
+    "                if (_bytes && _bytes.byteLength > 0) {\n" ++
+    "                  controller.enqueue(_bytes.slice(0));\n" ++
+    "                }\n" ++
+    "                controller.close();\n" ++
     "              }\n" ++
-    "              controller.close();\n" ++
-    "            }\n" ++
-    "          });\n" ++
-    "          return _bodyStream;\n" ++
+    "            });\n" ++
+    "            return _bs;\n" ++
+    "          }\n" ++
+    "        });\n" ++
+    "        if (meta && typeof meta.bodyBase64 === 'string' && meta.bodyBase64.length > 0) {\n" ++
+    "          Object.defineProperty(_r, '_capsurf_body_b64', { value: meta.bodyBase64, enumerable: false, configurable: false, writable: false });\n" ++
     "        }\n" ++
-    "      });\n" ++
-    "      if (meta && typeof meta.bodyBase64 === 'string' && meta.bodyBase64.length > 0) {\n" ++
-    "        Object.defineProperty(_resp, '_capsurf_body_b64', { value: meta.bodyBase64, enumerable: false, configurable: false, writable: false });\n" ++
+    "        return _r;\n" ++
     "      }\n" ++
     "      _recordWorkerResourceEntry(finalUrl, 'fetch', _fetchStart, g.performance.now(), _fetchInitiatorUrl);\n" ++
-    "      return Promise.resolve(_resp);\n" ++
+    "      return Promise.resolve(_makeResp());\n" ++
     "    }\n" ++
     "    var body = rawResp;\n" ++
     "    if (body === null || body === undefined) {\n" ++

@@ -9217,7 +9217,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      } finally {
             \\        if (Array.isArray(stack)) stack.pop();
             \\      }
-            \\      if (typeof evalRes === "string") {
+            \\      if (typeof evalRes === "string" && iframeEl._navSeq === seq) {
             \\        var _jsCspInherited = !!(wasInitialJsLoad || (iWin.document && iWin.document._cspInheritedFromParent));
             \\        var _jsApplyOpts = wasInitialJsLoad ? { inheritCsp: _jsCspInherited } : { navType: "replace", inheritCsp: _jsCspInherited };
             \\        var _jsCspParts = [];
