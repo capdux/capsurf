@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3211 (2026-12-28) — 🏆 **`service-workers` 正式突破 `150` PASS (`150/193 = 77.72%`)！`empty-preload-response-body` `1/1 PASS`！**
+- `src/cdp/session_hooks.cp`：修复 SW `g.Headers` 构造函数将 `typeof init.forEach === 'function'` 置于 `Array.isArray(init)` 前导致 `[['content-type','text/html']]` 被解析为 `"0": "content-type,text/html"` 的 Bug。
+- **`service-workers/service-worker/navigation-preload/empty-preload-response-body.https.html`**：`0/1 -> 1/1 PASS`（189ms，`navigation-preload/` 3 个基线用例 `navigationPreload`/`get-state`/`empty-preload-response-body` **全满贯！**）
+- `test/stats.db`：`wpt-tier1` **`1,832 / 1,939 (94.48%)`** | 子测试 **`8,751 / 9,138` (+1, 95.76%)** | `service-workers` **`150 / 193 (77.72%, 604/748 = 80.75%)`**！
+
 ### Phase 3209–3210 (2026-12-28) — 🏆 **`service-workers` 突破 `77.0%` (`149/193 = 77.20%`)！`clients-matchall-client-types` `2/2 PASS` + `navigationPreload` 激活态放行！**
 - `src/js/impl/window_hit_pointer_impl.cp`：在 `whpWorkerStartMicrotask` 中把主页面 `global` 传入 `func_data[3]`，解决跨 Realm `Promise` 回调在 `w_ctx` 下找不到 `__capsurf_worker_spawn` 的问题。
 - `src/cdp/session_hooks.cp`：`NavigationPreloadManager.prototype._hasActive` 兼容 SW `activating`/`activated` 状态（不碰 `reg.installing`/`waiting`/`active` 槽位，`get-state` `3/3` 与 `skip-waiting` `1/1` 零回归），`empty-preload-response-body` 从 `""` 推进至 `"<body>[]</body>"`。

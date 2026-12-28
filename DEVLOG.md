@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3211 (2026-12-28) — **🏆 SW 正式突破 `150` PASS (`150/193 = 77.72%`)！`navigation-preload` 三基线全满贯**
+- `session_hooks.cp`：修复 SW `g.Headers` `Array.isArray(init)` 与 `init.forEach` 顺序倒置，一次拿下 **`empty-preload-response-body.https.html` (`1/1 PASS`)**。
+- **`wpt-tier1` `1,832 / 1,939 (94.48%)`** | 子测试 **`8,751 / 9,138 (95.76%)`** | **`service-workers` `150/193 (77.72%, 604/748 = 80.75%)`**。
+
 ### Phase 3209–3210 (2026-12-28) — **🏆 SW 突破 `77.0%` (`149/193 = 77.20%`)！`clients-matchall-client-types` `2/2 PASS`**
 - `window_hit_pointer_impl.cp`：`func_data[3] = global` 修复跨 Realm SW `Promise` 回调错位（`clients-matchall-client-types` **`2/2 PASS`**）。
 - `session_hooks.cp`：`_hasActive()` 兼容 SW `activating`/`activated`（`empty-preload-response-body` `"" -> "<body>[]</body>"`）。

@@ -5340,13 +5340,13 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        g.Headers = function(init) {\n" ++
     "          this._map = Object.create(null);\n" ++
     "          if (!init) return;\n" ++
-    "          if (typeof init.forEach === 'function') {\n" ++
-    "            var selfH = this;\n" ++
-    "            init.forEach(function(v, k) { selfH.set(k, v); });\n" ++
-    "          } else if (Array.isArray(init)) {\n" ++
+    "          if (Array.isArray(init)) {\n" ++
     "            for (var hi = 0; hi < init.length; hi++) {\n" ++
     "              if (init[hi] && init[hi].length >= 2) this.append(init[hi][0], init[hi][1]);\n" ++
     "            }\n" ++
+    "          } else if (typeof init.forEach === 'function') {\n" ++
+    "            var selfH = this;\n" ++
+    "            init.forEach(function(v, k) { selfH.set(k, v); });\n" ++
     "          } else if (typeof init === 'object') {\n" ++
     "            var hks = Object.keys(init);\n" ++
     "            for (var hk = 0; hk < hks.length; hk++) this.set(hks[hk], init[hks[hk]]);\n" ++
