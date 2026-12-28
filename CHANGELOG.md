@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3243 (2026-12-28) — 🏆 **+3 PASS！`history.back()/go(delta)` 接入联合会话历史！`wpt-tier1` 突破 `1,860` (`95.98%`)！**
+- `src/js/impl/web_apis_misc_impl.cp` + `src/js/impl/history_location_impl.cp`：新增 `qjs_nav_traverse_joint_delta` 并注册为 `__capsurf_nav_traverse_joint_delta`；`hlHistoryGoDelta` 在本地 `history_stack` 越界时优先消费 `__capsurf_joint_history`（top 优先遍历，复用 `navRunJointOtherTraverse`），修复父窗口 `history.back()`/`go(-2)` 静默空转。
+- **`navigation-api/state/cross-document-away-and-back.html?method=navigate`**：`0/1 -> 1/1 PASS`！
+- **`navigation-api/state/cross-document-away-and-back.html?method=updateCurrentEntry`**：`0/1 -> 1/1 PASS`！
+- **免费转绿收割**：**`navigation-api/navigate-event/navigate-window-open-self.html`**：`1/1 PASS`！
+- 烟测全绿：`back-forward-multiple-frames` (`1/1`)、`navigation-traverseTo-in-iframe-same-document-preventDefault` (`1/1`)、`navigation-traverseTo-navigates-top-and-same-doc-child-and-cross-doc-child` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,861 / 1,939 (95.98%)`** | 子测试 **`8,905 / 9,159` (+3, `97.23%`)** | **`navigation-api` `432 / 444 (97.30%)`** | 剩 **78** 文件（含 4 过期路径 = **74** 真实文件）！
+
 ### Phase 3242 (2026-12-28) — **Dedicated Worker 原生注册 Trusted Types！`wpt-tier1` 子测试突破 `8,900` (`8,902 / 9,158`)！**
 - `src/cdp/session_hooks.cp`：`js_capsurf_worker_spawn` 调用 `registerTrustedTypesClasses(w_ctx, JS_GetRuntime(w_ctx), wg)` 并在 `worker_csp_s.len > 0` 时调用 `ttConfigureCspFromHeader(w_ctx, worker_csp_s)`。
 - **`trusted-types/trusted-types-reporting-check-report-DedicatedWorker-create-policy.html`**：`0/5 -> 2/5`（+2）。

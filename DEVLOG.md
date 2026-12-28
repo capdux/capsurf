@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3243 (2026-12-28) — **🏆 +3 PASS！`wpt-tier1` 破 `1,860` (`1,861 / 1,939 = 95.98%`)**
+- `web_apis_misc_impl.cp` + `history_location_impl.cp`：`hlHistoryGoDelta` 接入 `__capsurf_nav_traverse_joint_delta`，消费 `__capsurf_joint_history`（`cross-document-away-and-back?method={navigate,updateCurrentEntry}` 双双 `1/1 PASS`，另收割 `navigate-window-open-self` `1/1 PASS`）。
+- **`wpt-tier1` `1,861 / 1,939 (95.98%)`** | 子测试 **`8,905 / 9,159 (97.23%)`** | 剩 **78** 文件（含 4 过期路径 = **74** 真实文件）！
+
 ### Phase 3242 (2026-12-28) — **Dedicated Worker 注册 Trusted Types！`wpt-tier1` 子测试破 `8,900`**
 - `session_hooks.cp`：`js_capsurf_worker_spawn` 注册 `registerTrustedTypesClasses` 并应用 `ttConfigureCspFromHeader`（`DedicatedWorker-create-policy` `0/5 -> 2/5`、`DedicatedWorker-sink-mismatch` `0/3 -> 2/6`）。
 - **`wpt-tier1` `1,858 / 1,939 (95.82%)`** | 子测试 **`8,902 / 9,158 (97.20%)`**。

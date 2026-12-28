@@ -2212,7 +2212,22 @@ fn hlHistoryGoDelta(ctx: *JSContext, nav: *NavState, delta: i32) {
         );
         hlSchedulePopState(ctx, global, nav.history_stack.items[nav.history_idx].state, old_url, nav.current_href);
     } else if (delta != 0) {
-        hlAddPendingHistoryDelta(ctx, global, delta);
+        const jhd_fn = hlGetPropStr(ctx, global, "__capsurf_nav_traverse_joint_delta");
+        let handled_joint = false;
+        if (JS_IsFunction(ctx, jhd_fn)) {
+            let jargs: [1]JSValue = [jsInt(delta)];
+            const jres = unsafe { JS_Call(ctx, jhd_fn, global, 1, @ptrCast(&jargs[0])) };
+            if (!jsIsException(jres)) {
+                handled_joint = jsToBool(ctx, jres);
+                JS_FreeValue(ctx, jres);
+            } else {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+        }
+        JS_FreeValue(ctx, jhd_fn);
+        if (!handled_joint) {
+            hlAddPendingHistoryDelta(ctx, global, delta);
+        }
     }
 }
 

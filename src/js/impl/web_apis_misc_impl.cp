@@ -11518,6 +11518,93 @@ fn navCopyGlobalCtorToRealm(ctx: *JSContext, top_g: JSValue, realm_val: JSValue,
     return nav_inst;
 }
 
+@c fn qjs_nav_traverse_joint_delta(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsBool(false);
+    let delta: i32 = 0;
+    * = unsafe { JS_ToInt32(ctx, &delta, argv[0]) };
+    if (delta == 0) return jsBool(false);
+
+    const top_g_jh = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, top_g_jh);
+
+    const jh = unsafe { JS_GetPropertyStr(ctx, top_g_jh, "__capsurf_joint_history") };
+    if (jsIsException(jh)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsBool(false);
+    }
+    defer JS_FreeValue(ctx, jh);
+    if (jh.tag != JS_TAG_OBJECT || jsIsNull(jh)) return jsBool(false);
+
+    const jh_len: i32 = @intCast(navGetArrayLen(ctx, jh));
+    if (jh_len <= 1) return jsBool(false);
+    const cur_j = navGetJointHistoryIdx(ctx, top_g_jh);
+    const target_j = cur_j + delta;
+    if (target_j < 0 || target_j >= jh_len) return jsBool(false);
+
+    const going_back = target_j < cur_j;
+    const aff_navs = JS_NewArray(ctx);
+    defer JS_FreeValue(ctx, aff_navs);
+    let aff_idxs: [32]i32 = [0; 32];
+    let aff_cnt: u32 = 0;
+    let top_aff_pos: i32 = -1;
+
+    let sj: i32 = if (going_back) cur_j else (cur_j + 1);
+    while (if (going_back) sj > target_j else sj <= target_j) : (sj += if (going_back) @as(i32, -1) else @as(i32, 1)) {
+        const st = unsafe { JS_GetPropertyUint32(ctx, jh, @intCast(sj)) };
+        if (st.tag == JS_TAG_OBJECT && !jsIsNull(st)) {
+            const sn = unsafe { JS_GetPropertyStr(ctx, st, "nav") };
+            if (sn.tag == JS_TAG_OBJECT && !jsIsNull(sn)) {
+                let new_idx: i32 = 0;
+                const ov = if (going_back) unsafe { JS_GetPropertyStr(ctx, st, "prevNavIdx") } else unsafe { JS_GetPropertyStr(ctx, st, "navIdx") };
+                if (!jsIsException(ov) && !jsIsUndefined(ov)) * = unsafe { JS_ToInt32(ctx, &new_idx, ov) };
+                if (jsIsException(ov)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, ov);
+
+                let found_pos: i32 = -1;
+                let ai: u32 = 0;
+                while (ai < aff_cnt) : (ai += 1) {
+                    const an = unsafe { JS_GetPropertyUint32(ctx, aff_navs, ai) };
+                    const eq = navObjEq(an, sn);
+                    JS_FreeValue(ctx, an);
+                    if (eq) {
+                        found_pos = @intCast(ai);
+                        break;
+                    }
+                }
+                if (found_pos >= 0) {
+                    aff_idxs[@as(usize, @intCast(found_pos))] = new_idx;
+                } else if (aff_cnt < 32) {
+                    const other_realm = navGetRealmGlobal(ctx, sn);
+                    if (!navIsIframeRealm(ctx, other_realm)) top_aff_pos = @intCast(aff_cnt);
+                    JS_FreeValue(ctx, other_realm);
+                    * = unsafe { JS_SetPropertyUint32(ctx, aff_navs, aff_cnt, JS_DupValue(ctx, sn)) };
+                    aff_idxs[aff_cnt] = new_idx;
+                    aff_cnt += 1;
+                }
+            }
+            JS_FreeValue(ctx, sn);
+        }
+        JS_FreeValue(ctx, st);
+    }
+
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, top_g_jh, "__capsurf_joint_history_idx", jsInt(target_j), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    }
+    if (top_aff_pos >= 0) {
+        const top_nav = unsafe { JS_GetPropertyUint32(ctx, aff_navs, @intCast(top_aff_pos)) };
+        * = navRunJointOtherTraverse(ctx, top_nav, aff_idxs[@as(usize, @intCast(top_aff_pos))]);
+        JS_FreeValue(ctx, top_nav);
+    }
+    let ai2: u32 = 0;
+    while (ai2 < aff_cnt) : (ai2 += 1) {
+        if (top_aff_pos >= 0 && @as(i32, @intCast(ai2)) == top_aff_pos) continue;
+        const o_nav = unsafe { JS_GetPropertyUint32(ctx, aff_navs, ai2) };
+        * = navRunJointOtherTraverse(ctx, o_nav, aff_idxs[ai2]);
+        JS_FreeValue(ctx, o_nav);
+    }
+    return jsBool(aff_cnt > 0);
+}
+
 pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     const et_proto = wmDupEventTargetProto(ctx, global_obj);
     defer JS_FreeValue(ctx, et_proto);
@@ -11525,6 +11612,8 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     defer JS_FreeValue(ctx, ev_proto);
 
     // 1. TimeRanges
+    const jhd_fn = unsafe { JS_NewCFunction2(ctx, qjs_nav_traverse_joint_delta, "__capsurf_nav_traverse_joint_delta", 1, JS_CFUNC_generic, 0) };
+    * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_nav_traverse_joint_delta", jhd_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
     if (g_timeranges_class_id == 0) * = JS_NewClassID(rt, &g_timeranges_class_id);
     let tr_def = JSClassDef{ class_name: "TimeRanges", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_timeranges_class_id, &tr_def);
