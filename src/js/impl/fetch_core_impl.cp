@@ -176,6 +176,7 @@ pub struct FetchAsyncState {
     sw_url: []u8,
     on_network_upload: JSValue,
     upload_notified: bool,
+    allow_url_credentials: bool,
 }
 
 @c fn qjs_fetch_state_finalizer(rt: *JSRuntime, val: JSValue) {
@@ -1582,7 +1583,7 @@ fn fcPrepareFetchStep(ctx: *JSContext, st: *FetchAsyncState, alloc: std.mem.Allo
             return null;
         }
     }
-    if (std.mem.eql(u8, st.mode, "cors") && fcHasCredentialsInUrl(st.url)) {
+    if (!st.allow_url_credentials && std.mem.eql(u8, st.mode, "cors") && fcHasCredentialsInUrl(st.url)) {
         fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: Request cannot be constructed from a URL that includes credentials");
         return null;
     }
@@ -2981,6 +2982,7 @@ fn fcExecuteHttpFetch(
     sw_wid: i32,
     ctrl_win: JSValue,
     on_network_upload: JSValue,
+    allow_url_credentials: bool,
 ): JSValue {
     const alloc = std.heap.c_allocator;
     let funcs: [2]JSValue = [jsUndefined(), jsUndefined()];
@@ -3052,6 +3054,7 @@ fn fcExecuteHttpFetch(
         sw_url: if (sw_wid > 0) fcAllocCopy(alloc, initial_url) else g_empty_u8[0..0],
         on_network_upload: JS_DupValue(ctx, on_network_upload),
         upload_notified: false,
+        allow_url_credentials: allow_url_credentials,
     };
     * = JS_SetOpaque(state_val, st);
 
@@ -3356,6 +3359,7 @@ fn fcExecuteHttpFetch(
     let is_navigation = false;
     let is_reload_navigation = false;
     let is_history_navigation = false;
+    let allow_url_credentials = false;
     let initiator_type_s: []u8 = g_empty_u8[0..0];
     defer fcFreeSlice(alloc, initiator_type_s);
     let on_network_upload_v = jsUndefined();
@@ -3370,6 +3374,9 @@ fn fcExecuteHttpFetch(
         const hist_v = unsafe { JS_GetPropertyStr(ctx, init_val, "_isHistoryNavigation") };
         is_history_navigation = jsToBool(ctx, hist_v);
         JS_FreeValue(ctx, hist_v);
+        const auc_v = unsafe { JS_GetPropertyStr(ctx, init_val, "_allowUrlCredentials") };
+        allow_url_credentials = jsToBool(ctx, auc_v);
+        JS_FreeValue(ctx, auc_v);
         const rt_v = unsafe { JS_GetPropertyStr(ctx, init_val, "_resourceType") };
         if (rt_v.tag == JS_TAG_STRING) {
             initiator_type_s = fcJsStrDup(ctx, rt_v, alloc);
@@ -3502,6 +3509,7 @@ fn fcExecuteHttpFetch(
         sw_wid,
         ctrl_win,
         on_network_upload_v,
+        allow_url_credentials,
     );
 }
 

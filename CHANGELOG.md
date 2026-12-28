@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3136 (2026-12-28) — 🏆 **`cache-storage/credentials.https.html` `1/1 PASS` + `CacheStorageEntry.url` 堆化（TLS 瘦身 `213KB -> 86KB`）！**
+- `src/js/impl/xhr_sse_impl.cp`、`src/js/impl/request_response_impl.cp`、`src/js/impl/fetch_core_impl.cp`：XHR 内部传递 `_allowUrlCredentials: true`，在保持 JS `new Request(urlWithCreds)` / `fetch(urlWithCreds)` 按规范抛 `TypeError` 的同时放行 XHR userinfo URL。
+- `src/cdp/session_hooks.cp`：`CacheStorageEntry.url_buf: [2048]u8` 改为堆分配 `url: []u8`（无限 URL 长度且每线程 TLS 降至 ~86KB）；`src/eval/wpt_native_runner.cp`：`wptMakeHttpMetaJsonRaw` `url_esc_buf` 放宽至 `8192B`。
+- **`service-workers/cache-storage/credentials.https.html`**：`0/1 -> 1/1 PASS`（208ms）！
+- 5/5 核心 SW 回归全绿（`navigation-timing-sizes` **3/3**、`fetch-request-css-base-url` **5/5**、`postmessage` **5/5**、`getregistrations` **6/6**、`detached-context` **4/4**）。
+- `test/stats.db`：`wpt-tier1` **`1,779 / 1,936 (91.89%)`** | 子测试 **`8,528 / 9,109` (+1, 93.62%)** | `service-workers` **125/193 (64.77%, 510/724 = 70.44%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3135 (2026-12-28) — 🏆 **SW `navigation-timing-sizes` `3/3 PASS` + `next-hop-protocol` `1/2`！`service-workers` 子测破 `70.0%` (`509/724`)！**
 - `src/js/impl/performance_impl.cp`：新增 `getPerfResourceProtoFromWin` / `ensurePerfResourceProto` / `recordResourceTimingIntoPerfWithOwner`，修复跨 realm `JSContext*` 调用 `JS_NewObjectClass(ctx, g_perf_resource_class_id)` 缺失 `class_proto` 导致 `entryType === undefined` 被 `getEntriesByType("resource")` 静默过滤的缺陷。
 - **`service-workers/service-worker/navigation-timing-sizes.https.html`**：`0/3 -> 3/3 PASS`（329ms）！

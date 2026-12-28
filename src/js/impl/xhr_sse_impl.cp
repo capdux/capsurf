@@ -2364,6 +2364,7 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
         * = JS_SetPropertyStr(ctx, init_obj, "headers", hdr_obj);
         * = JS_SetPropertyStr(ctx, init_obj, "credentials", jsNewString(ctx, if (d.with_credentials) "include" else "same-origin"));
         * = JS_SetPropertyStr(ctx, init_obj, "_resourceType", jsNewString(ctx, "xhr"));
+        * = JS_SetPropertyStr(ctx, init_obj, "_allowUrlCredentials", jsBool(true));
     }
     if (!jsIsUndefined(body_arg) && !jsIsNull(body_arg) &&
         !std.mem.eql(u8, d.method, "GET") && !std.mem.eql(u8, d.method, "HEAD"))

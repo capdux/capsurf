@@ -10828,7 +10828,7 @@ fn wptMakeHttpMetaJsonRaw(
     defer unsafe { alloc.free(b64_buf); }
     const b64 = std.base64.standard.Encoder.encode(b64_buf, body);
 
-    let url_esc_buf: [2048]u8 = undefined;
+    let url_esc_buf: [8192]u8 = undefined;
     const esc_url = wptEscapeJsonString(final_url, &url_esc_buf);
     let st_esc_buf: [256]u8 = undefined;
     const esc_st = wptEscapeJsonString(status_text, &st_esc_buf);

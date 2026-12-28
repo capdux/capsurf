@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3136 (2026-12-28) — **🏆 `cache-storage/credentials.https.html` `1/1 PASS` + TLS 瘦身 (`213KB -> 86KB`)**
+- `xhr_sse_impl.cp` + `request_response_impl.cp` + `fetch_core_impl.cp` 通过内部 `_allowUrlCredentials` 放行 XHR userinfo URL；`session_hooks.cp` 将 `CacheStorageEntry.url` 堆化消除 2048B 截断并大幅缩减每线程 TLS。
+- `wpt-tier1` **`1,779 / 1,936 (91.89%)`**（距 **`92.0%`** 仅差 **2** 个文件！），子测试 **`8,528 / 9,109 (93.62%)`**。
+
 ### Phase 3135 (2026-12-28) — **🏆 `navigation-timing-sizes` `3/3 PASS`，SW 子测破 `70.0%` (`509/724`)**
 - `performance_impl.cp` 修复跨 realm `PerformanceResourceTiming` 原型缺失，`navigation-timing-sizes.https.html` **`0/3 -> 3/3 PASS`**、`next-hop-protocol.https.html` **`0/2 -> 1/2`**。
 - `wpt-tier1` **`1,778 / 1,936 (91.84%)`** | 子测试 **`8,527 / 9,109 (93.61%)`**。

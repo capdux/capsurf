@@ -1716,7 +1716,15 @@ fn rrChainThen(ctx: *JSContext, prom: JSValue, on_ok: JSValue): JSValue {
     JS_FreeValue(ctx, uname_val);
     JS_FreeValue(ctx, upass_val);
     if (has_creds) {
-        return webidlThrowTypeError(ctx, "Failed to construct 'Request': Request cannot be constructed from a URL that includes credentials.");
+        let allow_url_creds = false;
+        if (rrHasOwnProp(ctx, init_obj, "_allowUrlCredentials")) {
+            const auc_val = unsafe { JS_GetPropertyStr(ctx, init_obj, "_allowUrlCredentials") };
+            allow_url_creds = jsToBool(ctx, auc_val);
+            JS_FreeValue(ctx, auc_val);
+        }
+        if (!allow_url_creds) {
+            return webidlThrowTypeError(ctx, "Failed to construct 'Request': Request cannot be constructed from a URL that includes credentials.");
+        }
     }
 
     const href_val = unsafe { JS_GetPropertyStr(ctx, parsed_url, "href") };

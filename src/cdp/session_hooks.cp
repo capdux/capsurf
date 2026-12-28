@@ -1555,8 +1555,7 @@ pub struct CacheStorageEntry {
     origin_len: usize = 0,
     cache_buf: [1024]u8 = [0; 1024],
     cache_len: usize = 0,
-    url_buf: [2048]u8 = [0; 2048],
-    url_len: usize = 0,
+    url: []u8 = [],
     payload: []u8 = [],
     active: bool = false,
 }
@@ -1607,7 +1606,7 @@ fn ensureCacheEntriesInit() {
     let i: usize = 0;
     while (i < MAX_CACHE_ENTRIES) : (i += 1) {
         let e = &g_cache_entries[i];
-        if (e.active && std.mem.eql(u8, e.origin_buf[0..e.origin_len], origin) && std.mem.eql(u8, e.cache_buf[0..e.cache_len], cname) && std.mem.eql(u8, e.url_buf[0..e.url_len], url)) {
+        if (e.active && std.mem.eql(u8, e.origin_buf[0..e.origin_len], origin) && std.mem.eql(u8, e.cache_buf[0..e.cache_len], cname) && std.mem.eql(u8, e.url, url)) {
             target = e;
             break;
         }
@@ -1626,10 +1625,17 @@ fn ensureCacheEntriesInit() {
         g_cache_cursor += 1;
     }
     let slot = target.?;
-    // Fixed global slot table owns heap-allocated payload slice.
-    if (slot.active && slot.payload.len > 0) {
-        unsafe { std.heap.c_allocator.free(slot.payload); }
-        slot.payload = [];
+    // Fixed global slot table owns heap-allocated url and payload slices.
+    if (slot.active) {
+        if (slot.url.len > 0) {
+            unsafe { std.heap.c_allocator.free(slot.url); }
+            slot.url = [];
+        }
+        if (slot.payload.len > 0) {
+            unsafe { std.heap.c_allocator.free(slot.payload); }
+            slot.payload = [];
+        }
+        slot.active = false;
     }
     const ol = @min(origin.len, slot.origin_buf.len);
     if (ol > 0) @memcpy(slot.origin_buf[0..ol], origin[0..ol]);
@@ -1637,9 +1643,10 @@ fn ensureCacheEntriesInit() {
     const cl = @min(cname.len, slot.cache_buf.len);
     if (cl > 0) @memcpy(slot.cache_buf[0..cl], cname[0..cl]);
     slot.cache_len = cl;
-    const ul = @min(url.len, slot.url_buf.len);
-    if (ul > 0) @memcpy(slot.url_buf[0..ul], url[0..ul]);
-    slot.url_len = ul;
+    if (url.len > 0) {
+        let dup_url = OwnedBytes.fromSlice(std.heap.c_allocator, url) catch return jsUndefined();
+        slot.url = dup_url.toOwnedSlice() catch "";
+    }
     if (payload.len > 0) {
         let dup_buf = OwnedBytes.fromSlice(std.heap.c_allocator, payload) catch return jsUndefined();
         slot.payload = dup_buf.toOwnedSlice() catch "";
@@ -1670,7 +1677,7 @@ fn ensureCacheEntriesInit() {
         if (std.mem.eql(u8, slot.origin_buf[0..slot.origin_len], origin) &&
             std.mem.eql(u8, slot.cache_buf[0..slot.cache_len], cname))
         {
-            * = JS_SetPropertyUint32(ctx, out, out_idx, jsNewString(ctx, slot.url_buf[0..slot.url_len]));
+            * = JS_SetPropertyUint32(ctx, out, out_idx, jsNewString(ctx, slot.url));
             out_idx += 1;
         }
     }
@@ -1705,7 +1712,7 @@ fn ensureCacheEntriesInit() {
         if (!e.active) continue;
         if (!std.mem.eql(u8, e.origin_buf[0..e.origin_len], origin)) continue;
         if (cname.len > 0 && !std.mem.eql(u8, e.cache_buf[0..e.cache_len], cname)) continue;
-        if (std.mem.eql(u8, e.url_buf[0..e.url_len], url)) {
+        if (std.mem.eql(u8, e.url, url)) {
             return JS_NewStringLen(ctx, e.payload.ptr, e.payload.len);
         }
     }
@@ -1767,7 +1774,11 @@ fn ensureCacheEntriesInit() {
         if (!e.active) continue;
         if (!std.mem.eql(u8, e.origin_buf[0..e.origin_len], origin)) continue;
         if (!std.mem.eql(u8, e.cache_buf[0..e.cache_len], cname)) continue;
-        if (url.len > 0 && !std.mem.eql(u8, e.url_buf[0..e.url_len], url)) continue;
+        if (url.len > 0 && !std.mem.eql(u8, e.url, url)) continue;
+        if (e.url.len > 0) {
+            unsafe { std.heap.c_allocator.free(e.url); }
+            e.url = [];
+        }
         if (e.payload.len > 0) {
             unsafe { std.heap.c_allocator.free(e.payload); }
             e.payload = [];
