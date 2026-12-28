@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3346 (2026-12-28) — **修复 `P3318` 引入的 `postmessage` 兄弟回归（8/8 兄弟用例 100% 全绿）**
+- `src/js/impl/window_lifecycle_doc_impl.cp`：主文档 `DOMContentLoaded` 派发后置位 `g.__capsurf_sw_dcl_passed = true`。
+- `src/cdp/session_hooks.cp`：懒建 `_qs` 时按 `w.__capsurf_sw_dcl_passed === true || w.document.readyState === 'complete'` 初始化 `started`（修复主文档 `register()` 晚于 `DOMContentLoaded` 导致消息永久滞留）；`_drainQ` 改为每宏任务 `shift()` 派发 1 条并链式 `setTimeout(_drainQ, 0)`，确保消息间正常排空微任务。
+- **验收全绿（8/8 兄弟用例）**：`postmessage-from-waiting-serviceworker` (`0/1 -> 1/1 PASS`)、`postmessage` (`1/5 -> 5/5 PASS`)、`postmessage-to-client` (`1/1`)、`postmessage-msgport-to-client` (`1/1`)、`postmessage-blob-url` (`1/1`)、`ServiceWorkerGlobalScope/postmessage` (`2/2`)、`controlled-iframe-postMessage` (`5/5`)、`controlled-dedicatedworker-postMessage` (`4/4`)。
+
 ### Phase 3345 (2026-12-28) — **🎉🎉🏆 `trusted-types/` 非流式真实用例 100.0% 通关！`Window-eval` `2/2 PASS`！`wpt-tier1` 达 `1,901 / 1,939 (98.04%)`！**
 - `vendor/quickjs/quickjs.h` + `vendor/quickjs/quickjs.c`：新增极简 `JS_SetEvalPrepHook(rt, cb, opaque)` 钩子（仅挂 `OP_eval` / `OP_apply_eval` / `js_global_eval`，不干扰 `Function` 构造器）。
 - `src/js/impl/trusted_types_impl.cp`：注册 `@c fn qjs_tt_eval_prep_hook` 并移除 `wEval` JS 包装，完整保留 ECMAScript direct `eval` 词法作用域。

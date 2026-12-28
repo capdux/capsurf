@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3346 (2026-12-28) — **修复 `P3318` `postmessage` 兄弟回归（8/8 全绿）**
+- `window_lifecycle_doc_impl.cp` + `session_hooks.cp`：主文档 DCL 后置位 `__capsurf_sw_dcl_passed`，`_qs` 懒初始化据此决定 `started`；`_drainQ` 改为每宏任务 `shift()` 派发 1 条保障微任务排空。
+- `postmessage-from-waiting-serviceworker` `1/1 PASS`、`postmessage` `5/5 PASS`、其余 6 个兄弟全绿。
+
 ### Phase 3345 (2026-12-28) — **🎉🎉🏆 `Window-eval` `2/2 PASS` (`trusted-types/` 非流式 100%)！`wpt-tier1` `98.04%` / 子测 `99.42%`！**
 - `vendor/quickjs/{quickjs.h,quickjs.c}`：新增 `JS_SetEvalPrepHook`（挂 `OP_eval` / `OP_apply_eval` / `js_global_eval`），`trusted_types_impl.cp` 切至原生钩子保留 direct `eval` 词法作用域。
 - `html_image_iframe_impl.cp` + `window_lifecycle_doc_impl.cp`：opaque body 读取兼容、安全队列重置与主窗口 `DOMContentLoaded` 补调 `__capsurf_sw_start_messages`。

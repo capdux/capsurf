@@ -643,6 +643,7 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
         const dcl = wldNewEvent(ctx, g, "DOMContentLoaded", true, false);
         wldDispatchTrusted(ctx, g, doc, dcl);
         JS_FreeValue(ctx, dcl);
+        unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_sw_dcl_passed", jsBool(true)); }
         const nav_dcl = unsafe { JS_GetPropertyStr(ctx, g, "navigator") };
         if (nav_dcl.tag == JS_TAG_OBJECT) {
             const sw_dcl = unsafe { JS_GetPropertyStr(ctx, nav_dcl, "serviceWorker") };

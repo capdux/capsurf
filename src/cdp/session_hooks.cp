@@ -7604,15 +7604,24 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      if (!_qMap) { _qMap = new WeakMap(); g.__capsurf_sw_client_msg_queues = _qMap; }\n" ++
     "      var _qTarget = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : navSw;\n" ++
     "      var _qs = _qMap.get(_qTarget);\n" ++
-    "      if (!_qs) { _qs = { started: false, queue: [], flushScheduled: false }; _qMap.set(_qTarget, _qs); }\n" ++
+    "      if (!_qs) {\n" ++
+    "        var _dclOk = Boolean(w.__capsurf_sw_dcl_passed === true || (w.document && w.document.readyState === 'complete'));\n" ++
+    "        _qs = { started: _dclOk, queue: [], flushScheduled: false };\n" ++
+    "        _qMap.set(_qTarget, _qs);\n" ++
+    "      }\n" ++
     "      if (!_qs.started || _qs.queue.length > 0 || _qs.flushScheduled) {\n" ++
     "        _qs.queue.push(_deliverSwClientMsg);\n" ++
     "        if (_qs.started && !_qs.flushScheduled) {\n" ++
     "          _qs.flushScheduled = true;\n" ++
     "          var _drainQ = function() {\n" ++
     "            _qs.flushScheduled = false;\n" ++
-    "            var batch = _qs.queue.splice(0, _qs.queue.length);\n" ++
-    "            for (var bi = 0; bi < batch.length; bi++) batch[bi]();\n" ++
+    "            var _nextFn = _qs.queue.shift();\n" ++
+    "            if (_nextFn) _nextFn();\n" ++
+    "            if (_qs.started && _qs.queue.length > 0 && !_qs.flushScheduled) {\n" ++
+    "              _qs.flushScheduled = true;\n" ++
+    "              if (typeof g.setTimeout === 'function') g.setTimeout(_drainQ, 0);\n" ++
+    "              else _drainQ();\n" ++
+    "            }\n" ++
     "          };\n" ++
     "          if (typeof g.setTimeout === 'function') g.setTimeout(_drainQ, 0);\n" ++
     "          else _drainQ();\n" ++
@@ -7636,8 +7645,13 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      _qs.flushScheduled = true;\n" ++
     "      var _drainQ = function() {\n" ++
     "        _qs.flushScheduled = false;\n" ++
-    "        var batch = _qs.queue.splice(0, _qs.queue.length);\n" ++
-    "        for (var bi = 0; bi < batch.length; bi++) batch[bi]();\n" ++
+    "        var _nextFn = _qs.queue.shift();\n" ++
+    "        if (_nextFn) _nextFn();\n" ++
+    "        if (_qs.started && _qs.queue.length > 0 && !_qs.flushScheduled) {\n" ++
+    "          _qs.flushScheduled = true;\n" ++
+    "          if (typeof g.setTimeout === 'function') g.setTimeout(_drainQ, 0);\n" ++
+    "          else _drainQ();\n" ++
+    "        }\n" ++
     "      };\n" ++
     "      if (typeof g.setTimeout === 'function') g.setTimeout(_drainQ, 0);\n" ++
     "      else _drainQ();\n" ++
