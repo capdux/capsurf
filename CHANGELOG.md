@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3223 (2026-12-28) — 🏆 **`navigation-api` 联合会话历史三连杀 + `trusted-types` 收割！`wpt-tier1` 突破 `95.0%` (`1,845/1,939 = 95.15%`)！**
+- `src/js/impl/web_apis_misc_impl.cp`：在 `top_g.__capsurf_joint_history` 实现轻量级联合会话历史（`navRecordJointPush` 接入 3 处 `push` 路径；`qjs_nav_traverse_task_cb` 接入跨帧 sandbox `SecurityError` 预检与 `__nav_index` 同步）。
+- `src/cdp/session.cp`：`sessionModuleLoader` 新增 `tryFetchModuleViaServiceWorker`，HTTP(S) 模块加载经 `__capsurf_sw_host_fetch` 同步泵送微任务拦截。
+- **`navigation-api/per-entry-events/dispose-for-navigation-in-child.html`**：`0/1 -> 1/1 PASS`！
+- **`navigation-api/navigation-methods/sandboxing-back-parent.html`**：`0/1 -> 1/1 PASS`！
+- **`navigation-api/navigation-methods/sandboxing-back-sibling.html`**：`0/1 -> 1/1 PASS`！
+- 免费收割：**`trusted-types/trusted-types-navigation.html?36-last` `1/1 PASS`**！
+- `test/stats.db`：**`wpt-tier1` 正式突破 `95.0%`**：**`1,845 / 1,939 (95.15%)`** | 子测试 **`8,786 / 9,138` (+3, 96.15%)** | `navigation-api` **`425 / 443 (95.94%)`** | `trusted-types` **`204 / 213 (95.77%)`**！
+
 ### Phase 3221–3222 (2026-12-28) — **`inside-dedicated-worker.html` `0/3 -> 1/3` (+1) & 跨帧隔离加固**
 - `src/js/impl/trusted_types_impl.cp` + `src/js/impl/html_image_iframe_impl.cp`：`__capsurf_configure_iframe_tt_csp` 新增显式第 3 参数 `win`（arity `2 -> 3`），严格按目标 iframe `win_key` 索引 `factory.iframe_csp_states`。
 - `src/js/impl/index_doc_ext_impl.cp`：`qjs_de_doc_write_impl` 将 `deEnqueueWrittenScripts` 改为使用 `this_val.defaultView`（`target_scr_global`），避免 iframe `document.write` 内联脚本误入顶层 `global`。

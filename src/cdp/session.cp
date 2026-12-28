@@ -12,7 +12,7 @@ import { Doc, Document, NodeId, NULL_NODE, NodeType } from "../dom/dom.cp";
 import { Matcher } from "../css/matcher.cp";
 import { StyleSheet, Cascade, ComputedStyle } from "../css/cascade.cp";
 import { LayoutTree, Rect } from "../layout/layout.cp";
-import { JsRuntime, JsContext, JSRuntime, JSContext, JSModuleDef, JS_Eval, JS_EvalFunction, JS_FreeValue, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JSValue, jsToSlice, jsIsException, jsUndefined, jsInt, jsNewString, JS_TAG_INT, JS_TAG_FLOAT64, JS_TAG_BOOL, JS_TAG_NULL, JS_TAG_UNDEFINED, JS_TAG_OBJECT, JS_TAG_STRING, JS_ToInt32, JS_ToBool, JS_NewObject, JS_NewArray, JS_SetPropertyStr, JS_SetPropertyUint32, JS_GetPropertyStr, JS_GetGlobalObject, JS_GetImportMeta, JS_Call, JS_IsFunction, JS_NewStringLen, JS_NewUint8ArrayCopy, JS_DupValue, JS_IsPromise, JS_PromiseState } from "../js/qjs_engine.cp";
+import { JsRuntime, JsContext, JSRuntime, JSContext, JSModuleDef, JS_Eval, JS_EvalFunction, JS_FreeValue, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JSValue, jsToSlice, jsIsException, jsIsNull, jsUndefined, jsInt, jsNewString, JS_TAG_INT, JS_TAG_FLOAT64, JS_TAG_BOOL, JS_TAG_NULL, JS_TAG_UNDEFINED, JS_TAG_OBJECT, JS_TAG_STRING, JS_ToInt32, JS_ToBool, JS_NewObject, JS_NewArray, JS_SetPropertyStr, JS_SetPropertyUint32, JS_GetPropertyStr, JS_GetGlobalObject, JS_GetImportMeta, JS_GetRuntime, JS_Call, JS_IsFunction, JS_NewStringLen, JS_NewUint8ArrayCopy, JS_DupValue, JS_IsPromise, JS_PromiseState, JS_PromiseResult, JS_ExecutePendingJob } from "../js/qjs_engine.cp";
 import { mountDom, createJsElement, JsDomContext, ConsoleRecord, getMilliTimestamp } from "../js/dom_binding.cp";
 import { CookieJar, CookieEntry } from "../net/cookies.cp";
 import { CdpBoxModel, CdpEvent, extractJsonInt, normalizeExceptionMessage, unescapeJsonString } from "./types.cp";
@@ -1803,6 +1803,177 @@ fn hasJsonExtension(url: []const u8): bool {
     return -1;
 }
 
+fn tryFetchModuleViaServiceWorker(
+    ctx: *JSContext,
+    session_ptr: *CdpPageSession,
+    full_url: []const u8,
+    raw_name: []const u8,
+    out_buf: []u8,
+): ([]const u8)? {
+    const g_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g_obj);
+
+    let sw_wid: i32 = 0;
+    const cwid_v = JS_GetPropertyStr(ctx, g_obj, "__capsurf_sw_controller_wid");
+    if (!jsIsException(cwid_v)) {
+        if (cwid_v.tag != JS_TAG_UNDEFINED && !jsIsNull(cwid_v)) {
+            * = JS_ToInt32(ctx, &sw_wid, cwid_v);
+        }
+        JS_FreeValue(ctx, cwid_v);
+    } else {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    if (sw_wid <= 0) {
+        const find_fn = JS_GetPropertyStr(ctx, g_obj, "__capsurf_sw_find_controller_for_url");
+        if (!jsIsException(find_fn)) {
+            defer JS_FreeValue(ctx, find_fn);
+            if (JS_IsFunction(ctx, find_fn)) {
+                const lookup_url: []const u8 = if (session_ptr.url.len > 0) session_ptr.url else full_url;
+                const lu_v = jsNewString(ctx, lookup_url);
+                let fargs: [1]JSValue = [lu_v];
+                const wid_v = unsafe { JS_Call(ctx, find_fn, g_obj, 1, @ptrCast(&fargs[0])) };
+                JS_FreeValue(ctx, lu_v);
+                if (!jsIsException(wid_v)) {
+                    * = JS_ToInt32(ctx, &sw_wid, wid_v);
+                    JS_FreeValue(ctx, wid_v);
+                } else {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                }
+            }
+        } else {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+    }
+    if (sw_wid <= 0) return null;
+
+    const sw_fn = JS_GetPropertyStr(ctx, g_obj, "__capsurf_sw_host_fetch");
+    if (jsIsException(sw_fn)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return null;
+    }
+    defer JS_FreeValue(ctx, sw_fn);
+    if (!JS_IsFunction(ctx, sw_fn)) return null;
+
+    let cid_v = JS_GetPropertyStr(ctx, g_obj, "__capsurf_sw_client_id");
+    if (jsIsException(cid_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        cid_v = jsNewString(ctx, "");
+    } else if (cid_v.tag != JS_TAG_STRING) {
+        JS_FreeValue(ctx, cid_v);
+        cid_v = jsNewString(ctx, "");
+    }
+    defer JS_FreeValue(ctx, cid_v);
+
+    let integrity: []const u8 = session_ptr.getModulePreloadPin(full_url) ?? session_ptr.getModulePreloadPin(raw_name) ?? "";
+    let pin_cstr: ([*c]const u8)? = null;
+    defer if (pin_cstr != null) JS_FreeCString(ctx, pin_cstr);
+    if (integrity.len == 0) {
+        const pins_obj = JS_GetPropertyStr(ctx, g_obj, "__capsurf_modulepreload_pins");
+        if (!jsIsException(pins_obj) && pins_obj.tag == JS_TAG_OBJECT && !jsIsNull(pins_obj)) {
+            let key_buf: [1024]u8 = [0; 1024];
+            const klen = @min(full_url.len, key_buf.len - 1);
+            @memcpy(key_buf[0..klen], full_url[0..klen]);
+            key_buf[klen] = 0;
+            const pv = JS_GetPropertyStr(ctx, pins_obj, unsafe { @ptrCast(&key_buf[0]) });
+            if (!jsIsException(pv) && pv.tag == JS_TAG_STRING) {
+                let plen: usize = 0;
+                pin_cstr = JS_ToCStringLen2(ctx, &plen, pv, 0);
+                if (pin_cstr != null) integrity = unsafe { pin_cstr.?[0..plen] };
+            } else if (jsIsException(pv)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+            JS_FreeValue(ctx, pv);
+        } else if (jsIsException(pins_obj)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+        if (!jsIsException(pins_obj)) JS_FreeValue(ctx, pins_obj);
+    }
+
+    const opts_obj = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, opts_obj);
+    * = JS_SetPropertyStr(ctx, opts_obj, "mode", jsNewString(ctx, "cors"));
+    * = JS_SetPropertyStr(ctx, opts_obj, "credentials", jsNewString(ctx, "same-origin"));
+    * = JS_SetPropertyStr(ctx, opts_obj, "redirect", jsNewString(ctx, "follow"));
+    * = JS_SetPropertyStr(ctx, opts_obj, "destination", jsNewString(ctx, "script"));
+    if (integrity.len > 0) {
+        * = JS_SetPropertyStr(ctx, opts_obj, "integrity", jsNewString(ctx, integrity));
+    }
+
+    const json_obj = JS_GetPropertyStr(ctx, g_obj, "JSON");
+    defer JS_FreeValue(ctx, json_obj);
+    if (json_obj.tag != JS_TAG_OBJECT || jsIsNull(json_obj)) return null;
+    const str_fn = JS_GetPropertyStr(ctx, json_obj, "stringify");
+    defer JS_FreeValue(ctx, str_fn);
+    if (!JS_IsFunction(ctx, str_fn)) return null;
+    let sargs: [1]JSValue = [opts_obj];
+    const opts_json_v = unsafe { JS_Call(ctx, str_fn, json_obj, 1, @ptrCast(&sargs[0])) };
+    if (jsIsException(opts_json_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return null;
+    }
+    defer JS_FreeValue(ctx, opts_json_v);
+
+    const url_v = jsNewString(ctx, full_url);
+    const method_v = jsNewString(ctx, "GET");
+    const hdrs_v = jsNewString(ctx, "{}");
+    let sw_args: [6]JSValue = [jsInt(sw_wid), url_v, method_v, hdrs_v, cid_v, opts_json_v];
+    const sw_prom = unsafe { JS_Call(ctx, sw_fn, g_obj, 6, @ptrCast(&sw_args[0])) };
+    JS_FreeValue(ctx, url_v);
+    JS_FreeValue(ctx, method_v);
+    JS_FreeValue(ctx, hdrs_v);
+    if (jsIsException(sw_prom)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return null;
+    }
+    if (sw_prom.tag != JS_TAG_OBJECT || jsIsNull(sw_prom)) {
+        JS_FreeValue(ctx, sw_prom);
+        return null;
+    }
+    defer JS_FreeValue(ctx, sw_prom);
+
+    const rt = JS_GetRuntime(ctx);
+    let limit: i32 = 2000;
+    while (JS_PromiseState(ctx, sw_prom) == 0 && limit > 0) : (limit -= 1) {
+        let pctx: (*JSContext)? = null;
+        const rc = JS_ExecutePendingJob(rt, &pctx);
+        if (rc < 0) {
+            if (pc := pctx) JS_FreeValue(pc, JS_GetException(pc));
+            break;
+        }
+        if (rc == 0) break;
+    }
+    if (JS_PromiseState(ctx, sw_prom) != 1) return null;
+
+    const res = JS_PromiseResult(ctx, sw_prom);
+    defer JS_FreeValue(ctx, res);
+    if (res.tag != JS_TAG_OBJECT || jsIsNull(res)) return null;
+
+    const resp_v = JS_GetPropertyStr(ctx, res, "responded");
+    if (jsIsException(resp_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return null;
+    }
+    const responded = JS_ToBool(ctx, resp_v) > 0;
+    JS_FreeValue(ctx, resp_v);
+    if (!responded) return null;
+
+    const body_v = JS_GetPropertyStr(ctx, res, "body");
+    if (jsIsException(body_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return null;
+    }
+    defer JS_FreeValue(ctx, body_v);
+    if (body_v.tag != JS_TAG_STRING) return null;
+
+    let blen: usize = 0;
+    const bptr = JS_ToCStringLen2(ctx, &blen, body_v, 0);
+    if (bptr == null) return null;
+    defer JS_FreeCString(ctx, bptr);
+    const copy_len = @min(blen, out_buf.len - 1);
+    @memcpy(out_buf[0..copy_len], unsafe { bptr.?[0..copy_len] });
+    return out_buf[0..copy_len];
+}
+
 @c fn sessionModuleLoader(ctx: *JSContext, module_name: [*c]const u8, opaque_ptr: *!?, attributes: JSValue): (*JSModuleDef)? {
     if (module_name == null) return null;
     const raw_name: []const u8 = std.mem.sliceTo(module_name, 0);
@@ -1951,10 +2122,14 @@ fn hasJsonExtension(url: []const u8): bool {
     }
 
     if (module_code == null && session_ptr != null && (std.mem.startsWith(u8, full_url, "http://") || std.mem.startsWith(u8, full_url, "https://"))) {
-        const fetched_len = sessionHttpGetHook(unsafe { @ptrCast(session_ptr.?) }, full_url, static_buf);
-        if (fetched_len > 0) {
-            const flen: usize = @min(@as(usize, @intCast(fetched_len)), static_buf.len - 1);
-            module_code = static_buf[0..flen];
+        if (sw_code := tryFetchModuleViaServiceWorker(ctx, session_ptr.?, full_url, raw_name, static_buf)) {
+            module_code = sw_code;
+        } else {
+            const fetched_len = sessionHttpGetHook(unsafe { @ptrCast(session_ptr.?) }, full_url, static_buf);
+            if (fetched_len > 0) {
+                const flen: usize = @min(@as(usize, @intCast(fetched_len)), static_buf.len - 1);
+                module_code = static_buf[0..flen];
+            }
         }
     }
 

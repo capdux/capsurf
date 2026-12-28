@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3223 (2026-12-28) — **🏆 `wpt-tier1` 正式突破 `95.0%` (`1,845/1,939 = 95.15%`)！`navigation-api` 三连杀**
+- `web_apis_misc_impl.cp`：落地轻量级 Joint Session History，一次拿下 **`dispose-for-navigation-in-child` `1/1`**、**`sandboxing-back-parent` `1/1`**、**`sandboxing-back-sibling` `1/1`**（**`navigation-api` `425/443 = 95.94%`**）。
+- `session.cp`：`sessionModuleLoader` 接入 `tryFetchModuleViaServiceWorker`。
+- 免费收割：`trusted-types-navigation.html?36-last` **`1/1 PASS`**（**`trusted-types` `204/213 = 95.77%`**）。
+- **`wpt-tier1` `1,845 / 1,939 (95.15%)`** | 子测试 **`8,786 / 9,138 (96.15%)`** | 剩 **94** 文件（含 4 过期路径 = **90** 真实文件）。
+
 ### Phase 3221–3222 (2026-12-28) — **`inside-dedicated-worker` `0/3 -> 1/3` (+1) & 跨帧隔离加固**
 - `trusted_types_impl.cp` + `html_image_iframe_impl.cp`：`__capsurf_configure_iframe_tt_csp` 支持显式第 3 参数 `win`。
 - `index_doc_ext_impl.cp`：`document.write` 内联脚本改用 `this_val.defaultView`；`wpt_native_runner.cp`：补 `/content-security-policy/support/resource.py` mock 及 iframe `<img>` CSP 隔离；`html_element_impl.cp`：`getPropIntOrNeg1` 清理异常。
