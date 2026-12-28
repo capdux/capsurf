@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3307 (2026-12-28) — **🎉🎉 `content-security-policy/` 真实文件 100.0% 全通关！`policy-inherited-correctly-by-plznavigate.html` `1/2 -> 2/2 PASS`！**
+- `src/js/impl/html_image_iframe_impl.cp`：`frame-src 'none'` `report-uri` URL 解析仅当 `_frameOwnerDoc.URL` 为 `http(s)://` 时才作为 base（`about:srcdoc` 回退 `globalThis.location.href`），彻底修复 `new URL(..., "about:srcdoc")` 抛错被吞。
+- `src/eval/wpt_native_runner.cp`：`wptLoadCspFromHeaders` 的 UUID 格式统一为 `{x:0>12}`。
+- **🏆 `content-security-policy/generic/policy-inherited-correctly-by-plznavigate.html`**：`1/2 -> 2/2 PASS`（自 `0/5` 累计通关！**`content-security-policy/` 真实文件 100.0%！**）。
+- 烟测全绿：`document-write-iframe.html` (`3/3`)、`prefetch-generate-directives.html` (`26/26`)、`postMessage-wasm-module.html` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,889 / 1,939 (97.42%)`** | 子测试 **`9,062 / 9,156` (+1, `98.97%`!!)** | **`CSP` `239 / 245 (97.55%, 556 / 564 = 98.58%)`** | 剩 **50** 文件（含 4 过期路径 = **46** 真实文件）！
+
 ### Phase 3304–3306 (2026-12-28) — **🎉🎉 全仓 7/7 `static-router-*` (43/43 子测) 100.0% 大满贯！`wpt-tier1` 达 `1,888 / 1,939 (97.37%)`！**
 - `src/cdp/session_hooks.cp`：`_fbResp` 回退分支识别 `_fbMode === 'no-cors' && !sameOrig` 返回 `type: 'opaque'`。
 - `src/js/impl/web_apis_misc_impl.cp`：新增 `navDispatchPageSwapEvent`，在跨文档导航 `pagehide` 前派发 `pageswap` 事件（`reentrancy-on-serialize` 基础设施）。

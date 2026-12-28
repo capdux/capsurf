@@ -7427,7 +7427,7 @@ fn wptLoadCspFromHeaders(
     if (std.mem.indexOf(u8, out_pool.items, "{{$id") != null) {
         g_wpt_uuid_seq += 1;
         let uuid_buf: [64]u8 = undefined;
-        const uuid_s = std.fmt.bufPrint(&uuid_buf, "00000000-0000-4000-8000-{d:0>12}", .{g_wpt_uuid_seq}) catch "";
+        const uuid_s = std.fmt.bufPrint(&uuid_buf, "00000000-0000-4000-8000-{x:0>12}", .{g_wpt_uuid_seq}) catch "";
         if (uuid_s.len > 0) {
             if (rep1 := std.mem.replaceOwned(u8, allocator, out_pool.items, "{{$id:uuid()}}", uuid_s) catch null) {
                 defer unsafe { allocator.free(rep1); }

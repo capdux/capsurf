@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3307 (2026-12-28) — **🎉🎉 `content-security-policy/` 真实文件 100.0% 通关！`policy-inherited-correctly-by-plznavigate` `2/2 PASS`**
+- `html_image_iframe_impl.cp`：`report-uri` base 在非 `http(s)://`（如 `about:srcdoc`）时回退 `globalThis.location.href`。
+- **`wpt-tier1` `1,889 / 1,939 (97.42%)`** | 子测试 **`9,062 / 9,156 (98.97%)`** | **`CSP` `239 / 245 (97.55%)`** | 剩 **46** 真实文件！
+
 ### Phase 3304–3306 (2026-12-28) — **🎉🎉 `static-router-*` 7/7 (43/43) 100% 大满贯！`wpt-tier1` `97.37%` / 子测 `98.96%`！**
 - `session_hooks.cp`：`_fbResp` 支持 `no-cors` 跨域返回 `opaque` -> `static-router-subresource` `18/18 PASS`！
 - `web_apis_misc_impl.cp`：新增 `navDispatchPageSwapEvent`。

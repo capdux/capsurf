@@ -9184,7 +9184,8 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\              }
             \\              var _ruMatch = /report-uri\s+([^\s;]+)/i.exec(_fBlockedPol);
             \\              if (_ruMatch && _ruMatch[1]) {
-            \\                var _ruBase = (_frameOwnerDoc && _frameOwnerDoc.URL) || (globalThis.location && globalThis.location.href) || "";
+            \\                var _ruDocUrl = (_frameOwnerDoc && typeof _frameOwnerDoc.URL === "string") ? _frameOwnerDoc.URL : "";
+            \\                var _ruBase = /^https?:\/\//i.test(_ruDocUrl) ? _ruDocUrl : ((globalThis.location && globalThis.location.href) || "");
             \\                var _ruUrl = _ruBase ? new URL(_ruMatch[1], _ruBase).href : _ruMatch[1];
             \\                var _ruBody = JSON.stringify({
             \\                  "csp-report": {
