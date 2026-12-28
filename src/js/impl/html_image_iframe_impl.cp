@@ -12088,9 +12088,14 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\        }
         \\      }
         \\    }
+        \\    var _isOpaqueResp = false;
+        \\    var _respCt = "";
         \\    _fetchPromise.then(function(resp) {
         \\      if (img._imgLoadSeq !== seq) return null;
         \\      if (!resp || (!resp.ok && resp.type !== "opaque")) throw new Error("http");
+        \\      _isOpaqueResp = (resp.type === "opaque");
+        \\      try { img.__capsurf_opaque_withheld = _isOpaqueResp; } catch (_eOp) {}
+        \\      try { _respCt = String((resp.headers && typeof resp.headers.get === "function" && resp.headers.get("content-type")) || "").toLowerCase(); } catch (_eCt) {}
         \\      if (resp.type === "opaque") {
         \\        var opaqueBody = resp._capsurf_opaque_body;
         \\        if (opaqueBody instanceof ArrayBuffer) return opaqueBody;
@@ -12117,6 +12122,45 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\        return;
         \\      }
         \\      var b = new Uint8Array(ab);
+        \\      var _isMultipart = _respCt.indexOf("multipart/x-mixed-replace") !== -1;
+        \\      if (!_isMultipart && b.length > 20 && b[0] === 0x43 && b[1] === 0x6f && b[2] === 0x6e && b[3] === 0x74) {
+        \\        var _hdrProbe = "";
+        \\        for (var _pi = 0; _pi < Math.min(b.length, 64); _pi++) _hdrProbe += String.fromCharCode(b[_pi]);
+        \\        if (_hdrProbe.toLowerCase().indexOf("content-type: image/") !== -1) _isMultipart = true;
+        \\      }
+        \\      if (_isMultipart && b.length > 4) {
+        \\        var _bStart = -1;
+        \\        for (var _mi = 0; _mi + 3 < b.length; _mi++) {
+        \\          if (b[_mi] === 0x0d && b[_mi + 1] === 0x0a && b[_mi + 2] === 0x0d && b[_mi + 3] === 0x0a) {
+        \\            _bStart = _mi + 4;
+        \\            break;
+        \\          }
+        \\        }
+        \\        if (_bStart === -1) {
+        \\          for (var _mj = 0; _mj + 1 < b.length; _mj++) {
+        \\            if (b[_mj] === 0x0a && b[_mj + 1] === 0x0a) {
+        \\              _bStart = _mj + 2;
+        \\              break;
+        \\            }
+        \\          }
+        \\        }
+        \\        if (_bStart !== -1 && _bStart < b.length) {
+        \\          var _bEnd = b.length;
+        \\          var _bm = _respCt.match(/boundary=([^;\s]+)/i);
+        \\          if (_bm && _bm[1]) {
+        \\            var _bMarker = "--" + _bm[1].replace(/^"|"$/g, "");
+        \\            for (var _ek = _bStart; _ek + _bMarker.length <= b.length; _ek++) {
+        \\              var _eq = true;
+        \\              for (var _el = 0; _el < _bMarker.length; _el++) {
+        \\                if (b[_ek + _el] !== _bMarker.charCodeAt(_el)) { _eq = false; break; }
+        \\              }
+        \\              if (_eq) { _bEnd = _ek; break; }
+        \\            }
+        \\          }
+        \\          b = b.subarray(_bStart, _bEnd);
+        \\          ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+        \\        }
+        \\      }
         \\      var w = 0, h = 0, ok = false, isSvgNoNatW = false, isSvgNoNatH = false;
         \\      if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 &&
         \\          b[12] === 0x49 && b[13] === 0x48 && b[14] === 0x44 && b[15] === 0x52) {

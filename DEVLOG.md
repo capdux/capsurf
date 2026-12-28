@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3265 (2026-12-28) — **🏆 `webvtt-cross-origin.https.html` `10/10 PASS`！SW 子测试达 `86.78%`**
+- `html_classes_batch3_impl.cp`：`<track>` 绑定 `owner_win` 并按 `crossorigin` 校验 `same-origin` 响应类型；`html_image_iframe_impl.cp`：补 `multipart/x-mixed-replace` 解包与 `__capsurf_opaque_withheld`。
+- **`wpt-tier1` `1,869 / 1,939 (96.39%)`** | 子测试 **`8,946 / 9,159 (97.67%)`** | **`service-workers` `696/802 (86.78%)`** | 剩 **70** 文件（**66** 真实文件）！
+
 ### Phase 3264 (2026-12-28) — **🏆 `redirected-response.https.html` `26/26 PASS`！修复 `JS_TAG_STRING_ROPE` 缺陷**
 - `qjs_engine.cp` + `wtg_cache_popup.cp`：新增 `JS_TAG_STRING_ROPE = -6` 与 `jsIsString()`，消除长 URL（>459B）退化 `"[object Object]"` 的底层 Bug。
 - **`wpt-tier1` `1,868 / 1,939 (96.34%)`** | 子测试 **`8,940 / 9,159 (97.61%)`** | **`service-workers` `690/802 (86.03%)`** | 剩 **71** 文件（**67** 真实文件）！

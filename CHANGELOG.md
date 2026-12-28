@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3265 (2026-12-28) — 🏆 **`service-workers/service-worker/webvtt-cross-origin.https.html` `4/10 -> 10/10 PASS`！`service-workers` 子测试逼近 `87%` (`86.78%`)！**
+- `src/js/impl/html_classes_batch3_impl.cp`：`qjs_track_load_microtask` 绑定 `owner_win` 并对无 `crossorigin` 属性的 `<track>` 传入 `mode: "same-origin"`/`credentials: "same-origin"`；`qjs_track_fetch_res` 在 `same-origin` 模式下拒绝 `res.type` 非 `"basic"`/`"default"` 的响应。
+- `src/js/impl/html_image_iframe_impl.cp`：`__capsurf_fetchImageLoad` 增加 `multipart/x-mixed-replace` 首 part 剥离与 `img.__capsurf_opaque_withheld` taint 标记。
+- **`service-workers/service-worker/webvtt-cross-origin.https.html`**：`4/10 -> 10/10 PASS`！（+6 子测试，+1 文件全绿通关！）
+- 烟测全绿：`secure-context.https.html` (`1/1`)、`fetch-event-within-sw.https.html` (`2/2`)。
+- `test/stats.db`：**`wpt-tier1` `1,869 / 1,939 (96.39%)`** | 子测试 **`8,946 / 9,159` (+6, `97.67%`)** | **`service-workers` `167 / 196 (696/802 = 86.78%!)`** | 剩 **70** 文件（含 4 过期路径 = **66** 真实文件）！
+
 ### Phase 3264 (2026-12-28) — 🏆 **`redirected-response.https.html` `26/26 PASS`！修复 QuickJS-ng `JS_TAG_STRING_ROPE` 底层缺陷！`service-workers` 子测试破 `86%` (`86.03%`)！**
 - `src/js/qjs_engine.cp`：新增 `JS_TAG_STRING_ROPE = -6` 与 `jsIsString(v)` 判定（识别 QuickJS-ng 绳索字符串）。
 - `src/js/impl/wtg/wtg_cache_popup.cp`：`wtgCacheResolveUrl` 与 `wtgCachePut` 改用 `jsIsString`，彻底修复长 URL（>459B）退化为 `"[object Object]"` 的底层 Bug。

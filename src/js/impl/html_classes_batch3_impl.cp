@@ -1867,7 +1867,21 @@ fn finishTrackVtt(ctx: *JSContext, track_el: JSValue, seq: i32, vtt_text: []cons
         const okv = unsafe { JS_GetPropertyStr(ctx, res, "ok") };
         const is_ok = JS_ToBool(ctx, okv) > 0;
         JS_FreeValue(ctx, okv);
-        if (is_ok) {
+        let type_ok = true;
+        if (magic == 0) {
+            const tv = unsafe { JS_GetPropertyStr(ctx, res, "type") };
+            if (!jsIsUndefined(tv) && !jsIsNull(tv)) {
+                let tlen: usize = 0;
+                const tptr = JS_ToCStringLen2(ctx, &tlen, tv, 0);
+                if (tptr != null) {
+                    const ts = unsafe { tptr.?[0..tlen] };
+                    type_ok = std.mem.eql(u8, ts, "basic") || std.mem.eql(u8, ts, "default");
+                    JS_FreeCString(ctx, tptr);
+                }
+            }
+            JS_FreeValue(ctx, tv);
+        }
+        if (is_ok && type_ok) {
             const text_fn = unsafe { JS_GetPropertyStr(ctx, res, "text") };
             defer JS_FreeValue(ctx, text_fn);
             if (JS_IsFunction(ctx, text_fn)) {
@@ -1952,12 +1966,48 @@ fn finishTrackVtt(ctx: *JSContext, track_el: JSValue, seq: i32, vtt_text: []cons
     }
     defer JS_FreeValue(ctx, fetch_fn);
     if (JS_IsFunction(ctx, fetch_fn)) {
-        const fp = jsCall1(ctx, fetch_fn, jsUndefined(), resolved_js);
+        let owner_win = JS_DupValue(ctx, g);
+        const od = unsafe { JS_GetPropertyStr(ctx, track_el, "ownerDocument") };
+        if (isObjectOrFunction(od)) {
+            const dv = unsafe { JS_GetPropertyStr(ctx, od, "defaultView") };
+            if (isObjectOrFunction(dv)) {
+                JS_FreeValue(ctx, owner_win);
+                owner_win = dv;
+            } else {
+                JS_FreeValue(ctx, dv);
+            }
+        }
+        JS_FreeValue(ctx, od);
+        defer JS_FreeValue(ctx, owner_win);
+
+        let has_co = false;
+        const ha_fn = unsafe { JS_GetPropertyStr(ctx, track_el, "hasAttribute") };
+        if (JS_IsFunction(ctx, ha_fn)) {
+            const ck = jsNewString(ctx, "crossorigin");
+            const hv = jsCall1(ctx, ha_fn, track_el, ck);
+            JS_FreeValue(ctx, ck);
+            has_co = JS_ToBool(ctx, hv) > 0;
+            JS_FreeValue(ctx, hv);
+        }
+        JS_FreeValue(ctx, ha_fn);
+
+        const init_obj = JS_NewObject(ctx);
+        defer JS_FreeValue(ctx, init_obj);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, init_obj, "_resourceType", jsNewString(ctx, "track"));
+            if (!has_co) {
+                * = JS_SetPropertyStr(ctx, init_obj, "mode", jsNewString(ctx, "same-origin"));
+                * = JS_SetPropertyStr(ctx, init_obj, "credentials", jsNewString(ctx, "same-origin"));
+            }
+        }
+        let fargs: [2]JSValue = [resolved_js, init_obj];
+        const fp = unsafe { JS_Call(ctx, fetch_fn, owner_win, 2, @ptrCast(&fargs[0])) };
         if (isObjectOrFunction(fp)) {
             const then1 = unsafe { JS_GetPropertyStr(ctx, fp, "then") };
             if (JS_IsFunction(ctx, then1)) {
                 let dummy: [1]JSValue = [jsUndefined()];
-                const cb1 = unsafe { JS_NewCFunctionData2(ctx, qjs_track_fetch_res, "", 1, 0, 0, @ptrCast(&dummy[0])) };
+                const cb_magic: i32 = if (has_co) 1 else 0;
+                const cb1 = unsafe { JS_NewCFunctionData2(ctx, qjs_track_fetch_res, "", 1, cb_magic, 0, @ptrCast(&dummy[0])) };
                 const fp2 = jsCall1(ctx, then1, fp, cb1);
                 JS_FreeValue(ctx, cb1);
                 if (isObjectOrFunction(fp2)) {
