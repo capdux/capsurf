@@ -4811,37 +4811,39 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        },\n" ++
     "        openWindow: function() { return Promise.resolve(null); }\n" ++
     "      };\n" ++
+    "      var _ServiceWorkerCtor = (typeof g.ServiceWorker === 'function') ? g.ServiceWorker : function ServiceWorker() {};\n" ++
+    "      if (typeof g.ServiceWorker !== 'function') g.ServiceWorker = _ServiceWorkerCtor;\n" ++
+    "      var _activeSw = Object.create(_ServiceWorkerCtor.prototype);\n" ++
+    "      _activeSw.scriptURL = loc.href;\n" ++
+    "      _activeSw.state = 'activated';\n" ++
+    "      _activeSw.postMessage = function(msg, transferOrOpts) {\n" ++
+    "        if (arguments.length === 0) throw new TypeError(\"Failed to execute 'postMessage' on 'ServiceWorker': 1 argument required, but only 0 present.\");\n" ++
+    "        var encRes = _encodePayloadImpl(msg, transferOrOpts);\n" ++
+    "        g.setTimeout(function() {\n" ++
+    "          if (_closing) return;\n" ++
+    "          var portCache = new Map();\n" ++
+    "          var data = _decodePayload(encRes.data, portCache);\n" ++
+    "          var decodedPorts = [];\n" ++
+    "          for (var pi = 0; pi < encRes.portIds.length; pi++) {\n" ++
+    "            var pid = encRes.portIds[pi];\n" ++
+    "            decodedPorts.push(_getOrCreateBridgePort(pid, portCache));\n" ++
+    "            if (pid < 0) _localPortMap.delete(pid);\n" ++
+    "          }\n" ++
+    "          var ev = new ExtendableMessageEvent('message', {\n" ++
+    "            data: data,\n" ++
+    "            origin: (g.location && g.location.origin) ? g.location.origin : _creatorOrigin,\n" ++
+    "            source: regObj.active,\n" ++
+    "            ports: decodedPorts,\n" ++
+    "            _trusted: true\n" ++
+    "          });\n" ++
+    "          dispatchOnScope('message', ev);\n" ++
+    "        }, 0);\n" ++
+    "      };\n" ++
     "      var regObj = {\n" ++
     "        scope: _swScope || loc.href,\n" ++
     "        installing: null,\n" ++
     "        waiting: null,\n" ++
-    "        active: {\n" ++
-    "          scriptURL: loc.href,\n" ++
-    "          state: 'activated',\n" ++
-    "          postMessage: function(msg, transferOrOpts) {\n" ++
-    "            if (arguments.length === 0) throw new TypeError(\"Failed to execute 'postMessage' on 'ServiceWorker': 1 argument required, but only 0 present.\");\n" ++
-    "            var encRes = _encodePayloadImpl(msg, transferOrOpts);\n" ++
-    "            g.setTimeout(function() {\n" ++
-    "              if (_closing) return;\n" ++
-    "              var portCache = new Map();\n" ++
-    "              var data = _decodePayload(encRes.data, portCache);\n" ++
-    "              var decodedPorts = [];\n" ++
-    "              for (var pi = 0; pi < encRes.portIds.length; pi++) {\n" ++
-    "                var pid = encRes.portIds[pi];\n" ++
-    "                decodedPorts.push(_getOrCreateBridgePort(pid, portCache));\n" ++
-    "                if (pid < 0) _localPortMap.delete(pid);\n" ++
-    "              }\n" ++
-    "              var ev = new ExtendableMessageEvent('message', {\n" ++
-    "                data: data,\n" ++
-    "                origin: (g.location && g.location.origin) ? g.location.origin : _creatorOrigin,\n" ++
-    "                source: null,\n" ++
-    "                ports: decodedPorts,\n" ++
-    "                _trusted: true\n" ++
-    "              });\n" ++
-    "              dispatchOnScope('message', ev);\n" ++
-    "            }, 0);\n" ++
-    "          }\n" ++
-    "        },\n" ++
+    "        active: _activeSw,\n" ++
     "        unregister: function() {\n" ++
     "          if (typeof g.__capsurf_sw_reg_unregister === 'function') {\n" ++
     "            g.__capsurf_sw_reg_unregister(_workerId, _swScope || loc.href);\n" ++
@@ -6044,6 +6046,16 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    var oldActive = found.reg.active;\n" ++
     "    var oldWid = oldActive ? (oldActive._sw_worker_id || 0) : 0;\n" ++
     "    var nextSw = found.reg.waiting;\n" ++
+    "    var ctrlWins = [];\n" ++
+    "    var wins = _collectWindows(g);\n" ++
+    "    for (var wi = 0; wi < wins.length; wi++) {\n" ++
+    "      var w = wins[wi].win;\n" ++
+    "      var cwid = w.__capsurf_sw_controller_wid || 0;\n" ++
+    "      var navSw = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : null;\n" ++
+    "      var curCtrl = (navSw && oldWid > 0) ? navSw.controller : null;\n" ++
+    "      var wasCtrl = oldWid > 0 && (cwid === oldWid || (cwid === 0 && curCtrl && Number(curCtrl._sw_worker_id || 0) === oldWid));\n" ++
+    "      if (wasCtrl) ctrlWins.push({ win: w, navSw: navSw });\n" ++
+    "    }\n" ++
     "    found.reg.waiting = null;\n" ++
     "    found.reg.active = nextSw;\n" ++
     "    if (!(found.reg._sw_activated_gen >= 0)) {\n" ++
@@ -6062,28 +6074,20 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    if (typeof nextSw.dispatchEvent === 'function') {\n" ++
     "      try { nextSw.dispatchEvent(EvC ? new EvC('statechange') : { type: 'statechange' }); } catch (e) {}\n" ++
     "    }\n" ++
-    "    var effScope = swScope || found.scope || '';\n" ++
-    "    var swOrig = _swOrigin(wid, effScope);\n" ++
-    "    var wins = _collectWindows(g);\n" ++
-    "    for (var wi = 0; wi < wins.length; wi++) {\n" ++
-    "      var w = wins[wi].win;\n" ++
-    "      var wurl = _entryUrl(wins[wi]);\n" ++
-    "      var cwid = w.__capsurf_sw_controller_wid || 0;\n" ++
-    "      var navSw = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : null;\n" ++
-    "      var curCtrl = (navSw && oldWid > 0) ? navSw.controller : null;\n" ++
-    "      var wasCtrl = oldWid > 0 && (cwid === oldWid || (cwid === 0 && curCtrl && Number(curCtrl._sw_worker_id || 0) === oldWid));\n" ++
-    "      if (!wasCtrl) continue;\n" ++
+    "    for (var ci = 0; ci < ctrlWins.length; ci++) {\n" ++
+    "      var cw = ctrlWins[ci].win;\n" ++
+    "      var cnavSw = ctrlWins[ci].navSw;\n" ++
     "      try {\n" ++
-    "        Object.defineProperty(w, '__capsurf_sw_controller_wid', { value: wid, configurable: true, writable: true, enumerable: false });\n" ++
-    "        Object.defineProperty(w, '__capsurf_sw_claimed_controller', { value: nextSw, configurable: true, writable: true, enumerable: false });\n" ++
+    "        Object.defineProperty(cw, '__capsurf_sw_controller_wid', { value: wid, configurable: true, writable: true, enumerable: false });\n" ++
+    "        Object.defineProperty(cw, '__capsurf_sw_claimed_controller', { value: nextSw, configurable: true, writable: true, enumerable: false });\n" ++
     "      } catch (e) {\n" ++
-    "        w.__capsurf_sw_controller_wid = wid;\n" ++
-    "        w.__capsurf_sw_claimed_controller = nextSw;\n" ++
+    "        cw.__capsurf_sw_controller_wid = wid;\n" ++
+    "        cw.__capsurf_sw_claimed_controller = nextSw;\n" ++
     "      }\n" ++
-    "      if (navSw && typeof navSw.dispatchEvent === 'function') {\n" ++
-    "        var WE = (typeof w.Event === 'function') ? w.Event : g.Event;\n" ++
+    "      if (cnavSw && typeof cnavSw.dispatchEvent === 'function') {\n" ++
+    "        var WE = (typeof cw.Event === 'function') ? cw.Event : g.Event;\n" ++
     "        var ce = (typeof WE === 'function') ? new WE('controllerchange') : { type: 'controllerchange' };\n" ++
-    "        try { navSw.dispatchEvent(ce); } catch (e) {}\n" ++
+    "        try { cnavSw.dispatchEvent(ce); } catch (e) {}\n" ++
     "      }\n" ++
     "    }\n" ++
     "    var finishAct = function() {\n" ++
@@ -9384,7 +9388,8 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    }\n" ++
     "    if (typeof g.__capsurf_should_intercept_fetch === 'function' && g.__capsurf_should_intercept_fetch(absUrl, 'Stylesheet') && typeof g.fetch === 'function') {\n" ++
     "      g.fetch(absUrl, { _resourceType: 'stylesheet' }).then(function(res) {\n" ++
-    "        if (!res || !res.ok) { fireScriptEvent(node, 'error'); return; }\n" ++
+    "        var isOpaqueCss = Boolean(res && (res.type === 'opaqueredirect' || res.type === 'opaque'));\n" ++
+    "        if (!res || (!res.ok && !isOpaqueCss)) { fireScriptEvent(node, 'error'); return; }\n" ++
     "        return res.text().then(function(css) {\n" ++
     "          var doc = node.ownerDocument || g.document;\n" ++
     "          if (doc && doc.createElement && node.parentNode) {\n" ++
@@ -9397,7 +9402,7 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "          }\n" ++
     "          var cssText = String(css || '');\n" ++
     "          var cssBaseUrl = (res && res.url) ? String(res.url) : absUrl;\n" ++
-    "          var cssRefUrl = (res && res.type === 'opaqueredirect') ? absUrl : cssBaseUrl;\n" ++
+    "          var cssRefUrl = isOpaqueCss ? absUrl : cssBaseUrl;\n" ++
     "          var cssUrlRe = /url\\s*\\(\\s*(['\"]?)([^'\")]+)\\1\\s*\\)/gi;\n" ++
     "          var cssUrlMatch;\n" ++
     "          while ((cssUrlMatch = cssUrlRe.exec(cssText)) !== null) {\n" ++

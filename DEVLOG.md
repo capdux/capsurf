@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3101 (2026-12-28) — **`skip-waiting*` 4/5 满贯，`wpt-tier1` `1,760 / 1,936 (90.91%)`**
+- `__capsurf_sw_host_skip_waiting` 先收集受控窗口 `ctrlWins` 再更新 `found.reg.active = nextSw`，收官 `skip-waiting-using-registration.https.html` **`2/2 PASS`** 与 `skip-waiting-installed.https.html` **`1/1 PASS`**，距 `wpt-tier1` **91.0%** 仅差 **2 个文件**。
+
 ### Phase 3099 (2026-12-28) — **`SW update-not-allowed` `3/3 PASS`，`service-workers` 破 `58.0%`（`112/193`），`wpt-tier1` `1,759 / 1,936 (90.86%)`**
 - 打通 SW → Host 经 `MessagePort.postMessage` 传递 `MessagePort`（`_promoteSwPortsForHost` + `whpDecodeVal` `"port"` 分支），并在 `frameSW.dispatchEvent` 补派 `on*` 事件处理器。
 
