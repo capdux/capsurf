@@ -75,7 +75,28 @@ import {
 } from "./wtg_common.cp";
 
 fn wtgCacheOrigin(ctx: *JSContext, global: JSValue): JSValue {
-    let loc = unsafe { JS_GetPropertyStr(ctx, global, "location") };
+    let loc = jsUndefined();
+    const stk = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_active_window_stack") };
+    if (JS_IsArray(stk)) {
+        const len_v = unsafe { JS_GetPropertyStr(ctx, stk, "length") };
+        let slen: i32 = 0;
+        * = JS_ToInt32(ctx, &slen, len_v);
+        JS_FreeValue(ctx, len_v);
+        if (slen > 0) {
+            const top_w = JS_GetPropertyUint32(ctx, stk, @intCast(slen - 1));
+            const raw_top = wtgUnwrapRawWin(ctx, top_w);
+            JS_FreeValue(ctx, top_w);
+            if (wtgIsObj(raw_top)) {
+                loc = unsafe { JS_GetPropertyStr(ctx, raw_top, "location") };
+            }
+            JS_FreeValue(ctx, raw_top);
+        }
+    }
+    JS_FreeValue(ctx, stk);
+    if (!wtgIsObj(loc)) {
+        JS_FreeValue(ctx, loc);
+        loc = unsafe { JS_GetPropertyStr(ctx, global, "location") };
+    }
     if (!wtgIsObj(loc)) {
         JS_FreeValue(ctx, loc);
         const win = unsafe { JS_GetPropertyStr(ctx, global, "window") };

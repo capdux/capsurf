@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3241 (2026-12-28) — **🏆 `static-router-cross-origin-navigation` `1/1 PASS`！ES Module Dedicated Worker 打通**
+- `wtg_cache_popup.cp` + `html_image_iframe_impl.cp`：`wtgCacheOrigin` 读取 `__capsurf_active_window_stack` 顶层窗口 origin，`frameCaches` 用 `_withFrameWin` 包裹全方法修复跨源 iframe Cache Storage origin key 错配。
+- `window_hit_pointer_impl.cp`：放开 `new Worker(url, { type: "module" })` 并透传 `is_module` 至 `__capsurf_worker_spawn`（`dedicated-worker-service-worker-interception` `0/3 -> 1/3`）。
+- **`wpt-tier1` `1,858 / 1,939 (95.82%)`** | 子测试 **`8,898 / 9,151 (97.24%)`** | 剩 **81** 文件（含 4 过期路径 = **77** 真实文件）！
+
 ### Phase 3240 (2026-12-28) — **🏆 `registration-scope-module-static-import` `3/3 PASS`！SW 突破 `82.0%` (`159/193 = 82.38%`)**
 - `wpt_native_runner.cp`：`wptNativeModuleLoader2` 跟随 `/redirect.py?Redirect=...` 重定向。
 - **`wpt-tier1` `1,857 / 1,939 (95.77%)`** | 子测试 **`8,896 / 9,150 (97.22%)`** | 剩 **82** 文件（含 4 过期路径 = **78** 真实文件）！

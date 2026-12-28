@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3241 (2026-12-28) — 🏆 **`static-router-cross-origin-navigation.https.html` `0/1 -> 1/1 PASS`！ES Module Dedicated Worker 打通！**
+- `src/js/impl/wtg/wtg_cache_popup.cp` + `src/js/impl/html_image_iframe_impl.cp`：`wtgCacheOrigin` 改为优先读取 `__capsurf_active_window_stack` 顶层窗口 `location.origin`；`frameCaches` 用 `_withFrameWin` 包裹 `open`/`match`/`has`/`delete`/`keys` 及 `wrappedCache` 全方法，修复跨源 iframe 写入 Cache Storage 时的 origin key 错配。
+- `src/js/impl/window_hit_pointer_impl.cp`：`whpWorkerCtorFn` 支持 `new Worker(url, { type: "module" })` 并持久化 `ws.is_module`，`whpStartNativeWorker` 透传第 12 参数 `is_mod_v` 至 `__capsurf_worker_spawn`。
+- **`service-workers/service-worker/static-router-cross-origin-navigation.https.html`**：`0/1 -> 1/1 PASS`！
+- **`service-workers/service-worker/dedicated-worker-service-worker-interception.https.html`**：`0/3 -> 1/3`（+1，剩余 2 项为模块 static/dynamic import 需走 SW 拦截）。
+- **`resource-timing/initiator-type/workers.html`**：`0/1 -> 0/2`（classic & module worker 均已启动，待补 RT `initiatorType` 记录）。
+- 烟测全绿：`claim-worker-fetch` (`6/6`)、`nested-blob-url-workers` (`3/3`)、`cache-api-nested-worker` (`1/1`)、`registration-scope-module-static-import` (`3/3`)。
+- `test/stats.db`：**`wpt-tier1` `1,858 / 1,939 (95.82%)`** | 子测试 **`8,898 / 9,151` (+2, `97.24%`)** | 剩 **81** 文件（含 4 过期路径 = **77** 真实文件）！
+
 ### Phase 3240 (2026-12-28) — 🏆 **`registration-scope-module-static-import.https.html` `0/3 -> 3/3 PASS`！`service-workers` 突破 `82%` (`82.38%`)！**
 - `src/eval/wpt_native_runner.cp`：`wptNativeModuleLoader2` 在调用 `wptHandleScriptModulePy` 前跟随 `/redirect.py?Redirect=...` 重定向（支持 `scope1/redirect.py` 等同源路径），不再误读 Python 源码当 JS 模块。
 - **`service-workers/service-worker/registration-scope-module-static-import.https.html`**：`2/3 -> 3/3 PASS`！

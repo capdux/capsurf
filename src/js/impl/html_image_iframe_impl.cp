@@ -4365,9 +4365,34 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\        win.caches = opaqueCaches;
             \\      }
             \\    } else if (!win.caches || win.caches === baseCaches) {
+            \\      var _withFrameWin = function(fn) {
+            \\        var stk = pageGlobal.__capsurf_active_window_stack;
+            \\        if (!Array.isArray(stk)) {
+            \\          stk = [];
+            \\          pageGlobal.__capsurf_active_window_stack = stk;
+            \\        }
+            \\        stk.push(win);
+            \\        try {
+            \\          return fn();
+            \\        } finally {
+            \\          stk.pop();
+            \\        }
+            \\      };
             \\      var frameCaches = Object.create(baseCaches);
+            \\      frameCaches.match = function(req, opts) {
+            \\        return _withFrameWin(function() { return baseCaches.match(req, opts); });
+            \\      };
+            \\      frameCaches.has = function(cacheName) {
+            \\        return _withFrameWin(function() { return baseCaches.has(cacheName); });
+            \\      };
+            \\      frameCaches.delete = function(cacheName) {
+            \\        return _withFrameWin(function() { return baseCaches.delete(cacheName); });
+            \\      };
+            \\      frameCaches.keys = function() {
+            \\        return _withFrameWin(function() { return baseCaches.keys(); });
+            \\      };
             \\      frameCaches.open = function(cacheName) {
-            \\        return baseCaches.open(cacheName).then(function(cache) {
+            \\        return _withFrameWin(function() { return baseCaches.open(cacheName); }).then(function(cache) {
             \\          if (!cache || cache.__capsurf_frame_wrapped) return cache;
             \\          var _resReq = function(req) {
             \\            if (typeof req === "string") {
@@ -4381,6 +4406,9 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\          var origAdd = cache.add;
             \\          var origPut = cache.put;
             \\          var origMatch = cache.match;
+            \\          var origMatchAll = cache.matchAll;
+            \\          var origDelete = cache.delete;
+            \\          var origKeys = cache.keys;
             \\          var wrappedCache = Object.create(cache);
             \\          wrappedCache.__capsurf_frame_wrapped = true;
             \\          wrappedCache.add = function(req) {
@@ -4388,16 +4416,25 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\            var fFn = (typeof win.fetch === "function") ? win.fetch.bind(win) : null;
             \\            if (fFn) {
             \\              return fFn(r).then(function(resp) {
-            \\                return origPut.call(cache, r, resp);
+            \\                return _withFrameWin(function() { return origPut.call(cache, r, resp); });
             \\              });
             \\            }
-            \\            return origAdd.call(cache, r);
+            \\            return _withFrameWin(function() { return origAdd.call(cache, r); });
             \\          };
             \\          wrappedCache.put = function(req, resp) {
-            \\            return origPut.call(cache, _resReq(req), resp);
+            \\            return _withFrameWin(function() { return origPut.call(cache, _resReq(req), resp); });
             \\          };
             \\          wrappedCache.match = function(req, opts) {
-            \\            return origMatch.call(cache, _resReq(req), opts);
+            \\            return _withFrameWin(function() { return origMatch.call(cache, _resReq(req), opts); });
+            \\          };
+            \\          wrappedCache.matchAll = function(req, opts) {
+            \\            return _withFrameWin(function() { return origMatchAll.call(cache, req ? _resReq(req) : req, opts); });
+            \\          };
+            \\          wrappedCache.delete = function(req, opts) {
+            \\            return _withFrameWin(function() { return origDelete.call(cache, _resReq(req), opts); });
+            \\          };
+            \\          wrappedCache.keys = function(req, opts) {
+            \\            return _withFrameWin(function() { return origKeys.call(cache, req ? _resReq(req) : req, opts); });
             \\          };
             \\          return wrappedCache;
             \\        });

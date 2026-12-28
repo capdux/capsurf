@@ -2969,10 +2969,15 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     };
     const zero_sw_v = jsInt(0);
     const empty_scope_v = jsNewString(ctx, "");
-    const zero_mod_v = jsInt(0);
-    const sargs: [13]JSValue = [ id_v, href_v, wname_v, src_val, ua_v, orig_v, now_v, bc_part_key_v, is_shared_v, zero_sw_v, empty_scope_v, zero_mod_v, worker_csp_v ];
+    const is_mod_raw = unsafe { JS_GetPropertyStr(ctx, ws, "is_module") };
+    const is_mod_v = if (!jsIsException(is_mod_raw) && is_mod_raw.tag == JS_TAG_INT) is_mod_raw else blk: {
+        if (jsIsException(is_mod_raw)) whpClearExc(ctx) else JS_FreeValue(ctx, is_mod_raw);
+        break :blk jsInt(0);
+    };
+    const sargs: [13]JSValue = [ id_v, href_v, wname_v, src_val, ua_v, orig_v, now_v, bc_part_key_v, is_shared_v, zero_sw_v, empty_scope_v, is_mod_v, worker_csp_v ];
     let status_v = unsafe { JS_Call(ctx, spawn_fn, global, 13, @ptrCast(&sargs[0])) };
     JS_FreeValue(ctx, empty_scope_v);
+    JS_FreeValue(ctx, is_mod_v);
     JS_FreeValue(ctx, worker_csp_v);
 
     let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -3716,17 +3721,20 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
     const script_url_v = unsafe { argv[0] };
     const options_v = whpGetArg(argc, argv, 1);
 
+    let is_module: bool = false;
     if (whpIsObj(options_v)) {
         const tv = unsafe { JS_GetPropertyStr(ctx, options_v, "type") };
-        if (!jsIsUndefined(tv)) {
+        if (jsIsException(tv)) {
+            whpClearExc(ctx);
+        } else if (!jsIsUndefined(tv)) {
             const ts = whpToStr(ctx, alloc, tv);
             if (std.mem.eql(u8, ts, "module")) {
-                JS_FreeValue(ctx, tv);
-                const de = whpNewDOMException(ctx, global, "Failed to construct 'Worker': CapSurf does not support module workers yet.", "NotSupportedError");
-                return JS_Throw(ctx, de);
+                is_module = true;
             }
+            JS_FreeValue(ctx, tv);
+        } else {
+            JS_FreeValue(ctx, tv);
         }
-        JS_FreeValue(ctx, tv);
     }
 
     const url_ctor = unsafe { JS_GetPropertyStr(ctx, global, "URL") };
@@ -3926,6 +3934,7 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
         * = JS_SetPropertyStr(ctx, ws, "protocol", JS_DupValue(ctx, proto_v));
         * = JS_SetPropertyStr(ctx, ws, "worker_name", jsNewString(ctx, wname_s));
         * = JS_SetPropertyStr(ctx, ws, "is_oopif", jsBool(is_oopif));
+        * = JS_SetPropertyStr(ctx, ws, "is_module", jsInt(if (is_module) 1 else 0));
         * = JS_SetPropertyStr(ctx, ws, "ua", ua_v);
         * = JS_SetPropertyStr(ctx, ws, "doc_csp", doc_csp_v);
         * = JS_SetPropertyStr(ctx, ws, "queue", JS_NewArray(ctx));
