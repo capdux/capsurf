@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3280 (2026-12-28) — 🏆 **`trusted-types/Element-setAttribute-respects-...` `0/4 -> 4/4 PASS`！`wpt-tier1` 达 `1,875 / 1,939 (96.70%)`！**
+- `src/js/impl/index_doc_ext_impl.cp`：`deStripScriptsAlloc` 保留 `<script ...></script>` 空标签桩（剥离内联体但保留属性节点），修复 `document.write` 后 `querySelector("script") === null`。
+- **`trusted-types/Element-setAttribute-respects-Elements-node-documents-globals-CSP-after-adoption-from-non-TT-realm.html`**：`0/4 -> 4/4 PASS`（**+3**，自 `0/4` 累计 **+4**！）。
+- 烟测全绿：`trusted-types-navigation.html?26-30` (`5/5`)、`document-write-iframe.html` (`3/3`)、`custom-elements/upgrading.html` (`24/28`)。
+- `test/stats.db`：**`wpt-tier1` `1,875 / 1,939 (96.70%)`** | 子测试 **`8,973 / 9,159` (+3, `97.97%`)** | **`trusted-types` `207 / 213 (2,326/2,340 = 99.40%!)`** | 剩 **64** 文件（含 4 过期路径 = **60** 真实文件）！
+
 ### Phase 3279 (2026-12-28) — **`Element-setAttribute-respects-...` `0/4 -> 1/4` (+1！`wpt-tier1` 子测试破 `8,970`！)**
 - `src/js/impl/trusted_types_impl.cp`：新增 `ttGetCspStateForElement` 与 `ttRequireAttrValueNSForElem`，按目标元素自身 `ownerDocument.defaultView` 解析 Trusted Types CSP（未注册的非顶层 iframe 视为无 TT CSP）。
 - `src/js/impl/element_core_impl.cp` + `src/js/impl/attr_map_impl.cp`：`setAttribute`/`setAttributeNS`/`setAttributeNode` 统一传入元素接收者给 `ttRequireAttrValueNSForElem`。

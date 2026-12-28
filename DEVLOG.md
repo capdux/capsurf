@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3280 (2026-12-28) — **🏆 `Element-setAttribute-respects` `4/4 PASS`！`wpt-tier1` `96.70%` / `TT` `99.40%`**
+- `index_doc_ext_impl.cp`：`deStripScriptsAlloc` 保留 `<script ...></script>` 空标签桩。
+- **`wpt-tier1` `1,875 / 1,939 (96.70%)`** | 子测试 **`8,973 / 9,159 (97.97%)`** | 剩 **64** 文件（**60** 真实文件）！
+
 ### Phase 3279 (2026-12-28) — **`Element-setAttribute-respects` `0/4 -> 1/4` (+1！子测试破 `8,970`)**
 - `trusted_types_impl.cp` + `element_core_impl.cp` + `attr_map_impl.cp`：新增 `ttGetCspStateForElement`/`ttRequireAttrValueNSForElem` 按元素自身 `ownerDocument.defaultView` 校验 TT CSP。
 - **`wpt-tier1` `1,874 / 1,939 (96.65%)`** | 子测试 **`8,970 / 9,159 (97.94%)`**！

@@ -2985,6 +2985,8 @@ fn deStripScriptsAlloc(alloc: std.mem.Allocator, markup: []const u8): []u8! {
             break;
         }
         out.appendSlice(markup[pos..op])?;
+        out.appendSlice(markup[op .. gt_pos + 1])?;
+        out.appendSlice("</script>")?;
         pos = close_pos.? + 9;
     }
     return out.toOwnedSlice();
