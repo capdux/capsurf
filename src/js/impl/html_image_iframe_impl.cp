@@ -5209,7 +5209,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\        try { gg.__capsurf_csp_orig_policy = win._cspHdr; } catch (e) {}
             \\      }
             \\      try { gg.__capsurf_csp_doc_uri = String(doc.URL || "about:blank"); } catch (e) {}
-            \\      if ((win._cspHdr || win._cspRoHdr) && typeof gg.__capsurf_configure_iframe_tt_csp === "function") {
+            \\      if (!win._ttCspConfigured && (win._cspHdr || win._cspRoHdr) && typeof gg.__capsurf_configure_iframe_tt_csp === "function") {
             \\        win._ttCspConfigured = true;
             \\        try { gg.__capsurf_configure_iframe_tt_csp(win._cspHdr || "", win._cspRoHdr || ""); } catch (e) {}
             \\      }
@@ -5796,7 +5796,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\            var fallbackCode = "with(__capsurf_scope){\n" + code + exportTail + "\n}";
             \\            fn = new _iframeFnCtor("window", "document", "location", "fetch", "self", "globalThis", "addEventListener", "removeEventListener", "postMessage", "parent", "top", "frames", "frameElement", "origin", "localStorage", "sessionStorage", "__capsurf_export_fn", "__capsurf_scope", "__capsurf_wrap_eval", fallbackCode);
             \\          }
-            \\          if ((win._cspHdr || win._cspRoHdr) && typeof globalThis.__capsurf_configure_iframe_tt_csp === "function") {
+            \\          if (!win._ttCspConfigured && (win._cspHdr || win._cspRoHdr) && typeof globalThis.__capsurf_configure_iframe_tt_csp === "function") {
             \\            win._ttCspConfigured = true;
             \\            try { globalThis.__capsurf_configure_iframe_tt_csp(win._cspHdr || "", win._cspRoHdr || ""); } catch (e) {}
             \\          }
@@ -6871,6 +6871,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      frameScrollendTimer = null;
             \\      frameScrollX = 0;
             \\      frameScrollY = 0;
+            \\      rawContentWindow._ttCspConfigured = false;
             \\      rawContentWindow.onmessage = null;
             \\      rawContentWindow.onload = null;
             \\      rawContentWindow.onerror = null;
@@ -9886,8 +9887,8 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      if (iframeEl._contentWindow) iframeEl._contentWindow.__capsurf_referrer_policy = _appliedRp;
             \\      if (iframeEl._contentDocument) iframeEl._contentDocument._referrerPolicy = _appliedRp;
             \\      if (iframeEl._contentWindow) {
-            \\        if (result && result.cspHeader) iframeEl._contentWindow._cspHdr = String(result.cspHeader);
-            \\        if (result && result.cspRoHeader) iframeEl._contentWindow._cspRoHdr = String(result.cspRoHeader);
+            \\        if (result && result.cspHeader) { iframeEl._contentWindow._cspHdr = String(result.cspHeader); iframeEl._contentWindow._ttCspConfigured = false; }
+            \\        if (result && result.cspRoHeader) { iframeEl._contentWindow._cspRoHdr = String(result.cspRoHeader); iframeEl._contentWindow._ttCspConfigured = false; }
             \\        if (result && result.swWorkerStart > 0) iframeEl._contentWindow.__capsurf_sw_nav_worker_start = Number(result.swWorkerStart);
             \\        if (result && result.swFetchStart > 0) iframeEl._contentWindow.__capsurf_sw_nav_fetch_start = Number(result.swFetchStart);
             \\      }

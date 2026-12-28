@@ -2248,6 +2248,10 @@ fn ttParseCspHeaderIntoState(csp: *TrustedTypesCspState, header_val: []const u8,
         factory.iframe_csp_states.push(move entry) catch return jsUndefined();
         idx = factory.iframe_csp_states.items.len - 1;
     }
+    if (!jsIsNull(factory.default_policy) && !jsIsUndefined(factory.default_policy)) {
+        JS_FreeValue(ctx, factory.default_policy);
+        factory.default_policy = jsNull();
+    }
 
     if (argc >= 1) {
         const csp_arg = unsafe { argv[0] };

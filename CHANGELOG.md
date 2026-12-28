@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3188–3190 (2026-12-28) — 🏆 **`trusted-types` 破 `200` (`201/213 = 94.37%`)！`wpt-tier1` 达 `1,818/1,938 (93.81%)`！**
+- `src/js/impl/html_image_iframe_impl.cp` + `src/js/impl/trusted_types_impl.cp`：在 `qjs_tt_configure_iframe_csp` 中重置 `factory.default_policy` 阻止跨子测泄漏；同时恢复 `!win._ttCspConfigured` 守卫并在 `_capsurf_resetForNewDocument` 与新响应头到来时清零 `_ttCspConfigured`，彻底修复 `DOMContentLoaded` 回调误清空当页 `default_policy` 的缺陷。
+- `src/cdp/session_hooks.cp`：为 `__capsurf_sw_notify_statechange` 增加单调状态序守卫并在 `__capsurf_sw_lifecycle` 中同步自通知 `installed`/`activating`/`activated`（零回归：`skip-waiting` **`1/1 PASS`**、`update-not-allowed` **`3/3 PASS`**）；优化 `__capsurf_sw_flush_early_msgs` 的 `_pendingResulting` 匹配条件。
+- `src/js/impl/window_hit_pointer_impl.cp`：将跨 Realm SW `Promise` 包装回主页面 `ctx` 再挂载 `.then`。
+- **`trusted-types/trusted-types-navigation.html?11-15`**：`4/5 -> 5/5 PASS`！
+- **`trusted-types/trusted-types-navigation.html?16-20`**：`3/5 -> 5/5 PASS`（`trusted-types-navigation` 已有 **4/8** 分片全绿：`?11-15`/`?16-20`/`?21-25`/`?36-40`；`?26-30` 达 `4/5`）！
+- **`service-workers/service-worker/ServiceWorkerGlobalScope/registration-attribute.https.html`**：`0/2 -> 1/2`（子测 1 **PASS**）！
+- `test/stats.db`：`wpt-tier1` **`1,818 / 1,938 (93.81%)`** | 子测试 **`8,699 / 9,136` (+5, 95.22%)** | `trusted-types` **`201 / 213 (94.37%, 2,298/2,333 = 98.50%)`** | `service-workers` **`139 / 193 (567/748 = 75.80%)`**。
+
 ### Phase 3186–3187 (2026-12-28) — 🏆 **历史里程碑！`wpt-tier1` 子测试突破 `95.0%` (`8,694/9,136 = 95.16%`)！`trusted-types-navigation` 爆发 `3/36 -> 19/36` (+16)！**
 - `src/js/impl/trusted_types_impl.cp`：per-iframe `created_policy_names` 在 `qjs_tt_configure_iframe_csp` 时清空，并在 `qjs_tt_factory_create_policy` 中按 iframe 作用域校验 `"default"` 重复策略（替换旧 `factory.default_policy`）。
 - `src/js/impl/html_image_iframe_impl.cp`：移除 `_ttCspConfigured` 短路标志，确保同一 iframe/popup 导航到新文档时重新调用 `__capsurf_configure_iframe_tt_csp` 重置策略命名空间。

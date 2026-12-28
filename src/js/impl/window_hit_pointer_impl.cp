@@ -3525,21 +3525,41 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
                 JS_FreeValue(ctx, hdrs_v);
                 JS_FreeValue(ctx, cid_v);
                 if (!jsIsException(sw_prom) && whpIsObj(sw_prom)) {
-                    const then_fn = unsafe { JS_GetPropertyStr(ctx, sw_prom, "then") };
+                    // Wrap cross-realm SW Promise into caller realm so C callbacks get main ctx.
+                    let local_prom = JS_DupValue(ctx, sw_prom);
+                    const p_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Promise") };
+                    if (whpIsObj(p_ctor) || JS_IsFunction(ctx, p_ctor)) {
+                        const p_res = unsafe { JS_GetPropertyStr(ctx, p_ctor, "resolve") };
+                        if (JS_IsFunction(ctx, p_res)) {
+                            const pr_args: [1]JSValue = [ sw_prom ];
+                            const wrapped = unsafe { JS_Call(ctx, p_res, p_ctor, 1, @ptrCast(&pr_args[0])) };
+                            if (!jsIsException(wrapped) && whpIsObj(wrapped)) {
+                                JS_FreeValue(ctx, local_prom);
+                                local_prom = wrapped;
+                            } else {
+                                if (jsIsException(wrapped)) whpClearExc(ctx) else JS_FreeValue(ctx, wrapped);
+                            }
+                        }
+                        JS_FreeValue(ctx, p_res);
+                    }
+                    JS_FreeValue(ctx, p_ctor);
+                    const then_fn = unsafe { JS_GetPropertyStr(ctx, local_prom, "then") };
                     if (JS_IsFunction(ctx, then_fn)) {
                         let fdata: [3]JSValue = [ wstate, ws, href_v ];
                         const ok_cb = unsafe { JS_NewCFunctionData2(ctx, whpWorkerSwFetchThen, "", 1, 0, 3, @ptrCast(&fdata[0])) };
                         const err_cb = unsafe { JS_NewCFunctionData2(ctx, whpWorkerSwFetchFallback, "", 0, 0, 3, @ptrCast(&fdata[0])) };
                         const thargs: [2]JSValue = [ ok_cb, err_cb ];
-                        const tr = unsafe { JS_Call(ctx, then_fn, sw_prom, 2, @ptrCast(&thargs[0])) };
+                        const tr = unsafe { JS_Call(ctx, then_fn, local_prom, 2, @ptrCast(&thargs[0])) };
                         if (jsIsException(tr)) whpClearExc(ctx) else JS_FreeValue(ctx, tr);
                         JS_FreeValue(ctx, ok_cb);
                         JS_FreeValue(ctx, err_cb);
                         JS_FreeValue(ctx, then_fn);
+                        JS_FreeValue(ctx, local_prom);
                         JS_FreeValue(ctx, sw_prom);
                         return jsUndefined();
                     }
                     JS_FreeValue(ctx, then_fn);
+                    JS_FreeValue(ctx, local_prom);
                 } else if (jsIsException(sw_prom)) {
                     whpClearExc(ctx);
                 }

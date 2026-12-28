@@ -5145,15 +5145,21 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        _swObjCache[info.wid] = sw;\n" ++
     "        return sw;\n" ++
     "      }\n" ++
+    "      var _swStateRank = { parsed: 0, installing: 1, installed: 2, activating: 3, activated: 4, redundant: 5 };\n" ++
     "      g.__capsurf_sw_notify_statechange = function(targetWid, newState) {\n" ++
     "        var tw = Number(targetWid) || 0;\n" ++
     "        var ns = String(newState || '');\n" ++
     "        if (tw <= 0 || !ns) return;\n" ++
     "        var sw = (tw === _workerId) ? _activeSw : _swObjCache[tw];\n" ++
+    "        if (!sw) {\n" ++
+    "          if (tw === _workerId) _swState = ns;\n" ++
+    "          return;\n" ++
+    "        }\n" ++
+    "        var curRank = (_swStateRank[sw._sw_last_state] !== undefined) ? _swStateRank[sw._sw_last_state] : -1;\n" ++
+    "        var nextRank = (_swStateRank[ns] !== undefined) ? _swStateRank[ns] : -1;\n" ++
+    "        if (nextRank >= 0 && curRank >= nextRank) return;\n" ++
     "        if (tw === _workerId) _swState = ns;\n" ++
-    "        if (!sw) return;\n" ++
     "        sw.state = ns;\n" ++
-    "        if (sw._sw_last_state === ns) return;\n" ++
     "        sw._sw_last_state = ns;\n" ++
     "        var ev = (typeof Event === 'function') ? new Event('statechange') : { type: 'statechange' };\n" ++
     "        if (typeof sw.dispatchEvent === 'function') {\n" ++
@@ -5907,21 +5913,25 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        if (_closing) return;\n" ++
     "        _swInstallDone = true;\n" ++
     "        if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'installed');\n" ++
+    "        if (typeof g.__capsurf_sw_notify_statechange === 'function') g.__capsurf_sw_notify_statechange(_workerId, 'installed');\n" ++
     "        if (waitForActive && !_skipWaitingRequested) {\n" ++
     "          _swState = 'installed';\n" ++
     "          return;\n" ++
     "        }\n" ++
+    "        if (_swState === 'activating' || _swState === 'activated') return;\n" ++
     "        if (_skipWaitingRequested && typeof g.__capsurf_sw_skip_waiting === 'function') {\n" ++
     "          g.__capsurf_sw_skip_waiting(_workerId, _swScope);\n" ++
     "        }\n" ++
     "        _swState = 'activating';\n" ++
     "        if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'activating');\n" ++
+    "        if (typeof g.__capsurf_sw_notify_statechange === 'function') g.__capsurf_sw_notify_statechange(_workerId, 'activating');\n" ++
     "        var ae = new ExtendableEvent('activate', { _trusted: true });\n" ++
     "        dispatchOnScope('activate', ae);\n" ++
     "        function _onActivateSettled() {\n" ++
     "          if (!_closing) {\n" ++
     "            _swState = 'activated';\n" ++
     "            if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'activated');\n" ++
+    "            if (typeof g.__capsurf_sw_notify_statechange === 'function') g.__capsurf_sw_notify_statechange(_workerId, 'activated');\n" ++
     "          }\n" ++
     "          _swActivatePromise = null;\n" ++
     "        }\n" ++
@@ -6817,13 +6827,13 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      var candWin = wins[wi].win;\n" ++
     "      if (!candWin || !candWin.navigator || candWin.navigator.serviceWorker !== navSwObj) continue;\n" ++
     "      var cid = String(candWin.__capsurf_sw_client_id || '');\n" ++
-    "      if (!cid) {\n" ++
-    "        var cUrl = String((candWin.location && candWin.location.href) || '').split('#')[0];\n" ++
+    "      if (!cid || !_earlyClientMsgs[cid] || _earlyClientMsgs[cid].length === 0) {\n" ++
+    "        var cUrl = String((candWin.location && candWin.location.href) || _entryUrl(wins[wi]) || '').split('#')[0];\n" ++
     "        var pks = Object.keys(_pendingResulting);\n" ++
     "        for (var pk = 0; pk < pks.length; pk++) {\n" ++
     "          var key = pks[pk];\n" ++
     "          var pu = String(_pendingResulting[key] || '').split('#')[0];\n" ++
-    "          if (pu && cUrl && pu === cUrl) {\n" ++
+    "          if (pu && cUrl && pu === cUrl && _earlyClientMsgs[key] && _earlyClientMsgs[key].length > 0) {\n" ++
     "            candWin.__capsurf_sw_client_id = key;\n" ++
     "            cid = key;\n" ++
     "            break;\n" ++
@@ -6831,6 +6841,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        }\n" ++
     "      }\n" ++
     "      if (!cid || !_earlyClientMsgs[cid] || _earlyClientMsgs[cid].length === 0) continue;\n" ++
+    "      delete _pendingResulting[cid];\n" ++
     "      var q = _earlyClientMsgs[cid];\n" ++
     "      delete _earlyClientMsgs[cid];\n" ++
     "      for (var qi = 0; qi < q.length; qi++) {\n" ++

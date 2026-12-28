@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3188–3190 (2026-12-28) — **🏆 `trusted-types` 破 `200` (`201/213 = 94.37%`)！`registration-attribute` `0/2 -> 1/2`**
+- `html_image_iframe_impl.cp` + `trusted_types_impl.cp`：`_ttCspConfigured` 守卫 + `_capsurf_resetForNewDocument` 复位 + `qjs_tt_configure_iframe_csp` 重置 `default_policy`，拿下 `?11-15` (`5/5 PASS`) 与 `?16-20` (`5/5 PASS`)，`?26-30` 达 `4/5`。
+- `session_hooks.cp`：单调状态序守卫 + 同步自通知修复 `registration-attribute` 子测 1（`skip-waiting` 1/1 & `update-not-allowed` 3/3 零回归）。
+- **`wpt-tier1` `1,818 / 1,938 (93.81%)`** | 子测试 **`8,699 / 9,136 (95.22%)`**。
+
 ### Phase 3186–3187 (2026-12-28) — **🏆 `wpt-tier1` 子测试突破 `95.0%`！`trusted-types-navigation` `3/36 -> 19/36` (+16)**
 - `trusted_types_impl.cp` + `html_image_iframe_impl.cp`：按 iframe 作用域校验 `"default"` 重复策略并在新文档导航时移除 `_ttCspConfigured` 短路以清空 `created_policy_names`。
 - **`?21-25` `5/5 PASS`**、**`?36-40` `1/1 PASS`**；**`wpt-tier1` `1,816 / 1,938 (93.70%)`** | 子测试 **`8,694 / 9,136 (95.16%)`** | **`trusted-types` `199/213 (2,294/2,333 = 98.33%)`**。
