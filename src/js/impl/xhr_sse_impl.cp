@@ -1009,6 +1009,75 @@ fn xhrEmitUpload(ctx: *JSContext, data: *XhrData, evt_type: []const u8, handler_
         return throwDOMException(ctx, "Failed to execute 'open' on 'XMLHttpRequest': Invalid URL.", "SyntaxError");
     }
 
+    if (argc >= 4) {
+        let username_s: []u8 = "";
+        let has_username = false;
+        let password_s: []u8 = "";
+        let has_password = false;
+        defer {
+            if (has_username) freeSlice(username_s);
+            if (has_password) freeSlice(password_s);
+        }
+
+        const u_arg = unsafe { argv[3] };
+        if (!jsIsUndefined(u_arg) && !jsIsNull(u_arg)) {
+            if (us := jsValToOwnedSlice(ctx, u_arg)) {
+                username_s = us;
+                has_username = true;
+            } else {
+                clearPendingException(ctx);
+            }
+        }
+        if (argc >= 5) {
+            const p_arg = unsafe { argv[4] };
+            if (!jsIsUndefined(p_arg) && !jsIsNull(p_arg)) {
+                if (ps := jsValToOwnedSlice(ctx, p_arg)) {
+                    password_s = ps;
+                    has_password = true;
+                } else {
+                    clearPendingException(ctx);
+                }
+            }
+        }
+
+        if ((has_username && username_s.len > 0) || (has_password && password_s.len > 0)) {
+            const global = JS_GetGlobalObject(ctx);
+            defer JS_FreeValue(ctx, global);
+            const url_ctor = unsafe { JS_GetPropertyStr(ctx, global, "URL") };
+            defer JS_FreeValue(ctx, url_ctor);
+            if (jsIsException(url_ctor)) {
+                clearPendingException(ctx);
+            } else if (!jsIsUndefined(url_ctor)) {
+                let u_args: [1]JSValue = [newJsStr(ctx, d.url)];
+                defer JS_FreeValue(ctx, u_args[0]);
+                const u_obj = unsafe { JS_CallConstructor(ctx, url_ctor, 1, @ptrCast(&u_args)) };
+                if (jsIsException(u_obj)) {
+                    clearPendingException(ctx);
+                } else {
+                    defer JS_FreeValue(ctx, u_obj);
+                    if (has_username) {
+                        const rc_u = unsafe { JS_SetPropertyStr(ctx, u_obj, "username", newJsStr(ctx, username_s)) };
+                        if (rc_u < 0) clearPendingException(ctx);
+                    }
+                    if (has_password) {
+                        const rc_p = unsafe { JS_SetPropertyStr(ctx, u_obj, "password", newJsStr(ctx, password_s)) };
+                        if (rc_p < 0) clearPendingException(ctx);
+                    }
+                    const href_val = unsafe { JS_GetPropertyStr(ctx, u_obj, "href") };
+                    defer JS_FreeValue(ctx, href_val);
+                    if (jsIsException(href_val)) {
+                        clearPendingException(ctx);
+                    } else if (href_s := jsValToOwnedSlice(ctx, href_val)) {
+                        freeSlice(d.url);
+                        d.url = href_s;
+                    } else {
+                        clearPendingException(ctx);
+                    }
+                }
+            }
+        }
+    }
+
     d.async_flag = if (argc >= 3 && !jsIsUndefined(unsafe { argv[2] })) jsToBool(ctx, unsafe { argv[2] }) else true;
     xhrClearTimeoutTimer(ctx, d);
     d.send_gen +%= 1;

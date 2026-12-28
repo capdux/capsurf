@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3134 (2026-12-28) — 🚀 **SW `redirected-response` `13 -> 21/26`（累计 `2 -> 21/26`, `+19`！）！`service-workers` 子测破 `500` (`505/724`)！**
+- `src/cdp/session_hooks.cp`：补全 `g.Response.redirect(url, status)`；`__capsurf_sw_dispatch_fetch_flat` 对 3xx 响应保留空 `resp.url`。
+- `src/js/impl/fetch_core_impl.cp`：`qjs_fetch_sw_on_resolve` 按 Fetch 规范补齐 `opaqueredirect`/`redirect_mode`（`error`/`manual`/`follow`）校验与多跳跟随（递增 `redirect_count`、清空 `st.sw_url`、保留 `st.redirected`）。
+- `src/js/impl/xhr_sse_impl.cp`：`qjs_xhr_open` 读取 `username`/`password` 参数并经 `URL` 编码写入 `d.url`。
+- **`service-workers/service-worker/redirected-response.https.html`**：`13/26 -> 21/26`（**+8** 子测，仅剩 5 项）！
+- 5/5 核心 SW 回归全绿（`fetch-request-css-base-url` **5/5**、`postmessage` **5/5**、`getregistrations` **6/6**、`detached-context` **4/4**、`update-not-allowed` **3/3**）。
+- `test/stats.db`：`wpt-tier1` **`1,777 / 1,936 (91.79%)`** | 子测试 **`8,523 / 9,109` (+8, 93.57%)** | `service-workers` **123/193 (63.73%, 505/724 = 69.75%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3133 (2026-12-28) — **SW `PerformanceNavigationTiming` 尺寸写入打通（`navigation-timing-sizes` 全 3 项突破首断言）+ `opaqueredirect` `Referrer-Policy` + `_pendingResulting` 匹配**
 - `src/js/impl/performance_impl.cp`：新增并注册 `global_obj.__capsurf_set_nav_sizes`（桥接 `setNavigationTimingSizesForWindow`）。
 - `src/js/impl/html_image_iframe_impl.cp`：`iiApplyLoadedIframeHtml` 调用 `__capsurf_set_nav_sizes` 写入 iframe `encodedBodySize`/`decodedBodySize`；`iiHandleIframeNavigation` 的 `opaqueredirect` 分支解析并透传 `activeReferrerPolicy`。

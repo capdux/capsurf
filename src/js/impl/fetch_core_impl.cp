@@ -2424,6 +2424,103 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                             if (sw_type_is_owned) fcFreeSlice(alloc, sw_type_owned);
                         }
                         const status_u16: u16 = if (status_num >= 0.0 && status_num <= 65535.0) @as(u16, @intFromFloat(status_num)) else 0;
+                        const redir_v = unsafe { JS_GetPropertyStr(ctx, res, "redirected") };
+                        const raw_resp_redir = jsToBool(ctx, redir_v);
+                        JS_FreeValue(ctx, redir_v);
+
+                        if (std.mem.eql(u8, sw_type_owned, "opaqueredirect") && !std.mem.eql(u8, st.redirect_mode, "manual")) {
+                            JS_FreeValue(ctx, body_v);
+                            JS_FreeValue(ctx, init_obj);
+                            fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: opaqueredirect response requires redirect mode 'manual'");
+                            return jsUndefined();
+                        }
+                        if (raw_resp_redir && !std.mem.eql(u8, st.redirect_mode, "follow")) {
+                            JS_FreeValue(ctx, body_v);
+                            JS_FreeValue(ctx, init_obj);
+                            fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: redirected response requires redirect mode 'follow'");
+                            return jsUndefined();
+                        }
+                        if (isRedirectStatus(status_u16) && std.mem.eql(u8, st.redirect_mode, "error")) {
+                            JS_FreeValue(ctx, body_v);
+                            JS_FreeValue(ctx, init_obj);
+                            fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: redirect mode is error");
+                            return jsUndefined();
+                        }
+                        if (isRedirectStatus(status_u16) && std.mem.eql(u8, st.redirect_mode, "follow")) {
+                            const rh_v = unsafe { JS_GetPropertyStr(ctx, res, "headers") };
+                            if (rh_v.tag == JS_TAG_OBJECT) {
+                                let redir_hdrs = ManagedVec<FetchHeaderEntry>.init(alloc);
+                                defer fcFreeHeaderEntries(alloc, &redir_hdrs);
+                                fcExtractHeadersFromJS(ctx, rh_v, alloc, &redir_hdrs);
+                                JS_FreeValue(ctx, rh_v);
+                                if (loc_hdr := fcFindHeader(redir_hdrs.items, "location")) {
+                                    if (loc_hdr.len > 0) {
+                                        if (st.redirect_count >= MAX_REDIRECT_COUNT) {
+                                            JS_FreeValue(ctx, body_v);
+                                            JS_FreeValue(ctx, init_obj);
+                                            fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: too many redirects");
+                                            return jsUndefined();
+                                        }
+                                        const next_url_opt = fcResolveUrl(ctx, loc_hdr, rurl_owned, alloc);
+                                        if (next_url_opt == null) {
+                                            JS_FreeValue(ctx, body_v);
+                                            JS_FreeValue(ctx, init_obj);
+                                            fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: invalid redirect Location");
+                                            return jsUndefined();
+                                        }
+                                        const next_url = next_url_opt.?;
+                                        if (!fcStartsWithIgnoreCase(next_url, "http://") && !fcStartsWithIgnoreCase(next_url, "https://")) {
+                                            fcFreeSlice(alloc, next_url);
+                                            JS_FreeValue(ctx, body_v);
+                                            JS_FreeValue(ctx, init_obj);
+                                            fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: invalid redirect scheme");
+                                            return jsUndefined();
+                                        }
+                                        st.redirect_count += 1;
+                                        if (shouldStripAuthorizationOnRedirect(st.url, next_url)) {
+                                            fcRemoveHeader(alloc, &st.headers_list, "authorization");
+                                        }
+                                        if (shouldStripReferrerOnRedirect(st.url, next_url)) {
+                                            fcRemoveHeader(alloc, &st.headers_list, "referer");
+                                        }
+                                        const next_m = computeNextMethod(status_u16, st.method);
+                                        if (shouldDiscardRequestBody(status_u16, st.method)) {
+                                            fcFreeSlice(alloc, st.body_bytes);
+                                            st.body_bytes = g_empty_u8[0..0];
+                                            fcFreeSlice(alloc, st.mime_type);
+                                            st.mime_type = g_empty_u8[0..0];
+                                            let hi: usize = 0;
+                                            while (hi < st.headers_list.items.len) {
+                                                if (isBodyRelatedHeader(st.headers_list.items[hi].name)) {
+                                                    fcFreeSlice(alloc, st.headers_list.items[hi].name);
+                                                    fcFreeSlice(alloc, st.headers_list.items[hi].value);
+                                                    * = st.headers_list.orderedRemove(hi);
+                                                } else {
+                                                    hi += 1;
+                                                }
+                                            }
+                                        }
+                                        const next_m_copy = fcAllocCopy(alloc, next_m);
+                                        fcFreeSlice(alloc, st.method);
+                                        st.method = next_m_copy;
+                                        fcFreeSlice(alloc, st.url);
+                                        st.url = next_url;
+                                        fcFreeSlice(alloc, st.sw_url);
+                                        st.sw_url = g_empty_u8[0..0];
+                                        st.redirected = true;
+                                        JS_FreeValue(ctx, body_v);
+                                        JS_FreeValue(ctx, init_obj);
+                                        if (!fcTryDispatchSwFetch(ctx, state_val, st, st.sw_wid, st.sw_ctrl_win)) {
+                                            fcDriveFetchStep(ctx, state_val, st, alloc);
+                                        }
+                                        return jsUndefined();
+                                    }
+                                }
+                            } else {
+                                JS_FreeValue(ctx, rh_v);
+                            }
+                        }
+
                         const is_sw_opaque_redirect = std.mem.eql(u8, sw_type_owned, "opaqueredirect") ||
                             (std.mem.eql(u8, st.redirect_mode, "manual") && isRedirectStatus(status_u16));
                         const final_is_cross = if (st.doc_origin.len == 0 || std.mem.eql(u8, st.doc_origin, "null")) true else isCrossOrigin(if (st.doc_url.len > 0) st.doc_url else st.doc_origin, eff_url);
@@ -2442,9 +2539,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                         else
                             "basic";
                         * = unsafe { JS_SetPropertyStr(ctx, init_obj, "type", jsNewString(ctx, eff_res_type)) };
-                        const redir_v = unsafe { JS_GetPropertyStr(ctx, res, "redirected") };
-                        const resp_redir = if (is_sw_opaque_redirect) false else jsToBool(ctx, redir_v);
-                        JS_FreeValue(ctx, redir_v);
+                        const resp_redir = if (is_sw_opaque_redirect) false else (raw_resp_redir || st.redirected);
                         * = unsafe { JS_SetPropertyStr(ctx, init_obj, "redirected", jsBool(resp_redir)) };
                         let sw_has_content_type = false;
                         if (is_sw_opaque_redirect) {

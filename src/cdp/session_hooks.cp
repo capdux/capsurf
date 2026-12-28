@@ -5601,6 +5601,20 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          var r = new g.Response(null, { status: 0, _allowAnyStatus: true });\n" ++
     "          r.type = 'error'; r.ok = false; return r;\n" ++
     "        };\n" ++
+    "        g.Response.redirect = function(url, status) {\n" ++
+    "          var st = (status === undefined) ? 302 : Number(status);\n" ++
+    "          if (st !== 301 && st !== 302 && st !== 303 && st !== 307 && st !== 308) {\n" ++
+    "            throw new RangeError('Failed to execute \\'redirect\\' on \\'Response\\': Invalid status code');\n" ++
+    "          }\n" ++
+    "          var base = (g.location && g.location.href) ? String(g.location.href) : undefined;\n" ++
+    "          var resolved;\n" ++
+    "          try {\n" ++
+    "            resolved = (base !== undefined) ? new URL(String(url), base).href : new URL(String(url)).href;\n" ++
+    "          } catch (e) {\n" ++
+    "            throw new TypeError('Failed to execute \\'redirect\\' on \\'Response\\': Invalid URL');\n" ++
+    "          }\n" ++
+    "          return new g.Response(null, { status: st, headers: { location: resolved }, _allowAnyStatus: true });\n" ++
+    "        };\n" ++
     "      }\n" ++
     "    }\n" ++
     "  };\n" ++
@@ -5699,7 +5713,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      var st = (resp.status !== undefined) ? Number(resp.status) : 200;\n" ++
     "      var stxt = (resp.statusText !== undefined) ? String(resp.statusText) : '';\n" ++
     "      var rurl = (resp.url !== undefined && resp.url !== null) ? String(resp.url) : '';\n" ++
-    "      if (!rurl && reqObj) {\n" ++
+    "      var isRedirSt = (st === 301 || st === 302 || st === 303 || st === 307 || st === 308);\n" ++
+    "      if (!rurl && !isRedirSt && reqObj) {\n" ++
     "        rurl = (typeof reqObj === 'object') ? ((reqObj.url !== undefined && reqObj.url !== null) ? String(reqObj.url) : '') : String(reqObj);\n" ++
     "      }\n" ++
     "      var rtype = (resp.type !== undefined) ? String(resp.type) : '';\n" ++

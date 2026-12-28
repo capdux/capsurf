@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3134 (2026-12-28) — **SW `redirected-response` `21/26 (+8)`，SW 子测破 `500` (`505/724`)**
+- `session_hooks.cp` + `fetch_core_impl.cp` 补齐 `g.Response.redirect` 与 SW 重定向模式校验/多跳跟随，`redirected-response.https.html` 累计 **`2/26 -> 21/26 (+19)`**；`xhr_sse_impl.cp` `qjs_xhr_open` 支持 `username`/`password`。
+- `wpt-tier1` 子测试 **`8,523 / 9,109 (93.57%)`**，`service-workers` 子测试 **`505 / 724 (69.75%)`**。
+
 ### Phase 3133 (2026-12-28) — **SW `PerformanceNavigationTiming` 尺寸写入打通 + `opaqueredirect` `Referrer-Policy` + `_pendingResulting` 匹配**
 - 新增 `__capsurf_set_nav_sizes` 桥接并在 iframe 加载提交处写入尺寸，使 `navigation-timing-sizes` 全 3 项越过 `0` 尺寸断言；`fetch_core_impl.cp` `iframe` 分支透传 `st.body_size`；`session_hooks.cp` 补齐 `_pendingResulting[clientId]` 匹配与 `_swApplyReferrerPolicy`。
 - 4/4 核心 SW/RT 回归全绿。
