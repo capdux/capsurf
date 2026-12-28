@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3225–3226 (2026-12-28) — **`redirected-response` `21/26 -> 22/26` (+1) & `document.write` 隐式 `open` 修复**
+- `session_hooks.cp`：worker `URL.href` 保留 `rawQ`/`rawH`（**`redirected-response.https.html` `21/26 -> 22/26`**）。
+- `index_doc_ext_impl.cp`：隐式 `open()` 后置 `_reopened = true`（修复 `custom-element-reaction-queue.html` #1/#5 `"not an object"`）。
+- `wpt_native_runner.cp` + `performance_impl.cp` + `fetch_core_impl.cp`：补 `content-type.py` mock 与 `cap:mime` `contentType` 贯通；`session.cp` + `session_hooks.cp`：内联 module SW wid/integrity 透传。
+- **`wpt-tier1` `1,845 / 1,939 (95.15%)`** | 子测试 **`8,788 / 9,138 (96.17%)`**。
+
 ### Phase 3223 (2026-12-28) — **🏆 `wpt-tier1` 正式突破 `95.0%` (`1,845/1,939 = 95.15%`)！`navigation-api` 三连杀**
 - `web_apis_misc_impl.cp`：落地轻量级 Joint Session History，一次拿下 **`dispose-for-navigation-in-child` `1/1`**、**`sandboxing-back-parent` `1/1`**、**`sandboxing-back-sibling` `1/1`**（**`navigation-api` `425/443 = 95.94%`**）。
 - `session.cp`：`sessionModuleLoader` 接入 `tryFetchModuleViaServiceWorker`。

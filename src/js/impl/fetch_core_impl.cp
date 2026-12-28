@@ -50,7 +50,7 @@ import {
     responseGetClassId,
     rrRequestHasBodyStream,
 } from "./request_response_impl.cp";
-import { perfMonotonicNs, recordResourceTiming, recordResourceTimingTao, recordResourceTimingForWindow, recordResourceTimingForWindowFull } from "./performance_impl.cp";
+import { perfMonotonicNs, recordResourceTiming, recordResourceTimingTao, recordResourceTimingForWindow, recordResourceTimingForWindowFull, recordResourceTimingForWindowWithContentType } from "./performance_impl.cp";
 import { privateNetworkRefusal } from "../../net/private_network.cp";
 import {
     JSRuntime,
@@ -153,6 +153,7 @@ pub struct FetchAsyncState {
     cache_mode: []u8,
     body_bytes: []u8,
     mime_type: []u8,
+    response_content_type: []u8,
     headers_list: ManagedVec<FetchHeaderEntry>,
     visited_urls: ManagedVec<[]u8>,
     redirect_count: usize,
@@ -206,6 +207,7 @@ pub struct FetchAsyncState {
         if (st.cache_mode.len > 0) alloc.free(st.cache_mode);
         if (st.body_bytes.len > 0) alloc.free(st.body_bytes);
         if (st.mime_type.len > 0) alloc.free(st.mime_type);
+        if (st.response_content_type.len > 0) alloc.free(st.response_content_type);
         if (st.initiator_type.len > 0) alloc.free(st.initiator_type);
     }
     fcFreeHeaderEntries(alloc, &st.headers_list);
@@ -1512,7 +1514,7 @@ fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
     }
     if (!st.is_navigation && !st.from_cache) {
         const init_type = if (st.initiator_type.len > 0) st.initiator_type else "fetch";
-        recordResourceTimingForWindowFull(ctx, st.sw_ctrl_win, st.url, init_type, st.start_mono_ns, st.tao_allowed, st.body_size, next_hop_proto);
+        recordResourceTimingForWindowWithContentType(ctx, st.sw_ctrl_win, st.url, init_type, st.start_mono_ns, st.tao_allowed, st.body_size, next_hop_proto, st.response_content_type);
     } else if (std.mem.eql(u8, st.initiator_type, "iframe") || std.mem.eql(u8, st.initiator_type, "document")) {
         if (st.url.len > 0 && !std.ascii.startsWithIgnoreCase(st.url, "about:") && !std.ascii.startsWithIgnoreCase(st.url, "data:")) {
             recordResourceTimingForWindowFull(ctx, st.sw_ctrl_win, st.url, "iframe", st.start_mono_ns, st.tao_allowed, st.body_size, next_hop_proto);
@@ -2254,6 +2256,10 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                 const eff_creds_resp = std.mem.eql(u8, st.credentials, "include");
                 const filtered_hdrs_obj = fcBuildFilteredResponseHeadersObj(ctx, resp_hdrs.items, hdr_res_type, eff_creds_resp);
                 const resp = fcMakeFetchedResponse(ctx, body_js, status_i, st_text, final_url, res_type, resp_redirected, filtered_hdrs_obj);
+                if (rct := fcFindHeader(resp_hdrs.items, "content-type")) {
+                    if (st.response_content_type.len > 0) fcFreeSlice(alloc, st.response_content_type);
+                    st.response_content_type = fcAllocCopy(alloc, rct);
+                }
                 JS_FreeValue(ctx, filtered_hdrs_obj);
                 JS_FreeValue(ctx, body_js);
                 fcFreeHeaderEntries(alloc, &resp_hdrs);
@@ -3065,6 +3071,7 @@ fn fcExecuteHttpFetch(
         cache_mode: fcAllocCopy(alloc, cache_mode),
         body_bytes: fcAllocCopy(alloc, initial_body),
         mime_type: fcAllocCopy(alloc, initial_mime),
+        response_content_type: g_empty_u8[0..0],
         headers_list: cloned_headers,
         visited_urls: ManagedVec<[]u8>.init(alloc),
         redirect_count: 0,

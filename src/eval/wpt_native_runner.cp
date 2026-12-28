@@ -14210,6 +14210,53 @@ fn wptDispatchRawHttpRequest(
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "MAYBE NOT");
     }
+    if (std.mem.endsWith(u8, path_no_q, "/fetch/content-type/resources/content-type.py")) {
+        let ct_hdr = OwnedBytes.init(alloc);
+        defer ct_hdr.deinit();
+        let ct_joined = OwnedBytes.init(alloc);
+        defer ct_joined.deinit();
+        const is_single = wptHasQueryFlag(query, "single_header");
+        let ct_first = true;
+        let q_it = std.mem.splitScalar(u8, query, '&');
+        while (part := q_it.next()) {
+            if (std.mem.startsWith(u8, part, "value=")) {
+                const raw_v = part[6..];
+                let dec_v = OwnedBytes.init(alloc);
+                defer dec_v.deinit();
+                let vi: usize = 0;
+                while (vi < raw_v.len) {
+                    if (raw_v[vi] == '%' && vi + 2 < raw_v.len) {
+                        const hi = std.fmt.charToDigit(raw_v[vi + 1], 16) catch 255;
+                        const lo = std.fmt.charToDigit(raw_v[vi + 2], 16) catch 255;
+                        if (hi < 16 && lo < 16) {
+                            dec_v.appendByte(@as(u8, (hi << 4) | lo)) catch {};
+                            vi += 3;
+                            continue;
+                        }
+                    }
+                    dec_v.appendByte(raw_v[vi]) catch {};
+                    vi += 1;
+                }
+                if (is_single) {
+                    if (!ct_first) ct_joined.appendSlice(", ") catch {};
+                    ct_joined.appendSlice(dec_v.items) catch {};
+                    ct_first = false;
+                } else {
+                    if (!ct_first) ct_joined.appendSlice(", ") catch {};
+                    ct_joined.appendSlice(dec_v.items) catch {};
+                    ct_first = false;
+                }
+            }
+        }
+        wptAppendJsonHdr(alloc, &ct_hdr, "x-content-type-options", "nosniff");
+        if (ct_joined.items.len > 0) {
+            wptAppendJsonHdr(alloc, &ct_hdr, "content-type", ct_joined.items);
+        }
+        const ct_body_opt = wptQueryParamAlloc(alloc, query, "content");
+        defer if (ct_body_opt != null) unsafe { alloc.free(ct_body_opt.?); }
+        const ct_body: []const u8 = if (ct_body_opt != null) ct_body_opt.? else "<b>hi</b>\n";
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, ct_hdr.items, ct_body);
+    }
     if (rel.len == 0 || wptEndsWithIgnoreCase(rel, ".py")) return jsNull();
     if (wptIsTestDriverVendorPath(rel)) {
         let vendor_hdr = OwnedBytes.init(alloc);
@@ -16606,7 +16653,9 @@ fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document, initial
                         }
                     }
                 }
-                recordResourceTimingWithBlocking(ctx, target_url, init_type_opt.?, is_render_blocking);
+                if (!wptPerfHasResourceEntry(ctx, target_url)) {
+                    recordResourceTimingWithBlocking(ctx, target_url, init_type_opt.?, is_render_blocking);
+                }
                 if (is_stylesheet) {
                     if (wptLoadFixtureUrlIntoOwned(target_url, &css_buf)) {
                         wptScanCssSubresources(ctx, css_buf.items, target_url, 0);

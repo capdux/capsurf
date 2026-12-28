@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3225–3226 (2026-12-28) — **`redirected-response.https.html` `21/26 -> 22/26` (+1) & `contentType` 贯通 `cap:mime`**
+- `src/cdp/session_hooks.cp`：修复 worker `URL` 构造器使用 `this.search + this.hash` 丢失尾随 `?`/`#` 的 Bug（改用 `rawQ`/`rawH`），拿下 **`redirected-response.https.html` `21/26 -> 22/26`**（子测 #5 `simple.txt?` 转绿）。
+- `src/js/impl/index_doc_ext_impl.cp`：`qjs_de_doc_write_impl` 隐式 `open()` 清空 `body` 后置 `_reopened = true`，消除 **`custom-element-reaction-queue.html`** 子测 #1/#5 的 `"not an object"` 错误（合流至 `Illegal invocation` 聚类）。
+- `src/eval/wpt_native_runner.cp` + `src/js/impl/performance_impl.cp` + `src/js/impl/fetch_core_impl.cp`：新增 `/fetch/content-type/resources/content-type.py` mock、`wptRecordParserResourceTimings` `<link>` 防重守卫，并复用 `cap:mime` 贯通响应 `Content-Type` 至 `PerformanceResourceTiming.contentType` 与 `toJSON`。
+- `src/cdp/session_hooks.cp` + `src/cdp/session.cp`：内联 `<script type="module">` 透传 `__capsurf_active_mod_sw_wid` / `__capsurf_active_mod_client_id` 与 `__capsurf_importmap_integrity`。
+- `test/stats.db`：`wpt-tier1` **`1,845 / 1,939 (95.15%)`** | 子测试 **`8,788 / 9,138` (+1, 96.17%)**！
+
 ### Phase 3223 (2026-12-28) — 🏆 **`navigation-api` 联合会话历史三连杀 + `trusted-types` 收割！`wpt-tier1` 突破 `95.0%` (`1,845/1,939 = 95.15%`)！**
 - `src/js/impl/web_apis_misc_impl.cp`：在 `top_g.__capsurf_joint_history` 实现轻量级联合会话历史（`navRecordJointPush` 接入 3 处 `push` 路径；`qjs_nav_traverse_task_cb` 接入跨帧 sandbox `SecurityError` 预检与 `__nav_index` 同步）。
 - `src/cdp/session.cp`：`sessionModuleLoader` 新增 `tryFetchModuleViaServiceWorker`，HTTP(S) 模块加载经 `__capsurf_sw_host_fetch` 同步泵送微任务拦截。

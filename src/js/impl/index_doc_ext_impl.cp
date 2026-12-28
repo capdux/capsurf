@@ -3708,6 +3708,7 @@ fn deInsertParsedNode(ctx: *JSContext, parent: JSValue, before: JSValue, node: J
                             }
                         }
                         JS_FreeValue(ctx, body_rm);
+                        * = JS_SetPropertyStr(ctx, this_val, "_reopened", jsBool(true));
                     }
                     let in_reopen_head = deHasTruthyProp(ctx, this_val, "_reopened") &&
                         deIsObj(head) && deIsObj(body) &&

@@ -1814,14 +1814,27 @@ fn tryFetchModuleViaServiceWorker(
     defer JS_FreeValue(ctx, g_obj);
 
     let sw_wid: i32 = 0;
-    const cwid_v = JS_GetPropertyStr(ctx, g_obj, "__capsurf_sw_controller_wid");
-    if (!jsIsException(cwid_v)) {
-        if (cwid_v.tag != JS_TAG_UNDEFINED && !jsIsNull(cwid_v)) {
-            * = JS_ToInt32(ctx, &sw_wid, cwid_v);
+    let use_active_mod_cid = false;
+    const amwid_v = JS_GetPropertyStr(ctx, g_obj, "__capsurf_active_mod_sw_wid");
+    if (!jsIsException(amwid_v)) {
+        if (amwid_v.tag != JS_TAG_UNDEFINED && !jsIsNull(amwid_v)) {
+            * = JS_ToInt32(ctx, &sw_wid, amwid_v);
+            if (sw_wid > 0) use_active_mod_cid = true;
         }
-        JS_FreeValue(ctx, cwid_v);
+        JS_FreeValue(ctx, amwid_v);
     } else {
         JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    if (sw_wid <= 0) {
+        const cwid_v = JS_GetPropertyStr(ctx, g_obj, "__capsurf_sw_controller_wid");
+        if (!jsIsException(cwid_v)) {
+            if (cwid_v.tag != JS_TAG_UNDEFINED && !jsIsNull(cwid_v)) {
+                * = JS_ToInt32(ctx, &sw_wid, cwid_v);
+            }
+            JS_FreeValue(ctx, cwid_v);
+        } else {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
     }
     if (sw_wid <= 0) {
         const find_fn = JS_GetPropertyStr(ctx, g_obj, "__capsurf_sw_find_controller_for_url");
@@ -1854,7 +1867,7 @@ fn tryFetchModuleViaServiceWorker(
     defer JS_FreeValue(ctx, sw_fn);
     if (!JS_IsFunction(ctx, sw_fn)) return null;
 
-    let cid_v = JS_GetPropertyStr(ctx, g_obj, "__capsurf_sw_client_id");
+    let cid_v = if (use_active_mod_cid) JS_GetPropertyStr(ctx, g_obj, "__capsurf_active_mod_client_id") else JS_GetPropertyStr(ctx, g_obj, "__capsurf_sw_client_id");
     if (jsIsException(cid_v)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
         cid_v = jsNewString(ctx, "");
@@ -1887,6 +1900,27 @@ fn tryFetchModuleViaServiceWorker(
             JS_FreeValue(ctx, JS_GetException(ctx));
         }
         if (!jsIsException(pins_obj)) JS_FreeValue(ctx, pins_obj);
+    }
+    if (integrity.len == 0) {
+        const imp_obj = JS_GetPropertyStr(ctx, g_obj, "__capsurf_importmap_integrity");
+        if (!jsIsException(imp_obj) && imp_obj.tag == JS_TAG_OBJECT && !jsIsNull(imp_obj)) {
+            let ikey_buf: [1024]u8 = [0; 1024];
+            const iklen = @min(full_url.len, ikey_buf.len - 1);
+            @memcpy(ikey_buf[0..iklen], full_url[0..iklen]);
+            ikey_buf[iklen] = 0;
+            const ipv = JS_GetPropertyStr(ctx, imp_obj, unsafe { @ptrCast(&ikey_buf[0]) });
+            if (!jsIsException(ipv) && ipv.tag == JS_TAG_STRING) {
+                let iplen: usize = 0;
+                pin_cstr = JS_ToCStringLen2(ctx, &iplen, ipv, 0);
+                if (pin_cstr != null) integrity = unsafe { pin_cstr.?[0..iplen] };
+            } else if (jsIsException(ipv)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+            JS_FreeValue(ctx, ipv);
+        } else if (jsIsException(imp_obj)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+        if (!jsIsException(imp_obj)) JS_FreeValue(ctx, imp_obj);
     }
 
     const opts_obj = JS_NewObject(ctx);

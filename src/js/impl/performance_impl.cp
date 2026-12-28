@@ -6,6 +6,7 @@
 
 import { osMonotonicNs } from "cap:perf";
 import { ManagedVec } from "cap:col";
+import { extractFromCombinedHeader, isJavascript, isJson, isXml, isHtml, isCss, isFont, isImage, isAudioOrVideo, isWebAssembly, isTextMime } from "cap:mime";
 import { getHostMilliTimestamp } from "../../eval/host_clock.cp";
 import {
     JSRuntime,
@@ -127,6 +128,7 @@ struct PerfEntryData {
     initiator_type: []u8,
     initiator_url: []u8,
     next_hop_protocol: []u8,
+    content_type: []u8,
     worker_start: f64,
     redirect_start: f64,
     redirect_end: f64,
@@ -383,6 +385,7 @@ fn allocPerfEntryData(): (*PerfEntryData)? {
         initiator_type: emptyU8Slice(),
         initiator_url: emptyU8Slice(),
         next_hop_protocol: emptyU8Slice(),
+        content_type: emptyU8Slice(),
         worker_start: 0.0,
         redirect_start: 0.0,
         redirect_end: 0.0,
@@ -432,6 +435,7 @@ fn getEntryOpaqueAny(val: JSValue): *!? {
         freeBytesC(data.initiator_type);
         freeBytesC(data.initiator_url);
         freeBytesC(data.next_hop_protocol);
+        freeBytesC(data.content_type);
         freeBytesC(data.nav_type);
         if (!jsIsUndefined(data.detail)) {
             JS_FreeValueRT(rt, data.detail);
@@ -1074,7 +1078,54 @@ pub fn recordResourceTimingForWindowFull(
         }
     }
     const pdata = pdata_opt ?? getGlobalPerfData(ctx) ?? return;
-    recordResourceTimingIntoPerfWithOwner(ctx, pdata, owner_win, name, initiator_type, false, start_mono_ns, body_size, tao_allowed, next_hop_protocol);
+    recordResourceTimingIntoPerfWithOwner(ctx, pdata, owner_win, name, initiator_type, false, start_mono_ns, body_size, tao_allowed, next_hop_protocol, "");
+}
+
+pub fn recordResourceTimingForWindowWithContentType(
+    ctx: *JSContext,
+    owner_win: JSValue,
+    name: []const u8,
+    initiator_type: []const u8,
+    start_mono_ns: u64,
+    tao_allowed: bool,
+    body_size: usize,
+    next_hop_protocol: []const u8,
+    content_type: []const u8,
+) {
+    if (name.len == 0) return;
+    let pdata_opt: (*PerfData)? = null;
+    if (owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) {
+        const perf_val = unsafe { JS_GetPropertyStr(ctx, owner_win, "performance") };
+        if (jsIsException(perf_val)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            if (perf_val.tag == JS_TAG_OBJECT && !jsIsNull(perf_val)) {
+                pdata_opt = getPerfPtr(ctx, perf_val);
+            }
+            JS_FreeValue(ctx, perf_val);
+        }
+    }
+    const pdata = pdata_opt ?? getGlobalPerfData(ctx) ?? return;
+    recordResourceTimingIntoPerfWithOwner(ctx, pdata, owner_win, name, initiator_type, false, start_mono_ns, body_size, tao_allowed, next_hop_protocol, content_type);
+}
+
+fn minimizeResourceContentType(raw_ct: []const u8, out_buf: []u8): []const u8 {
+    if (raw_ct.len == 0) return "";
+    let mime_opt = extractFromCombinedHeader(std.heap.c_allocator, raw_ct);
+    if (mime_opt == null) return "";
+    defer mime_opt.?.deinit();
+    const ess = mime_opt.?.essence_buf.items;
+    if (ess.len == 0) return "";
+    if (isJavascript(ess)) return "text/javascript";
+    if (isJson(ess)) return "application/json";
+    if (std.mem.eql(u8, ess, "image/svg+xml")) return "image/svg+xml";
+    if (isXml(ess)) return "application/xml";
+    if (isHtml(ess) || isCss(ess) || isFont(ess) || isImage(ess) || isAudioOrVideo(ess) || isWebAssembly(ess) || isTextMime(ess)) {
+        const n = @min(ess.len, out_buf.len);
+        @memcpy(out_buf[0..n], ess[0..n]);
+        return out_buf[0..n];
+    }
+    return "";
 }
 
 pub fn recordResourceTimingWithBlocking(ctx: *JSContext, name: []const u8, initiator_type: []const u8, render_blocking: bool) {
@@ -1268,6 +1319,7 @@ fn recordResourceTimingIntoPerf(
         body_size,
         tao_allowed,
         next_hop_protocol,
+        "",
     );
 }
 
@@ -1282,6 +1334,7 @@ fn recordResourceTimingIntoPerfWithOwner(
     body_size: usize,
     tao_allowed: bool,
     next_hop_protocol: []const u8,
+    content_type: []const u8,
 ) {
     const data = allocPerfEntryData() ?? return;
     const obj = JS_NewObjectClass(ctx, g_perf_resource_class_id);
@@ -1290,6 +1343,7 @@ fn recordResourceTimingIntoPerfWithOwner(
         freeBytesC(data.entry_type);
         freeBytesC(data.initiator_type);
         freeBytesC(data.initiator_url);
+        freeBytesC(data.content_type);
         unsafe { std.heap.c_allocator.destroy(data); }
         return;
     }
@@ -1313,6 +1367,13 @@ fn recordResourceTimingIntoPerfWithOwner(
     if (same_origin || tao_allowed) {
         if (next_hop_protocol.len > 0) {
             data.next_hop_protocol = dupeBytesC(next_hop_protocol);
+        }
+        if (content_type.len > 0) {
+            let min_buf: [256]u8 = undefined;
+            const min_ct = minimizeResourceContentType(content_type, &min_buf);
+            if (min_ct.len > 0) {
+                data.content_type = dupeBytesC(min_ct);
+            }
         }
         data.domain_lookup_start = start_ms;
         data.domain_lookup_end = start_ms;
@@ -1652,7 +1713,7 @@ fn syncNavTimingWorkerStart(ctx: *JSContext, this_val: JSValue, d: *PerfEntryDat
 }
 @c fn qjs_perf_res_get_content_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    if (getResourcePtr(ctx, this_val) != null) return jsNewString(ctx, "");
+    if (d := getResourcePtr(ctx, this_val)) return jsNewString(ctx, d.content_type);
     return jsException();
 }
 @c fn qjs_perf_res_get_server_timing(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1692,7 +1753,7 @@ fn syncNavTimingWorkerStart(ctx: *JSContext, this_val: JSValue, d: *PerfEntryDat
             * = JS_SetPropertyStr(ctx, obj, "encodedBodySize", jsFloat(d.encoded_body_size));
             * = JS_SetPropertyStr(ctx, obj, "decodedBodySize", jsFloat(d.decoded_body_size));
             * = JS_SetPropertyStr(ctx, obj, "responseStatus", jsInt(0));
-            * = JS_SetPropertyStr(ctx, obj, "contentType", jsNewString(ctx, ""));
+            * = JS_SetPropertyStr(ctx, obj, "contentType", jsNewString(ctx, d.content_type));
             * = JS_SetPropertyStr(ctx, obj, "initiatorUrl", jsNewString(ctx, d.initiator_url));
             * = JS_SetPropertyStr(ctx, obj, "serverTiming", JS_NewArray(ctx));
         }

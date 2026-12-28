@@ -3055,8 +3055,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.protocol = m[1].toLowerCase() + ':';\n" ++
     "    var rest = m[2];\n" ++
     "    this.host = ''; this.hostname = ''; this.port = ''; this.username = ''; this.password = ''; this.pathname = rest; this.search = ''; this.hash = ''; this.origin = 'null';\n" ++
-    "    var hi = rest.indexOf('#'); if (hi !== -1) { var h = rest.slice(hi); this.hash = h.length > 1 ? h : ''; rest = rest.slice(0, hi); }\n" ++
-    "    var si = rest.indexOf('?'); if (si !== -1) { var q = rest.slice(si); this.search = q.length > 1 ? q : ''; rest = rest.slice(0, si); }\n" ++
+    "    var rawH = ''; var hi = rest.indexOf('#'); if (hi !== -1) { rawH = rest.slice(hi); this.hash = rawH.length > 1 ? rawH : ''; rest = rest.slice(0, hi); }\n" ++
+    "    var rawQ = ''; var si = rest.indexOf('?'); if (si !== -1) { rawQ = rest.slice(si); this.search = rawQ.length > 1 ? rawQ : ''; rest = rest.slice(0, si); }\n" ++
     "    if (this.protocol === 'http:' || this.protocol === 'https:') {\n" ++
     "      if (rest.startsWith('//')) {\n" ++
     "        var r2 = rest.slice(2); var sl = r2.indexOf('/');\n" ++
@@ -3067,7 +3067,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        var ci = this.host.lastIndexOf(':');\n" ++
     "        if (ci !== -1) { this.hostname = this.host.slice(0, ci); this.port = this.host.slice(ci + 1); } else { this.hostname = this.host; }\n" ++
     "        this.origin = this.protocol + '//' + this.host;\n" ++
-    "        this.href = this.protocol + '//' + (ui ? ui + '@' : '') + this.host + this.pathname + this.search + this.hash;\n" ++
+    "        this.href = this.protocol + '//' + (ui ? ui + '@' : '') + this.host + this.pathname + rawQ + rawH;\n" ++
     "      }\n" ++
     "    } else if (this.protocol === 'blob:') {\n" ++
     "      var bm2 = rest.match(/^(https?:\\/\\/[^\\/]+)/i);\n" ++
@@ -10333,8 +10333,26 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "        if (okInl === null || okInl === undefined) { if (typeof console !== 'undefined' && console.error) console.error('Refused to execute inline script because it violates the following Content Security Policy directive: ' + docCsp); dispatchCspViolation(node, 'inline', 'script-src-elem', 'script-src-elem', docCsp, inlineCode.slice(0, 40)); return; }\n" ++
     "      }\n" ++
     "      if (isModule && typeof g.__capsurf_eval_module_script === 'function') {\n" ++
-    "        var docUrlMod = (g.location && g.location.href) ? String(g.location.href) : 'about:blank';\n" ++
-    "        var modErr = g.__capsurf_eval_module_script(inlineCode, docUrlMod);\n" ++
+    "        var _mDoc = (node && node.ownerDocument) ? node.ownerDocument : g.document;\n" ++
+    "        var _mWin = (_mDoc && _mDoc.defaultView) ? _mDoc.defaultView : g;\n" ++
+    "        var docUrlMod = (_mDoc && _mDoc.baseURI && _mDoc.baseURI !== 'about:blank') ? String(_mDoc.baseURI) : ((_mWin && _mWin.location && _mWin.location.href) ? String(_mWin.location.href) : 'about:blank');\n" ++
+    "        var _mSwWid = 0;\n" ++
+    "        try {\n" ++
+    "          if (_mWin && _mWin.__capsurf_sw_controller_wid > 0) _mSwWid = Number(_mWin.__capsurf_sw_controller_wid) || 0;\n" ++
+    "          else if (_mWin && _mWin.navigator && _mWin.navigator.serviceWorker && _mWin.navigator.serviceWorker.controller && _mWin.navigator.serviceWorker.controller._sw_worker_id > 0) _mSwWid = Number(_mWin.navigator.serviceWorker.controller._sw_worker_id) || 0;\n" ++
+    "          else if (typeof g.__capsurf_sw_find_controller_for_url === 'function') _mSwWid = Number(g.__capsurf_sw_find_controller_for_url(docUrlMod)) || 0;\n" ++
+    "        } catch (_eMs) {}\n" ++
+    "        var _prevModWid = g.__capsurf_active_mod_sw_wid;\n" ++
+    "        var _prevModCid = g.__capsurf_active_mod_client_id;\n" ++
+    "        if (_mSwWid > 0) {\n" ++
+    "          g.__capsurf_active_mod_sw_wid = _mSwWid;\n" ++
+    "          g.__capsurf_active_mod_client_id = (_mWin && typeof _mWin.__capsurf_sw_client_id === 'string') ? _mWin.__capsurf_sw_client_id : '';\n" ++
+    "        }\n" ++
+    "        var modErr;\n" ++
+    "        try { modErr = g.__capsurf_eval_module_script(inlineCode, docUrlMod); } finally {\n" ++
+    "          g.__capsurf_active_mod_sw_wid = _prevModWid;\n" ++
+    "          g.__capsurf_active_mod_client_id = _prevModCid;\n" ++
+    "        }\n" ++
     "        if (modErr !== null && modErr !== undefined && typeof console !== 'undefined' && console.error) console.error(String(modErr));\n" ++
     "        return;\n" ++
     "      }\n" ++
