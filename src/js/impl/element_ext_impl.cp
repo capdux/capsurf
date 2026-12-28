@@ -3555,7 +3555,8 @@ fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
     }
 
     const has_amp = extIndexOfChar(s, '&') != null;
-    if (JS_IsFunction(ctx, st.orig_matches) && !has_amp) {
+    const has_defined_pseudo = extContainsAsciiIgnoreCase(s, ":defined");
+    if (JS_IsFunction(ctx, st.orig_matches) && !has_amp && !has_defined_pseudo) {
         let margs: [1]JSValue = [selector];
         const mr = unsafe { JS_Call(ctx, st.orig_matches, this_val, 1, @ptrCast(&margs[0])) };
         if (jsIsException(mr)) {

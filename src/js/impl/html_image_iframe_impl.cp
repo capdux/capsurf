@@ -8619,6 +8619,10 @@ fn iiHandleIframeSrcdocNavigation(ctx: *JSContext, iframe_el: JSValue, html: JSV
             \\  }
             \\  var seq = (iframeEl._navSeq = (iframeEl._navSeq || 0) + 1);
             \\  iframeEl._loadEventFired = false;
+            \\  if (Array.isArray(globalThis.__capsurf_deferred_iframe_loads)) {
+            \\    var _di = globalThis.__capsurf_deferred_iframe_loads.indexOf(iframeEl);
+            \\    if (_di >= 0) globalThis.__capsurf_deferred_iframe_loads.splice(_di, 1);
+            \\  }
             \\  if (navOpts && (navOpts === "reload" || navOpts.type === "reload")) {
             \\    if (iframeEl._contentWindow && iframeEl._contentWindow.performance && typeof globalThis.__capsurf_perf_mark_reload === "function") {
             \\      try { globalThis.__capsurf_perf_mark_reload(iframeEl._contentWindow.performance); } catch (_) {}
@@ -8797,6 +8801,10 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  }
             \\  var seq = (iframeEl._navSeq = (iframeEl._navSeq || 0) + 1);
             \\  iframeEl._loadEventFired = false;
+            \\  if (Array.isArray(globalThis.__capsurf_deferred_iframe_loads)) {
+            \\    var _di = globalThis.__capsurf_deferred_iframe_loads.indexOf(iframeEl);
+            \\    if (_di >= 0) globalThis.__capsurf_deferred_iframe_loads.splice(_di, 1);
+            \\  }
             \\  var navType = (typeof navOpts === "string") ? navOpts : ((navOpts && navOpts.type) || "");
             \\  var isSelfNav = Boolean(navOpts && navOpts.selfNav);
             \\  var navTargetIdx = (navOpts && typeof navOpts.targetIdx === "number") ? navOpts.targetIdx : -1;

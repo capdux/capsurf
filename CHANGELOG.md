@@ -2,6 +2,16 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3121 (2026-12-28) — 🚀 **CE `:defined` 与 `srcdoc` 双突破！`pseudo-class-defined*` `+29` 子测（`22/24` + `14/16`）！`custom-elements` 子测 `96.77%`！**
+- `src/js/impl/element_ext_impl.cp`：`qjs_element_matches` 在选择器含 `:defined` 时跳过原生 `orig_matches` 短路，统一走 `matchesElementSelector`（修复 `:not(:defined)` 恒真）。
+- `src/js/impl/html_image_iframe_impl.cp`：`iiHandleIframeSrcdocNavigation` / `iiHandleIframeNavigation` 递增 `_navSeq` 时从 `__capsurf_deferred_iframe_loads` 移除旧 `about:blank` 延迟项，防止抢跑于 `_commitSrcdoc` 之前。
+- `src/js/impl/html_element_impl.cp` + `src/js/impl/index_doc_ext_impl.cp`：`upgradeCustomElementInternal` 补齐 `concept-create-element` step 6.1 的 4 项后置不变量与 localName 不匹配 `NotSupportedError`（待查 20x `cannot read property 'name' of null` 的 `reportUpgradeError` 触发路径）。
+- **`custom-elements/pseudo-class-defined.html`**：`4/23 -> 22/24`（**+18** 子测试，仅剩 2 条 `getComputedStyle`）！
+- **`custom-elements/pseudo-class-defined-customized-builtins.html`**：`4/16 -> 14/16`（**+10** 子测试，仅剩 2 条 `getComputedStyle`）！
+- **`custom-elements/Document-createElement.html`**：`12/36 -> 16/36`（**+4** 子测试）！
+- 4/4 核心回归全绿（`builtin-coverage` **440/444**、`valid-custom-element-names` **2,371/2,371**、`reactions/Document` **12/12**、`auxiliary-blank-document` **3/3**）。
+- `test/stats.db`：`wpt-tier1` **`1,772 / 1,936 (91.53%)`** | 子测试 **`8,450 / 9,109` (+32, 92.77%)** | `custom-elements` **142/161 (88.20%, 4,169/4,308 = 96.77%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3120 (2026-12-28) — **CE `builtin-coverage.html` 再收 `+18`（`422 -> 440 / 444`，距满分仅剩 4 项！）**
 - `src/js/impl/html_classes_batch1_impl.cp`、`src/js/impl/html_input_impl.cp`、`src/js/impl/html_classes_batch3_impl.cp`：`qjs_html_batch1_ctor`、`qjs_html_input_ctor`、`qjs_html_batch3_elem_ctor` 改用 `JS_CallConstructor2` 透传 `new_target`（修复 **9x** `must be called with new`）。
 - `src/js/impl/html_classes_batch3_impl.cp`、`src/js/impl/html_forms_core_impl.cp`：`qjs_html_batch3_noop_ctor`、`qjs_html_form_ctor` 改为委托 `HTMLElement`（修复 `embed`/`picture`/`source`/`track`/`form`/`datalist` 等构造器）。

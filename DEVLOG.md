@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3121 (2026-12-28) — **CE `:defined` 与 `srcdoc` 双突破（`pseudo-class-defined*` `+29`），`custom-elements` 子测 `96.77%`**
+- `element_ext_impl.cp` 对 `:defined` 跳过原生 `orig_matches` 短路；`html_image_iframe_impl.cp` 在 `srcdoc`/导航递增 `_navSeq` 时移出 `__capsurf_deferred_iframe_loads` 旧项；`html_element_impl.cp` + `index_doc_ext_impl.cp` 补齐 `createElement` 4 项后置不变量与 localName 不匹配 `NotSupportedError`。
+- `pseudo-class-defined.html` **`22/24`**、`pseudo-class-defined-customized-builtins.html` **`14/16`**、`Document-createElement.html` **`16/36`**；`wpt-tier1` 子测试跃升至 **`8,450 / 9,109 (92.77%)`**。
+
 ### Phase 3120 (2026-12-28) — **`builtin-coverage.html` `440 / 444`（距满分仅 4 项），`custom-elements` 子测破 `96%`**
 - 5 个 HTML 构造器文件统一改用 `JS_CallConstructor2` 委托 `HTMLElement`，精准修复 `9x must be called with new`、`6x` 裸对象构造与 `3x Function()` 返回缺陷，`builtin-coverage.html` 推至 **`440/444`**。
 - `wpt-tier1` 子测试 **`8,418 / 9,108 (92.42%)`**，`custom-elements` 子测试 **`4,137 / 4,307 (96.05%)`**。

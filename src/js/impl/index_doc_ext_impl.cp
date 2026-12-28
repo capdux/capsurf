@@ -1391,6 +1391,10 @@ fn deExtractOptCustomElementRegistry(ctx: *JSContext, global: JSValue, opts_arg:
                             if (JS_IsFunction(ctx, up_ce)) {
                                 const opts = JS_NewObject(ctx);
                                 * = JS_SetPropertyStr(ctx, opts, "tagName", JS_DupValue(ctx, tag_js));
+                                if (deIsObj(this_val)) {
+                                    * = JS_SetPropertyStr(ctx, opts, "checkCreateElementInvariants", jsBool(true));
+                                    * = JS_SetPropertyStr(ctx, opts, "ownerDocument", JS_DupValue(ctx, this_val));
+                                }
                                 let uargs: [3]JSValue = [el, ctor, opts];
                                 JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, up_ce, jsUndefined(), 3, &uargs)));
                                 JS_FreeValue(ctx, opts);

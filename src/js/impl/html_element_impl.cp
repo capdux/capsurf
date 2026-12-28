@@ -1540,6 +1540,9 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
     }
 
     let hide_attrs_in_ctor = false;
+    let check_create_invariants = false;
+    let expected_owner_doc = jsUndefined();
+    defer JS_FreeValue(ctx, expected_owner_doc);
     if (isObjectOrFunction(options)) {
         const hide_v = unsafe { JS_GetPropertyStr(ctx, options, "hideAttributesInConstructor") };
         if (!jsIsException(hide_v)) {
@@ -1548,6 +1551,23 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
         } else {
             const exc = JS_GetException(ctx);
             JS_FreeValue(ctx, exc);
+        }
+        const chk_v = unsafe { JS_GetPropertyStr(ctx, options, "checkCreateElementInvariants") };
+        if (!jsIsException(chk_v)) {
+            check_create_invariants = JS_ToBool(ctx, chk_v) > 0;
+            JS_FreeValue(ctx, chk_v);
+        } else {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        }
+        if (check_create_invariants) {
+            const od_v = unsafe { JS_GetPropertyStr(ctx, options, "ownerDocument") };
+            if (!jsIsException(od_v)) {
+                expected_owner_doc = od_v;
+            } else {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            }
         }
     }
 
@@ -1580,15 +1600,89 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
         reportUpgradeError(ctx, exc, tag_name_buf);
         JS_FreeValue(ctx, exc);
     } else if (!jsIsUndefined(ctor_res) && !jsSameObj(ctor_res, element)) {
+        let local_mismatch = false;
+        if (isObjectOrFunction(ctor_res) && getPropIntOrNeg1(ctx, ctor_res, "nodeType") == 1) {
+            if (ctor_local := getElementLocalLower(ctx, ctor_res, alloc)) {
+                if (!std.mem.eql(u8, ctor_local, tag_name_buf)) {
+                    local_mismatch = true;
+                }
+                heFree(alloc, ctor_local);
+            }
+        }
         JS_FreeValue(ctx, ctor_res);
         constructed = false;
         unsafe { * = JS_SetPropertyStr(ctx, element, "_customElementState", jsNewString(ctx, "failed")); }
-        * = webidlThrowTypeError(ctx, "Custom element constructor returned a different object");
-        const type_err = JS_GetException(ctx);
-        reportUpgradeError(ctx, type_err, tag_name_buf);
-        JS_FreeValue(ctx, type_err);
+        if (local_mismatch) {
+            * = webidlThrowDOMException(ctx, "Custom element constructor returned an element with a different local name", "NotSupportedError");
+        } else {
+            * = webidlThrowTypeError(ctx, "Custom element constructor returned a different object");
+        }
+        const ret_err = JS_GetException(ctx);
+        reportUpgradeError(ctx, ret_err, tag_name_buf);
+        JS_FreeValue(ctx, ret_err);
     } else {
         JS_FreeValue(ctx, ctor_res);
+    }
+
+    if (constructed && check_create_invariants) {
+        let inv_err_msg: []const u8 = "";
+        const post_attrs = unsafe { JS_GetPropertyStr(ctx, element, "attributes") };
+        if (jsIsException(post_attrs)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        } else {
+            if (isObjectOrFunction(post_attrs)) {
+                const post_attr_len = getPropIntOrNeg1(ctx, post_attrs, "length");
+                if (post_attr_len > 0) {
+                    inv_err_msg = "The result must not have attributes";
+                }
+            }
+            JS_FreeValue(ctx, post_attrs);
+        }
+        if (inv_err_msg.len == 0) {
+            const fc = unsafe { JS_GetPropertyStr(ctx, element, "firstChild") };
+            if (jsIsException(fc)) {
+                const ex = JS_GetException(ctx);
+                JS_FreeValue(ctx, ex);
+            } else {
+                if (!jsIsNull(fc) && !jsIsUndefined(fc)) {
+                    inv_err_msg = "The result must not have children";
+                }
+                JS_FreeValue(ctx, fc);
+            }
+        }
+        if (inv_err_msg.len == 0) {
+            const pn = unsafe { JS_GetPropertyStr(ctx, element, "parentNode") };
+            if (jsIsException(pn)) {
+                const ex = JS_GetException(ctx);
+                JS_FreeValue(ctx, ex);
+            } else {
+                if (!jsIsNull(pn) && !jsIsUndefined(pn)) {
+                    inv_err_msg = "The result must not have a parent";
+                }
+                JS_FreeValue(ctx, pn);
+            }
+        }
+        if (inv_err_msg.len == 0 && isObjectOrFunction(expected_owner_doc)) {
+            const post_doc = unsafe { JS_GetPropertyStr(ctx, element, "ownerDocument") };
+            if (jsIsException(post_doc)) {
+                const ex = JS_GetException(ctx);
+                JS_FreeValue(ctx, ex);
+            } else {
+                if (!jsSameObj(post_doc, expected_owner_doc)) {
+                    inv_err_msg = "The result must be owned by the same document";
+                }
+                JS_FreeValue(ctx, post_doc);
+            }
+        }
+        if (inv_err_msg.len > 0) {
+            constructed = false;
+            unsafe { * = JS_SetPropertyStr(ctx, element, "_customElementState", jsNewString(ctx, "failed")); }
+            * = webidlThrowDOMException(ctx, inv_err_msg, "NotSupportedError");
+            const dom_exc = JS_GetException(ctx);
+            reportUpgradeError(ctx, dom_exc, tag_name_buf);
+            JS_FreeValue(ctx, dom_exc);
+        }
     }
 
     // Restore depth & cleanup construction stack
