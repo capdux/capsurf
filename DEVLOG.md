@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3099 (2026-12-28) — **`SW update-not-allowed` `3/3 PASS`，`service-workers` 破 `58.0%`（`112/193`），`wpt-tier1` `1,759 / 1,936 (90.86%)`**
+- 打通 SW → Host 经 `MessagePort.postMessage` 传递 `MessagePort`（`_promoteSwPortsForHost` + `whpDecodeVal` `"port"` 分支），并在 `frameSW.dispatchEvent` 补派 `on*` 事件处理器。
+
 ### Phase 3097 (2026-12-28) — **`SW xhr-response-url.https.html` `6/6 PASS`，`wpt-tier1` `1,758 / 1,936 (90.81%)`**
 - `parseDocumentResponse` 回退 `xhr_obj._ownerWindow.DOMParser` 解决跨 realm `responseXML === null`，并同步覆写 `URL`/`documentURI`/`baseURI` 为 `d.response_url`，`service-workers` 跃升至 **`111 / 193 (57.51%)`**。
 

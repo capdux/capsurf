@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3099 (2026-12-28) — 🏆 **`SW update-not-allowed.https.html` `0/3 -> 3/3 PASS`！`service-workers` 破 `58.0%` (`112/193`)！`wpt-tier1` `1,759 / 1,936 (90.86%)`！**
+- `src/cdp/session_hooks.cp`：抽离 `_promoteSwPortsForHost(encRes)` 供 `Client.prototype.postMessage` 与 `MessagePort.prototype.postMessage`（`this._bridgeId > 0`）共用，将 SW 发出的本地 `MessagePort` 提升为桥接端口。
+- `src/js/impl/window_hit_pointer_impl.cp`：新增 `@tls whp_current_worker_id`，在 `whpDecodeVal` 补齐 `"port"` 反序列化分支（`attachMessagePortBridge`），打通 SW → Host 传递 `MessagePort`。
+- `src/js/impl/html_image_iframe_impl.cp`：`frameSW.dispatchEvent` 在 `frameSWET.dispatchEvent(ev)` 后补派 `frameSW["on" + ev.type]`（支持返回 `false` `preventDefault()`）。
+- **`service-workers/service-worker/update-not-allowed.https.html`**：`1/3 -> 3/3 PASS`！
+- 4/4 核心 SW 回归全绿（`skip-waiting-without-using-registration` **2/2**、`getregistration` **6/6**、`unregister` **4/4**、`register-same-scope-different-script-url` **5/5**）。
+- `test/stats.db`：`wpt-tier1` **`1,759 / 1,936 (90.86%)`** | 子测试 **`7,884 / 9,106` (86.58%)** | `service-workers` **112 / 193 (58.03%, 442/722)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3097 (2026-12-28) — 🏆 **`SW xhr-response-url.https.html` `3/6 -> 6/6 PASS`！`service-workers` `111 / 193 (57.51%)`！`wpt-tier1` `1,758 / 1,936 (90.81%)`！**
 - `src/js/impl/xhr_sse_impl.cp`：`parseDocumentResponse` 新增 `xhr_obj` 参数，当 `global.DOMParser` 在跨 realm worker 上下文中为 `undefined` 时回退读取 `xhr_obj._ownerWindow.DOMParser` / `xhr_obj._ownerDoc.defaultView.DOMParser`；并无条件同步设置 `doc.URL` / `doc.documentURI` / `doc.baseURI` 为 `d.response_url`。
 - **`service-workers/service-worker/xhr-response-url.https.html`**：`3/6 -> 6/6 PASS`！

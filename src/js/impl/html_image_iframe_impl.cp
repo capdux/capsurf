@@ -4237,7 +4237,17 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\              try { Object.defineProperty(ev, "currentTarget", { value: frameSW, configurable: true, enumerable: true }); } catch (_ctErr) {}
             \\              try { Object.defineProperty(ev, "srcElement", { value: frameSW, configurable: true, enumerable: true }); } catch (_seErr) {}
             \\            }
-            \\            return frameSWET.dispatchEvent(ev);
+            \\            var _swDispatched = frameSWET.dispatchEvent(ev);
+            \\            if (ev && typeof ev.type === "string" && !ev._handledByOnProp) {
+            \\              var onFn = frameSW["on" + ev.type];
+            \\              if (typeof onFn === "function") {
+            \\                var _onRes = onFn.call(frameSW, ev);
+            \\                if (_onRes === false && typeof ev.preventDefault === "function") {
+            \\                  ev.preventDefault();
+            \\                }
+            \\              }
+            \\            }
+            \\            return _swDispatched && !(ev && ev.defaultPrevented);
             \\          },
             \\          writable: true,
             \\          enumerable: true,

@@ -2363,6 +2363,8 @@ fn whpEncodeForWorker(ctx: *JSContext, global: JSValue, value: JSValue, transfer
     return JS_JSONStringify(ctx, encoded, jsUndefined(), jsUndefined());
 }
 
+@tls let whp_current_worker_id: i32 = 0;
+
 fn whpDecodeVal(ctx: *JSContext, global: JSValue, v: JSValue): JSValue {
     if (jsIsNull(v) || !whpIsObj(v)) return JS_DupValue(ctx, v);
     if (JS_IsArray(v)) {
@@ -2395,6 +2397,30 @@ fn whpDecodeVal(ctx: *JSContext, global: JSValue, v: JSValue): JSValue {
             if (std.mem.eql(u8, ns, "Inf")) return jsFloat(std.math.inf(f64));
             if (std.mem.eql(u8, ns, "-Inf")) return jsFloat(-std.math.inf(f64));
             if (std.mem.eql(u8, ns, "-0")) return jsFloat(-0.0);
+        }
+        if (std.mem.eql(u8, ts, "port")) {
+            const id_v = unsafe { JS_GetPropertyStr(ctx, v, "id") };
+            let bid_i: i32 = 0;
+            * = JS_ToInt32(ctx, &bid_i, id_v);
+            JS_FreeValue(ctx, id_v);
+            if (bid_i > 0 && whp_current_worker_id > 0) {
+                const mc_ctor = unsafe { JS_GetPropertyStr(ctx, global, "MessageChannel") };
+                defer JS_FreeValue(ctx, mc_ctor);
+                if (JS_IsFunction(ctx, mc_ctor)) {
+                    let dummy_args: [1]JSValue = [ jsUndefined() ];
+                    const mc = unsafe { JS_CallConstructor(ctx, mc_ctor, 0, @ptrCast(&dummy_args[0])) };
+                    if (!jsIsException(mc)) {
+                        defer JS_FreeValue(ctx, mc);
+                        const port1 = unsafe { JS_GetPropertyStr(ctx, mc, "port1") };
+                        const port2 = unsafe { JS_GetPropertyStr(ctx, mc, "port2") };
+                        * = attachMessagePortBridge(ctx, port1, whp_current_worker_id, @as(u32, @intCast(bid_i)));
+                        JS_FreeValue(ctx, port1);
+                        return port2;
+                    }
+                    whpClearExc(ctx);
+                }
+            }
+            return jsNull();
         }
         if (std.mem.eql(u8, ts, "ab")) {
             const d_arr = unsafe { JS_GetPropertyStr(ctx, v, "d") };
@@ -2752,7 +2778,12 @@ fn whpDispatchWorkerEvent(ctx: *JSContext, global: JSValue, ws: JSValue, ev: JSV
             JS_FreeValue(ctx, bid_v);
             const raw_d = unsafe { JS_GetPropertyStr(ctx, info, "data") };
             if (bid_i > 0) {
+                let wid_i: i32 = 0;
+                * = JS_ToInt32(ctx, &wid_i, wid);
+                const prev_wid = whp_current_worker_id;
+                whp_current_worker_id = wid_i;
                 const dec_d = whpDecodeFromWorker(ctx, global, raw_d);
+                whp_current_worker_id = prev_wid;
                 if (!jsIsException(dec_d)) {
                     * = deliverBridgedPortMessage(ctx, @as(u32, @intCast(bid_i)), dec_d);
                     JS_FreeValue(ctx, dec_d);

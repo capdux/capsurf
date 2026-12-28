@@ -3843,6 +3843,47 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var p = _bridgePortMap.get(id);\n" ++
     "    if (p) { p._closed = true; p._queue = []; _bridgePortMap.delete(id); }\n" ++
     "  };\n" ++
+    "  function _promoteSwPortsForHost(encRes) {\n" ++
+    "    var pay = encRes.data;\n" ++
+    "    var outPortIds = [];\n" ++
+    "    if (encRes.portIds && encRes.portIds.length > 0) {\n" ++
+    "      var pidRemap = {};\n" ++
+    "      var hasRemap = false;\n" ++
+    "      for (var pi = 0; pi < encRes.portIds.length; pi++) {\n" ++
+    "        var pid = encRes.portIds[pi];\n" ++
+    "        if (pid < 0) {\n" ++
+    "          var lp = _localPortMap.get(pid);\n" ++
+    "          _localPortMap.delete(pid);\n" ++
+    "          var bid = _nextSwPortBridgeId++;\n" ++
+    "          if (lp && lp._peer) {\n" ++
+    "            var wport = lp._peer;\n" ++
+    "            lp._peer = null;\n" ++
+    "            wport._peer = null;\n" ++
+    "            wport._bridgeId = bid;\n" ++
+    "            _bridgePortMap.set(bid, wport);\n" ++
+    "          }\n" ++
+    "          pidRemap[pid] = bid;\n" ++
+    "          hasRemap = true;\n" ++
+    "          outPortIds.push(bid);\n" ++
+    "        } else {\n" ++
+    "          outPortIds.push(pid);\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      if (hasRemap) {\n" ++
+    "        try {\n" ++
+    "          var parsedPay = JSON.parse(pay);\n" ++
+    "          function _remapSwPort(v) {\n" ++
+    "            if (v === null || typeof v !== 'object') return v;\n" ++
+    "            if (Array.isArray(v)) return v.map(_remapSwPort);\n" ++
+    "            if (v.__t === 'port' && pidRemap[v.id] !== undefined) return { __t: 'port', id: pidRemap[v.id] };\n" ++
+    "            var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = _remapSwPort(v[ks[j]]); return o;\n" ++
+    "          }\n" ++
+    "          pay = JSON.stringify(_remapSwPort(parsedPay));\n" ++
+    "        } catch (_eRm) {}\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    return { data: pay, portIds: outPortIds };\n" ++
+    "  }\n" ++
     "  MessagePort.prototype.close = function() {\n" ++
     "    if (this._closed) return;\n" ++
     "    this._closed = true;\n" ++
@@ -3863,11 +3904,13 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  MessagePort.prototype.postMessage = function(msg, transferOrOpts) {\n" ++
     "    if (arguments.length === 0) throw new TypeError(\"Failed to execute 'postMessage' on 'MessagePort': 1 argument required, but only 0 present.\");\n" ++
     "    if (this._closed) return;\n" ++
-    "    var enc = _encodePayload(msg, transferOrOpts);\n" ++
     "    if (this._bridgeId > 0) {\n" ++
-    "      g.__capsurf_worker_emit(_workerId, 'port.message', JSON.stringify({ id: this._bridgeId, data: enc }));\n" ++
+    "      var encRes = _encodePayloadImpl(msg, transferOrOpts);\n" ++
+    "      var promoted = _promoteSwPortsForHost(encRes);\n" ++
+    "      g.__capsurf_worker_emit(_workerId, 'port.message', JSON.stringify({ id: this._bridgeId, data: promoted.data }));\n" ++
     "      return;\n" ++
     "    }\n" ++
+    "    var enc = _encodePayload(msg, transferOrOpts);\n" ++
     "    if (_closing || !this._peer || this._peer._closed) return;\n" ++
     "    var peer = this._peer;\n" ++
     "    peer._queue.push(enc);\n" ++
@@ -4657,44 +4700,10 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          var portsJson = '[]';\n" ++
     "          try {\n" ++
     "            var encRes = _encodePayloadImpl(msg, transferOrOpts);\n" ++
-    "            pay = encRes.data;\n" ++
-    "            if (encRes.portIds && encRes.portIds.length > 0) {\n" ++
-    "              var pidRemap = {};\n" ++
-    "              var hasRemap = false;\n" ++
-    "              var outPortIds = [];\n" ++
-    "              for (var pi = 0; pi < encRes.portIds.length; pi++) {\n" ++
-    "                var pid = encRes.portIds[pi];\n" ++
-    "                if (pid < 0) {\n" ++
-    "                  var lp = _localPortMap.get(pid);\n" ++
-    "                  _localPortMap.delete(pid);\n" ++
-    "                  var bid = _nextSwPortBridgeId++;\n" ++
-    "                  if (lp && lp._peer) {\n" ++
-    "                    var wport = lp._peer;\n" ++
-    "                    lp._peer = null;\n" ++
-    "                    wport._peer = null;\n" ++
-    "                    wport._bridgeId = bid;\n" ++
-    "                    _bridgePortMap.set(bid, wport);\n" ++
-    "                  }\n" ++
-    "                  pidRemap[pid] = bid;\n" ++
-    "                  hasRemap = true;\n" ++
-    "                  outPortIds.push(bid);\n" ++
-    "                } else {\n" ++
-    "                  outPortIds.push(pid);\n" ++
-    "                }\n" ++
-    "              }\n" ++
-    "              if (hasRemap) {\n" ++
-    "                try {\n" ++
-    "                  var parsedPay = JSON.parse(pay);\n" ++
-    "                  function _remapSwPort(v) {\n" ++
-    "                    if (v === null || typeof v !== 'object') return v;\n" ++
-    "                    if (Array.isArray(v)) return v.map(_remapSwPort);\n" ++
-    "                    if (v.__t === 'port' && pidRemap[v.id] !== undefined) return { __t: 'port', id: pidRemap[v.id] };\n" ++
-    "                    var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = _remapSwPort(v[ks[j]]); return o;\n" ++
-    "                  }\n" ++
-    "                  pay = JSON.stringify(_remapSwPort(parsedPay));\n" ++
-    "                } catch (_eRm) {}\n" ++
-    "              }\n" ++
-    "              portsJson = JSON.stringify(outPortIds);\n" ++
+    "            var promoted = _promoteSwPortsForHost(encRes);\n" ++
+    "            pay = promoted.data;\n" ++
+    "            if (promoted.portIds.length > 0) {\n" ++
+    "              portsJson = JSON.stringify(promoted.portIds);\n" ++
     "            }\n" ++
     "          } catch (e) {\n" ++
     "            if (msg === undefined) pay = '{\"__t\":\"undef\"}';\n" ++
