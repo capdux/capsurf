@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3204 (2026-12-28) — **🏆 SW 子测试破 `80.0%`！`srcdoc-iframe` `0/5 -> 2/5` + `broken-chunked-encoding` `2/2 PASS`**
+- `html_image_iframe_impl.cp`：`iiExecuteIframeInlineScripts` 优先 `doc._iframeElement` 并 `try/catch win.frameElement`，消除 `sandbox="allow-scripts" srcdoc` 同步 `SecurityError`。
+- **`wpt-tier1` `1,829 / 1,939 (94.33%)`** | 子测试 **`8,746 / 9,138 (95.71%)`** | **`service-workers` `147/193 (599/748 = 80.08%)`**。
+
 ### Phase 3203 (2026-12-28) — **🏆 SW 突破 `76.0%` (`147/193 = 76.17%`)！`NavigationPreloadManager` 落地**
 - `session_hooks.cp` + `web_apis_misc_impl.cp`：以宿主 `_swNavPreloadState[scope]` 零结构改动打通双端 `NavigationPreloadManager`（含 `ByteString` 与 `InvalidStateError` 校验），一次拿下 **`navigationPreload.https.html` (`1/1 PASS`)** 与 **`get-state.https.html` (`3/3 PASS`)**！
 - **`wpt-tier1` `1,828 / 1,938 (94.32%)`** | 子测试 **`8,742 / 9,136 (95.69%)`** | **`service-workers` `147/193 (597/748 = 79.81%)`**。

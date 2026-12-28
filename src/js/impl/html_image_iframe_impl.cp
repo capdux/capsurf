@@ -5093,10 +5093,11 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\  if (opts && opts.cspRoHeader) roPolicies.push(String(opts.cspRoHeader));
             \\  if (win) {
             \\    var _hasHistCsp = Boolean(opts && typeof opts.historyCsp === "string");
+            \\    var _feRef = win._frameElement || (doc && doc._iframeElement) || null;
+            \\    if (!_feRef) { try { _feRef = win.frameElement || null; } catch (_eFe) {} }
             \\    var _feCsp = _hasHistCsp
             \\      ? opts.historyCsp
-            \\      : ((win._frameElement && typeof win._frameElement.getAttribute === "function") ? String(win._frameElement.getAttribute("csp") || "").trim() : "");
-            \\    if (!_hasHistCsp && !_feCsp && win.frameElement && typeof win.frameElement.getAttribute === "function") _feCsp = String(win.frameElement.getAttribute("csp") || "").trim();
+            \\      : ((_feRef && typeof _feRef.getAttribute === "function") ? String(_feRef.getAttribute("csp") || "").trim() : "");
             \\    if ((opts && opts.cspHeader) || _feCsp || _hasHistCsp) {
             \\      var _cspJoined = [];
             \\      if (opts && opts.cspHeader) _cspJoined.push(String(opts.cspHeader));
@@ -5147,7 +5148,8 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\      for (var mi = 0; mi < allMetas.length; mi++) scanMeta(allMetas[mi]);
             \\    } catch (_eMrQsa) {}
             \\  }
-            \\  var mrFrame = (win && (win._frameElement || (win.document && win.document._iframeElement) || win.frameElement)) || null;
+            \\  var mrFrame = (win && (win._frameElement || (doc && doc._iframeElement) || (win.document && win.document._iframeElement))) || null;
+            \\  if (!mrFrame && win) { try { mrFrame = win.frameElement || null; } catch (_eMrFe) {} }
             \\  if (metaRefresh && mrFrame && !mrFrame._isTopLevelPopup && typeof globalThis.__capsurf_navigate_iframe === "function" && typeof setTimeout === "function") {
             \\    var mrSeq = mrFrame._navSeq || 0;
             \\    var mrBase = String(doc.baseURI || doc.URL || "about:blank");

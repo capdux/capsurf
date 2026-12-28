@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3204 (2026-12-28) — **修复 `sandbox="allow-scripts" srcdoc` 跨源 `frameElement` `SecurityError`（`srcdoc-iframe` `0/5 -> 2/5` + `broken-chunked-encoding` `2/2 PASS`）**
+- `src/js/impl/html_image_iframe_impl.cp`：`iiExecuteIframeInlineScripts`（`L5098`/`L5150`）读取 `csp`/`mrFrame` 时优先使用 `doc._iframeElement` 并为 `win.frameElement` 访问包裹 `try/catch`，根除 opaque `srcdoc` iframe 同步抛 `SecurityError` 吞掉 `fireLoad` 的问题。
+- **`service-workers/service-worker/srcdoc-iframe.https.html`**：`0/5 -> 2/5`（+2，解除全部卡死）！
+- 零重编收割：**`service-workers/service-worker/navigation-preload/broken-chunked-encoding.https.html` `2/2 PASS`**！
+- `test/stats.db`：`wpt-tier1` **`1,829 / 1,939 (94.33%)`** | 子测试 **`8,746 / 9,138` (+4, 95.71%)** | `service-workers` **`147 / 193 (76.17%, 599/748 = 80.08% — 突破 80%！)`**！
+
 ### Phase 3203 (2026-12-28) — 🏆 **`service-workers` 突破 `76.0%` (`147/193 = 76.17%`)！`NavigationPreloadManager` 落地，`navigationPreload` `1/1` + `get-state` `3/3` PASS！**
 - `src/cdp/session_hooks.cp`：在 `SW_CLIENT_HOST_JS` 新增 `_swNavPreloadState`（以 `scope` 为键）及 `g.__capsurf_sw_np_{get,set}_state` 宿主/Worker C 桥接，并在 Worker 全局注册 `NavigationPreloadManager` 与 `regObj.navigationPreload`（含完整 WebIDL `ByteString` 与 `active` worker 校验）。
 - `src/js/impl/web_apis_misc_impl.cp`：在主线程注册 `NavigationPreloadManager` 并挂载 `ServiceWorkerRegistration.prototype.navigationPreload` 只读 getter，与 Worker 共享同一份注册状态。
