@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3145 (2026-12-28) — **SW `qjs_sw_post_message` 补齐 `client_id` 懒分配（解锁 `clients-get-cross-origin` + `extendable-message-event`）**
+- `web_apis_misc_impl.cp` 在 `ow_pm.__capsurf_sw_client_id` 为空时调用 `__capsurf_sw_init_focus_tracking(target_win)`，彻底消除 `ExtendableMessageEvent.source === null`。
+
 ### Phase 3144 (2026-12-28) — **🏆 `invalid-chunk` `1/1 PASS`（`wpt-tier1` `92.20%`，SW `131/193`）**
 - `session_hooks.cp` `_swReadStreamChunks` 校验 `Uint8Array` chunk + `fetch_core_impl.cp` `has_be` 构造 `built.body` 错误流，收官 `fetch-event-respond-with-response-body-with-invalid-chunk.https.html`。
 - `wpt-tier1` **`1,785 / 1,936 (92.20%)`** | 子测试 **`8,537 / 9,109 (93.72%)`**。

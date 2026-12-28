@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3145 (2026-12-28) — **SW `qjs_sw_post_message` 自动初始化发送方 `client_id`（`ExtendableMessageEvent.source` 全簇解锁！）**
+- `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_post_message` 在 `ow_pm.__capsurf_sw_client_id` 为空时调用 `g.__capsurf_sw_init_focus_tracking(target_win)` 分配 `client_id`。
+- 重大解锁：`clients-get-cross-origin.https.html` 从 `promise did not settle` 推进至 `expected undefined got null`；`extendable-message-event.https.html` 全部 3 条 `promise did not settle` 均突破至最终断言！
+- 3/3 核心 SW 回归全绿（`postmessage` **5/5**、`update-not-allowed` **3/3**、`getregistrations` **6/6**）。
+
 ### Phase 3144 (2026-12-28) — 🏆 **SW `fetch-event-respond-with-response-body-with-invalid-chunk.https.html` `1/1 PASS`！`wpt-tier1` `1,785 / 1,936 (92.20%)`！**
 - `src/cdp/session_hooks.cp`：`_swReadStreamChunks` 校验 `Uint8Array` chunk，非 `Uint8Array` 立即 cancel 并 reject `TypeError`。
 - `src/js/impl/fetch_core_impl.cp`：`has_be` 分支为 `built.body` 挂载在当前 `ctx` realm 构造并调用 `controller.error(new TypeError(m))` 的 `ReadableStream`。

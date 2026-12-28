@@ -1254,10 +1254,15 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
 
 @c fn qjs_sw_post_message(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const ow_pm = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerWin") };
+    let ow_pm = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerWin") };
+    if (jsIsException(ow_pm)) {
+        swClearExc(ctx);
+        ow_pm = jsUndefined();
+    }
+    defer JS_FreeValue(ctx, ow_pm);
     let pm_detached = false;
     let src_cid_v = jsUndefined();
-    if (!jsIsException(ow_pm) && ow_pm.tag == JS_TAG_OBJECT && !jsIsNull(ow_pm)) {
+    if (ow_pm.tag == JS_TAG_OBJECT && !jsIsNull(ow_pm)) {
         pm_detached = swIsOwnerWindowDetached(ctx, ow_pm);
         if (!pm_detached) {
             const cid_prop = unsafe { JS_GetPropertyStr(ctx, ow_pm, "__capsurf_sw_client_id") };
@@ -1270,7 +1275,6 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
             }
         }
     }
-    if (jsIsException(ow_pm)) swClearExc(ctx) else JS_FreeValue(ctx, ow_pm);
     if (pm_detached) {
         JS_FreeValue(ctx, src_cid_v);
         return webidlThrowDOMException(ctx, "Failed to execute 'postMessage' on 'ServiceWorker': Cannot postMessage in a detached window.", "InvalidStateError");
@@ -1293,6 +1297,41 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
     if (wid > 0) {
         const g = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, g);
+        let has_src_cid = false;
+        if (src_cid_v.tag == JS_TAG_STRING) {
+            let clen: usize = 0;
+            const cptr = JS_ToCStringLen2(ctx, &clen, src_cid_v, 0);
+            if (cptr != null) {
+                has_src_cid = clen > 0;
+                JS_FreeCString(ctx, cptr);
+            }
+        }
+        if (!has_src_cid) {
+            JS_FreeValue(ctx, src_cid_v);
+            src_cid_v = jsUndefined();
+            const target_win = if (ow_pm.tag == JS_TAG_OBJECT && !jsIsNull(ow_pm)) ow_pm else g;
+            const init_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_init_focus_tracking") };
+            if (!jsIsException(init_fn) && JS_IsFunction(ctx, init_fn)) {
+                let init_args: [1]JSValue = [target_win];
+                const ir = unsafe { JS_Call(ctx, init_fn, g, 1, @ptrCast(&init_args[0])) };
+                if (jsIsException(ir)) {
+                    swClearExc(ctx);
+                } else if (ir.tag == JS_TAG_STRING) {
+                    src_cid_v = ir;
+                } else {
+                    JS_FreeValue(ctx, ir);
+                    const re_v = unsafe { JS_GetPropertyStr(ctx, target_win, "__capsurf_sw_client_id") };
+                    if (jsIsException(re_v)) {
+                        swClearExc(ctx);
+                    } else if (re_v.tag == JS_TAG_STRING) {
+                        src_cid_v = re_v;
+                    } else {
+                        JS_FreeValue(ctx, re_v);
+                    }
+                }
+            }
+            if (jsIsException(init_fn)) swClearExc(ctx) else JS_FreeValue(ctx, init_fn);
+        }
         const raw_msg = unsafe { argv[0] };
         const xfer_or_opts = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
         let encoded = JS_DupValue(ctx, raw_msg);
