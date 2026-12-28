@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3122 (2026-12-28) — 🏆 **CE 双满分收官！`builtin-coverage.html` `444/444` + `CSSStyleDeclaration.html` `30/30`！`custom-elements` 子测破 `97%`！**
+- `src/js/impl/html_element_impl.cp`：`qjs_html_dialog_element_ctor` 改用 `JS_CallConstructor2` 透传 `new_target`；`src/js/impl/html_forms_core_impl.cp`：`qjs_html_optgroup_ctor`、`qjs_html_select_ctor`、`qjs_html_textarea_ctor` 改为委托 `HTMLElement`（`JS_CallConstructor2`）。
+- `src/js/impl/css_style_decl_impl.cp`：`tryFoldShorthand` 补齐 `border-width` 四边简写折叠；`lookupStyleAlias` 与 `src/js/impl/cssom_style_decl_impl.cp` `lookupLegacyAlias` 补齐 `"-webkit-filter" -> "filter"`。
+- **`custom-elements/builtin-coverage.html`**：`440/444 -> 444/444 PASS`（445ms，**+4** 子测，**+1** PASS 文件）！
+- **`custom-elements/reactions/CSSStyleDeclaration.html`**：`14/30 -> 30/30 PASS`（120ms，**+16** 子测，**+1** PASS 文件）！
+- 4/4 核心回归全绿（`valid-custom-element-names` **2,371/2,371**、`reactions/Document` **12/12**、`pseudo-class-defined` **22/24**、`pseudo-class-defined-customized-builtins` **14/16**）。
+- `test/stats.db`：`wpt-tier1` **`1,774 / 1,936 (91.63%)`** | 子测试 **`8,470 / 9,109` (+20, 92.99%)** | `custom-elements` **144/161 (89.44%, 4,189/4,308 = 97.24%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3121 (2026-12-28) — 🚀 **CE `:defined` 与 `srcdoc` 双突破！`pseudo-class-defined*` `+29` 子测（`22/24` + `14/16`）！`custom-elements` 子测 `96.77%`！**
 - `src/js/impl/element_ext_impl.cp`：`qjs_element_matches` 在选择器含 `:defined` 时跳过原生 `orig_matches` 短路，统一走 `matchesElementSelector`（修复 `:not(:defined)` 恒真）。
 - `src/js/impl/html_image_iframe_impl.cp`：`iiHandleIframeSrcdocNavigation` / `iiHandleIframeNavigation` 递增 `_navSeq` 时从 `__capsurf_deferred_iframe_loads` 移除旧 `about:blank` 延迟项，防止抢跑于 `_commitSrcdoc` 之前。

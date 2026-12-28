@@ -3403,7 +3403,6 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, registry_val: JSVa
 // ============================================================================
 
 @c fn qjs_html_dialog_element_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = new_target;
     * = argc;
     * = argv;
     const g = JS_GetGlobalObject(ctx);
@@ -3411,8 +3410,10 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, registry_val: JSVa
     const html_el = unsafe { JS_GetPropertyStr(ctx, g, "HTMLElement") };
     defer JS_FreeValue(ctx, html_el);
     if (JS_IsFunction(ctx, html_el)) {
-        const res = jsCall0(ctx, html_el, jsUndefined());
-        if (!jsIsException(res) && !jsIsUndefined(res) && !jsIsNull(res) && JS_ToBool(ctx, res) > 0) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const res = unsafe { JS_CallConstructor2(ctx, html_el, new_target, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(res)) return res;
+        if (!jsIsUndefined(res) && !jsIsNull(res) && JS_ToBool(ctx, res) > 0) {
             return res;
         }
         JS_FreeValue(ctx, res);

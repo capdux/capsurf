@@ -311,6 +311,7 @@ fn lookupLegacyAlias(key: []const u8): ([]const u8)? {
     if (std.mem.eql(u8, key, "-webkit-justify-content")) return "justify-content";
     if (std.mem.eql(u8, key, "-webkit-order")) return "order";
     if (std.mem.eql(u8, key, "-webkit-animation-delay")) return "animation-delay";
+    if (std.mem.eql(u8, key, "-webkit-filter")) return "filter";
     return null;
 }
 

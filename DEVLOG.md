@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3122 (2026-12-28) — **🏆 CE 双满分：`builtin-coverage` `444/444` + `CSSStyleDeclaration` `30/30`（子测 `97.24%`）**
+- `html_element_impl.cp`（`dialog`）+ `html_forms_core_impl.cp`（`optgroup`/`select`/`textarea`）改用 `JS_CallConstructor2` 委托 `HTMLElement`，满分收官 **`builtin-coverage.html` `444/444 PASS`**。
+- `css_style_decl_impl.cp` + `cssom_style_decl_impl.cp` 补齐 `border-width` 折叠与 `"-webkit-filter" -> "filter"`，满分收官 **`reactions/CSSStyleDeclaration.html` `30/30 PASS`**。
+- `wpt-tier1` 跃升至 **`1,774 / 1,936 (91.63%)`**，子测试 **`8,470 / 9,109 (92.99%)`**。
+
 ### Phase 3121 (2026-12-28) — **CE `:defined` 与 `srcdoc` 双突破（`pseudo-class-defined*` `+29`），`custom-elements` 子测 `96.77%`**
 - `element_ext_impl.cp` 对 `:defined` 跳过原生 `orig_matches` 短路；`html_image_iframe_impl.cp` 在 `srcdoc`/导航递增 `_navSeq` 时移出 `__capsurf_deferred_iframe_loads` 旧项；`html_element_impl.cp` + `index_doc_ext_impl.cp` 补齐 `createElement` 4 项后置不变量与 localName 不匹配 `NotSupportedError`。
 - `pseudo-class-defined.html` **`22/24`**、`pseudo-class-defined-customized-builtins.html` **`14/16`**、`Document-createElement.html` **`16/36`**；`wpt-tier1` 子测试跃升至 **`8,450 / 9,109 (92.77%)`**。

@@ -162,6 +162,7 @@ fn lookupStyleAlias(lower: []const u8): ([]const u8)? {
     if (std.mem.eql(u8, lower, "-webkit-justify-content")) return "justify-content";
     if (std.mem.eql(u8, lower, "-webkit-order")) return "order";
     if (std.mem.eql(u8, lower, "-webkit-animation-delay")) return "animation-delay";
+    if (std.mem.eql(u8, lower, "-webkit-filter")) return "filter";
     return null;
 }
 
@@ -2080,6 +2081,8 @@ fn formatStyleMapImpl(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSV
     * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "margin", margin_lhs[0..], true);
     const padding_lhs: [4][]const u8 = ["padding-top", "padding-right", "padding-bottom", "padding-left"];
     * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "padding", padding_lhs[0..], true);
+    const bw_lhs: [4][]const u8 = ["border-top-width", "border-right-width", "border-bottom-width", "border-left-width"];
+    * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "border-width", bw_lhs[0..], true);
 
     const mi_lhs: [2][]const u8 = ["margin-inline-start", "margin-inline-end"];
     * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "margin-inline", mi_lhs[0..], true);

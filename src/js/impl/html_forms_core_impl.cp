@@ -4338,12 +4338,20 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
 @c fn qjs_html_optgroup_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (jsIsUndefined(new_target)) return webidlThrowTypeError(ctx, "Illegal constructor");
-    const obj = JS_NewObjectClass(ctx, g_html_optgroup_element_class_id);
-    if (jsIsException(obj)) return obj;
-    const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
-    if (fcIsObj(nt_proto)) * = JS_SetPrototype(ctx, obj, nt_proto);
-    JS_FreeValue(ctx, nt_proto);
-    return obj;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const html_el = unsafe { JS_GetPropertyStr(ctx, g, "HTMLElement") };
+    defer JS_FreeValue(ctx, html_el);
+    if (JS_IsFunction(ctx, html_el)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const res = unsafe { JS_CallConstructor2(ctx, html_el, new_target, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(res)) return res;
+        if (!jsIsUndefined(res) && !jsIsNull(res) && JS_ToBool(ctx, res) > 0) {
+            return res;
+        }
+        JS_FreeValue(ctx, res);
+    }
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 @c fn qjs_optgroup_get_disabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4372,13 +4380,21 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
 @c fn qjs_html_select_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (jsIsUndefined(new_target)) return webidlThrowTypeError(ctx, "Illegal constructor");
-    const obj = JS_NewObjectClass(ctx, g_html_select_element_class_id);
-    if (jsIsException(obj)) return obj;
-    const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
-    if (fcIsObj(nt_proto)) * = JS_SetPrototype(ctx, obj, nt_proto);
-    JS_FreeValue(ctx, nt_proto);
-    fcSetProp(ctx, obj, "_customValidityMessage", jsNewString(ctx, ""));
-    return obj;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const html_el = unsafe { JS_GetPropertyStr(ctx, g, "HTMLElement") };
+    defer JS_FreeValue(ctx, html_el);
+    if (JS_IsFunction(ctx, html_el)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const res = unsafe { JS_CallConstructor2(ctx, html_el, new_target, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(res)) return res;
+        if (!jsIsUndefined(res) && !jsIsNull(res) && JS_ToBool(ctx, res) > 0) {
+            fcSetProp(ctx, res, "_customValidityMessage", jsNewString(ctx, ""));
+            return res;
+        }
+        JS_FreeValue(ctx, res);
+    }
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 fn selRequireSelectBrand(ctx: *JSContext, this_val: JSValue): bool {
@@ -5169,18 +5185,26 @@ fn getTextAreaDefaultValueJs(ctx: *JSContext, el: JSValue): JSValue {
 @c fn qjs_html_textarea_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (jsIsUndefined(new_target)) return webidlThrowTypeError(ctx, "Illegal constructor");
-    const obj = JS_NewObjectClass(ctx, g_html_textarea_element_class_id);
-    if (jsIsException(obj)) return obj;
-    const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
-    if (fcIsObj(nt_proto)) * = JS_SetPrototype(ctx, obj, nt_proto);
-    JS_FreeValue(ctx, nt_proto);
-    fcSetProp(ctx, obj, "_value", jsUndefined());
-    fcSetProp(ctx, obj, "_valueDirty", jsBool(false));
-    fcSetProp(ctx, obj, "_customValidityMessage", jsNewString(ctx, ""));
-    fcSetProp(ctx, obj, "_selectionStart", jsInt(0));
-    fcSetProp(ctx, obj, "_selectionEnd", jsInt(0));
-    fcSetProp(ctx, obj, "_selectionDirection", jsNewString(ctx, "none"));
-    return obj;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const html_el = unsafe { JS_GetPropertyStr(ctx, g, "HTMLElement") };
+    defer JS_FreeValue(ctx, html_el);
+    if (JS_IsFunction(ctx, html_el)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const res = unsafe { JS_CallConstructor2(ctx, html_el, new_target, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(res)) return res;
+        if (!jsIsUndefined(res) && !jsIsNull(res) && JS_ToBool(ctx, res) > 0) {
+            fcSetProp(ctx, res, "_value", jsUndefined());
+            fcSetProp(ctx, res, "_valueDirty", jsBool(false));
+            fcSetProp(ctx, res, "_customValidityMessage", jsNewString(ctx, ""));
+            fcSetProp(ctx, res, "_selectionStart", jsInt(0));
+            fcSetProp(ctx, res, "_selectionEnd", jsInt(0));
+            fcSetProp(ctx, res, "_selectionDirection", jsNewString(ctx, "none"));
+            return res;
+        }
+        JS_FreeValue(ctx, res);
+    }
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 fn taClearExc(ctx: *JSContext) {
