@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3144 (2026-12-28) — **🏆 `invalid-chunk` `1/1 PASS`（`wpt-tier1` `92.20%`，SW `131/193`）**
+- `session_hooks.cp` `_swReadStreamChunks` 校验 `Uint8Array` chunk + `fetch_core_impl.cp` `has_be` 构造 `built.body` 错误流，收官 `fetch-event-respond-with-response-body-with-invalid-chunk.https.html`。
+- `wpt-tier1` **`1,785 / 1,936 (92.20%)`** | 子测试 **`8,537 / 9,109 (93.72%)`**。
+
 ### Phase 3143 (2026-12-28) — **🏆 `websocket.https.html` `1/1 PASS`（SW 破 `67%`, `130/193`）**
 - `locks_ws_impl.cp` 补齐 `qjs_ws_close` 异步派发 `'close'` 事件与 `qjs_ws_async_echo_cb` 状态复查，收官 `websocket.https.html`。
 - `wpt-tier1` **`1,784 / 1,936 (92.15%)`** | 子测试 **`8,536 / 9,109 (93.71%)`**。

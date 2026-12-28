@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3144 (2026-12-28) — 🏆 **SW `fetch-event-respond-with-response-body-with-invalid-chunk.https.html` `1/1 PASS`！`wpt-tier1` `1,785 / 1,936 (92.20%)`！**
+- `src/cdp/session_hooks.cp`：`_swReadStreamChunks` 校验 `Uint8Array` chunk，非 `Uint8Array` 立即 cancel 并 reject `TypeError`。
+- `src/js/impl/fetch_core_impl.cp`：`has_be` 分支为 `built.body` 挂载在当前 `ctx` realm 构造并调用 `controller.error(new TypeError(m))` 的 `ReadableStream`。
+- **`service-workers/service-worker/fetch-event-respond-with-response-body-with-invalid-chunk.https.html`**：`0/1 -> 1/1 PASS`（194ms）！
+- 5/5 核心 SW 回归全绿（`readable-stream` **6/10**、`body-loaded-in-chunk` **1/1**、`websocket` **1/1**、`css-cross-origin` **4/4**、`xhr-sync` **1/1**）。
+- `test/stats.db`：`wpt-tier1` **`1,785 / 1,936 (92.20%)`** | 子测试 **`8,537 / 9,109` (+1, 93.72%)** | `service-workers` **131/193 (67.88%, 519/724 = 71.69%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3143 (2026-12-28) — 🏆 **SW `websocket.https.html` `1/1 PASS`！`service-workers` 破 `67%` (`130/193`)！**
 - `src/js/impl/locks_ws_impl.cp`：`qjs_ws_async_echo_cb` 派发 `open` 后复查 `readyState`（已关闭则跳过 `message`）；新增 `qjs_ws_async_close_cb`；`qjs_ws_close` 置 `CLOSING (2)` 并异步派发 `close` 事件（`code`/`reason`/`wasClean: true`）。
 - **`service-workers/service-worker/websocket.https.html`**：`0/1 -> 1/1 PASS`（192ms）！

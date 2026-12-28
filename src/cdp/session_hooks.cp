@@ -5461,7 +5461,13 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          function pump() {\n" ++
     "            return Promise.resolve(reader.read()).then(function(res) {\n" ++
     "              if (!res || res.done) return chunks;\n" ++
-    "              if (res.value !== undefined && res.value !== null) chunks.push(res.value);\n" ++
+    "              var v = res.value;\n" ++
+    "              var isU8 = (v instanceof Uint8Array) || (typeof g.Uint8Array === 'function' && v instanceof g.Uint8Array) || (typeof ArrayBuffer !== 'undefined' && typeof ArrayBuffer.isView === 'function' && ArrayBuffer.isView(v) && v.constructor && v.constructor.name === 'Uint8Array');\n" ++
+    "              if (!isU8) {\n" ++
+    "                try { reader.cancel(); } catch (e) {}\n" ++
+    "                return Promise.reject(new TypeError('Body stream chunk must be a Uint8Array'));\n" ++
+    "              }\n" ++
+    "              chunks.push(v);\n" ++
     "              return pump();\n" ++
     "            });\n" ++
     "          }\n" ++

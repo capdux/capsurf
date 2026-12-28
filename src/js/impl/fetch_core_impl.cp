@@ -2642,6 +2642,24 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                                 * = unsafe { JS_SetPropertyStr(ctx, built, "arrayBuffer", ab_fn) };
                                 * = unsafe { JS_SetPropertyStr(ctx, built, "blob", blob_fn) };
                                 * = unsafe { JS_SetPropertyStr(ctx, built, "json", json_fn) };
+                                const mk_src = "(function(m){return typeof ReadableStream==='function'?new ReadableStream({start:function(c){c.error(new TypeError(m));}}):null;})\x00";
+                                const mk_fn = unsafe { JS_Eval(ctx, mk_src.ptr, mk_src.len - 1, "<sw-body-err>", 0) };
+                                if (JS_IsFunction(ctx, mk_fn)) {
+                                    let bargs: [1]JSValue = [body_err_v];
+                                    const err_stream = unsafe { JS_Call(ctx, mk_fn, jsUndefined(), 1, @ptrCast(&bargs[0])) };
+                                    if (!jsIsException(err_stream) && !jsIsNull(err_stream) && !jsIsUndefined(err_stream)) {
+                                        * = unsafe { JS_DefinePropertyValueStr(ctx, built, "body", err_stream, JS_PROP_C_W_E) };
+                                    } else if (jsIsException(err_stream)) {
+                                        const e_exc = JS_GetException(ctx);
+                                        JS_FreeValue(ctx, e_exc);
+                                    } else {
+                                        JS_FreeValue(ctx, err_stream);
+                                    }
+                                } else if (jsIsException(mk_fn)) {
+                                    const m_exc = JS_GetException(ctx);
+                                    JS_FreeValue(ctx, m_exc);
+                                }
+                                JS_FreeValue(ctx, mk_fn);
                             }
                         }
                         JS_FreeValue(ctx, body_err_v);
