@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3179–3182 (2026-12-28) — **🏆 CSP+CE 四连满贯！`wpt-tier1` `1,811/1,938 (93.45%)`，CSP 破 `230`**
+- `html_image_iframe_impl.cp`：`frameHistoryEntries` 持久化/恢复 `blob:` `historyCsp`；`javascript:` URL 导航在 `__capsurf_apply_iframe_html` 同步插 `<img>` 前合并写入 `_jsApplyOpts.cspHeader`。
+- `wtg_cache_popup.cp` + `wpt_native_runner.cp`：补齐 `window.open(..., "_self")`、named popup 注册及延迟弹窗 `pop._hasLoadedDocument = false`。
+- `dom.cp` + `tree_builder.cp` + `dom_binding.cp` + `html_forms_core_impl.cp`：打通 `parser_form_owner` -> `_parserFormOwner` -> `walkFindFormByNid`（`form-associated-callback` `5/5 PASS`）。
+- `trusted_types_impl.cp` + `node_dom_core_impl.cp`：注册 `__capsurf_native_check_js_url_tt` 并传递 `is_module` 给 `ndcEvalCodeInSubframe`。
+- **`content-security-policy`** **`230 / 245 (93.88%)`** | **`custom-elements`** **`151 / 161 (93.79%)`** | **`wpt-tier1`** **`1,811 / 1,938 (93.45%)`** | 子测试 **`8,663 / 9,136 (94.82%)`**。
+
 ### Phase 3178 (2026-12-28) — **CSP `iframe.csp` 导航快照（`change-csp-attribute-and-history-navigation` `1/2`）**
 - `html_image_iframe_impl.cp` 在 iframe 初始化期将 `iframe.csp` 合并快照至 `win._cspHdr`，`network scheme` 子测转绿（`0/2 -> 1/2`）。
 

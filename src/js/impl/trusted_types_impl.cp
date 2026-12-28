@@ -1791,6 +1791,8 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
     // Expose per-iframe Trusted Types CSP configuration hook used by html_image_iframe_impl.cp.
     const iframe_csp_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_configure_iframe_csp, "__capsurf_configure_iframe_tt_csp", 2, JS_CFUNC_generic, 0) };
     * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_configure_iframe_tt_csp", iframe_csp_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
+    const nav_tt_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_check_js_url_nav, "__capsurf_native_check_js_url_tt", 2, JS_CFUNC_generic, 0) };
+    * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_native_check_js_url_tt", nav_tt_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
 
     // Expose temporary native helpers for eval/Function/toggleAttribute/srcdoc enforcement wrappers.
     const req_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_require_script_eval, "__capsurf_tt_require_script_eval", 2, JS_CFUNC_generic, 0) };
@@ -2146,6 +2148,56 @@ fn ttParseCspHeaderIntoState(csp: *TrustedTypesCspState, header_val: []const u8,
             }
         }
     }
+}
+
+@c fn qjs_tt_check_js_url_nav(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const raw_arg = unsafe { argv[0] };
+    if (jsIsNull(raw_arg) || jsIsUndefined(raw_arg)) return jsUndefined();
+    let rlen: usize = 0;
+    const rptr = unsafe { JS_ToCStringLen2(ctx, &rlen, raw_arg, 0) };
+    if (rptr == null) return jsUndefined();
+    defer unsafe { JS_FreeCString(ctx, rptr); }
+    const raw_slice = unsafe { rptr.?[0..rlen] };
+    const trimmed = std.mem.trimStart(u8, raw_slice, " \t\n\r\x0c");
+    if (!std.ascii.startsWithIgnoreCase(trimmed, "javascript:")) {
+        return jsNewString(ctx, raw_slice);
+    }
+    const body = trimmed["javascript:".len..];
+    let dec_buf = OwnedBytes.init(std.heap.c_allocator);
+    defer dec_buf.deinit();
+    let i: usize = 0;
+    while (i < body.len) : (i += 1) {
+        if (body[i] == '%' && i + 2 < body.len) {
+            const hi = std.fmt.charToDigit(body[i + 1], 16) catch 255;
+            const lo = std.fmt.charToDigit(body[i + 2], 16) catch 255;
+            if (hi < 16 && lo < 16) {
+                const byte_arr: [1]u8 = [ @as(u8, (hi << 4) | lo) ];
+                dec_buf.appendSlice(byte_arr[0..1]) catch {};
+                i += 2;
+                continue;
+            }
+        }
+        dec_buf.appendSlice(body[i..i + 1]) catch {};
+    }
+    let sink_slice: []const u8 = "Location href";
+    let sink_ptr: ([*]const u8)? = null;
+    if (argc >= 2) {
+        const sarg = unsafe { argv[1] };
+        if (!jsIsNull(sarg) && !jsIsUndefined(sarg)) {
+            let slen: usize = 0;
+            const sp = unsafe { JS_ToCStringLen2(ctx, &slen, sarg, 0) };
+            if (sp != null) {
+                sink_ptr = sp;
+                sink_slice = unsafe { sp.?[0..slen] };
+            }
+        }
+    }
+    defer if (sp := sink_ptr) {
+        unsafe { JS_FreeCString(ctx, sp); }
+    }
+    return ttRequireScriptForNavigation(ctx, dec_buf.asSlice(), sink_slice);
 }
 
 @c fn qjs_tt_configure_iframe_csp(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

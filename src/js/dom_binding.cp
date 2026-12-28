@@ -917,6 +917,9 @@ pub fn createJsElement(ctx: *JSContext, dom_ctx: *JsDomContext, node_id: NodeId)
     * = JS_DefinePropertyValueStr(ctx, el_val, "_id", jsInt(@intCast(node_id)), 3);
     if (@as(usize, node_id) < dom_ctx.doc.nodes.items.len) {
         const node_ref = &dom_ctx.doc.nodes.items[@as(usize, node_id)];
+        if (node_ref.parser_form_owner != NULL_NODE) {
+            * = JS_DefinePropertyValueStr(ctx, el_val, "_parserFormOwner", jsInt(@intCast(node_ref.parser_form_owner)), 3);
+        }
         const node_ns = node_ref.namespace;
         let resolved_ns: []const u8 = node_ns;
         if (node_ns.len > 0) {

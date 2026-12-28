@@ -1149,7 +1149,7 @@ fn ndcResolveScriptUrl(ctx: *JSContext, node: JSValue, raw_src_attr: JSValue, fa
     return JS_DupValue(ctx, fallback_src);
 }
 
-fn ndcEvalCodeInSubframe(ctx: *JSContext, g: JSValue, win: JSValue, doc: JSValue, code_val: JSValue): bool {
+fn ndcEvalCodeInSubframe(ctx: *JSContext, g: JSValue, win: JSValue, doc: JSValue, code_val: JSValue, is_module: bool): bool {
     const exec_fn = JS_GetPropertyStr(ctx, g, "__capsurf_executeIframeInlineScripts");
     if (JS_IsFunction(ctx, exec_fn)) {
         defer JS_FreeValue(ctx, exec_fn);
@@ -1158,6 +1158,9 @@ fn ndcEvalCodeInSubframe(ctx: *JSContext, g: JSValue, win: JSValue, doc: JSValue
         * = JS_SetPropertyStr(ctx, synth, "tagName", jsNewString(ctx, "SCRIPT"));
         * = JS_SetPropertyStr(ctx, synth, "localName", jsNewString(ctx, "script"));
         * = JS_SetPropertyStr(ctx, synth, "textContent", JS_DupValue(ctx, code_val));
+        if (is_module) {
+            * = JS_SetPropertyStr(ctx, synth, "type", jsNewString(ctx, "module"));
+        }
         const scripts_arr = JS_NewArray(ctx);
         * = JS_SetPropertyUint32(ctx, scripts_arr, 0, synth);
         const opts = JS_NewObject(ctx);
@@ -1394,7 +1397,7 @@ fn ndcScriptTextSink(ctx: *JSContext, node: JSValue): []const u8 {
 
     const is_subframe_win = has_doc && doc_dv.tag == JS_TAG_OBJECT && !jsSameObj(doc_dv, g);
     if (is_subframe_win) {
-        * = ndcEvalCodeInSubframe(ctx, g, doc_dv, doc, code_val);
+        * = ndcEvalCodeInSubframe(ctx, g, doc_dv, doc, code_val, false);
     } else {
         const alloc = std.heap.c_allocator;
         // External <script src="..."> response bodies are already gated by TrustedScriptURL on src.
@@ -2455,7 +2458,16 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                                     * = JS_SetPropertyStr(ctx, doc, "_currentScript", if (in_shadow) jsNull() else JS_DupValue(ctx, node));
                                 }
                                 if (is_subframe) {
-                                    * = ndcEvalCodeInSubframe(ctx, g, sub_dv, doc, code_val);
+                                    let is_sub_mod = false;
+                                    const sub_mt_v = nodeGetAttr(ctx, node, "type");
+                                    if (!jsIsNull(sub_mt_v) && !jsIsUndefined(sub_mt_v)) {
+                                        if (sub_mt_s := jsValToAllocSlice(ctx, sub_mt_v, alloc)) {
+                                            is_sub_mod = std.ascii.eqlIgnoreCase(trimAscii(sub_mt_s), "module");
+                                            unsafe { alloc.free(sub_mt_s); }
+                                        }
+                                    }
+                                    JS_FreeValue(ctx, sub_mt_v);
+                                    * = ndcEvalCodeInSubframe(ctx, g, sub_dv, doc, code_val, is_sub_mod);
                                 } else {
                                     if (cs := ndcDupeZ(alloc, eff_code_str)) {
                                         defer unsafe { alloc.free(cs); }

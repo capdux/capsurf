@@ -623,6 +623,29 @@ fn walkFindFormById(ctx: *JSContext, node: JSValue, target_id: []const u8): JSVa
     return jsNull();
 }
 
+fn walkFindFormByNid(ctx: *JSContext, node: JSValue, target_nid: i32): JSValue {
+    if (!fcIsObj(node)) return jsNull();
+    let child = unsafe { JS_GetPropertyStr(ctx, node, "firstChild") };
+    while (fcIsObj(child)) {
+        if (fcGetPropI32(ctx, child, "nodeType", 0) == 1) {
+            if (fcGetPropI32(ctx, child, "_nid", 0) == target_nid && fcIsTag(ctx, child, "form")) {
+                return child;
+            }
+            const found = walkFindFormByNid(ctx, child, target_nid);
+            if (fcIsObj(found)) {
+                JS_FreeValue(ctx, child);
+                return found;
+            }
+            JS_FreeValue(ctx, found);
+        }
+        const next = unsafe { JS_GetPropertyStr(ctx, child, "nextSibling") };
+        JS_FreeValue(ctx, child);
+        child = next;
+    }
+    JS_FreeValue(ctx, child);
+    return jsNull();
+}
+
 fn fcFindAssociatedForm(ctx: *JSContext, element: JSValue): JSValue {
     if (!fcIsObj(element)) return jsNull();
     if (fcHasAttr(ctx, element, "form")) {
@@ -687,6 +710,21 @@ fn fcFindAssociatedForm(ctx: *JSContext, element: JSValue): JSValue {
         curr = next;
     }
     JS_FreeValue(ctx, curr);
+    const pfo_nid = fcGetPropI32(ctx, element, "_parserFormOwner", 0);
+    if (pfo_nid > 0) {
+        const ic = unsafe { JS_GetPropertyStr(ctx, element, "isConnected") };
+        const is_conn = JS_ToBool(ctx, ic) > 0;
+        JS_FreeValue(ctx, ic);
+        if (is_conn) {
+            const root = fcCallMethod0(ctx, element, "getRootNode");
+            defer JS_FreeValue(ctx, root);
+            if (fcIsObj(root)) {
+                const found = walkFindFormByNid(ctx, root, pfo_nid);
+                if (fcIsObj(found)) return found;
+                JS_FreeValue(ctx, found);
+            }
+        }
+    }
     return jsNull();
 }
 

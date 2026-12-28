@@ -712,6 +712,15 @@ pub struct TreeBuilder {
         const nid = _.doc.createElement(elem_name) catch NULL_NODE;
         if (nid == NULL_NODE) return NULL_NODE;
         _.doc.nodes.items[@as(usize, nid)].source_line = tag_tok.start_line;
+        if (!is_svg && _.form_element != NULL_NODE && !_.isTagInStack(HtmlTag.Template)) {
+            const t = tag_tok.tag;
+            if (t == HtmlTag.Button || t == HtmlTag.Fieldset || t == HtmlTag.Input ||
+                t == HtmlTag.Object || t == HtmlTag.Output || t == HtmlTag.Select ||
+                t == HtmlTag.Textarea || t == HtmlTag.Img)
+            {
+                _.doc.nodes.items[@as(usize, nid)].parser_form_owner = _.form_element;
+            }
+        }
 
         let i: usize = 0;
         while (i < tag_tok.attr_count) : (i += 1) {

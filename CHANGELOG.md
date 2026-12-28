@@ -2,6 +2,18 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3179–3182 (2026-12-28) — 🏆 **CSP+CE 四连满贯！`wpt-tier1` 达 `1,811/1,938 (93.45%)`，CSP 破 `230` (`230/245 = 93.88%`)！**
+- `src/js/impl/html_image_iframe_impl.cp`：`frameHistoryEntries` 新增 `csp` 快照并在 `history.back()` 回到 `blob:` 本地文档时恢复 `opts.historyCsp`；`javascript:` 分支把 `_savedJsCspHdr`/`_savedJsCspMetas` 合并写入 `_jsApplyOpts.cspHeader` 早于同步 `<img>` 加载；`__capsurf_native_check_js_url_tt` 调用期间压入/弹出 `iframeEl._contentWindow`。
+- `src/js/impl/wtg/wtg_cache_popup.cp`：`qjs_window_open` 在 `target === "_self"` 时直接导航 `caller_win.location` 并返回 `caller_win`；`__capsurf_open_popup` 早返回分支补齐 `op_ret.name` 与 `__capsurf_named_popups` 注册。
+- `src/eval/wpt_native_runner.cp`：延迟弹窗导航回调中在 `pop.src = nextPopUrl` 前复位 `pop._hasLoadedDocument = false`，防止合成 `about:blank` 占位文档清空 `load` 监听器。
+- `src/dom/dom.cp` + `src/html/tree_builder.cp` + `src/js/dom_binding.cp` + `src/js/impl/html_forms_core_impl.cp`：打通 `parser_form_owner` -> `_parserFormOwner` -> `walkFindFormByNid`，修复 `<table><form>` 内 listed 控件的解析期表单归属。
+- `src/js/impl/trusted_types_impl.cp`：注册缺失的 `globalThis.__capsurf_native_check_js_url_tt`（调用 `ttRequireScriptForNavigation`）；`src/js/impl/node_dom_core_impl.cp`：`ndcEvalCodeInSubframe` 补充 `is_module` / `synth.type = "module"`。
+- **`content-security-policy/embedded-enforcement/change-csp-attribute-and-history-navigation.html`**：`1/2 -> 2/2 PASS`（511ms）！
+- **`content-security-policy/navigation/to-javascript-parent-initiated-child-csp.html`**：`3/3 -> 9/9 PASS`（330ms）！
+- **`custom-elements/form-associated/form-associated-callback.html`**：`4/5 -> 5/5 PASS`（223ms）！
+- **`content-security-policy/inheritance/javascript-url-open-in-main-window.html`**：`0/1 -> 1/1 PASS`（323ms）！
+- `test/stats.db`：`wpt-tier1` **`1,811 / 1,938 (93.45%)`** | 子测试 **`8,663 / 9,136` (+9, 94.82%)** | `content-security-policy` **`230 / 245 (93.88%, 509/567 = 89.77%)`** | `custom-elements` **`151 / 161 (93.79%, 4,254/4,308 = 98.75%)`**。
+
 ### Phase 3178 (2026-12-28) — **CSP `iframe.csp` 导航快照（`change-csp-attribute-and-history-navigation` `0/2 -> 1/2`）**
 - `src/js/impl/html_image_iframe_impl.cp`：在 iframe 脚本/导航初始化时将 `iframe.csp` 属性快照合并写入 `win._cspHdr`。
 - **`content-security-policy/embedded-enforcement/change-csp-attribute-and-history-navigation.html`**：`0/2 -> 1/2`（`network scheme` 子测 **PASS**，`local scheme` 仅差 `history.back()` 恢复旧 `iframe.csp` 快照）。

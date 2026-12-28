@@ -3417,6 +3417,28 @@ fn wtgResetFocusedWindow(ctx: *JSContext, global: JSValue, target_win: JSValue) 
         unsafe { tn_alloc.free(target_name_slice); }
     }
 
+    if (has_target_name && std.ascii.eqlIgnoreCase(target_name_slice, "_self")) {
+        const loc = unsafe { JS_GetPropertyStr(ctx, caller_win, "location") };
+        if (wtgIsObj(loc)) {
+            const assign_fn = unsafe { JS_GetPropertyStr(ctx, loc, "assign") };
+            if (JS_IsFunction(ctx, assign_fn)) {
+                const a_args: [1]JSValue = [ full_url ];
+                const ar = unsafe { JS_Call(ctx, assign_fn, loc, 1, @ptrCast(&a_args[0])) };
+                if (jsIsException(ar)) wtgClearExc(ctx);
+                JS_FreeValue(ctx, ar);
+            } else {
+                const sr = unsafe { JS_SetPropertyStr(ctx, loc, "href", JS_DupValue(ctx, full_url)) };
+                if (sr < 0) wtgClearExc(ctx);
+            }
+            JS_FreeValue(ctx, assign_fn);
+        } else if (jsIsException(loc)) {
+            wtgClearExc(ctx);
+        }
+        JS_FreeValue(ctx, loc);
+        if (is_noopener) return jsNull();
+        return JS_DupValue(ctx, caller_win);
+    }
+
     if (has_target_name && wtgIsNamedBrowsingContextTarget(target_name_slice)) {
         const target_iframe = wtgFindNamedIframe(ctx, global, caller_win, target_name_slice);
         if (wtgIsObj(target_iframe)) {
@@ -3596,6 +3618,21 @@ fn wtgResetFocusedWindow(ctx: *JSContext, global: JSValue, target_win: JSValue) 
         JS_FreeValue(ctx, closed_v);
         if (!is_closed) {
             wtgResetFocusedWindow(ctx, global, op_ret);
+        }
+        if (has_target_name && wtgIsNamedBrowsingContextTarget(target_name_slice)) {
+            const tn_val = jsNewString(ctx, target_name_slice);
+            unsafe { * = JS_SetPropertyStr(ctx, op_ret, "name", JS_DupValue(ctx, tn_val)); }
+            let named_popups = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_named_popups") };
+            if (!wtgIsObj(named_popups)) {
+                JS_FreeValue(ctx, named_popups);
+                named_popups = JS_NewObject(ctx);
+                unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_named_popups", JS_DupValue(ctx, named_popups)); }
+            }
+            const tn_atom = JS_ValueToAtom(ctx, tn_val);
+            JS_FreeValue(ctx, tn_val);
+            * = JS_SetProperty(ctx, named_popups, tn_atom, JS_DupValue(ctx, op_ret));
+            JS_FreeAtom(ctx, tn_atom);
+            JS_FreeValue(ctx, named_popups);
         }
         return op_ret;
     }

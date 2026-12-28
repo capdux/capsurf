@@ -186,6 +186,7 @@ pub struct NodeData {
     overlay_transition_out: bool = false;
     manual_slot_assignment: bool = false;
     manual_slot: NodeId = NULL_NODE;
+    parser_form_owner: NodeId = NULL_NODE;
     checked_state: bool? = null;
     selected_state: bool? = null;
     disabled_state: bool? = null;

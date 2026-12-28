@@ -4188,6 +4188,7 @@ const WPT_SHIM_P6: []const u8 =
     "                  if (pop.isConnected === false || cwDef.closed) return;\n" ++
     "                  var nextPopUrl = pop._pendingPopupNavUrl;\n" ++
     "                  pop._pendingPopupNavUrl = null;\n" ++
+    "                  pop._hasLoadedDocument = false;\n" ++
     "                  try {\n" ++
     "                    pop.src = nextPopUrl;\n" ++
     "                  } catch (_eNav) {}\n" ++

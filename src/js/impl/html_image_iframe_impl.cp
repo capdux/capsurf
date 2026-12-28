@@ -4540,6 +4540,7 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\          if (entry.method && entry.method !== "GET") bfOpts.method = entry.method;
             \\          if (entry.body !== undefined) bfOpts.body = entry.body;
             \\          if (entry.headers) bfOpts.headers = entry.headers;
+            \\          if (typeof entry.csp === "string") bfOpts.csp = entry.csp;
             \\          globalThis.__capsurf_navigate_iframe(fe, entry.url, bfOpts);
             \\          return;
             \\        }
@@ -4554,12 +4555,13 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\        frameHistoryIdx = frameHistoryEntries.length - 1;
             \\        frameHistoryState = null;
             \\      },
-            \\      _capsurf_recordDocNav: function (url, method, body, headers) {
+            \\      _capsurf_recordDocNav: function (url, method, body, headers, csp) {
             \\        if (!url) return;
             \\        var u = String(url);
             \\        var m = method ? String(method).toUpperCase() : "GET";
+            \\        var c = (typeof csp === "string") ? csp : undefined;
             \\        if (frameHistoryEntries.length === 1 && frameHistoryIdx === 0 && !frameHistoryEntries[0].docNav && frameHistoryEntries[0].url === "about:blank") {
-            \\          frameHistoryEntries[0] = { state: null, url: u, docNav: true, method: m, body: body, headers: headers };
+            \\          frameHistoryEntries[0] = { state: null, url: u, docNav: true, method: m, body: body, headers: headers, csp: c };
             \\          return;
             \\        }
             \\        var cur = frameHistoryEntries[frameHistoryIdx];
@@ -4567,7 +4569,7 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\          return;
             \\        }
             \\        frameHistoryEntries.length = frameHistoryIdx + 1;
-            \\        frameHistoryEntries.push({ state: null, url: u, docNav: true, method: m, body: body, headers: headers });
+            \\        frameHistoryEntries.push({ state: null, url: u, docNav: true, method: m, body: body, headers: headers, csp: c });
             \\        frameHistoryIdx = frameHistoryEntries.length - 1;
             \\        frameHistoryState = null;
             \\      },
@@ -5021,9 +5023,12 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\  var roPolicies = [];
             \\  if (opts && opts.cspRoHeader) roPolicies.push(String(opts.cspRoHeader));
             \\  if (win) {
-            \\    var _feCsp = (win._frameElement && typeof win._frameElement.getAttribute === "function") ? String(win._frameElement.getAttribute("csp") || "").trim() : "";
-            \\    if (!_feCsp && win.frameElement && typeof win.frameElement.getAttribute === "function") _feCsp = String(win.frameElement.getAttribute("csp") || "").trim();
-            \\    if ((opts && opts.cspHeader) || _feCsp) {
+            \\    var _hasHistCsp = Boolean(opts && typeof opts.historyCsp === "string");
+            \\    var _feCsp = _hasHistCsp
+            \\      ? opts.historyCsp
+            \\      : ((win._frameElement && typeof win._frameElement.getAttribute === "function") ? String(win._frameElement.getAttribute("csp") || "").trim() : "");
+            \\    if (!_hasHistCsp && !_feCsp && win.frameElement && typeof win.frameElement.getAttribute === "function") _feCsp = String(win.frameElement.getAttribute("csp") || "").trim();
+            \\    if ((opts && opts.cspHeader) || _feCsp || _hasHistCsp) {
             \\      var _cspJoined = [];
             \\      if (opts && opts.cspHeader) _cspJoined.push(String(opts.cspHeader));
             \\      if (_feCsp) _cspJoined.push(_feCsp);
@@ -8799,6 +8804,10 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    }
             \\    var ttNavCheck = globalThis.__capsurf_native_check_js_url_tt;
             \\    if (typeof ttNavCheck === "function") {
+            \\      var _ttStk = globalThis.__capsurf_active_window_stack;
+            \\      var _ttWin = iframeEl._contentWindow || iframeEl.contentWindow || null;
+            \\      var _ttPushed = false;
+            \\      if (_ttWin && Array.isArray(_ttStk)) { _ttStk.push(_ttWin); _ttPushed = true; }
             \\      try {
             \\        var ttNavRes = ttNavCheck(resolvedUrl.trim(), "Location href");
             \\        if (typeof ttNavRes === "string") {
@@ -8808,6 +8817,8 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\        }
             \\      } catch (_eTtNav) {
             \\        return;
+            \\      } finally {
+            \\        if (_ttPushed) _ttStk.pop();
             \\      }
             \\    }
             \\  }
@@ -8888,6 +8899,8 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  var curNavMethod = (navOpts && navOpts.method) ? String(navOpts.method).toUpperCase() : "GET";
             \\  var curNavBody = (navOpts && navOpts.body !== undefined) ? navOpts.body : undefined;
             \\  var curNavHeaders = (navOpts && navOpts.headers) ? navOpts.headers : undefined;
+            \\  var navCspOverride = (navOpts && typeof navOpts.csp === "string") ? navOpts.csp : null;
+            \\  var curNavCsp = (iframeEl && typeof iframeEl.getAttribute === "function") ? String(iframeEl.getAttribute("csp") || "").trim() : "";
             \\  if (navType === "reload") {
             \\    if (iframeEl._contentWindow && iframeEl._contentWindow.performance && typeof globalThis.__capsurf_perf_mark_reload === "function") {
             \\      try { globalThis.__capsurf_perf_mark_reload(iframeEl._contentWindow.performance); } catch (_) {}
@@ -8909,18 +8922,20 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    iframeEl._lastNavHeaders = curNavHeaders;
             \\    if (iframeEl._contentWindow && iframeEl._contentWindow.history && typeof iframeEl._contentWindow.history._capsurf_recordDocNav === "function") {
             \\      if (iframeEl._pendingInitNavUrl) {
-            \\        try { iframeEl._contentWindow.history._capsurf_recordDocNav(iframeEl._pendingInitNavUrl, iframeEl._pendingInitNavMethod || "GET", iframeEl._pendingInitNavBody, iframeEl._pendingInitNavHeaders); } catch (_) {}
+            \\        try { iframeEl._contentWindow.history._capsurf_recordDocNav(iframeEl._pendingInitNavUrl, iframeEl._pendingInitNavMethod || "GET", iframeEl._pendingInitNavBody, iframeEl._pendingInitNavHeaders, iframeEl._pendingInitNavCsp); } catch (_) {}
             \\        iframeEl._pendingInitNavUrl = "";
             \\        iframeEl._pendingInitNavMethod = "";
             \\        iframeEl._pendingInitNavBody = undefined;
             \\        iframeEl._pendingInitNavHeaders = undefined;
+            \\        iframeEl._pendingInitNavCsp = undefined;
             \\      }
-            \\      try { iframeEl._contentWindow.history._capsurf_recordDocNav(resolvedUrl, curNavMethod, curNavBody, curNavHeaders); } catch (_) {}
+            \\      try { iframeEl._contentWindow.history._capsurf_recordDocNav(resolvedUrl, curNavMethod, curNavBody, curNavHeaders, curNavCsp); } catch (_) {}
             \\    } else if (!iframeEl._pendingInitNavUrl) {
             \\      iframeEl._pendingInitNavUrl = resolvedUrl;
             \\      iframeEl._pendingInitNavMethod = curNavMethod;
             \\      iframeEl._pendingInitNavBody = curNavBody;
             \\      iframeEl._pendingInitNavHeaders = curNavHeaders;
+            \\      iframeEl._pendingInitNavCsp = curNavCsp;
             \\    }
             \\  }
             \\  function decodeDataUrlInfo(urlStr) {
@@ -9049,6 +9064,11 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      if (typeof evalRes === "string") {
             \\        var _jsCspInherited = !!(wasInitialJsLoad || (iWin.document && iWin.document._cspInheritedFromParent));
             \\        var _jsApplyOpts = wasInitialJsLoad ? { inheritCsp: _jsCspInherited } : { navType: "replace", inheritCsp: _jsCspInherited };
+            \\        var _jsCspParts = [];
+            \\        if (_savedJsCspHdr) _jsCspParts.push(_savedJsCspHdr);
+            \\        if (iWin._cspHdr && _jsCspParts.indexOf(iWin._cspHdr) === -1) _jsCspParts.push(iWin._cspHdr);
+            \\        if (_savedJsCspMetas.length > 0) _jsCspParts = _jsCspParts.concat(_savedJsCspMetas);
+            \\        if (_jsCspParts.length > 0) _jsApplyOpts.cspHeader = _jsCspParts.join("; ");
             \\        if (!wasInitialJsLoad && iWin.navigation && iWin.navigation.__nav_act_pending_url) {
             \\          delete iWin.navigation.__nav_act_pending_url;
             \\        }
@@ -9129,13 +9149,17 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    var pText = blobObj && typeof blobObj.text === "function" ? blobObj.text() : Promise.resolve("");
             \\    pText.then(function (html) {
             \\      if (iframeEl._navSeq !== seq) return;
-            \\      return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, html, { isBlob: true, inheritCsp: true, navType: navType, targetIdx: navTargetIdx })).then(function () {
+            \\      var bopts = { isBlob: true, inheritCsp: true, navType: navType, targetIdx: navTargetIdx };
+            \\      if (navType === "back_forward" && navCspOverride !== null) bopts.historyCsp = navCspOverride;
+            \\      return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, html, bopts)).then(function () {
             \\        if (iframeEl._navSeq !== seq) return;
             \\        globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\      });
             \\    }).catch(function () {
             \\      if (iframeEl._navSeq !== seq) return;
-            \\      return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, "", { isBlob: true, inheritCsp: true, navType: navType, targetIdx: navTargetIdx })).then(function () {
+            \\      var bopts2 = { isBlob: true, inheritCsp: true, navType: navType, targetIdx: navTargetIdx };
+            \\      if (navType === "back_forward" && navCspOverride !== null) bopts2.historyCsp = navCspOverride;
+            \\      return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, "", bopts2)).then(function () {
             \\        if (iframeEl._navSeq !== seq) return;
             \\        globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\      });
