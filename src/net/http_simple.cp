@@ -193,7 +193,7 @@ pub fn fetchHttpSimple(allocator: std.mem.Allocator, url: []const u8): OwnedByte
     if (std.mem.startsWith(u8, url, "data:text/html,")) return simpleStripUtf8Bom(allocator, url["data:text/html,".len..]);
     if (std.ascii.startsWithIgnoreCase(url, "https://")) return simpleFetchHttpsCurl(allocator, url);
 
-    let url_buf: [4096]u8 = [0; 4096];
+    let url_buf: [8192]u8 = [0; 8192];
     if (url.len == 0 || url.len > url_buf.len) return error.InvalidUrl;
     @memcpy(url_buf[0..url.len], url);
     let cur_len = url.len;

@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3260–3261 (2026-12-28) — 🏆 **`cache-match.https.any.html` `25/25 PASS`！`service-workers/cache-storage/` 全目录 100% 通关！剩余真实文件跌破 `70` (`69`)！**
+- `src/js/impl/wtg/wtg_cache_popup.cp`：`wtgCachePut` 快照请求头至 `_capsurf_req_headers`；新增 `wtgCacheVaryMatches`（忽略 opaque 响应，按规范校验 `Vary` 字段与 `*`），`wtgCacheMatch` 支持 `options.ignoreVary`。
+- `src/net/http_loader.cp` + `src/cdp/session.cp` + `src/net/http_simple.cp`：HTTP 请求/URL 缓冲扩容至 `16384`/`8192` 字节，消除超长重定向 URL 截断/溢出。
+- **`service-workers/cache-storage/cache-match.https.any.html`**：`24/25 -> 25/25 PASS`！（自 `18/25` 累计 **+7** 全绿通关，与 `cache-put` `27/27` 合计 **`cache-storage` 全目录 100% 通关**！）
+- 烟测全绿：`cache-put` (`27/27`)、`cache-api-nested-worker` (`1/1`)、`static-router-cross-origin-navigation` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,866 / 1,939 (96.24%)`** | 子测试 **`8,933 / 9,159` (+1, `97.53%`)** | **`service-workers` `164 / 196 (683/802 = 85.16%!)`** | 剩 **73** 文件（含 4 过期路径 = **69** 真实文件！）
+
 ### Phase 3259 (2026-12-28) — 🏆 **`cache-put.https.any.html` `14/27 -> 27/27 PASS`！`service-workers` 子测试突破 `85%` (`85.04%`)！**
 - `src/eval/wpt_native_runner.cp`：`vary.py` mock 移除多余 `content-type: text/plain`（避免跨源 `no-cors` 被 ORB 拦截）。
 - `src/js/impl/wtg/wtg_cache_popup.cp`：`wtgCacheBuildResponseValue` 对无 `content-type` 且空 body 响应传 `null`（修复 HTTP 500 空响应多出 `content-type: text/plain;charset=UTF-8`）。

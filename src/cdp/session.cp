@@ -255,7 +255,7 @@ fn sessionHttpRequestHook(session_ptr: *void, url: []const u8, method: []const u
     const hdrs_json = formatHttpHeadersJson(fetch_res.raw_headers, sess.allocator);
     defer if (hdrs_json.len > 2) unsafe { sess.allocator.free(hdrs_json); }
 
-    let esc_url_buf: [2048]u8 = [0; 2048];
+    let esc_url_buf: [8192]u8 = [0; 8192];
     const esc_url = escapeJsonString(resp_url, &esc_url_buf);
     let st_esc_buf: [128]u8 = [0; 128];
     const st_esc = escapeJsonString(status_text, &st_esc_buf);
@@ -383,7 +383,7 @@ fn sessionSyncXhrHook(session_ptr: *void, url: []const u8, method: []const u8, p
     if (sess.network_enabled && !sync_hooked && net_id.len > 0) {
         let esc_doc_buf: [2048]u8 = [0; 2048];
         const esc_doc = escapeJsonString(sess.url, &esc_doc_buf);
-        let esc_url_buf: [2048]u8 = [0; 2048];
+        let esc_url_buf: [8192]u8 = [0; 8192];
         const esc_url = escapeJsonString(url, &esc_url_buf);
         let ua_esc_buf: [1024]u8 = [0; 1024];
         const ua_val = if (sess.user_agent.len > 0) sess.user_agent else DEFAULT_HTTP_USER_AGENT;
@@ -473,7 +473,7 @@ fn sessionSyncXhrHook(session_ptr: *void, url: []const u8, method: []const u8, p
     const hdrs_json = formatHttpHeadersJson(fetch_res.raw_headers, sess.allocator);
     defer if (hdrs_json.len > 2) unsafe { sess.allocator.free(hdrs_json); }
 
-    let esc_url_buf: [2048]u8 = [0; 2048];
+    let esc_url_buf: [8192]u8 = [0; 8192];
     const esc_url = escapeJsonString(resp_url, &esc_url_buf);
     let st_esc_buf: [128]u8 = [0; 128];
     const st_esc = escapeJsonString(status_text, &st_esc_buf);
@@ -1020,7 +1020,7 @@ fn sessionHttpRequestAsyncHook(
     if (sess.network_enabled) {
         let esc_doc_buf: [2048]u8 = [0; 2048];
         const esc_doc = escapeJsonString(sess.url, &esc_doc_buf);
-        let esc_url_buf: [2048]u8 = [0; 2048];
+        let esc_url_buf: [8192]u8 = [0; 8192];
         const esc_url = escapeJsonString(url, &esc_url_buf);
         let esc_ua_buf: [1024]u8 = [0; 1024];
         const esc_ua = escapeJsonString(ua, &esc_ua_buf);
@@ -2912,7 +2912,7 @@ pub struct CdpPageSession {
         if (sync_hooked && _.network_enabled) {
             recordResponseBodyForSession(_, net_id, res.html, false);
             const resp_url = if (res.final_url.len > 0) res.final_url else target_url;
-            let esc_url_buf: [2048]u8 = [0; 2048];
+            let esc_url_buf: [8192]u8 = [0; 8192];
             const esc_url = escapeJsonString(resp_url, &esc_url_buf);
             const status_text = if (res.status_text.len > 0 && !(res.status_code != 200 && std.mem.eql(u8, res.status_text, "OK")))
                 res.status_text
@@ -9211,7 +9211,7 @@ pub struct CdpPageSession {
             parked.network_id_len = nid_n;
         }
 
-        let esc_url_buf: [2048]u8 = [0; 2048];
+        let esc_url_buf: [8192]u8 = [0; 8192];
         const esc_url = escapeJsonString(url, &esc_url_buf);
         const hdr_obj = if (headers_json.len >= 2 && headers_json[0] == '{') headers_json else "{}";
         const is_preflight_req = std.ascii.eqlIgnoreCase(method, "OPTIONS") &&
@@ -9507,7 +9507,7 @@ pub struct CdpPageSession {
                     const net_id = if (slot.net_id_len > 0) slot.net_id_buf[0..slot.net_id_len] else if (p.networkId().len > 0) p.networkId() else req_id;
                     const rtype = if (p.resourceType().len > 0) p.resourceType() else "Fetch";
                     const resp_url = if (p.url().len > 0) p.url() else p.origUrl();
-                    let esc_url_buf: [2048]u8 = [0; 2048];
+                    let esc_url_buf: [8192]u8 = [0; 8192];
                     const esc_url = escapeJsonString(resp_url, &esc_url_buf);
                     let st_esc_buf: [128]u8 = [0; 128];
                     const st_esc = escapeJsonString(status_text, &st_esc_buf);
@@ -9839,7 +9839,7 @@ pub struct CdpPageSession {
 
             if (_.network_enabled) {
                 recordResponseBodyForSession(_, net_id, body_slice, false);
-                let esc_url_buf: [2048]u8 = [0; 2048];
+                let esc_url_buf: [8192]u8 = [0; 8192];
                 const esc_url = escapeJsonString(resp_url, &esc_url_buf);
                 let st_esc_buf: [128]u8 = [0; 128];
                 const st_esc = escapeJsonString(status_text, &st_esc_buf);

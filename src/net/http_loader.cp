@@ -1282,7 +1282,7 @@ pub struct HttpLoader {
 
         // 3. Request Interception check (CDP Fetch domain)
         let fetch_url: []const u8 = url;
-        let fetch_url_buf: [2048]u8 = undefined;
+        let fetch_url_buf: [8192]u8 = undefined;
         let fetch_url_overridden: bool = false;
         let fetch_method: []const u8 = if (method.len > 0) method else "GET";
         let fetch_headers: []const u8 = inherited_headers;
@@ -1551,7 +1551,7 @@ pub struct HttpLoader {
         }
 
         // 6. Format HTTP/1.1 request with User-Agent, Extra-Headers, Fetch overrides, Referer, and Cookies
-        let req_buf: [4096]u8 = undefined;
+        let req_buf: [16384]u8 = undefined;
         let req_pos: usize = 0;
 
         let req_line_len: usize = 0;

@@ -594,6 +594,7 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
         if (has_opaque_b64) * = JS_SetPropertyStr(ctx, payload_obj, "_capsurf_opaque_body_b64", opaque_b64);
         if (has_opaque_body) * = JS_SetPropertyStr(ctx, payload_obj, "_capsurf_opaque_body", opaque_body);
         if (has_opaque_headers) * = JS_SetPropertyStr(ctx, payload_obj, "_capsurf_opaque_headers", opaque_headers);
+        * = JS_SetPropertyStr(ctx, payload_obj, "_capsurf_req_headers", JS_DupValue(ctx, unsafe { func_data[6] }));
     }
     const payload = JS_JSONStringify(ctx, payload_obj, jsUndefined(), jsUndefined());
     JS_FreeValue(ctx, payload_obj);
@@ -809,11 +810,135 @@ fn wtgCacheRejectTypeError(ctx: *JSContext, global: JSValue, msg: []const u8): J
         if (jsToBool(ctx, hn)) req_flags |= 2;
         JS_FreeValue(ctx, hn);
     }
-    let fd: [6]JSValue = [ origin, name, full_url, res, mem_caches, jsInt(req_flags) ];
-    const cb = unsafe { JS_NewCFunctionData2(ctx, wtgCachePutThen, "putThen", 1, 0, 6, @ptrCast(&fd[0])) };
+    const req_hdr_obj = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, req_hdr_obj);
+    if (wtgIsObj(req)) {
+        const qh = unsafe { JS_GetPropertyStr(ctx, req, "headers") };
+        if (wtgIsObj(qh)) {
+            const qfe = unsafe { JS_GetPropertyStr(ctx, qh, "forEach") };
+            if (JS_IsFunction(ctx, qfe)) {
+                let qfd: [1]JSValue = [ req_hdr_obj ];
+                const qcb = unsafe { JS_NewCFunctionData2(ctx, wtgCachePutHdrEach, "forEachCb", 2, 0, 1, @ptrCast(&qfd[0])) };
+                const qa: [1]JSValue = [ qcb ];
+                const qr = unsafe { JS_Call(ctx, qfe, qh, 1, @ptrCast(&qa[0])) };
+                if (jsIsException(qr)) wtgClearExc(ctx);
+                JS_FreeValue(ctx, qr);
+                JS_FreeValue(ctx, qcb);
+            }
+            JS_FreeValue(ctx, qfe);
+        }
+        JS_FreeValue(ctx, qh);
+    }
+    let fd: [7]JSValue = [ origin, name, full_url, res, mem_caches, jsInt(req_flags), req_hdr_obj ];
+    const cb = unsafe { JS_NewCFunctionData2(ctx, wtgCachePutThen, "putThen", 1, 0, 7, @ptrCast(&fd[0])) };
     defer JS_FreeValue(ctx, cb);
     const args: [1]JSValue = [ cb ];
     return unsafe { JS_Call(ctx, then_fn_prop, prom, 1, @ptrCast(&args[0])) };
+}
+
+fn wtgCacheVaryMatches(ctx: *JSContext, raw_json: JSValue, req: JSValue): bool {
+    if (raw_json.tag != JS_TAG_STRING) return true;
+    let rlen: usize = 0;
+    const rptr = JS_ToCStringLen2(ctx, &rlen, raw_json, 0);
+    if (rptr == null) return true;
+    const parsed = unsafe { JS_ParseJSON(ctx, @ptrCast(rptr.?), rlen, "<cache-vary>") };
+    JS_FreeCString(ctx, rptr);
+    if (jsIsException(parsed)) {
+        wtgClearExc(ctx);
+        return true;
+    }
+    if (!wtgIsObj(parsed)) {
+        JS_FreeValue(ctx, parsed);
+        return true;
+    }
+    defer JS_FreeValue(ctx, parsed);
+
+    const p_type = unsafe { JS_GetPropertyStr(ctx, parsed, "type") };
+    if (p_type.tag == JS_TAG_STRING) {
+        let tlen: usize = 0;
+        const tptr = JS_ToCStringLen2(ctx, &tlen, p_type, 0);
+        if (tptr != null) {
+            const is_opaque = std.mem.eql(u8, unsafe { tptr.?[0..tlen] }, "opaque");
+            JS_FreeCString(ctx, tptr);
+            if (is_opaque) {
+                JS_FreeValue(ctx, p_type);
+                return true;
+            }
+        }
+    }
+    JS_FreeValue(ctx, p_type);
+
+    const p_hdrs = unsafe { JS_GetPropertyStr(ctx, parsed, "headers") };
+    defer JS_FreeValue(ctx, p_hdrs);
+    if (!wtgIsObj(p_hdrs)) return true;
+    const vary_v = unsafe { JS_GetPropertyStr(ctx, p_hdrs, "vary") };
+    defer JS_FreeValue(ctx, vary_v);
+    if (vary_v.tag != JS_TAG_STRING) return true;
+
+    let vlen: usize = 0;
+    const vptr = JS_ToCStringLen2(ctx, &vlen, vary_v, 0);
+    if (vptr == null) return true;
+    defer JS_FreeCString(ctx, vptr);
+    const vary_s = unsafe { vptr.?[0..vlen] };
+    if (vary_s.len == 0) return true;
+
+    const stored_hdrs = unsafe { JS_GetPropertyStr(ctx, parsed, "_capsurf_req_headers") };
+    defer JS_FreeValue(ctx, stored_hdrs);
+    const req_hdrs = if (wtgIsObj(req)) unsafe { JS_GetPropertyStr(ctx, req, "headers") } else jsUndefined();
+    defer JS_FreeValue(ctx, req_hdrs);
+    const rh_get = if (wtgIsObj(req_hdrs)) unsafe { JS_GetPropertyStr(ctx, req_hdrs, "get") } else jsUndefined();
+    defer JS_FreeValue(ctx, rh_get);
+
+    let key_buf: [256]u8 = undefined;
+    let vit = std.mem.splitScalar(u8, vary_s, ',');
+    while (raw_tok := vit.next()) {
+        const tok = std.mem.trim(u8, raw_tok, " \t\r\n");
+        if (tok.len == 0) continue;
+        if (std.mem.eql(u8, tok, "*")) return false;
+        if (tok.len >= key_buf.len) continue;
+        let ki: usize = 0;
+        while (ki < tok.len) : (ki += 1) {
+            key_buf[ki] = std.ascii.toLower(tok[ki]);
+        }
+        key_buf[tok.len] = 0;
+        const k_z: [*:0]const u8 = key_buf[0..tok.len :0].ptr;
+
+        const sv = if (wtgIsObj(stored_hdrs)) unsafe { JS_GetPropertyStr(ctx, stored_hdrs, k_z) } else jsUndefined();
+        const has_sv = (sv.tag == JS_TAG_STRING);
+        let qv = jsNull();
+        if (JS_IsFunction(ctx, rh_get)) {
+            const kv = jsNewString(ctx, key_buf[0..tok.len]);
+            let ga: [1]JSValue = [kv];
+            qv = unsafe { JS_Call(ctx, rh_get, req_hdrs, 1, @ptrCast(&ga[0])) };
+            JS_FreeValue(ctx, kv);
+            if (jsIsException(qv)) {
+                wtgClearExc(ctx);
+                qv = jsNull();
+            }
+        }
+        const has_qv = (qv.tag == JS_TAG_STRING);
+        if (has_sv != has_qv) {
+            JS_FreeValue(ctx, sv);
+            JS_FreeValue(ctx, qv);
+            return false;
+        }
+        if (has_sv && has_qv) {
+            let slen: usize = 0;
+            const sptr = JS_ToCStringLen2(ctx, &slen, sv, 0);
+            let qlen: usize = 0;
+            const qptr = JS_ToCStringLen2(ctx, &qlen, qv, 0);
+            const eq = (sptr != null && qptr != null && std.mem.eql(u8, unsafe { sptr.?[0..slen] }, unsafe { qptr.?[0..qlen] }));
+            if (sptr != null) JS_FreeCString(ctx, sptr);
+            if (qptr != null) JS_FreeCString(ctx, qptr);
+            JS_FreeValue(ctx, sv);
+            JS_FreeValue(ctx, qv);
+            if (!eq) return false;
+        } else {
+            JS_FreeValue(ctx, sv);
+            JS_FreeValue(ctx, qv);
+        }
+    }
+    return true;
 }
 
 @c fn wtgCacheMatch(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -825,10 +950,14 @@ fn wtgCacheRejectTypeError(ctx: *JSContext, global: JSValue, msg: []const u8): J
     const opts = wtgGetArg(argc, argv, 1);
 
     let ignore_method = false;
+    let ignore_vary = false;
     if (wtgIsObj(opts)) {
         const im_v = unsafe { JS_GetPropertyStr(ctx, opts, "ignoreMethod") };
         ignore_method = jsToBool(ctx, im_v);
         JS_FreeValue(ctx, im_v);
+        const iv_v = unsafe { JS_GetPropertyStr(ctx, opts, "ignoreVary") };
+        ignore_vary = jsToBool(ctx, iv_v);
+        JS_FreeValue(ctx, iv_v);
     }
     if (!ignore_method && wtgIsObj(req)) {
         const mv = unsafe { JS_GetPropertyStr(ctx, req, "method") };
@@ -887,6 +1016,9 @@ fn wtgCacheRejectTypeError(ctx: *JSContext, global: JSValue, msg: []const u8): J
     defer JS_FreeValue(ctx, raw);
 
     if (!jsToBool(ctx, raw)) {
+        return wtgPromiseResolve(ctx, global, jsUndefined());
+    }
+    if (!ignore_vary && !wtgCacheVaryMatches(ctx, raw, req)) {
         return wtgPromiseResolve(ctx, global, jsUndefined());
     }
     return wtgCacheBuildResponse(ctx, global, raw, full_url);

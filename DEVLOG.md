@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3260–3261 (2026-12-28) — **🏆 `cache-match.https.any.html` `25/25 PASS`！`cache-storage/` 全绿通关！真实剩余破 `70` (`69`)**
+- `wtg_cache_popup.cp`：持久化 `_capsurf_req_headers` 并实现 `wtgCacheVaryMatches` + `options.ignoreVary`。
+- `http_loader.cp` + `session.cp` + `http_simple.cp`：扩容 HTTP/URL 缓冲至 `16384`/`8192`。
+- **`wpt-tier1` `1,866 / 1,939 (96.24%)`** | 子测试 **`8,933 / 9,159 (97.53%)`** | 剩 **73** 文件（**69** 真实文件）！
+
 ### Phase 3259 (2026-12-28) — **🏆 `cache-put.https.any.html` `27/27 PASS`！SW 子测试破 `85%`**
 - `wpt_native_runner.cp`：`vary.py` 移除多余 `content-type: text/plain`；`wtg_cache_popup.cp`：无 `content-type` 空 body 传 `null`。
 - **`cache-put.https.any.html` `27/27 PASS`！** **`cache-match.https.any.html` `24/25`！**
