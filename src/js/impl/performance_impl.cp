@@ -3449,6 +3449,23 @@ fn perfMarkNavTypeImpl(ctx: *JSContext, perf_val: JSValue, nav_type_code: i32, n
     return jsUndefined();
 }
 
+@c fn qjs_perf_set_nav_sizes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsUndefined();
+    let enc_size: usize = 0;
+    let enc_f: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &enc_f, getArg(argc, argv, 1)) >= 0 && std.math.isFinite(enc_f) && enc_f > 0.0) {
+        enc_size = @as(usize, @intFromFloat(enc_f));
+    }
+    let dec_size: usize = 0;
+    let dec_f: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &dec_f, getArg(argc, argv, 2)) >= 0 && std.math.isFinite(dec_f) && dec_f > 0.0) {
+        dec_size = @as(usize, @intFromFloat(dec_f));
+    }
+    setNavigationTimingSizesForWindow(ctx, unsafe { argv[0] }, enc_size, dec_size);
+    return jsUndefined();
+}
+
 pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     const ctx_origin_mono_ns = osMonotonicNs();
     const ctx_origin_epoch_ms = @as(f64, @floatFromInt(getHostMilliTimestamp()));
@@ -3743,6 +3760,8 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_perf_record_unload", record_unload_fn, JS_PROP_C_W_E); }
     const record_rt_fn = unsafe { JS_NewCFunction2(ctx, qjs_perf_record_rt, "__capsurf_record_rt", 4, 0, 0) };
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_record_rt", record_rt_fn, JS_PROP_C_W_E); }
+    const set_nav_sizes_fn = unsafe { JS_NewCFunction2(ctx, qjs_perf_set_nav_sizes, "__capsurf_set_nav_sizes", 3, 0, 0) };
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_set_nav_sizes", set_nav_sizes_fn, JS_PROP_C_W_E); }
 
     // 13. Default crossOriginIsolated getter (false for non-isolated contexts) if unset
     const existing_coi = unsafe { JS_GetPropertyStr(ctx, global_obj, "crossOriginIsolated") };

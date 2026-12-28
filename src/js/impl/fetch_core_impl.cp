@@ -1509,7 +1509,8 @@ fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
         recordResourceTimingForWindowFull(ctx, st.sw_ctrl_win, st.url, init_type, st.start_mono_ns, st.tao_allowed, st.body_size, next_hop_proto);
     } else if (std.mem.eql(u8, st.initiator_type, "iframe") || std.mem.eql(u8, st.initiator_type, "document")) {
         if (st.url.len > 0 && !std.ascii.startsWithIgnoreCase(st.url, "about:") && !std.ascii.startsWithIgnoreCase(st.url, "data:")) {
-            recordResourceTimingTao(ctx, st.url, "iframe", st.tao_allowed);
+            const next_hop_proto: []const u8 = if (st.is_sw_response) "" else "http/1.1";
+            recordResourceTimingForWindowFull(ctx, st.sw_ctrl_win, st.url, "iframe", st.start_mono_ns, st.tao_allowed, st.body_size, next_hop_proto);
         }
     }
     if (has_init) {

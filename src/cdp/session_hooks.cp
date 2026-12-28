@@ -4220,7 +4220,11 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    if (isHttp && typeof g.__capsurf_http_request === 'function') {\n" ++
     "      if (!reqHeaders['referer']) {\n" ++
     "        var refUrl = (resource && typeof resource === 'object' && resource.referrer && resource.referrer !== 'about:client') ? String(resource.referrer) : (_fetchInitiatorUrl || _scriptUrl || '');\n" ++
-    "        if (refUrl && refUrl !== 'about:client') reqHeaders['referer'] = refUrl;\n" ++
+    "        var effPolicy = (init && init.referrerPolicy) ? String(init.referrerPolicy) : ((resource && typeof resource === 'object' && resource.referrerPolicy) ? String(resource.referrerPolicy) : '');\n" ++
+    "        if (refUrl && refUrl !== 'about:client' && refUrl !== 'no-referrer') {\n" ++
+    "          var normFetchRef = (typeof _swApplyReferrerPolicy === 'function') ? _swApplyReferrerPolicy(refUrl, effPolicy, absUrl).referrer : refUrl;\n" ++
+    "          if (normFetchRef) reqHeaders['referer'] = normFetchRef;\n" ++
+    "        }\n" ++
     "      }\n" ++
     "      var reqHdrJson = '{}';\n" ++
     "      try { reqHdrJson = JSON.stringify(reqHeaders); } catch (e) {}\n" ++
@@ -6536,9 +6540,32 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "  };\n" ++
     "  g.__capsurf_sw_host_client_post_message = function(wid, clientId, payload, portsJson) {\n" ++
     "    var wins = _collectWindows(g);\n" ++
+    "    var targetWin = null;\n" ++
     "    for (var i = 0; i < wins.length; i++) {\n" ++
-    "      var w = wins[i].win;\n" ++
-    "      if (String(w.__capsurf_sw_client_id || '') !== clientId) continue;\n" ++
+    "      var wCand = wins[i].win;\n" ++
+    "      if (String(wCand.__capsurf_sw_client_id || '') === clientId) { targetWin = wCand; break; }\n" ++
+    "    }\n" ++
+    "    if (!targetWin && clientId) {\n" ++
+    "      var pendUrl = _pendingResulting[clientId];\n" ++
+    "      if (pendUrl) {\n" ++
+    "        var foundSw = _findSwReg(wid);\n" ++
+    "        var swOrig = _swOrigin(wid, foundSw ? foundSw.scope : '');\n" ++
+    "        var pendBase = pendUrl.split('#')[0];\n" ++
+    "        for (var pj = 0; pj < wins.length; pj++) {\n" ++
+    "          var pe = wins[pj];\n" ++
+    "          var pInfo = _winInfo(pe);\n" ++
+    "          var pUrlBase = String(pInfo.url || '').split('#')[0];\n" ++
+    "          if (pUrlBase && (pInfo.url === pendUrl || pUrlBase === pendBase)) {\n" ++
+    "            if (swOrig !== 'null' && _effectiveWinOrigin(pe, pInfo.url) !== swOrig) continue;\n" ++
+    "            pe.win.__capsurf_sw_client_id = clientId;\n" ++
+    "            targetWin = pe.win;\n" ++
+    "            break;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    if (targetWin) {\n" ++
+    "      var w = targetWin;\n" ++
     "      var navSw = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : null;\n" ++
     "      if (!navSw) return;\n" ++
     "      var portCache = new Map();\n" ++

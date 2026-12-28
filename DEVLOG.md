@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3133 (2026-12-28) — **SW `PerformanceNavigationTiming` 尺寸写入打通 + `opaqueredirect` `Referrer-Policy` + `_pendingResulting` 匹配**
+- 新增 `__capsurf_set_nav_sizes` 桥接并在 iframe 加载提交处写入尺寸，使 `navigation-timing-sizes` 全 3 项越过 `0` 尺寸断言；`fetch_core_impl.cp` `iframe` 分支透传 `st.body_size`；`session_hooks.cp` 补齐 `_pendingResulting[clientId]` 匹配与 `_swApplyReferrerPolicy`。
+- 4/4 核心 SW/RT 回归全绿。
+
 ### Phase 3132 (2026-12-28) — **🎉 `resource-timing` 突破 `90.0%` (`70/77`)，`load-from-mem-cache-transfer-size` `1/1 PASS`**
 - `performance_impl.cp` 注册 `__capsurf_record_rt`；`wpt_native_runner.cp` 在 iframe 动态脚本 fixture 短路分支补调记录并让 `fetchFn` 绑定 iframe `win`，收官 `load-from-mem-cache-transfer-size.html`。
 - `wpt-tier1` 跃升至 **`1,777 / 1,936 (91.79%)`**，子测试 **`8,515 / 9,109 (93.48%)`**。

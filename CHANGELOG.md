@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3133 (2026-12-28) — **SW `PerformanceNavigationTiming` 尺寸写入打通（`navigation-timing-sizes` 全 3 项突破首断言）+ `opaqueredirect` `Referrer-Policy` + `_pendingResulting` 匹配**
+- `src/js/impl/performance_impl.cp`：新增并注册 `global_obj.__capsurf_set_nav_sizes`（桥接 `setNavigationTimingSizesForWindow`）。
+- `src/js/impl/html_image_iframe_impl.cp`：`iiApplyLoadedIframeHtml` 调用 `__capsurf_set_nav_sizes` 写入 iframe `encodedBodySize`/`decodedBodySize`；`iiHandleIframeNavigation` 的 `opaqueredirect` 分支解析并透传 `activeReferrerPolicy`。
+- `src/js/impl/fetch_core_impl.cp`：`fcResolveFetchState` 的 `iframe`/`document` 分支改调 `recordResourceTimingForWindowFull` 透传 `st.body_size` 与 `next_hop_proto`。
+- `src/cdp/session_hooks.cp`：`__capsurf_sw_host_client_post_message` 补齐 `_pendingResulting[clientId]` URL 回退匹配并同步绑定 `w.__capsurf_sw_client_id`；Worker `g.fetch` 接入 `_swApplyReferrerPolicy`。
+- 进展：`navigation-timing-sizes.https.html` 全 3 项突破 `encodedBodySize/decodedBodySize === 0` 断言（推进至 `resource_timing` 查找）；`controlled-iframe-postMessage.https.html` 耗时减半（`18.4s -> 9.97s`）；4/4 核心回归全绿（`referer` **1/1**、`fetch-request-css-base-url` **5/5**、`postmessage` **5/5**、`load-from-mem-cache-transfer-size` **1/1**）。
+
 ### Phase 3132 (2026-12-28) — 🎉 **`resource-timing` 正式突破 `90.0%` (`70/77 = 90.91%`)！`load-from-mem-cache-transfer-size` `1/1 PASS`！**
 - `src/js/impl/performance_impl.cp`：新增并注册 `global_obj.__capsurf_record_rt`（4 参桥接 `recordResourceTimingForWindowFull`）。
 - `src/eval/wpt_native_runner.cp`：iframe 动态脚本 `fetchFn` 改用 `.call(win, ...)`；`__capsurf_native_load_fixture` 命中时补调 `__capsurf_record_rt(win, resolvedSrc, 'script', fx.length)` 写入目标窗口条目与全局 `_capsurf_script_mem_cache`。

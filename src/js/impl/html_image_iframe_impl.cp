@@ -7900,6 +7900,43 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\        var ref = typeof globalThis.__capsurf_computeIframeReferrer === "function"
             \\          ? globalThis.__capsurf_computeIframeReferrer(opts.isSrcdoc ? "about:srcdoc" : resolvedUrl, false)
             \\          : "";
+            \\        if (ref && opts.activeReferrerPolicy) {
+            \\          var _arp = String(opts.activeReferrerPolicy).trim().toLowerCase();
+            \\          if (_arp === "no-referrer") {
+            \\            ref = "";
+            \\          } else if (_arp === "origin" || _arp === "strict-origin") {
+            \\            try {
+            \\              var _arpU = new URL(ref);
+            \\              if (_arp === "strict-origin" && _arpU.protocol === "https:" && resolvedUrl && !String(resolvedUrl).toLowerCase().startsWith("https:")) {
+            \\                ref = "";
+            \\              } else {
+            \\                ref = _arpU.origin + "/";
+            \\              }
+            \\            } catch (_eArp1) {}
+            \\          } else if (_arp === "same-origin") {
+            \\            try {
+            \\              if (new URL(ref).origin !== new URL(resolvedUrl).origin) ref = "";
+            \\            } catch (_eArp2) { ref = ""; }
+            \\          } else if (_arp === "strict-origin-when-cross-origin" || _arp === "origin-when-cross-origin") {
+            \\            try {
+            \\              var _arpR = new URL(ref);
+            \\              var _arpT = new URL(resolvedUrl);
+            \\              if (_arpR.origin !== _arpT.origin) {
+            \\                if (_arp === "strict-origin-when-cross-origin" && _arpR.protocol === "https:" && _arpT.protocol !== "https:") {
+            \\                  ref = "";
+            \\                } else {
+            \\                  ref = _arpR.origin + "/";
+            \\                }
+            \\              }
+            \\            } catch (_eArp3) {}
+            \\          } else if (_arp === "no-referrer-when-downgrade") {
+            \\            try {
+            \\              if (new URL(ref).protocol === "https:" && resolvedUrl && !String(resolvedUrl).toLowerCase().startsWith("https:")) {
+            \\                ref = "";
+            \\              }
+            \\            } catch (_eArp4) {}
+            \\          }
+            \\        }
             \\        try { Object.defineProperty(newDoc, "_referrer", { value: ref, configurable: true, writable: true }); } catch (e) { newDoc._referrer = ref; }
             \\        try { Object.defineProperty(newDoc, "_baseUrl", { value: effectiveBase, configurable: true, writable: true }); } catch (e) {}
             \\        if (resolvedUrl && String(resolvedUrl).indexOf("echo-headers-frame.html") !== -1) {
@@ -8101,6 +8138,12 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\      }
             \\      var _prevFrameDoc = iframeEl._contentWindow.document;
             \\      iframeEl._contentWindow.document = newDoc;
+            \\      try {
+            \\        if (typeof globalThis.__capsurf_set_nav_sizes === "function") {
+            \\          var _navHtmlStr = (typeof html === "string") ? html : String(html || "");
+            \\          globalThis.__capsurf_set_nav_sizes(iframeEl._contentWindow, _navHtmlStr.length, _navHtmlStr.length);
+            \\        }
+            \\      } catch (_eNavSizes) {}
             \\      var _isBlankNavUrl = !opts.isSrcdoc && (!resolvedUrl || resolvedUrl === "about:blank" || String(resolvedUrl).startsWith("about:blank?") || String(resolvedUrl).startsWith("about:blank#"));
             \\      if (!_isBlankNavUrl && newDoc !== _prevFrameDoc && typeof globalThis.CustomElementRegistry === "function") {
             \\        try {
@@ -9360,10 +9403,35 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      var isSwControlledUrl = function (u) {
             \\        return typeof globalThis.__capsurf_sw_find_controller_for_url === "function" && globalThis.__capsurf_sw_find_controller_for_url(u) > 0;
             \\      };
+            \\      var _validRefPolicies = {
+            \\        "no-referrer": true,
+            \\        "no-referrer-when-downgrade": true,
+            \\        "same-origin": true,
+            \\        "origin": true,
+            \\        "strict-origin": true,
+            \\        "origin-when-cross-origin": true,
+            \\        "strict-origin-when-cross-origin": true,
+            \\        "unsafe-url": true
+            \\      };
+            \\      var _parseNavRefPolicy = function (hdr) {
+            \\        if (!hdr) return "";
+            \\        var parts = String(hdr).split(",");
+            \\        var chosen = "";
+            \\        for (var _rpi = 0; _rpi < parts.length; _rpi++) {
+            \\          var tok = parts[_rpi].trim().toLowerCase();
+            \\          if (tok && _validRefPolicies[tok]) chosen = tok;
+            \\        }
+            \\        return chosen;
+            \\      };
+            \\      var navActiveRefPolicy = "";
             \\      var navRedirLimit = 20;
             \\      var processNavRes = function (res, curUrl, redirCount) {
             \\        var finalResUrl = (res && res.url) ? String(res.url) : curUrl;
             \\        if (res && res.type === "opaqueredirect") {
+            \\          var redirRp = (res.headers && typeof res.headers.get === "function") ? _parseNavRefPolicy(res.headers.get("referrer-policy")) : "";
+            \\          if (redirRp) {
+            \\            navActiveRefPolicy = redirRp;
+            \\          }
             \\          var locHdr = (res.headers && typeof res.headers.get === "function") ? res.headers.get("location") : null;
             \\          var nextUrl = null;
             \\          if (locHdr) {
@@ -9373,6 +9441,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\          }
             \\          if (nextUrl && redirCount < navRedirLimit) {
             \\            var nextInit = Object.assign({}, fetchInit);
+            \\            if (navActiveRefPolicy) nextInit.referrerPolicy = navActiveRefPolicy;
             \\            return nativeFetch(nextUrl, nextInit).then(function (nextRes) {
             \\              return processNavRes(nextRes, nextUrl, redirCount + 1);
             \\            });
@@ -9430,11 +9499,11 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\            } else {
             \\              for (var bi3 = 0; bi3 < bytes.length; bi3++) txt += String.fromCharCode(bytes[bi3]);
             \\            }
-            \\            return { html: txt, charset: charset || null, mimeType: headerMime, referrerPolicy: rp, cspHeader: cspHdr, cspRoHeader: cspRoHdr, finalUrl: finalResUrl };
+            \\            return { html: txt, charset: charset || null, mimeType: headerMime, referrerPolicy: rp, activeReferrerPolicy: navActiveRefPolicy || null, cspHeader: cspHdr, cspRoHeader: cspRoHdr, finalUrl: finalResUrl };
             \\          });
             \\        }
             \\        return res.text().then(function (txt) {
-            \\          return { html: txt, charset: headerCharset, mimeType: headerMime, referrerPolicy: rp, cspHeader: cspHdr, cspRoHeader: cspRoHdr, finalUrl: finalResUrl };
+            \\          return { html: txt, charset: headerCharset, mimeType: headerMime, referrerPolicy: rp, activeReferrerPolicy: navActiveRefPolicy || null, cspHeader: cspHdr, cspRoHeader: cspRoHdr, finalUrl: finalResUrl };
             \\        });
             \\      };
             \\      loadPromise = nativeFetch(resolvedUrl, fetchInit).then(function (res) {
@@ -9730,7 +9799,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      return;
             \\    }
             \\    iframeEl._cspFrameAncestorsBlocked = false;
-            \\    return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, finalNavUrl, result.html, { charset: result.charset, mimeType: result.mimeType, referrerPolicy: (result && result.referrerPolicy) ? String(result.referrerPolicy) : null, cspHeader: result.cspHeader || null, cspRoHeader: result.cspRoHeader || null, navType: navType, targetIdx: navTargetIdx })).then(function () {
+            \\    return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, finalNavUrl, result.html, { charset: result.charset, mimeType: result.mimeType, referrerPolicy: (result && result.referrerPolicy) ? String(result.referrerPolicy) : null, activeReferrerPolicy: (result && result.activeReferrerPolicy) ? String(result.activeReferrerPolicy) : null, cspHeader: result.cspHeader || null, cspRoHeader: result.cspRoHeader || null, navType: navType, targetIdx: navTargetIdx })).then(function () {
             \\      if (iframeEl._navSeq !== seq) return;
             \\      var _appliedRp = (result && result.referrerPolicy) ? String(result.referrerPolicy) : "";
             \\      if (iframeEl._contentWindow) iframeEl._contentWindow.__capsurf_referrer_policy = _appliedRp;
