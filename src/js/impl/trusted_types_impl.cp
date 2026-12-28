@@ -2544,6 +2544,22 @@ pub fn ttRequireScriptUrl(ctx: *JSContext, val: JSValue, sink_name: []const u8):
     return webidlThrowTypeError(ctx, "This document requires 'TrustedScriptURL' assignment.");
 }
 
+pub fn ttHasDefaultCreateScript(ctx: *JSContext): bool {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const tt_obj = unsafe { JS_GetPropertyStr(ctx, g, "trustedTypes") };
+    defer JS_FreeValue(ctx, tt_obj);
+    if (jsIsException(tt_obj) || tt_obj.tag != JS_TAG_OBJECT) return false;
+    const f_ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id);
+    if (f_ptr == null) return false;
+    const fd = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(f_ptr.?)) };
+    if (jsIsNull(fd.default_policy) || jsIsUndefined(fd.default_policy)) return false;
+    const p_ptr = JS_GetOpaque(fd.default_policy, g_trusted_type_policy_class_id);
+    if (p_ptr == null) return false;
+    const pd = unsafe { @as(*TrustedTypePolicyData, @ptrCast(p_ptr.?)) };
+    return JS_IsFunction(ctx, pd.create_script);
+}
+
 pub fn ttRequireScript(ctx: *JSContext, val: JSValue, sink_name: []const u8): JSValue {
     if (ttIsClassInstance(val, g_trusted_script_class_id)) {
         return ttExtractValue(ctx, val, g_trusted_script_class_id);

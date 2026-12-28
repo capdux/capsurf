@@ -1580,7 +1580,27 @@ fn b2SetInterestForElement(ctx: *JSContext, this_val: JSValue, argc: i32, argv: 
     unsafe {
         * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", JS_DupValue(ctx, text_js));
     }
-    return scriptCallProtoSetter(ctx, this_val, "Node", "textContent", text_js);
+    const r = scriptCallProtoSetter(ctx, this_val, "Node", "textContent", text_js);
+    if (!jsIsException(r) && s.len > 0) scriptMaybeExecuteConnected(ctx, this_val);
+    return r;
+}
+fn scriptMaybeExecuteConnected(ctx: *JSContext, script_el: JSValue) {
+    const conn_v = unsafe { JS_GetPropertyStr(ctx, script_el, "isConnected") };
+    const is_conn = JS_ToBool(ctx, conn_v) > 0;
+    JS_FreeValue(ctx, conn_v);
+    const started_v = unsafe { JS_GetPropertyStr(ctx, script_el, "_alreadyStarted") };
+    const already = JS_ToBool(ctx, started_v) > 0;
+    JS_FreeValue(ctx, started_v);
+    if (!is_conn || already) return;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const exec_fn = unsafe { JS_GetPropertyStr(ctx, g, "executeConnectedScripts") };
+    if (JS_IsFunction(ctx, exec_fn)) {
+        let a: [1]JSValue = [script_el];
+        const er = unsafe { JS_Call(ctx, exec_fn, g, 1, @ptrCast(&a[0])) };
+        if (jsIsException(er)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, er);
+    }
+    JS_FreeValue(ctx, exec_fn);
 }
 fn scriptCallProtoGetter(ctx: *JSContext, this_val: JSValue, ctor_name: [*:0]const u8, prop_name: [*:0]const u8): JSValue {
     const g = JS_GetGlobalObject(ctx);
@@ -1671,7 +1691,9 @@ fn scriptCallProtoSetter(ctx: *JSContext, this_val: JSValue, ctor_name: [*:0]con
     unsafe {
         * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", JS_DupValue(ctx, text_js));
     }
-    return scriptCallProtoSetter(ctx, this_val, "Node", "textContent", text_js);
+    const r = scriptCallProtoSetter(ctx, this_val, "Node", "textContent", text_js);
+    if (!jsIsException(r) && s.len > 0) scriptMaybeExecuteConnected(ctx, this_val);
+    return r;
 }
 @c fn qjs_script_it_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
@@ -1694,7 +1716,9 @@ fn scriptCallProtoSetter(ctx: *JSContext, this_val: JSValue, ctor_name: [*:0]con
     unsafe {
         * = JS_SetPropertyStr(ctx, this_val, "_capsurf_tt_script_trusted_text", JS_DupValue(ctx, text_js));
     }
-    return scriptCallProtoSetter(ctx, this_val, "HTMLElement", "innerText", text_js);
+    const r = scriptCallProtoSetter(ctx, this_val, "HTMLElement", "innerText", text_js);
+    if (!jsIsException(r) && s.len > 0) scriptMaybeExecuteConnected(ctx, this_val);
+    return r;
 }
 @c fn qjs_script_referrer_policy_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!b2RequireLocalBrand(ctx, this_val, "script")) return webidlThrowTypeError(ctx, "Illegal invocation");

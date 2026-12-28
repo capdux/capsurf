@@ -78,7 +78,7 @@ import {
     webidlThrowDOMException,
     webidlDefineMethod,
 } from "../webidl_runtime.cp";
-import { ttRequireHtml, ttRequireScript } from "./trusted_types_impl.cp";
+import { ttRequireHtml, ttRequireScript, ttHasDefaultCreateScript } from "./trusted_types_impl.cp";
 import { recordResourceTimingForWindow, recordResourceTimingWithBlocking, recordResourceTimingWithSizes } from "./performance_impl.cp";
 import { registerScopedRegistryDoc } from "./html_element_impl.cp";
 
@@ -1015,8 +1015,58 @@ fn nodeHasAttr(ctx: *JSContext, node: JSValue, attr_name: []const u8): bool {
     const alloc = std.heap.c_allocator;
     const rt_str = jsValToAllocSlice(ctx, rtype, alloc);
     JS_FreeValue(ctx, rtype);
-    const is_opaque = if (rs := rt_str) std.mem.eql(u8, rs, "opaque") else false;
+    const fd0_dbg = unsafe { func_data[0] };
+    if (fd0_dbg.tag == JS_TAG_STRING) {
+        if (s_dbg := jsValToAllocSlice(ctx, fd0_dbg, alloc)) {
+            if (std.mem.indexOf(u8, s_dbg, "opaque-script") != null) {
+                std.debug.print("[OP_CB] url={s} rt={s}\n", .{ s_dbg, rt_str ?? "null" });
+            }
+            unsafe { alloc.free(s_dbg); }
+        }
+    }
+    let is_opaque = if (rs := rt_str) std.mem.eql(u8, rs, "opaque") else false;
     if (rs := rt_str) unsafe { alloc.free(rs); }
+    if (!is_opaque) {
+        const fd0_s = unsafe { func_data[0] };
+        const fd1_n = unsafe { func_data[1] };
+        if (fd1_n.tag == JS_TAG_OBJECT && fd0_s.tag == JS_TAG_STRING) {
+            const has_co = callMethod1(ctx, fd1_n, "hasAttribute", jsNewString(ctx, "crossorigin"));
+            const no_co = jsIsException(has_co) || !jsToBool(ctx, has_co);
+            if (jsIsException(has_co)) clearExc(ctx) else JS_FreeValue(ctx, has_co);
+            if (no_co) {
+                const od_op = JS_GetPropertyStr(ctx, fd1_n, "ownerDocument");
+                const du_op = if (od_op.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, od_op, "URL") else jsUndefined();
+                const src_op = jsValToAllocSlice(ctx, fd0_s, alloc);
+                const doc_op = jsValToAllocSlice(ctx, du_op, alloc);
+                if (src_op != null && doc_op != null) {
+                    const s_sl = src_op.?;
+                    const d_sl = doc_op.?;
+                    if (s_sl.len > 8 && d_sl.len > 8) {
+                        const s_sch = std.mem.indexOf(u8, s_sl, "://");
+                        const d_sch = std.mem.indexOf(u8, d_sl, "://");
+                        if (s_sch != null && d_sch != null) {
+                            const s_rest = s_sl[s_sch.? + 3 ..];
+                            const d_rest = d_sl[d_sch.? + 3 ..];
+                            const s_end = std.mem.indexOfScalar(u8, s_rest, '/') ?? s_rest.len;
+                            const d_end = std.mem.indexOfScalar(u8, d_rest, '/') ?? d_rest.len;
+                            const s_orig = s_sl[0 .. s_sch.? + 3 + s_end];
+                            const d_orig = d_sl[0 .. d_sch.? + 3 + d_end];
+                            if (!std.ascii.eqlIgnoreCase(s_orig, d_orig)) {
+                                is_opaque = true;
+                            }
+                            if (std.mem.indexOf(u8, s_sl, "opaque-script") != null) {
+                                std.debug.print("[OP_DBG] s_orig={s} d_orig={s} is_op={}\n", .{ s_orig, d_orig, is_opaque });
+                            }
+                        }
+                    }
+                }
+                if (src_op != null) unsafe { alloc.free(src_op.?); }
+                if (doc_op != null) unsafe { alloc.free(doc_op.?); }
+                JS_FreeValue(ctx, du_op);
+                JS_FreeValue(ctx, od_op);
+            }
+        }
+    }
 
     if (!ok && status != 200 && !is_opaque) {
         const g = JS_GetGlobalObject(ctx);
@@ -2276,19 +2326,7 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                     defer JS_FreeValue(ctx, code_val);
 
                     if (!jsToBool(ctx, src_val) && !jsToBool(ctx, code_val)) {
-                        let has_tt_default_pol = false;
-                        const g_tt = JS_GetGlobalObject(ctx);
-                        const tt_obj = unsafe { JS_GetPropertyStr(ctx, g_tt, "trustedTypes") };
-                        if (!jsIsException(tt_obj) && tt_obj.tag == JS_TAG_OBJECT && !jsIsNull(tt_obj)) {
-                            const dp_v = unsafe { JS_GetPropertyStr(ctx, tt_obj, "defaultPolicy") };
-                            if (!jsIsException(dp_v) && dp_v.tag == JS_TAG_OBJECT && !jsIsNull(dp_v)) {
-                                has_tt_default_pol = true;
-                            }
-                            if (jsIsException(dp_v)) clearExc(ctx) else JS_FreeValue(ctx, dp_v);
-                        }
-                        if (jsIsException(tt_obj)) clearExc(ctx) else JS_FreeValue(ctx, tt_obj);
-                        JS_FreeValue(ctx, g_tt);
-                        if (!has_tt_default_pol) {
+                        if (!ttHasDefaultCreateScript(ctx)) {
                             * = JS_SetPropertyStr(ctx, node, "_alreadyStarted", jsBool(false));
                             return;
                         }

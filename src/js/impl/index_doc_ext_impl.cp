@@ -8,7 +8,7 @@
 import { OwnedBytes } from "cap:col";
 import { replaceChildrenOnParent, parentAppendOnNode, parentPrependOnNode } from "./fragment_shadow_impl.cp";
 import { webidlBindReceiverRealmProto, webidlBindReceiverRealmProtoWithMark } from "./realm_proto_impl.cp";
-import { ttRequireHtml, ttSetBypassInnerHtmlCheck, ttIsHtml, ttExtractHtmlValue, ttSetBypassDocWriteCheck } from "./trusted_types_impl.cp";
+import { ttRequireHtml, ttRequireScript, ttSetBypassInnerHtmlCheck, ttIsHtml, ttExtractHtmlValue, ttSetBypassDocWriteCheck } from "./trusted_types_impl.cp";
 import {
     JSContext,
     JSValue,
@@ -18,6 +18,7 @@ import {
     JS_TAG_INT,
     JS_TAG_FLOAT64,
     JS_GetGlobalObject,
+    JS_Eval,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
     JS_GetPropertyUint32,
@@ -614,15 +615,11 @@ fn deIndirectEval(ctx: *JSContext, global: JSValue, code: JSValue) {
             }
         }
     }
-    let eval_fn = deGetGlobalOrFallback(ctx, global, "__capsurf_orig_eval");
-    if (!JS_IsFunction(ctx, eval_fn)) {
-        JS_FreeValue(ctx, eval_fn);
-        eval_fn = deGetGlobalOrFallback(ctx, global, "eval");
-    }
-    defer JS_FreeValue(ctx, eval_fn);
-    if (!JS_IsFunction(ctx, eval_fn)) return;
-    let args: [1]JSValue = [code];
-    const r = JS_Call(ctx, eval_fn, jsUndefined(), 1, &args);
+    let clen: usize = 0;
+    const cptr = JS_ToCStringLen2(ctx, &clen, code, 0);
+    if (cptr == null) return;
+    const r = unsafe { JS_Eval(ctx, @ptrCast(cptr.?), clen, "<doc-write-script>", 0) };
+    JS_FreeCString(ctx, cptr);
     if (jsIsException(r)) {
         const exc = JS_GetException(ctx);
         const cons = deGetGlobalOrFallback(ctx, global, "console");
@@ -3806,18 +3803,170 @@ fn deInsertParsedNode(ctx: *JSContext, parent: JSValue, before: JSValue, node: J
 
     if (deIsObj(this_val) && deWriteBufNeedsMore(markup, was_buffering)) {
         * = JS_SetPropertyStr(ctx, this_val, "_writePendingBuf", jsNewString(ctx, markup));
+        if (!was_buffering) {
+            // If an unclosed <script> (or <svg><script>) was written, insert the open
+            // element into document.body now with its [[ScriptText]] snapshot so DOM API
+            // mutations during loading are observable before </script> closes it.
+            let scr_pos: (usize)? = null;
+            let k: usize = 0;
+            while (k + 7 <= markup.len) : (k += 1) {
+                if (deStartsWithIgnoreCaseAt(markup, k, "<script")) {
+                    const next_c = if (k + 7 < markup.len) markup[k + 7] else '>';
+                    if (next_c == '>' || next_c == ' ' || next_c == '\t' || next_c == '\n' || next_c == '\r' || next_c == '/') {
+                        scr_pos = k;
+                        break;
+                    }
+                }
+            }
+            if (sp := scr_pos) {
+                let gt_pos: (usize)? = null;
+                let g_i = sp + 7;
+                while (g_i < markup.len) : (g_i += 1) {
+                    if (markup[g_i] == '>') {
+                        gt_pos = g_i;
+                        break;
+                    }
+                }
+                if (gp := gt_pos) {
+                    let is_svg_script = false;
+                    let sv_i: usize = 0;
+                    while (sv_i + 4 <= sp) : (sv_i += 1) {
+                        if (deStartsWithIgnoreCaseAt(markup, sv_i, "<svg")) {
+                            is_svg_script = true;
+                            break;
+                        }
+                    }
+                    const init_text = markup[gp + 1 ..];
+                    const body_v = JS_GetPropertyStr(ctx, this_val, "body");
+                    if (deIsObj(body_v)) {
+                        const create_ns_fn = JS_GetPropertyStr(ctx, this_val, "createElementNS");
+                        const create_el_fn = JS_GetPropertyStr(ctx, this_val, "createElement");
+                        const create_txt_fn = JS_GetPropertyStr(ctx, this_val, "createTextNode");
+                        const append_fn = JS_GetPropertyStr(ctx, body_v, "appendChild");
+                        if (JS_IsFunction(ctx, create_el_fn) && JS_IsFunction(ctx, append_fn)) {
+                            let scr_el = jsUndefined();
+                            let container = body_v;
+                            let owns_container = false;
+                            if (is_svg_script && JS_IsFunction(ctx, create_ns_fn)) {
+                                const svg_ns = jsNewString(ctx, "http://www.w3.org/2000/svg");
+                                const svg_tag = jsNewString(ctx, "svg");
+                                let sa: [2]JSValue = [svg_ns, svg_tag];
+                                const svg_el = JS_Call(ctx, create_ns_fn, this_val, 2, unsafe { @ptrCast(&sa[0]) });
+                                JS_FreeValue(ctx, svg_tag);
+                                const scr_tag = jsNewString(ctx, "script");
+                                let ska: [2]JSValue = [svg_ns, scr_tag];
+                                scr_el = JS_Call(ctx, create_ns_fn, this_val, 2, unsafe { @ptrCast(&ska[0]) });
+                                JS_FreeValue(ctx, scr_tag);
+                                JS_FreeValue(ctx, svg_ns);
+                                if (deIsObj(svg_el)) {
+                                    let ba: [1]JSValue = [svg_el];
+                                    const br = JS_Call(ctx, append_fn, body_v, 1, unsafe { @ptrCast(&ba[0]) });
+                                    if (jsIsException(br)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, br);
+                                    container = svg_el;
+                                    owns_container = true;
+                                } else {
+                                    if (jsIsException(svg_el)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, svg_el);
+                                }
+                            } else {
+                                const scr_tag = jsNewString(ctx, "script");
+                                let ca: [1]JSValue = [scr_tag];
+                                scr_el = JS_Call(ctx, create_el_fn, this_val, 1, unsafe { @ptrCast(&ca[0]) });
+                                JS_FreeValue(ctx, scr_tag);
+                            }
+                            if (deIsObj(scr_el)) {
+                                * = JS_SetPropertyStr(ctx, scr_el, "_alreadyStarted", jsBool(true));
+                                * = JS_SetPropertyStr(ctx, scr_el, "_capsurf_tt_script_trusted_text", jsNewString(ctx, init_text));
+                                if (init_text.len > 0 && JS_IsFunction(ctx, create_txt_fn)) {
+                                    const tn_arg = jsNewString(ctx, init_text);
+                                    let ta: [1]JSValue = [tn_arg];
+                                    const tn = JS_Call(ctx, create_txt_fn, this_val, 1, unsafe { @ptrCast(&ta[0]) });
+                                    JS_FreeValue(ctx, tn_arg);
+                                    if (deIsObj(tn)) {
+                                        const s_app = JS_GetPropertyStr(ctx, scr_el, "appendChild");
+                                        if (JS_IsFunction(ctx, s_app)) {
+                                            let taa: [1]JSValue = [tn];
+                                            const tr = JS_Call(ctx, s_app, scr_el, 1, unsafe { @ptrCast(&taa[0]) });
+                                            if (jsIsException(tr)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, tr);
+                                        }
+                                        JS_FreeValue(ctx, s_app);
+                                    }
+                                    if (jsIsException(tn)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, tn);
+                                }
+                                const c_app = JS_GetPropertyStr(ctx, container, "appendChild");
+                                if (JS_IsFunction(ctx, c_app)) {
+                                    let ca2: [1]JSValue = [scr_el];
+                                    const cr = JS_Call(ctx, c_app, container, 1, unsafe { @ptrCast(&ca2[0]) });
+                                    if (jsIsException(cr)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, cr);
+                                }
+                                JS_FreeValue(ctx, c_app);
+                                * = JS_SetPropertyStr(ctx, this_val, "_writePendingScriptEl", JS_DupValue(ctx, scr_el));
+                                * = JS_SetPropertyStr(ctx, this_val, "_writePendingScriptText", jsNewString(ctx, init_text));
+                            }
+                            if (jsIsException(scr_el)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, scr_el);
+                            if (owns_container) JS_FreeValue(ctx, container);
+                        }
+                        JS_FreeValue(ctx, append_fn);
+                        JS_FreeValue(ctx, create_txt_fn);
+                        JS_FreeValue(ctx, create_el_fn);
+                        JS_FreeValue(ctx, create_ns_fn);
+                    }
+                    JS_FreeValue(ctx, body_v);
+                }
+            }
+        }
         return jsUndefined();
     }
+    let effective_markup = markup;
     if (was_buffering && deIsObj(this_val)) {
         * = JS_SetPropertyStr(ctx, this_val, "_writePendingBuf", jsNewString(ctx, ""));
+        const pending_scr = JS_GetPropertyStr(ctx, this_val, "_writePendingScriptEl");
+        if (deIsObj(pending_scr)) {
+            const trusted_val = JS_GetPropertyStr(ctx, this_val, "_writePendingScriptText");
+            const cur_tc = JS_GetPropertyStr(ctx, pending_scr, "textContent");
+            const t_s = deToOwnedSlice(ctx, arena, trusted_val) catch "";
+            const c_s = deToOwnedSlice(ctx, arena, cur_tc) catch "";
+            const mutated = !std.mem.eql(u8, t_s, c_s);
+            if (t_s.len > 0) unsafe { arena.free(t_s); }
+            if (c_s.len > 0) unsafe { arena.free(c_s); }
+            JS_FreeValue(ctx, cur_tc);
+            JS_FreeValue(ctx, trusted_val);
+            * = JS_SetPropertyStr(ctx, this_val, "_writePendingScriptEl", jsNull());
+            * = JS_SetPropertyStr(ctx, this_val, "_writePendingScriptText", jsNewString(ctx, ""));
+            if (mutated) {
+                // Element was mutated via DOM API before </script>: validate via Trusted Types.
+                // If ttRequireScript rejects (no defaultPolicy.createScript), skip the mutated script.
+                let allow_mutated = true;
+                const check_arg = jsNewString(ctx, "");
+                const chk_res = ttRequireScript(ctx, check_arg, "HTMLScriptElement text");
+                JS_FreeValue(ctx, check_arg);
+                if (jsIsException(chk_res)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                    allow_mutated = false;
+                } else {
+                    JS_FreeValue(ctx, chk_res);
+                }
+                if (!allow_mutated) {
+                    // Advance effective_markup past the first </script> so the mutated script is skipped
+                    // while any subsequent <script> elements in the write execute normally.
+                    let ci: usize = 0;
+                    while (ci + 9 <= markup.len) : (ci += 1) {
+                        if (deStartsWithIgnoreCaseAt(markup, ci, "</script>")) {
+                            effective_markup = markup[ci + 9 ..];
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        JS_FreeValue(ctx, pending_scr);
     }
 
-    deUpdateCompatModeFromWrite(ctx, this_val, markup);
+    deUpdateCompatModeFromWrite(ctx, this_val, effective_markup);
 
     let defer_scripts = false;
     let sr_scan: usize = 0;
-    while (sr_scan + 14 <= markup.len) : (sr_scan += 1) {
-        if (deStartsWithIgnoreCaseAt(markup, sr_scan, "shadowrootmode")) {
+    while (sr_scan + 14 <= effective_markup.len) : (sr_scan += 1) {
+        if (deStartsWithIgnoreCaseAt(effective_markup, sr_scan, "shadowrootmode")) {
             defer_scripts = true;
             break;
         }
@@ -3827,10 +3976,10 @@ fn deInsertParsedNode(ctx: *JSContext, parent: JSValue, before: JSValue, node: J
         const dv_scr = JS_GetPropertyStr(ctx, this_val, "defaultView");
         defer JS_FreeValue(ctx, dv_scr);
         const target_scr_global = if (deIsObj(dv_scr)) dv_scr else global;
-        had_scripts = deEnqueueWrittenScripts(ctx, target_scr_global, state, markup);
+        had_scripts = deEnqueueWrittenScripts(ctx, target_scr_global, state, effective_markup);
     }
     const should_strip = had_scripts || defer_scripts;
-    const non_script = if (should_strip) (deStripScriptsAlloc(arena, markup) catch return jsException()) else markup;
+    const non_script = if (should_strip) (deStripScriptsAlloc(arena, effective_markup) catch return jsException()) else effective_markup;
     defer if (should_strip) unsafe { arena.free(non_script); }
 
     if (non_script.len > 0) {
