@@ -546,7 +546,11 @@ fn deIndirectEval(ctx: *JSContext, global: JSValue, code: JSValue) {
     defer JS_FreeValue(ctx, top_g);
     const is_subframe = deIsObj(global) && !(global.tag == top_g.tag && global.u.uint64 == top_g.u.uint64);
     if (is_subframe) {
-        const fn_ctor = deGetGlobalOrFallback(ctx, top_g, "Function");
+        let fn_ctor = deGetGlobalOrFallback(ctx, top_g, "__capsurf_orig_Function");
+        if (!JS_IsFunction(ctx, fn_ctor)) {
+            JS_FreeValue(ctx, fn_ctor);
+            fn_ctor = deGetGlobalOrFallback(ctx, top_g, "Function");
+        }
         defer JS_FreeValue(ctx, fn_ctor);
         if (JS_IsFunction(ctx, fn_ctor)) {
             let clen: usize = 0;

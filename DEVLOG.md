@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3290 (2026-12-28) — **🎉 `prefetch-generate-directives` `0/26 -> 25/26` (+25！子测破 `9,000`！)**
+- `performance_impl.cp`：`recordResourceTimingWithSizes` 对齐 `getGlobalPerfData(ctx)` 与 `qjs_perf_obs_observe` 共享同一 `PerfData`。
+- `index_doc_ext_impl.cp`：`deIndirectEval` 优先取 `top_g.__capsurf_orig_Function`，消除 `global.onmessage` 污染。
+- **`wpt-tier1` `1,878 / 1,939 (96.85%)`** | 子测试 **`9,007 / 9,156 (98.37%)`** | **`CSP` 子测 `98.05%`!**
+
 ### Phase 3287–3289 (2026-12-28) — **🏆 `upgrading.html` `28/28 PASS`！`wpt-tier1` `96.85%` / `CE` `99.37%`**
 - `node_dom_core_impl.cp` + `index_boot_impl.cp`：`notifyConnectedCustomElementsHelper` 校验 HTML 命名空间，非 XHTML `ParsedDocument.createElement` 设为 `Element.prototype`。
 - `messaging_impl.cp` + `wpt_native_runner.cp`：`BroadcastChannel.addEventListener` 接入 keepalive，新增 `__capsurf_native_fixture_byte_len`。

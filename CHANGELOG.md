@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3290 (2026-12-28) — **🎉 `prefetch-generate-directives.html` `0/26 -> 25/26` (+25！`wpt-tier1` 子测试破 `9,000`！)**
+- `src/js/impl/performance_impl.cp`：`recordResourceTimingWithSizes` 统一使用 `getGlobalPerfData(ctx)`，与 `qjs_perf_obs_observe` 共享同一 `PerfData` 实例（修复弹窗 `PerformanceObserver` 收不到 `pass.png` 条目）。
+- `src/js/impl/index_doc_ext_impl.cp`：`deIndirectEval` 优先使用 `top_g.__capsurf_orig_Function` 而非被 TT 包装的 `top_g.Function`，消除子帧 `onmessage` 异常回落污染顶层 `global.onmessage`。
+- **`content-security-policy/resource-hints/prefetch-generate-directives.html`**：`0/26 -> 25/26`（**+25**！仅余 `base-uri` 1 项：`expected false got true`）。
+- 烟测全绿：`document-write-iframe.html` (`3/3`)、`Element-setAttribute-respects-...` (`4/4`)、`custom-elements/upgrading.html` (`28/28`)。
+- `test/stats.db`：**`wpt-tier1` `1,878 / 1,939 (96.85%)`** | 子测试 **`9,007 / 9,156` (+25, `98.37%`!!)** | **`CSP` 子测试 `553 / 564 (98.05%!)`**！
+
 ### Phase 3287–3289 (2026-12-28) — 🏆 **`custom-elements/upgrading.html` `24/28 -> 28/28 PASS` (+4！`wpt-tier1` 达 `1,878 / 1,939 = 96.85%`！) + `BroadcastChannel` keepalive**
 - `src/js/impl/node_dom_core_impl.cp`：`notifyConnectedCustomElementsHelper` 仅在 HTML 命名空间（`http://www.w3.org/1999/xhtml`）执行自定义元素查找与升级（保留子节点/shadowRoot 递归）；`is_prefetch` 优先调 `__capsurf_native_fixture_byte_len` 获取二进制资源真实字节数。
 - `src/js/impl/index_boot_impl.cp`：`qjs_ib_parsed_doc_create_element` 对非 XHTML/XML 文档创建的元素设置 `Element.prototype`。
