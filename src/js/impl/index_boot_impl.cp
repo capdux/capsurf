@@ -1218,6 +1218,40 @@ fn ibResolveDocCeRegistry(ctx: *JSContext, doc: JSValue): JSValue {
     return jsUndefined();
 }
 
+fn ibIsNonEmptyJsStr(ctx: *JSContext, val: JSValue): bool {
+    if (!ibIsStr(val)) return false;
+    let out_len: usize = 0;
+    const cptr = JS_ToCStringLen2(ctx, &out_len, val, 0);
+    if (cptr == null) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    JS_FreeCString(ctx, cptr);
+    return out_len > 0;
+}
+
+fn ibGetIsAttrFallback(ctx: *JSContext, el: JSValue, lower_tag: []const u8): JSValue {
+    if (lower_tag.len == 0 || std.mem.indexOfScalar(u8, lower_tag, '-') != null) return jsNull();
+    const ga = JS_GetPropertyStr(ctx, el, "getAttribute");
+    if (jsIsException(ga)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsNull();
+    }
+    defer JS_FreeValue(ctx, ga);
+    if (!JS_IsFunction(ctx, ga)) return jsNull();
+    const is_k = jsNewString(ctx, "is");
+    defer JS_FreeValue(ctx, is_k);
+    let args: [1]JSValue = [is_k];
+    const attr_v = JS_Call(ctx, ga, el, 1, &args);
+    if (jsIsException(attr_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsNull();
+    }
+    if (ibIsNonEmptyJsStr(ctx, attr_v)) return attr_v;
+    JS_FreeValue(ctx, attr_v);
+    return jsNull();
+}
+
 fn ibUpgradeCustomTree(ctx: *JSContext, node: JSValue, deep: bool, get_def: JSValue, up_ce: JSValue) {
     if (!ibIsObj(node) || ibGetNodeType(ctx, node) != 1) return;
     const alloc = std.heap.c_allocator;
@@ -1252,6 +1286,18 @@ fn ibUpgradeCustomTree(ctx: *JSContext, node: JSValue, deep: bool, get_def: JSVa
         if (jsIsException(is_val_js)) {
             JS_FreeValue(ctx, JS_GetException(ctx));
             is_val_js = jsNull();
+        }
+        if (!ibIsNonEmptyJsStr(ctx, is_val_js)) {
+            const fb_is = ibGetIsAttrFallback(ctx, node, ln);
+            if (ibIsStr(fb_is)) {
+                JS_FreeValue(ctx, is_val_js);
+                is_val_js = fb_is;
+                if (unsafe { JS_DefinePropertyValueStr(ctx, node, "_isValue", JS_DupValue(ctx, is_val_js), IB_PROP_C_W) } < 0) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                }
+            } else {
+                JS_FreeValue(ctx, fb_is);
+            }
         }
         defer JS_FreeValue(ctx, is_val_js);
         if (ibIsStr(is_val_js)) {
@@ -1446,15 +1492,30 @@ fn ibUpgradeCustomTree(ctx: *JSContext, node: JSValue, deep: bool, get_def: JSVa
     ibCopyCloneCustomElementRegistry(ctx, this_val, upgraded, deep);
 
     if (ibIsObj(this_val) && ibIsObj(upgraded)) {
-        const src_is_v = JS_GetPropertyStr(ctx, this_val, "_isValue");
+        let src_is_v = JS_GetPropertyStr(ctx, this_val, "_isValue");
         if (jsIsException(src_is_v)) {
             JS_FreeValue(ctx, JS_GetException(ctx));
-        } else {
-            if (ibIsStr(src_is_v)) {
-                unsafe { * = JS_DefinePropertyValueStr(ctx, upgraded, "_isValue", JS_DupValue(ctx, src_is_v), IB_PROP_C_W); }
-            }
-            JS_FreeValue(ctx, src_is_v);
+            src_is_v = jsNull();
         }
+        if (!ibIsNonEmptyJsStr(ctx, src_is_v)) {
+            const alloc = std.heap.c_allocator;
+            if (ln := ibGetLowerTag(ctx, alloc, this_val) catch null) {
+                const fb_is = ibGetIsAttrFallback(ctx, this_val, ln);
+                unsafe { alloc.free(ln); }
+                if (ibIsStr(fb_is)) {
+                    JS_FreeValue(ctx, src_is_v);
+                    src_is_v = fb_is;
+                } else {
+                    JS_FreeValue(ctx, fb_is);
+                }
+            }
+        }
+        if (ibIsNonEmptyJsStr(ctx, src_is_v)) {
+            if (unsafe { JS_DefinePropertyValueStr(ctx, upgraded, "_isValue", JS_DupValue(ctx, src_is_v), IB_PROP_C_W) } < 0) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+        }
+        JS_FreeValue(ctx, src_is_v);
     }
 
     const get_def = JS_GetPropertyStr(ctx, gt, "__capsurf_getCustomElementDefinition");

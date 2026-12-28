@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3117 (2026-12-28) — **对照 `_ref/moli/` 单批 `+196` 子测：`HTMLElement-generic` `72/72 PASS` + `builtin-coverage` `422/444`**
+- `dom_binding.cp` 对动态插入已连接的 `<meta http-equiv="Content-Security-Policy">` 调用 `ttConfigureCspFromHeader`，收官 **`HTMLElement-generic.html` `72/72 PASS`**。
+- `index_boot_impl.cp`（`cloneNode`/`ibUpgradeCustomTree` 回退读 `getAttribute("is")`）+ `html_innertext_slot_impl.cp`（`ext_tag` 放行）+ `html_element_impl.cp`（补 14 个 `HTML*Element` 包裹）精准收割 **`builtin-coverage.html` `+168` 子测（`254 -> 422/444`）**。
+- `wpt-tier1` 子测试跃升至 **`8,397 / 9,108 (92.19%)`**，`trusted-types` **`97.43%`**、`custom-elements` **`95.57%`**。
+
 ### Phase 3116 (2026-12-28) — **🎉 `wpt-tier1` 子测试突破 `90.0%` (`8,201 / 9,108`, `+292`!)，`trusted-types` 破 `92%`**
 - `trusted_types_impl.cp` 以原生 `ttExtractValue` 替代 `wEval`/`wrapFnCtor` 的 `.toString()`，双杀 `eval-function-constructor` (**65/65**) 与 `eval-function-constructor-untrusted-arguments...` (**12/12**)；`html_element_impl.cp` 按 WHATWG HTML PR #7991 对齐 `isValidCustomElementNameSlice`，将 `valid-custom-element-names.html` 从 `2,148/2,371` 推进至 **`2,368/2,371 (+220)`**。
 

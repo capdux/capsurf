@@ -2,6 +2,16 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3117 (2026-12-28) — 🚀 **对照 `_ref/moli/` 单批狂收 `+196` 子测！`HTMLElement-generic` `72/72 PASS` + `builtin-coverage` `254 -> 422/444`！**
+- `src/js/dom_binding.cp`：新增 `applyDynamicMetaCsp`，在 `js_element_append_child`/`js_element_insert_before` 插入已连接的 `<meta http-equiv="Content-Security-Policy">` 时调用 `ttConfigureCspFromHeader`（不随节点移除回滚）。
+- `src/js/impl/index_boot_impl.cp`：新增 `ibIsNonEmptyJsStr`/`ibGetIsAttrFallback`，在 `ibUpgradeCustomTree` 与 `qjs_ib_el_clone_node` 读取 `_isValue` 为空时回退读 `getAttribute("is")`（修复 **111x** customized built-in 克隆升级丢失）。
+- `src/js/impl/html_innertext_slot_impl.cp`：`qjs_its_html_element_ctor` 放开 `ext_tag` 分支并以 `ext_tag` 建元素写 `_isValue`（修复 **38x** `Illegal constructor`）。
+- `src/js/impl/html_element_impl.cp`：`wrapBuiltinHtmlCtors` 补齐 14 个遗漏的 `HTML*Element` 构造器名（修复 **19x** `Illegal constructor`）。
+- **`trusted-types/HTMLElement-generic.html`**：`44/72 -> 72/72 PASS`（393ms, **+28** 子测试）！
+- **`custom-elements/builtin-coverage.html`**：`254/444 -> 422/444`（650ms, **+168** 子测试，仅剩 22 项）！
+- 4/4 核心回归全绿（`valid-custom-element-names` **2,368/2,371**、`reactions/Document` **12/12**、`eval-function-constructor` **65/65**、`auxiliary-blank-document` **3/3**）。
+- `test/stats.db`：`wpt-tier1` **`1,771 / 1,936 (91.48%)`** | 子测试 **`8,397 / 9,108` (+196, 92.19%)** | `trusted-types` **197/213 (92.49%, 2,273/2,333 = 97.43%)** | `custom-elements` **141/161 (87.58%, 4,116/4,307 = 95.57%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3116 (2026-12-28) — 🎉 **`wpt-tier1` 子测试正式突破 `90.0%` (`8,201 / 9,108 = 90.04%`, `+292`!)！`trusted-types` 破 `92%` (`196/213`)！**
 - `src/js/impl/trusted_types_impl.cp`：新增原生提取函数 `__capsurf_tt_script_data`（调用 `ttExtractValue` 读取 `[[Data]]`），替换 `wEval` / `wrapFnCtor` 中的 `.toString()` 调用，杜绝触发伪造自有属性 `toString()`。
 - `src/js/impl/html_element_impl.cp`：按 WHATWG HTML PR #7991 对齐 `isValidCustomElementNameSlice`（保留 UTF-8 合法性校验，放开除 ASCII 大写与 `\0`/`\t`/`\n`/`\f`/`\r`/` `/`/`/`>` 外的字符），移除仅内部使用的 `isPCENChar`。

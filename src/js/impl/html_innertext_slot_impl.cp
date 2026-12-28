@@ -589,30 +589,33 @@ fn itsIsAlreadyConstructedSentinel(ctx: *JSContext, val: JSValue): bool {
             } else if (itsIsObject(def)) {
                 const ext_tag = unsafe { JS_GetPropertyStr(ctx, def, "extendsTag") };
                 defer JS_FreeValue(ctx, ext_tag);
-                if (!itsIsTruthy(ctx, ext_tag)) {
-                    const create_raw = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_createRawElement") };
-                    defer JS_FreeValue(ctx, create_raw);
-                    if (JS_IsFunction(ctx, create_raw)) {
-                        const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
-                        defer JS_FreeValue(ctx, doc);
-                        const name_v = unsafe { JS_GetPropertyStr(ctx, def, "name") };
-                        defer JS_FreeValue(ctx, name_v);
-                        const el = itsCall2(ctx, create_raw, g, doc, name_v);
-                        if (jsIsException(el)) {
-                            itsClearException(ctx);
-                            JS_FreeValue(ctx, el);
-                        } else if (itsIsTruthy(ctx, el)) {
-                            const target_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
-                            defer JS_FreeValue(ctx, target_proto);
-                            if (itsIsObject(target_proto)) {
-                                * = JS_SetPrototype(ctx, el, target_proto);
-                            }
-                            const state_str = jsNewString(ctx, "custom");
-                            unsafe { * = JS_SetPropertyStr(ctx, el, "_customElementState", state_str); }
-                            return el;
-                        } else {
-                            JS_FreeValue(ctx, el);
+                const has_ext = ext_tag.tag == JS_TAG_STRING && itsIsTruthy(ctx, ext_tag);
+                const create_raw = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_createRawElement") };
+                defer JS_FreeValue(ctx, create_raw);
+                if (JS_IsFunction(ctx, create_raw)) {
+                    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+                    defer JS_FreeValue(ctx, doc);
+                    const name_v = unsafe { JS_GetPropertyStr(ctx, def, "name") };
+                    defer JS_FreeValue(ctx, name_v);
+                    const tag_v = if (has_ext) ext_tag else name_v;
+                    const el = itsCall2(ctx, create_raw, g, doc, tag_v);
+                    if (jsIsException(el)) {
+                        itsClearException(ctx);
+                        JS_FreeValue(ctx, el);
+                    } else if (itsIsTruthy(ctx, el)) {
+                        if (has_ext) {
+                            unsafe { * = JS_DefinePropertyValueStr(ctx, el, "_isValue", JS_DupValue(ctx, name_v), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
                         }
+                        const target_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+                        defer JS_FreeValue(ctx, target_proto);
+                        if (itsIsObject(target_proto)) {
+                            * = JS_SetPrototype(ctx, el, target_proto);
+                        }
+                        const state_str = jsNewString(ctx, "custom");
+                        unsafe { * = JS_SetPropertyStr(ctx, el, "_customElementState", state_str); }
+                        return el;
+                    } else {
+                        JS_FreeValue(ctx, el);
                     }
                 }
             }

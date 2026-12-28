@@ -38,7 +38,7 @@ import { registerFormDataFileReaderClasses } from "./impl/formdata_filereader_im
 import { registerStreamsCoreClasses } from "./impl/streams_core_impl.cp";
 import { registerXPathClasses } from "./impl/xpath_impl.cp";
 import { registerWebApisMiscClasses } from "./impl/web_apis_misc_impl.cp";
-import { registerTrustedTypesClasses } from "./impl/trusted_types_impl.cp";
+import { registerTrustedTypesClasses, ttConfigureCspFromHeader } from "./impl/trusted_types_impl.cp";
 import { registerCssTypedOmClasses } from "./impl/css_typed_om_impl.cp";
 import { registerCollectionsNodeClasses } from "./impl/collections_node_impl.cp";
 import { registerFetchCore } from "./impl/fetch_core_impl.cp";
@@ -1720,6 +1720,23 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
     dom_ctx.styles_dirty = true;
 }
 
+fn applyDynamicMetaCsp(ctx: *JSContext, doc: *Document, node_id: NodeId) {
+    if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return;
+    if (!doc.isConnectedNode(node_id)) return;
+    const node = &doc.nodes.items[@as(usize, node_id)];
+    if (node.node_type != NodeType.Element) return;
+    if (!std.ascii.eqlIgnoreCase(node.tag_name, "meta")) return;
+    if (http_equiv := node.getAttribute("http-equiv")) {
+        if (std.ascii.eqlIgnoreCase(http_equiv, "content-security-policy")) {
+            if (content := node.getAttribute("content")) {
+                if (content.len > 0) {
+                    ttConfigureCspFromHeader(ctx, content);
+                }
+            }
+        }
+    }
+}
+
 @c fn js_element_append_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'appendChild' on 'Node': 1 argument required, but only 0 present.");
@@ -1747,6 +1764,7 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
     if (el.dom_ctx.doc.isConnectedNode(el.node_id)) {
         reviveSubtreeFromWeakCache(ctx, el.dom_ctx, child_nid);
     }
+    applyDynamicMetaCsp(ctx, el.dom_ctx.doc, child_nid);
     let prev_id: NodeId = NULL_NODE;
     if (@as(usize, child_nid) < el.dom_ctx.doc.nodes.items.len) {
         prev_id = el.dom_ctx.doc.nodes.items[@as(usize, child_nid)].prev_sibling;
@@ -1803,6 +1821,7 @@ fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid:
     if (el.dom_ctx.doc.isConnectedNode(el.node_id)) {
         reviveSubtreeFromWeakCache(ctx, el.dom_ctx, child_nid);
     }
+    applyDynamicMetaCsp(ctx, el.dom_ctx.doc, child_nid);
     let prev_id: NodeId = NULL_NODE;
     if (@as(usize, child_nid) < el.dom_ctx.doc.nodes.items.len) {
         prev_id = el.dom_ctx.doc.nodes.items[@as(usize, child_nid)].prev_sibling;

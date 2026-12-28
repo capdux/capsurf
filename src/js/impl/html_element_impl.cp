@@ -1918,6 +1918,20 @@ fn wrapBuiltinHtmlCtors(ctx: *JSContext, global_obj: JSValue) {
     wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLTableCellElement");
     wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLTableColElement");
     wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLTimeElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLHeadingElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLBodyElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLBRElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLButtonElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLDListElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLHRElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLHtmlElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLIFrameElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLMenuElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLOptionElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLOutputElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLPreElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLSpanElement");
+    wrapBuiltinHtmlCtor(ctx, global_obj, "HTMLTitleElement");
 }
 
 fn wrapBuiltinHtmlCtor(ctx: *JSContext, global_obj: JSValue, name: [*:0]const u8) {
