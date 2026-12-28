@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3281 (2026-12-28) — **`wptApplySubVarsAlloc` 清理未提供 `{{GET[...]}}` + 无条件挂载 `__capsurf_native_check_link_csp` + `recordResourceTimingWithSizes` 支持 active window**
+- `src/eval/wpt_native_runner.cp`：`wptApplySubVarsAlloc` 将未出现的 `{{GET[...]}}` 替换为空串（`policy-inherited-correctly-by-plznavigate.html` 消除 2 个伪子测 `0/5 -> 0/3`）；`__capsurf_native_check_link_csp` 改为无条件注册并优先解析 `__capsurf_active_window_stack` 栈顶 `_cspHdr`。
+- `src/js/impl/performance_impl.cp`：`recordResourceTimingWithSizes` 优先写入 `__capsurf_active_window_stack` 栈顶窗口的 `PerformanceData`。
+- 烟测全绿：`document-write-iframe.html` (`3/3`)、`connection-reuse.html` (`6/6`)。
+
 ### Phase 3280 (2026-12-28) — 🏆 **`trusted-types/Element-setAttribute-respects-...` `0/4 -> 4/4 PASS`！`wpt-tier1` 达 `1,875 / 1,939 (96.70%)`！**
 - `src/js/impl/index_doc_ext_impl.cp`：`deStripScriptsAlloc` 保留 `<script ...></script>` 空标签桩（剥离内联体但保留属性节点），修复 `document.write` 后 `querySelector("script") === null`。
 - **`trusted-types/Element-setAttribute-respects-Elements-node-documents-globals-CSP-after-adoption-from-non-TT-realm.html`**：`0/4 -> 4/4 PASS`（**+3**，自 `0/4` 累计 **+4**！）。

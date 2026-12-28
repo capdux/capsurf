@@ -1299,7 +1299,44 @@ pub fn recordResourceTimingWithSizes(
     body_size: usize,
 ) {
     if (name.len == 0) return;
-    const pdata = getGlobalPerfData(ctx) ?? return;
+    let pdata_opt: (*PerfData)? = null;
+    const g = JS_GetGlobalObject(ctx);
+    const stk = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_active_window_stack") };
+    if (jsIsException(stk)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else if (stk.tag == JS_TAG_OBJECT && !jsIsNull(stk)) {
+        const len_v = unsafe { JS_GetPropertyStr(ctx, stk, "length") };
+        let stk_len_f: f64 = 0.0;
+        if (!jsIsException(len_v) && !jsIsUndefined(len_v) && !jsIsNull(len_v)) {
+            * = JS_ToFloat64(ctx, &stk_len_f, len_v);
+        } else if (jsIsException(len_v)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+        const stk_len: i32 = @intFromFloat(stk_len_f);
+        JS_FreeValue(ctx, len_v);
+        if (stk_len > 0) {
+            const top_w = JS_GetPropertyUint32(ctx, stk, @as(u32, @intCast(stk_len - 1)));
+            if (jsIsException(top_w)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else if (top_w.tag == JS_TAG_OBJECT && !jsIsNull(top_w)) {
+                const pw = unsafe { JS_GetPropertyStr(ctx, top_w, "performance") };
+                if (jsIsException(pw)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else {
+                    if (pw.tag == JS_TAG_OBJECT && !jsIsNull(pw)) {
+                        pdata_opt = getPerfPtr(ctx, pw);
+                    }
+                    JS_FreeValue(ctx, pw);
+                }
+            }
+            JS_FreeValue(ctx, top_w);
+        }
+        JS_FreeValue(ctx, stk);
+    } else {
+        JS_FreeValue(ctx, stk);
+    }
+    JS_FreeValue(ctx, g);
+    const pdata = pdata_opt ?? getGlobalPerfData(ctx) ?? return;
     const tao_allowed = perfUrlPipeAllowsTimingOrigin(ctx, name);
     recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0, body_size, tao_allowed, "");
 }

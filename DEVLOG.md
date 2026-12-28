@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3281 (2026-12-28) — **`{{GET[...]}}` 清理 + active window CSP/RT 基础设施**
+- `wpt_native_runner.cp`：`wptApplySubVarsAlloc` 清理未提供 `{{GET[...]}}`；`__capsurf_native_check_link_csp` 无条件注册并读栈顶 `_cspHdr`。
+- `performance_impl.cp`：`recordResourceTimingWithSizes` 支持 active window `PerformanceData`。
+
 ### Phase 3280 (2026-12-28) — **🏆 `Element-setAttribute-respects` `4/4 PASS`！`wpt-tier1` `96.70%` / `TT` `99.40%`**
 - `index_doc_ext_impl.cp`：`deStripScriptsAlloc` 保留 `<script ...></script>` 空标签桩。
 - **`wpt-tier1` `1,875 / 1,939 (96.70%)`** | 子测试 **`8,973 / 9,159 (97.97%)`** | 剩 **64** 文件（**60** 真实文件）！

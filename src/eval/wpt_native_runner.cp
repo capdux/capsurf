@@ -9419,6 +9419,20 @@ fn wptApplySubVarsAlloc(alloc: std.mem.Allocator, raw_url: []const u8, raw_body:
             }
         }
     }
+    while (g_pos := std.mem.indexOf(u8, cur, "{{GET[")) {
+        if (g_end := std.mem.indexOf(u8, cur[g_pos + 6 ..], "]}}")) {
+            const pat = cur[g_pos .. g_pos + 6 + g_end + 3];
+            if (rep := std.mem.replaceOwned(u8, alloc, cur, pat, "") catch null) {
+                if (old := cur_buf) unsafe { alloc.free(old); }
+                cur_buf = rep;
+                cur = rep;
+            } else {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
     return cur_buf;
 }
 
@@ -11653,13 +11667,71 @@ fn wptMakeHttpMetaJson(
 
 @c fn wptNativeCheckLinkCsp(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
-    if (g_wpt_csp_count == 0 && g_wpt_csp_ro_count == 0) return jsBool(true);
     if (argc < 1) return jsBool(true);
     let u_len: usize = 0;
     const u_ptr = JS_ToCStringLen2(raw_ctx, &u_len, unsafe { argv[0] }, 0);
     if (u_ptr == null) return jsBool(true);
     defer JS_FreeCString(raw_ctx, u_ptr);
     const target_url = unsafe { u_ptr.?[0..u_len] };
+
+    let local_pols: [8]CspPolicy = [CspPolicy{}; 8];
+    let local_cnt: usize = 0;
+    let active_csp_buf: [4096]u8 = undefined;
+    let active_csp_len: usize = 0;
+    {
+        const g_lc = JS_GetGlobalObject(raw_ctx);
+        const stk_lc = unsafe { JS_GetPropertyStr(raw_ctx, g_lc, "__capsurf_active_window_stack") };
+        if (jsIsException(stk_lc)) {
+            JS_FreeValue(raw_ctx, JS_GetException(raw_ctx));
+        } else if (stk_lc.tag == JS_TAG_OBJECT && !jsIsNull(stk_lc)) {
+            const lv = unsafe { JS_GetPropertyStr(raw_ctx, stk_lc, "length") };
+            let sl: i32 = 0;
+            if (!jsIsException(lv) && !jsIsUndefined(lv) && !jsIsNull(lv)) {
+                * = JS_ToInt32(raw_ctx, &sl, lv);
+            } else if (jsIsException(lv)) {
+                JS_FreeValue(raw_ctx, JS_GetException(raw_ctx));
+            }
+            JS_FreeValue(raw_ctx, lv);
+            if (sl > 0) {
+                const top_w = JS_GetPropertyUint32(raw_ctx, stk_lc, @as(u32, @intCast(sl - 1)));
+                if (jsIsException(top_w)) {
+                    JS_FreeValue(raw_ctx, JS_GetException(raw_ctx));
+                } else if (top_w.tag == JS_TAG_OBJECT && !jsIsNull(top_w)) {
+                    const ch_v = unsafe { JS_GetPropertyStr(raw_ctx, top_w, "_cspHdr") };
+                    if (jsIsException(ch_v)) {
+                        JS_FreeValue(raw_ctx, JS_GetException(raw_ctx));
+                    } else if (ch_v.tag == JS_TAG_STRING) {
+                        let cl: usize = 0;
+                        const cp = JS_ToCStringLen2(raw_ctx, &cl, ch_v, 0);
+                        if (cp != null) {
+                            const copy_n = @min(cl, active_csp_buf.len);
+                            @memcpy(active_csp_buf[0..copy_n], unsafe { cp.?[0..copy_n] });
+                            active_csp_len = copy_n;
+                            JS_FreeCString(raw_ctx, cp);
+                        }
+                    }
+                    JS_FreeValue(raw_ctx, ch_v);
+                }
+                JS_FreeValue(raw_ctx, top_w);
+            }
+            JS_FreeValue(raw_ctx, stk_lc);
+        } else {
+            JS_FreeValue(raw_ctx, stk_lc);
+        }
+        JS_FreeValue(raw_ctx, g_lc);
+    }
+    if (active_csp_len > 0) {
+        let csp_it = std.mem.splitScalar(u8, active_csp_buf[0..active_csp_len], ',');
+        while (seg := csp_it.next()) {
+            if (local_cnt >= 8) break;
+            const trimmed = std.mem.trim(u8, seg, " \t\r\n");
+            if (trimmed.len == 0) continue;
+            local_pols[local_cnt] = parseCsp(trimmed);
+            local_cnt += 1;
+        }
+    }
+    const use_pols = if (local_cnt > 0) local_pols[0..local_cnt] else g_wpt_csp_policies[0..g_wpt_csp_count];
+    if (use_pols.len == 0) return jsBool(true);
 
     let nonce_str: []const u8 = "";
     let n_ptr: ([*c]const u8)? = null;
@@ -11682,9 +11754,9 @@ fn wptMakeHttpMetaJson(
 
     let allowed = true;
     let pi: usize = 0;
-    while (pi < g_wpt_csp_count) : (pi += 1) {
+    while (pi < use_pols.len) : (pi += 1) {
         if (is_prefetch) {
-            const pol = &g_wpt_csp_policies[pi];
+            const pol = &use_pols[pi];
             let default_idx: usize? = null;
             let di: usize = 0;
             while (di < pol.directive_count) : (di += 1) {
@@ -11739,9 +11811,9 @@ fn wptMakeHttpMetaJson(
                 }
             }
         } else {
-            if (!wptIsExternalStyleAllowed(&g_wpt_csp_policies[pi], wptDocOrigin(), target_url, nonce_str)) {
+            if (!wptIsExternalStyleAllowed(&use_pols[pi], wptDocOrigin(), target_url, nonce_str)) {
                 allowed = false;
-                wptDispatchCspViolationEx(raw_ctx, target_url, "style-src-elem", "style-src-elem", "", g_wpt_csp_policies[pi].raw_text, false);
+                wptDispatchCspViolationEx(raw_ctx, target_url, "style-src-elem", "style-src-elem", "", use_pols[pi].raw_text, false);
             }
         }
     }
@@ -18831,6 +18903,8 @@ pub struct WptNativeRunner {
             * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_wpt_script_gate", script_gate_fn);
             const importmap_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeProcessImportMap, "__capsurf_process_importmap", 2, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_process_importmap", importmap_fn);
+            const link_csp_uncond_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeCheckLinkCsp, "__capsurf_native_check_link_csp", 3, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_tt_nav, "__capsurf_native_check_link_csp", link_csp_uncond_fn);
         }
         if (g_wpt_csp_count > 0 || g_wpt_csp_ro_count > 0) {
             const g_csp_hooks = ctx.getGlobal();
