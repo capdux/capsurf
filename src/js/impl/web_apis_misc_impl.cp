@@ -12,6 +12,7 @@ import {
     JSClassDef,
     JSGCObjectHeader,
     JSValue,
+    JSPropertyEnum,
     JS_TAG_OBJECT,
     JS_TAG_STRING,
     JS_NewClassID,
@@ -46,6 +47,7 @@ import {
     JS_ToCStringLen2,
     JS_ToFloat64,
     JS_ToInt32,
+    JS_AtomToCStringLen,
     JS_FreeCString,
     JS_FreeValue,
     JS_FreeValueRT,
@@ -92,6 +94,8 @@ import { ttRequireScriptUrl } from "./trusted_types_impl.cp";
     fn JS_HasProperty(ctx: *JSContext, this_obj: JSValue, prop: u32): i32;
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
     fn JS_IsSameValue(ctx: *JSContext, op1: JSValue, op2: JSValue): bool;
+    fn JS_GetOwnPropertyNames(ctx: *JSContext, ptab: *([*]JSPropertyEnum!?), plen: *u32, obj: JSValue, flags: i32): i32;
+    fn JS_FreePropertyEnum(ctx: *JSContext, tab: [*]JSPropertyEnum!?, len: u32);
 }
 
 let g_nav_next_entry_uid: u64 = 1;
@@ -2421,6 +2425,118 @@ fn swUrlHasMatchingOrigin(url_s: []const u8, creator_origin: []const u8): bool {
     return false;
 }
 
+fn swHasEncodedSlashOrBackslash(url_s: []const u8): bool {
+    if (scheme_pos := std.mem.indexOf(u8, url_s, "://")) {
+        const after_scheme = scheme_pos + 3;
+        if (rel_slash := std.mem.indexOfScalar(u8, url_s[after_scheme..], '/')) {
+            const path_start = after_scheme + rel_slash;
+            const path_rest = url_s[path_start..];
+            let path_end: usize = path_rest.len;
+            if (e := std.mem.indexOfAny(u8, path_rest, "?#")) path_end = e;
+            const path_s = path_rest[0..path_end];
+            let i: usize = 0;
+            while (i + 2 < path_s.len) : (i += 1) {
+                if (path_s[i] == '%') {
+                    const d1 = path_s[i + 1];
+                    const d2 = path_s[i + 2];
+                    if ((d1 == '2' && (d2 == 'f' || d2 == 'F')) ||
+                        (d1 == '5' && (d2 == 'c' || d2 == 'C')))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn swFetchServiceWorkerAllowedHeader(ctx: *JSContext, g: JSValue, abs_url_v: JSValue): JSValue {
+    if (abs_url_v.tag != JS_TAG_STRING) return jsUndefined();
+    const http_req_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_http_request") };
+    if (jsIsException(http_req_fn)) {
+        swClearExc(ctx);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, http_req_fn);
+    if (!JS_IsFunction(ctx, http_req_fn)) return jsUndefined();
+
+    const m_get = jsNewString(ctx, "GET");
+    defer JS_FreeValue(ctx, m_get);
+    const empty_s = jsNewString(ctx, "");
+    defer JS_FreeValue(ctx, empty_s);
+    const hdr_s = jsNewString(ctx, "{}");
+    defer JS_FreeValue(ctx, hdr_s);
+    let hargs: [5]JSValue = [abs_url_v, m_get, empty_s, empty_s, hdr_s];
+    const resp_v = unsafe { JS_Call(ctx, http_req_fn, g, 5, @ptrCast(&hargs[0])) };
+    if (jsIsException(resp_v)) {
+        swClearExc(ctx);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, resp_v);
+    if (resp_v.tag != JS_TAG_STRING) return jsUndefined();
+
+    let rlen: usize = 0;
+    const rptr = unsafe { JS_ToCStringLen2(ctx, &rlen, resp_v, 0) };
+    if (rptr == null) return jsUndefined();
+    const rstr = unsafe { rptr.?[0..rlen] };
+    const parsed = unsafe { JS_ParseJSON(ctx, @ptrCast(rstr.ptr), rstr.len, "<sw-allowed-http>") };
+    unsafe { JS_FreeCString(ctx, rptr); }
+    if (jsIsException(parsed)) {
+        swClearExc(ctx);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, parsed);
+    if (parsed.tag != JS_TAG_OBJECT || jsIsNull(parsed)) return jsUndefined();
+
+    const headers_v = unsafe { JS_GetPropertyStr(ctx, parsed, "headers") };
+    if (jsIsException(headers_v)) {
+        swClearExc(ctx);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, headers_v);
+    if (headers_v.tag != JS_TAG_OBJECT || jsIsNull(headers_v)) return jsUndefined();
+
+    let ptab: [*]JSPropertyEnum!? = null;
+    let plen: u32 = 0;
+    if (JS_GetOwnPropertyNames(ctx, &ptab, &plen, headers_v, 1 | 16) < 0) {
+        swClearExc(ctx);
+        return jsUndefined();
+    }
+    defer JS_FreePropertyEnum(ctx, ptab, plen);
+
+    let pi: u32 = 0;
+    while (pi < plen) : (pi += 1) {
+        const atom = unsafe { ptab.?[pi].atom };
+        let klen: usize = 0;
+        const kptr = JS_AtomToCStringLen(ctx, &klen, atom);
+        if (kptr == null) continue;
+        const kstr = unsafe { kptr.?[0..klen] };
+        const matched = std.ascii.eqlIgnoreCase(kstr, "service-worker-allowed");
+        JS_FreeCString(ctx, kptr);
+        if (!matched) continue;
+
+        const val_v = JS_GetProperty(ctx, headers_v, atom);
+        if (jsIsException(val_v)) {
+            swClearExc(ctx);
+            break;
+        }
+        if (val_v.tag == JS_TAG_STRING) {
+            let vlen: usize = 0;
+            const vptr = unsafe { JS_ToCStringLen2(ctx, &vlen, val_v, 0) };
+            if (vptr != null) {
+                unsafe { JS_FreeCString(ctx, vptr); }
+                if (vlen > 0) {
+                    return val_v;
+                }
+            }
+        }
+        JS_FreeValue(ctx, val_v);
+        break;
+    }
+    return jsUndefined();
+}
+
 @c fn qjs_sw_container_register(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) {
         return csRejectTypeError(ctx, "Failed to execute 'register' on 'ServiceWorkerContainer': 1 argument required, but only 0 present.");
@@ -2559,6 +2675,19 @@ fn swUrlHasMatchingOrigin(url_s: []const u8, creator_origin: []const u8): bool {
     const sc_orig_ptr = wmToStringSlice(ctx, scope_v, &sc_orig_len);
     if (sc_orig_ptr != null) {
         const sc_orig_s = unsafe { sc_orig_ptr.?[0..sc_orig_len] };
+        let sc_is_http_scheme = false;
+        if (sc_ci := std.mem.indexOfScalar(u8, sc_orig_s, ':')) {
+            const sc_scheme = sc_orig_s[0..sc_ci];
+            sc_is_http_scheme = std.ascii.eqlIgnoreCase(sc_scheme, "http") || std.ascii.eqlIgnoreCase(sc_scheme, "https");
+        }
+        if (!sc_is_http_scheme) {
+            JS_FreeCString(ctx, sc_orig_ptr);
+            return csRejectTypeError(ctx, "Failed to register a ServiceWorker: The URL protocol of the scope is not supported.");
+        }
+        if (swHasEncodedSlashOrBackslash(sc_orig_s)) {
+            JS_FreeCString(ctx, sc_orig_ptr);
+            return csRejectTypeError(ctx, "Failed to register a ServiceWorker: The provided scope cannot have a URL-encoded slash or backslash.");
+        }
         const sc_same_orig = swUrlHasMatchingOrigin(sc_orig_s, creator_origin_s);
         JS_FreeCString(ctx, sc_orig_ptr);
         if (!sc_same_orig) {
@@ -2567,8 +2696,12 @@ fn swUrlHasMatchingOrigin(url_s: []const u8, creator_origin: []const u8): bool {
         }
     }
 
-    // Enforce default max scope per ServiceWorker spec: scope must start with script directory
-    // (unless overridden by Service-Worker-Allowed response header, not yet plumbed here).
+    // Enforce max scope per ServiceWorker spec:
+    // If Service-Worker-Allowed response header is present, resolve it against scriptURL,
+    // require same origin as scriptURL, and require scope path to start with max scope path.
+    // Otherwise fall back to script directory prefix.
+    const sw_allowed_v = swFetchServiceWorkerAllowedHeader(ctx, g, abs_url_v);
+    defer JS_FreeValue(ctx, sw_allowed_v);
     let chk_script_len: usize = 0;
     const chk_script_ptr = wmToStringSlice(ctx, abs_url_v, &chk_script_len);
     let chk_scope_len: usize = 0;
@@ -2576,24 +2709,70 @@ fn swUrlHasMatchingOrigin(url_s: []const u8, creator_origin: []const u8): bool {
     if (chk_script_ptr != null && chk_scope_ptr != null) {
         const script_s = unsafe { chk_script_ptr.?[0..chk_script_len] };
         const scope_s = unsafe { chk_scope_ptr.?[0..chk_scope_len] };
-        let path_end: usize = script_s.len;
-        if (q_pos := std.mem.indexOfScalar(u8, script_s, '?')) {
-            if (q_pos < path_end) path_end = q_pos;
-        }
-        if (h_pos := std.mem.indexOfScalar(u8, script_s, '#')) {
-            if (h_pos < path_end) path_end = h_pos;
-        }
-        const script_no_q = script_s[0..path_end];
         let scope_allowed = true;
-        if (scheme_pos := std.mem.indexOf(u8, script_no_q, "://")) {
-            const after_scheme = scheme_pos + 3;
-            if (rel_slash := std.mem.indexOfScalar(u8, script_no_q[after_scheme..], '/')) {
-                const host_slash = after_scheme + rel_slash;
-                if (last_slash := std.mem.lastIndexOfScalar(u8, script_no_q, '/')) {
-                    if (last_slash >= host_slash) {
-                        const script_dir = script_no_q[0 .. last_slash + 1];
-                        if (!std.mem.startsWith(u8, scope_s, script_dir)) {
-                            scope_allowed = false;
+        if (!jsIsUndefined(sw_allowed_v) && sw_allowed_v.tag == JS_TAG_STRING) {
+            const max_scope_v = swResolveUrlAbs(ctx, g, sw_allowed_v, abs_url_v);
+            if (jsIsUndefined(max_scope_v) || jsIsNull(max_scope_v) || max_scope_v.tag != JS_TAG_STRING) {
+                JS_FreeValue(ctx, max_scope_v);
+                JS_FreeCString(ctx, chk_script_ptr);
+                JS_FreeCString(ctx, chk_scope_ptr);
+                * = webidlThrowDOMException(ctx, "Failed to register a ServiceWorker: The Service-Worker-Allowed header value could not be parsed as a URL.", "SecurityError");
+                return swRejectCurrentException(ctx);
+            }
+            defer JS_FreeValue(ctx, max_scope_v);
+            let max_sc_len: usize = 0;
+            const max_sc_ptr = wmToStringSlice(ctx, max_scope_v, &max_sc_len);
+            if (max_sc_ptr == null) {
+                JS_FreeCString(ctx, chk_script_ptr);
+                JS_FreeCString(ctx, chk_scope_ptr);
+                * = webidlThrowDOMException(ctx, "Failed to register a ServiceWorker: The Service-Worker-Allowed header value could not be parsed as a URL.", "SecurityError");
+                return swRejectCurrentException(ctx);
+            }
+            const max_scope_s = unsafe { max_sc_ptr.?[0..max_sc_len] };
+            let script_origin_s: []const u8 = "";
+            if (s_sep := std.mem.indexOf(u8, script_s, "://")) {
+                const s_rest = script_s[s_sep + 3 ..];
+                let s_host_end: usize = s_rest.len;
+                if (se := std.mem.indexOfAny(u8, s_rest, "/?#")) s_host_end = se;
+                script_origin_s = script_s[0 .. s_sep + 3 + s_host_end];
+            }
+            const max_same_orig = swUrlHasMatchingOrigin(max_scope_s, script_origin_s);
+            if (!max_same_orig) {
+                JS_FreeCString(ctx, max_sc_ptr);
+                JS_FreeCString(ctx, chk_script_ptr);
+                JS_FreeCString(ctx, chk_scope_ptr);
+                * = webidlThrowDOMException(ctx, "Failed to register a ServiceWorker: The origin of the Service-Worker-Allowed header does not match the script origin.", "SecurityError");
+                return swRejectCurrentException(ctx);
+            }
+            let max_end: usize = max_scope_s.len;
+            if (me := std.mem.indexOfAny(u8, max_scope_s, "?#")) max_end = me;
+            const max_scope_no_qh = max_scope_s[0..max_end];
+            let sc_end: usize = scope_s.len;
+            if (sce := std.mem.indexOfAny(u8, scope_s, "?#")) sc_end = sce;
+            const scope_no_qh = scope_s[0..sc_end];
+            if (!std.mem.startsWith(u8, scope_no_qh, max_scope_no_qh)) {
+                scope_allowed = false;
+            }
+            JS_FreeCString(ctx, max_sc_ptr);
+        } else {
+            let path_end: usize = script_s.len;
+            if (q_pos := std.mem.indexOfScalar(u8, script_s, '?')) {
+                if (q_pos < path_end) path_end = q_pos;
+            }
+            if (h_pos := std.mem.indexOfScalar(u8, script_s, '#')) {
+                if (h_pos < path_end) path_end = h_pos;
+            }
+            const script_no_q = script_s[0..path_end];
+            if (scheme_pos := std.mem.indexOf(u8, script_no_q, "://")) {
+                const after_scheme = scheme_pos + 3;
+                if (rel_slash := std.mem.indexOfScalar(u8, script_no_q[after_scheme..], '/')) {
+                    const host_slash = after_scheme + rel_slash;
+                    if (last_slash := std.mem.lastIndexOfScalar(u8, script_no_q, '/')) {
+                        if (last_slash >= host_slash) {
+                            const script_dir = script_no_q[0 .. last_slash + 1];
+                            if (!std.mem.startsWith(u8, scope_s, script_dir)) {
+                                scope_allowed = false;
+                            }
                         }
                     }
                 }

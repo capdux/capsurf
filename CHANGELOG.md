@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3115 (2026-12-28) — 🏆 **SW 集群 B 双满贯！`Service-Worker-Allowed-header` `8/8` + `registration-scope` `10/10`！`service-workers` 破 `62%` (`121/193`)！**
+- `src/js/impl/web_apis_misc_impl.cp`：新增 `swHasEncodedSlashOrBackslash` 与 `swFetchServiceWorkerAllowedHeader`（经 `__capsurf_http_request` 大小写不敏感读取 `Service-Worker-Allowed`）；`qjs_sw_container_register` 补齐 scope URL scheme 校验（非 `http`/`https` -> `TypeError`）、`%2f`/`%5c` 编码斜杠拒绝（`TypeError`）以及 `Service-Worker-Allowed` 同源与 max scope 前缀校验（`SecurityError`）。
+- `src/js/impl/xhr_sse_impl.cp`：`handleSyncXhr` 在 CORS 响应头过滤前从 `raw_list` 解析 `timing-allow-origin` 并改调 `recordResourceTimingForWindowTao`。
+- **`service-workers/service-worker/Service-Worker-Allowed-header.https.html`**：`3/8 -> 8/8 PASS`（139ms）！
+- **`service-workers/service-worker/registration-scope.https.html`**：`5/10 -> 10/10 PASS`（149ms）！
+- 7/7 核心 SW 回归全绿（`getregistration` **6/6**、`invalid-blobtype` **1/1**、`claim-shared-worker-fetch` **1/1**、`referer` **1/1**、`postmessage` **5/5**、`update-not-allowed` **3/3**、`fetch-request-css-base-url` **5/5**）。
+- `test/stats.db`：`wpt-tier1` **`1,768 / 1,936 (91.32%)`** | 子测试 **`7,909 / 9,108` (+10, 86.84%)** | `service-workers` **121 / 193 (62.69%, 467/724)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3114 (2026-12-28) — **SW `getRegistrations()` 落地（`0/6 -> 5/6`）+ `capsurf_env.d` 二次 JSON 编码修复！`wpt-tier1` 子测试 `+5`（`7,899 / 9,108`）**
 - `src/js/impl/window_hit_pointer_impl.cp`：`whpEncodeForWorker` 对携带转移端口的 `capsurf_env.d` 执行 `JS_JSONStringify` 二次编码，对齐消费端 `JSON.parse` 协议（修复 `postMessage('str', [port])` 的 `SyntaxError`）。
 - `src/cdp/session_hooks.cp`：`deliverWorkerPayload` 在 `JS_Call` 返回异常时显式释放并清除挂起异常。

@@ -29,7 +29,7 @@ import {
 import {
     encodeBlobToPayloadJS,
 } from "./blob_file_impl.cp";
-import { recordResourceTimingForWindow } from "./performance_impl.cp";
+import { recordResourceTimingForWindowTao } from "./performance_impl.cp";
 import { ttSetBypassDomParser } from "./trusted_types_impl.cp";
 import {
     JSRuntime,
@@ -466,6 +466,23 @@ fn findHeaderValue(list: *const ManagedVec<XhrHeaderKV>, name_lower: []const u8)
         }
     }
     return null;
+}
+
+fn xhrIsTaoHeaderAllowed(doc_origin: []const u8, tao_hdr: []const u8): bool {
+    if (tao_hdr.len == 0) return false;
+    let start: usize = 0;
+    while (start <= tao_hdr.len) {
+        let end = start;
+        while (end < tao_hdr.len && tao_hdr[end] != ',') : (end += 1) {}
+        const token = std.mem.trim(u8, tao_hdr[start..end], " \t\r\n");
+        if (std.mem.eql(u8, token, "*")) return true;
+        if (doc_origin.len > 0 && !std.mem.eql(u8, doc_origin, "null") && std.ascii.eqlIgnoreCase(token, doc_origin)) {
+            return true;
+        }
+        if (end >= tao_hdr.len) break;
+        start = end + 1;
+    }
+    return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -2073,10 +2090,12 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
     // Populate response headers from sync XHR result, applying basic/cors filtering
     freeHeaderList(&d.resp_headers);
     d.resp_headers = ManagedVec<XhrHeaderKV>.init(std.heap.c_allocator);
+    let tao_allowed = false;
     const sync_hdrs_obj = unsafe { JS_GetPropertyStr(ctx, parsed, "headers") };
     if (!jsIsUndefined(sync_hdrs_obj) && !jsIsNull(sync_hdrs_obj) && !jsIsException(sync_hdrs_obj) && sync_hdrs_obj.tag == JS_TAG_OBJECT) {
         let doc_href_s: []u8 = "";
         let doc_origin_s: []u8 = "";
+        defer freeSlice(doc_origin_s);
         const sync_owner = unsafe { JS_GetPropertyStr(ctx, xhr_obj, "_ownerWindow") };
         const g_obj = if (sync_owner.tag == JS_TAG_OBJECT) sync_owner else JS_GetGlobalObject(ctx);
         if (sync_owner.tag != JS_TAG_OBJECT) JS_FreeValue(ctx, sync_owner);
@@ -2094,7 +2113,6 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
 
         const sync_is_cross = if (doc_origin_s.len == 0 || std.mem.eql(u8, doc_origin_s, "null")) true else isCrossOrigin(if (doc_href_s.len > 0) doc_href_s else doc_origin_s, d.response_url);
         freeSlice(doc_href_s);
-        freeSlice(doc_origin_s);
 
         let raw_list = ManagedVec<XhrHeaderKV>.init(std.heap.c_allocator);
         let ptab: ([*]JSPropertyEnum)? = null;
@@ -2120,6 +2138,10 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
                 }
             }
             unsafe { JS_FreePropertyEnum(ctx, ptab, plen); }
+        }
+
+        if (tao_hdr := findHeaderValue(&raw_list, "timing-allow-origin")) {
+            tao_allowed = xhrIsTaoHeaderAllowed(doc_origin_s, tao_hdr);
         }
 
         const expose_hdr = if (sync_is_cross) (findHeaderValue(&raw_list, "access-control-expose-headers") ?? "") else "";
@@ -2162,7 +2184,7 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
         const rt_url = if (d.response_url.len > 0) d.response_url else d.url;
         const rt_owner = unsafe { JS_GetPropertyStr(ctx, xhr_obj, "_ownerWindow") };
         defer JS_FreeValue(ctx, rt_owner);
-        recordResourceTimingForWindow(ctx, rt_owner, rt_url, "xmlhttprequest", 0);
+        recordResourceTimingForWindowTao(ctx, rt_owner, rt_url, "xmlhttprequest", 0, tao_allowed);
     }
 
     if (std.mem.eql(u8, d.response_type, "arraybuffer") ||

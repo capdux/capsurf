@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3115 (2026-12-28) — **SW 集群 B 双满贯（`Service-Worker-Allowed-header` `8/8`、`registration-scope` `10/10`）+ XHR TAO 修复**
+- `qjs_sw_container_register` 补齐 scope scheme / `%2f` `%5c` / `Service-Worker-Allowed` 响应头完整校验链；`xhr_sse_impl.cp` 在 CORS 过滤前解析 `timing-allow-origin` 传入 `recordResourceTimingForWindowTao`。
+- `wpt-tier1` 跃升至 **`1,768 / 1,936 (91.32%)`**，子测试 **`7,909 / 9,108 (+10)`**，`service-workers` 突破 **`62.69%` (`121/193`)**。
+
 ### Phase 3114 (2026-12-28) — **SW `getRegistrations()` 落地（`0/6 -> 5/6`）与 `capsurf_env.d` 双重编码对齐**
 - 修复 `whpEncodeForWorker` 携带 `MessagePort` 时的 `capsurf_env.d` 序列化协议偏差，并在 `deliverWorkerPayload` 补齐异常清理。
 - 新增 `ServiceWorkerContainer.prototype.getRegistrations()`，避开 `_sw_regs` 中 bare `<storage_key>` 别名重复及 `_sw_unregistered` 残留。
