@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3169 (2026-12-28) — **🏆 1 行修复：`resource-timing/image-sequence-of-events.html` `3/3 PASS`（RT `71/77 = 92.21%`）**
+- `wpt_native_runner.cp` `wptDispatchParserImgLoadEvents` 排除已启动异步加载的动态 `<img>`，一次收官 `image-sequence-of-events.html`（3/3）。
+- **`wpt-tier1` `1,801 / 1,937 (92.98%)`**（距 `93.0%` 仅差 `1` 文件！）| 子测试 **`8,639 / 9,133 (94.59%)`**。
+
 ### Phase 3168 (2026-12-28) — **🏆 历史里程碑：`wpt-tier1` 破 `1,800` PASS！`navigation-timing-extended` `1/1 PASS`（SW `139/193 = 72.02%`）**
 - `session_hooks.cp` + `fetch_core_impl.cp` + `html_image_iframe_impl.cp` + `performance_impl.cp` 全链路透传真实 SW `workerStart`/`fetchStart`，彻底替代硬编码 `0.5ms`。
 - **`wpt-tier1` `1,800 / 1,937 (92.93%)`** | 子测试 **`8,636 / 9,133 (94.56%)`** | **`service-workers` 破 `72.0%`！**

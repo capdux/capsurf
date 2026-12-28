@@ -15765,7 +15765,7 @@ fn wptDispatchParserImgLoadEvents(
             "(function(g) {\n" ++
             "  try {\n" ++
             "    var el = g.__capsurf_load_img;\n" ++
-            "    if (!el || el.__capsurf_img_load_fired || el.__capsurf_img_error_fired || el._capsurf_img_csp_blocked) return;\n" ++
+            "    if (!el || el.__capsurf_img_load_fired || el.__capsurf_img_error_fired || el._capsurf_img_csp_blocked || el._imgLoadStarted || (el._imgLoadSeq && el._imgLoadSeq > 0)) return;\n" ++
             "    el.__capsurf_img_load_fired = true;\n" ++
             "    var ev = (typeof g.Event === 'function') ? new g.Event('load', { bubbles: false, cancelable: false }) : { type: 'load', target: el };\n" ++
             "    var savedFn = g.Function;\n" ++

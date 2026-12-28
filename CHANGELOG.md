@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3169 (2026-12-28) — 🏆 **1 行修复！`resource-timing/image-sequence-of-events.html` `3/3 PASS`！`wpt-tier1` 达 `1,801/1,937 (92.98%)`！**
+- `src/eval/wpt_native_runner.cp`：`wptDispatchParserImgLoadEvents` 跳过已启动异步加载的动态 `<img>`（`_imgLoadStarted || _imgLoadSeq > 0`），避免在真实 `fetch` 与 `ResourceTiming` 入库前抢先触发 `load`。
+- **`resource-timing/image-sequence-of-events.html`**：`0/3 -> 3/3 PASS`（171ms）！
+- 1/1 RT 兄弟回归全绿（`load-from-mem-cache-transfer-size` **1/1**）。
+- `test/stats.db`：`wpt-tier1` **`1,801 / 1,937 (92.98%)`** | 子测试 **`8,639 / 9,133` (+3, 94.59%)** | `resource-timing` **71/77 (92.21%，仅剩 6 文件！)**。
+
 ### Phase 3168 (2026-12-28) — 🏆 **历史里程碑！`wpt-tier1` 正式突破 `1,800` PASS 文件！`service-workers` 破 `72.0%`！**
 - `src/cdp/session_hooks.cp`、`src/js/impl/fetch_core_impl.cp`、`src/js/impl/html_image_iframe_impl.cp`、`src/js/impl/performance_impl.cp`：在 `_swActivatePromise` 等待前后采集真实 `workerStart`/`fetchStart` 绝对时间戳并一路透传至 `NavigationTiming`，满足 `workerStart < activateWorkerEnd < fetchStart < handleFetchEvent`。
 - **`service-workers/service-worker/navigation-timing-extended.https.html`**：`0/1 -> 1/1 PASS`（639ms）！
