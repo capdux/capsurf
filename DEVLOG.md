@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3207 (2026-12-28) — **🏆 `srcdoc-iframe.https.html` `5/5 PASS`！`wpt-tier1` 破 `1,830`！**
+- `session_hooks.cp`：`_effectiveWinOrigin` 对非 opaque `about:srcdoc` 沿 `parentUrl`/`parent` 继承 origin，修复 `event.source` 为 `null` 的问题（`5/5 PASS`）。
+- **`wpt-tier1` `1,830 / 1,939 (94.38%)`** | 子测试 **`8,749 / 9,138 (95.74%)`** | **`service-workers` `148/193 (76.68%, 602/748 = 80.48%)`**。
+
 ### Phase 3205–3206 (2026-12-28) — **`srcdoc-iframe` `2/5 -> 4/5` + `FetchEvent.preloadResponse` 接线**
 - `web_apis_misc_impl.cp`：`qjs_sw_container_get_controller` 对 `about:srcdoc` 沿 `parent` 继承 controller；`html_image_iframe_impl.cp`：`embedderBase` 优先 `iframeEl.ownerDocument.baseURI`。
 - `session_hooks.cp`：接线 `FetchEvent.preloadResponse`。

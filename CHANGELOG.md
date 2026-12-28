@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3207 (2026-12-28) — 🏆 **`srcdoc-iframe.https.html` `5/5 PASS`！`wpt-tier1` 破 `1,830` (`1,830/1,939 = 94.38%`)！**
+- `src/cdp/session_hooks.cp`：`_effectiveWinOrigin` 对非 opaque 的 `about:srcdoc` 向上继承 `parentUrl` / `parent` 的 origin，打通 `g.__capsurf_sw_host_get` 同源校验，使 `event.source.postMessage` 正常回传 `srcdocFrame`。
+- **`service-workers/service-worker/srcdoc-iframe.https.html`**：`0/5 -> 2/5 -> 4/5 -> 5/5 PASS`（839ms）！
+- `test/stats.db`：`wpt-tier1` **`1,830 / 1,939 (94.38%)`** | 子测试 **`8,749 / 9,138` (+1, 95.74%)** | `service-workers` **`148 / 193 (76.68%, 602/748 = 80.48%)`**。
+
 ### Phase 3205–3206 (2026-12-28) — **`srcdoc-iframe.https.html` 跃升 `2/5 -> 4/5`（+2）+ `FetchEvent.preloadResponse` 接线**
 - `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_container_get_controller` 对 `about:srcdoc` 向上遍历 `parent`（跳过 `_opaqueSandbox`）继承 controller 并保留 `owner_win` 包装。
 - `src/js/impl/html_image_iframe_impl.cp`：`iiApplyLoadedIframeHtml` 的 `embedderBase` 优先读取 `iframeEl.ownerDocument.baseURI`。

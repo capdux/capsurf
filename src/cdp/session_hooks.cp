@@ -6354,6 +6354,26 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      if (w && w.document && w.document._opaqueSandbox) return 'null';\n" ++
     "      if (w && String(w.origin || '') === 'null') return 'null';\n" ++
     "    } catch (e) {}\n" ++
+    "    var uStr = String(url || '');\n" ++
+    "    if (/^about:srcdoc(?:[?#]|$)/i.test(uStr)) {\n" ++
+    "      var pUrl = (entry && entry.parentUrl) ? String(entry.parentUrl) : '';\n" ++
+    "      if (pUrl && !/^about:srcdoc(?:[?#]|$)/i.test(pUrl)) {\n" ++
+    "        var po = _originOf(pUrl);\n" ++
+    "        if (po !== 'null') return po;\n" ++
+    "      }\n" ++
+    "      var cur = w;\n" ++
+    "      for (var d = 0; d < 16 && cur; d++) {\n" ++
+    "        try {\n" ++
+    "          if (cur._opaqueSandbox || (cur.document && cur.document._opaqueSandbox)) return 'null';\n" ++
+    "          var par = cur.parent;\n" ++
+    "          if (!par || par === cur) break;\n" ++
+    "          cur = par;\n" ++
+    "          var cand = (cur.__capsurf_sw_doc_url || cur.__capsurf_sw_creation_url || (cur.location && cur.location.href) || '');\n" ++
+    "          cand = String(cand || '');\n" ++
+    "          if (cand && !/^about:srcdoc(?:[?#]|$)/i.test(cand)) return _originOf(cand);\n" ++
+    "        } catch (eP) { break; }\n" ++
+    "      }\n" ++
+    "    }\n" ++
     "    return _originOf(url);\n" ++
     "  }\n" ++
     "  g.__capsurf_sw_host_get = function(wid, swScope, clientId) {\n" ++
