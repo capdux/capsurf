@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3113 (2026-12-28) — 🏆 **`SW invalid-blobtype.https.html` `0/1 -> 1/1 PASS`！`service-workers` `119 / 193 (61.66%)`！`wpt-tier1` `1,766 / 1,936 (91.22%)`！**
+- `src/js/impl/fetch_core_impl.cp`：`qjs_fetch_sw_on_resolve` 在原始 SW 响应头不含 `content-type` 时移除 `qjs_response_ctor` 对字符串 body 自动补上的 `content-type: text/plain;charset=UTF-8`（保留 body 与其余全部响应头）。
+- **`service-workers/service-worker/invalid-blobtype.https.html`**：`0/1 -> 1/1 PASS`！
+- 3/3 核心 SW 回归全绿（`claim-shared-worker-fetch` **1/1**、`referer` **1/1**、`fetch-request-css-base-url` **5/5**）。
+- `test/stats.db`：`wpt-tier1` **`1,766 / 1,936 (91.22%)`** | 子测试 **`7,894 / 9,108` (86.67%)** | `service-workers` **119 / 193 (61.66%, 452/724)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3111 (2026-12-28) — 🏆 **SW 双满贯！`service-workers` 破 `61.0%` (`118/193`)！`wpt-tier1` `1,765 / 1,936 (91.17%)`！**
 - `src/cdp/session_hooks.cp`：`g.__capsurf_sw_host_claim` 同步更新 `shared_workers` / `live_workers` 的 `controller_wid`；Worker/SW `g.fetch` 补传第 5 参数 `headersJson` 并回填 `referer`。
 - `src/eval/wpt_native_runner.cp`：补齐 `/service-workers/service-worker/resources/request-headers.py` handler。

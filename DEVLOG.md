@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3113 (2026-12-28) — **`SW invalid-blobtype.https.html` `1/1 PASS`，`wpt-tier1` `1,766 / 1,936 (91.22%)`**
+- `qjs_fetch_sw_on_resolve` 清除字符串 body 被二次构造注入的默认 `content-type: text/plain;charset=UTF-8`，`service-workers` 跃升至 **`119 / 193 (61.66%)`**。
+
 ### Phase 3111 (2026-12-28) — **`service-workers` 破 `61.0%`（`118/193`），`wpt-tier1` `1,765 / 1,936 (91.17%)`**
 - `claim` 同步更新 `shared_workers`/`live_workers` `controller_wid` 并补齐 `request-headers.py` + SW `fetch` `referer` 透传，一次双杀 `claim-shared-worker-fetch` **`1/1`** 与 `referer` **`1/1`**。
 

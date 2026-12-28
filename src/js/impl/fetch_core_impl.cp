@@ -2445,6 +2445,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                         const resp_redir = if (is_sw_opaque_redirect) false else jsToBool(ctx, redir_v);
                         JS_FreeValue(ctx, redir_v);
                         * = unsafe { JS_SetPropertyStr(ctx, init_obj, "redirected", jsBool(resp_redir)) };
+                        let sw_has_content_type = false;
                         if (is_sw_opaque_redirect) {
                             * = unsafe { JS_SetPropertyStr(ctx, init_obj, "status", jsInt(0)) };
                             * = unsafe { JS_SetPropertyStr(ctx, init_obj, "statusText", jsNewString(ctx, "")) };
@@ -2460,6 +2461,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                                 let resp_hdrs = ManagedVec<FetchHeaderEntry>.init(alloc);
                                 defer fcFreeHeaderEntries(alloc, &resp_hdrs);
                                 fcExtractHeadersFromJS(ctx, hdrs_v, alloc, &resp_hdrs);
+                                sw_has_content_type = fcFindHeader(resp_hdrs.items, "content-type") != null;
                                 st.tao_allowed = fcIsTimingAllowOriginAllowed(st.doc_origin, fcFindHeader(resp_hdrs.items, "timing-allow-origin") ?? "");
                                 JS_FreeValue(ctx, hdrs_v);
                                 const filtered_hdrs = fcBuildFilteredResponseHeadersObj(ctx, resp_hdrs.items, eff_res_type, creds_include);
@@ -2512,6 +2514,20 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                             const exc = JS_GetException(ctx);
                             fcRejectFetchState(ctx, st, exc);
                             return jsUndefined();
+                        }
+                        if (!sw_has_content_type && !is_sw_null_body) {
+                            const bh = unsafe { JS_GetPropertyStr(ctx, built, "headers") };
+                            if (bh.tag == JS_TAG_OBJECT) {
+                                const del_fn = unsafe { JS_GetPropertyStr(ctx, bh, "delete") };
+                                if (JS_IsFunction(ctx, del_fn)) {
+                                    let dargs: [1]JSValue = [jsNewString(ctx, "content-type")];
+                                    const dr = JS_Call(ctx, del_fn, bh, 1, unsafe { @ptrCast(&dargs[0]) });
+                                    JS_FreeValue(ctx, dargs[0]);
+                                    JS_FreeValue(ctx, dr);
+                                }
+                                JS_FreeValue(ctx, del_fn);
+                            }
+                            JS_FreeValue(ctx, bh);
                         }
                         const body_err_v = unsafe { JS_GetPropertyStr(ctx, res, "bodyError") };
                         if (body_err_v.tag == JS_TAG_STRING) {
