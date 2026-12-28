@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3119 (2026-12-28) — **🏆 `valid-custom-element-names.html` `2,371 / 2,371 PASS`（满分收官）**
+- `index_boot_impl.cp` `ibIsValidCustomElementName` 对齐 PR #7991 + `element_core_impl.cp` `qjs_element_attach_shadow` 在 HTML NS 下保留含 `:` 名称，收官 **`valid-custom-element-names.html` `2,371/2,371 PASS`**；`wpt_native_runner.cp` 对齐 `wptNativeCheckJsUrlTt` 与 `HTMLAnchorElement.prototype.click` 的 `"Location href"` 契约。
+- `wpt-tier1` 推进至 **`1,772 / 1,936 (91.53%)`**，子测试 **`8,400 / 9,108 (92.23%)`**。
+
 ### Phase 3117 (2026-12-28) — **对照 `_ref/moli/` 单批 `+196` 子测：`HTMLElement-generic` `72/72 PASS` + `builtin-coverage` `422/444`**
 - `dom_binding.cp` 对动态插入已连接的 `<meta http-equiv="Content-Security-Policy">` 调用 `ttConfigureCspFromHeader`，收官 **`HTMLElement-generic.html` `72/72 PASS`**。
 - `index_boot_impl.cp`（`cloneNode`/`ibUpgradeCustomTree` 回退读 `getAttribute("is")`）+ `html_innertext_slot_impl.cp`（`ext_tag` 放行）+ `html_element_impl.cp`（补 14 个 `HTML*Element` 包裹）精准收割 **`builtin-coverage.html` `+168` 子测（`254 -> 422/444`）**。

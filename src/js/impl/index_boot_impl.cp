@@ -2961,7 +2961,10 @@ fn ibIsValidCustomElementName(name: []const u8): bool {
         } else {
             return false;
         }
-        if (!ibIsPCENChar(cp)) return false;
+        if (cp >= 'A' && cp <= 'Z') return false;
+        if (cp == 0x00 || cp == 0x09 || cp == 0x0a || cp == 0x0c || cp == 0x0d || cp == 0x20 || cp == '/' || cp == '>') {
+            return false;
+        }
         i += step;
     }
     return true;

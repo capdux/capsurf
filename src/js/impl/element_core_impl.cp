@@ -3512,7 +3512,7 @@ fn isValidShadowHostName(local_name: []const u8): bool {
     const raw_local_ob = raw_local_ob_ob.asSlice();
     const local_lower_ob_ob = asciiLowerAlloc(alloc, raw_local_ob) orelse return jsException();
     const local_lower = local_lower_ob_ob.asSlice();
-    const host_local = if (c := std.mem.indexOfScalar(u8, local_lower, ':')) local_lower[c + 1..] else local_lower;
+    const host_local = if (is_html_ns) local_lower else if (c := std.mem.indexOfScalar(u8, local_lower, ':')) local_lower[c + 1..] else local_lower;
 
     if (!is_html_ns || !isValidShadowHostName(host_local)) {
         return webidlThrowDOMException(ctx, "Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow", "NotSupportedError");

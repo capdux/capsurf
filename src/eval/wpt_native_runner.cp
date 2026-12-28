@@ -4143,8 +4143,33 @@ const WPT_SHIM_P6: []const u8 =
     "            var oDocJs = this.ownerDocument || document;\n" ++
     "            var oWinJs = (oDocJs && oDocJs.defaultView) || root;\n" ++
     "            var ttNavFn = (oWinJs && oWinJs.__capsurf_native_check_js_url_tt) || root.__capsurf_native_check_js_url_tt;\n" ++
-    "            if (typeof ttNavFn === 'function' && !ttNavFn(rawHrefTrim)) return;\n" ++
-    "            if (typeof root.__capsurf_check_js_url_csp === 'function' && !root.__capsurf_check_js_url_csp(oDocJs, rawHrefTrim, this)) return;\n" ++
+    "            var nextJsUrl = rawHrefTrim;\n" ++
+    "            if (typeof ttNavFn === 'function') {\n" ++
+    "              var ttNavRes = ttNavFn(rawHrefTrim, 'Location href');\n" ++
+    "              if (ttNavRes === false || ttNavRes === null) return;\n" ++
+    "              if (typeof ttNavRes === 'string') {\n" ++
+    "                nextJsUrl = ttNavRes.trim().toLowerCase().indexOf('javascript:') === 0 ? ttNavRes : ('javascript:' + ttNavRes);\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "            if (typeof root.__capsurf_check_js_url_csp === 'function' && !root.__capsurf_check_js_url_csp(oDocJs, nextJsUrl, this)) return;\n" ++
+    "            if (nextJsUrl !== rawHrefTrim) {\n" ++
+    "              var clkJsCtor = oWinJs.MouseEvent || root.MouseEvent || root.Event;\n" ++
+    "              if (typeof clkJsCtor === 'function' && typeof this.dispatchEvent === 'function') {\n" ++
+    "                var clkEvtJs = new clkJsCtor('click', { bubbles: true, cancelable: true, composed: true });\n" ++
+    "                if (!this.dispatchEvent(clkEvtJs) || clkEvtJs.defaultPrevented) return;\n" ++
+    "              }\n" ++
+    "              var jsCodeNav = nextJsUrl.trim().slice(11);\n" ++
+    "              var rawEvalNav = (oWinJs && oWinJs.__capsurf_orig_eval) || root.__capsurf_orig_eval;\n" ++
+    "              if (typeof rawEvalNav === 'function') {\n" ++
+    "                var schedNav = (oWinJs && oWinJs.setTimeout) || root.setTimeout;\n" ++
+    "                if (typeof schedNav === 'function') {\n" ++
+    "                  schedNav(function() { try { rawEvalNav.call(oWinJs, jsCodeNav); } catch (_eJsNav) {} }, 0);\n" ++
+    "                } else {\n" ++
+    "                  try { rawEvalNav.call(oWinJs, jsCodeNav); } catch (_eJsNav2) {}\n" ++
+    "                }\n" ++
+    "                return;\n" ++
+    "              }\n" ++
+    "            }\n" ++
     "          }\n" ++
     "          var hasDl = (typeof this.hasAttribute === 'function' && this.hasAttribute('download')) || (this.download !== undefined && this.download !== null && this.download !== '');\n" ++
     "          var tgt = (typeof this.getAttribute === 'function' ? this.getAttribute('target') : '') || this.target || '';\n" ++
@@ -10973,7 +10998,7 @@ fn wptMakeHttpMetaJson(
     if (raw_url.len < 11 || !std.ascii.startsWithIgnoreCase(raw_url, "javascript:")) return jsBool(true);
     const code = raw_url[11..];
     let sink_buf: [64]u8 = [0; 64];
-    let sink_name: []const u8 = "HTMLAnchorElement href";
+    let sink_name: []const u8 = "Location href";
     if (argc >= 2) {
         const sarg = unsafe { argv[1] };
         if (!jsIsUndefined(sarg) && !jsIsNull(sarg)) {
@@ -10991,11 +11016,16 @@ fn wptMakeHttpMetaJson(
         }
     }
     const checked = ttRequireScriptForNavigation(raw_ctx, code, sink_name);
-    if (jsIsNull(checked)) {
+    if (jsIsException(checked)) {
+        const exc = JS_GetException(raw_ctx);
+        JS_FreeValue(raw_ctx, exc);
         return jsBool(false);
     }
-    JS_FreeValue(raw_ctx, checked);
-    return jsBool(true);
+    if (jsIsNull(checked)) {
+        JS_FreeValue(raw_ctx, checked);
+        return jsBool(false);
+    }
+    return checked;
 }
 
 @c fn wptNativeTtCheckScriptEval(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

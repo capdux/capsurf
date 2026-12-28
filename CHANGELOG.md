@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3119 (2026-12-28) — 🏆 **`valid-custom-element-names.html` `2,371 / 2,371 PASS`（满分收官）！**
+- `src/js/impl/index_boot_impl.cp`：`ibIsValidCustomElementName` 同步至 WHATWG HTML PR #7991 规则（修复 `document.createElement` / HTML 解析器创建 `'a-\x01'` 等合法自定义元素名）。
+- `src/js/impl/element_core_impl.cp`：`qjs_element_attach_shadow` 在 HTML 命名空间下不再按 `:` 截断 `local_lower`（修复 `'a-:'` / `'a:-element'` 的 `attachShadow`）。
+- `src/eval/wpt_native_runner.cp`：`wptNativeCheckJsUrlTt` 默认 sink 改为 `"Location href"` 并保留改写后字符串返回值；`HTMLAnchorElement.prototype.click` 传入 `"Location href"` 并支持 `defaultpolicy` 改写后执行。
+- **`custom-elements/registries/valid-custom-element-names.html`**：`2,368/2,371 -> 2,371/2,371 PASS`（1,154ms，**+3** 子测试，**+1** PASS 文件）！
+- 3/3 回归全绿（`builtin-coverage` **422/444**、`reactions/Document` **12/12**、`HTMLElement-generic` **72/72**）。
+- `test/stats.db`：`wpt-tier1` **`1,772 / 1,936 (91.53%)`** | 子测试 **`8,400 / 9,108` (92.23%)** | `custom-elements` **142/161 (88.20%, 4,119/4,307 = 95.64%)** | `trusted-types` **197/213 (92.49%, 2,273/2,333)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3117 (2026-12-28) — 🚀 **对照 `_ref/moli/` 单批狂收 `+196` 子测！`HTMLElement-generic` `72/72 PASS` + `builtin-coverage` `254 -> 422/444`！**
 - `src/js/dom_binding.cp`：新增 `applyDynamicMetaCsp`，在 `js_element_append_child`/`js_element_insert_before` 插入已连接的 `<meta http-equiv="Content-Security-Policy">` 时调用 `ttConfigureCspFromHeader`（不随节点移除回滚）。
 - `src/js/impl/index_boot_impl.cp`：新增 `ibIsNonEmptyJsStr`/`ibGetIsAttrFallback`，在 `ibUpgradeCustomTree` 与 `qjs_ib_el_clone_node` 读取 `_isValue` 为空时回退读 `getAttribute("is")`（修复 **111x** customized built-in 克隆升级丢失）。
