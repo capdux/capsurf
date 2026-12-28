@@ -1876,6 +1876,21 @@ fn reportErrorNative(ctx: *JSContext, err_val: JSValue) {
         }
     }
 
+    let is_opaque_err = false;
+    if (loc_found && std.mem.indexOf(u8, loc_file, "__capsurf_opaque_script__:") != null) {
+        is_opaque_err = true;
+    } else if (sb := loc_stack_buf) {
+        if (std.mem.indexOf(u8, sb, "__capsurf_opaque_script__:") != null) {
+            is_opaque_err = true;
+        }
+    }
+    if (is_opaque_err) {
+        loc_found = false;
+        loc_line = 0;
+        loc_col = 0;
+        loc_file = "";
+    }
+
     const init_obj = JS_NewObject(ctx);
     defer JS_FreeValue(ctx, init_obj);
     let resolved_file_val = newJsStr(ctx, if (loc_found) loc_file else "");
@@ -1920,11 +1935,11 @@ fn reportErrorNative(ctx: *JSContext, err_val: JSValue) {
     }
     defer JS_FreeValue(ctx, resolved_file_val);
     unsafe {
-        * = JS_SetPropertyStr(ctx, init_obj, "message", JS_DupValue(ctx, msg_val));
+        * = JS_SetPropertyStr(ctx, init_obj, "message", if (is_opaque_err) newJsStr(ctx, "Script error.") else JS_DupValue(ctx, msg_val));
         * = JS_SetPropertyStr(ctx, init_obj, "filename", JS_DupValue(ctx, resolved_file_val));
         * = JS_SetPropertyStr(ctx, init_obj, "lineno", jsInt(if (loc_found) loc_line else 0));
         * = JS_SetPropertyStr(ctx, init_obj, "colno", jsInt(if (loc_found) loc_col else 0));
-        * = JS_SetPropertyStr(ctx, init_obj, "error", JS_DupValue(ctx, err_val));
+        * = JS_SetPropertyStr(ctx, init_obj, "error", if (is_opaque_err) jsNull() else JS_DupValue(ctx, err_val));
         * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsTrue());
     }
     const ev_type = newJsStr(ctx, "error");
@@ -1962,15 +1977,39 @@ fn reportListenerError(ctx: *JSContext, core: *EventsCoreState, e: JSValue, cb: 
     defer JS_FreeValue(ctx, win);
 
     const alloc = std.heap.c_allocator;
-    let msg_str: []u8 = "";
+    let is_muted = false;
     if (e.tag == JS_TAG_OBJECT) {
-        const mv = getPropStr(ctx, e, "message");
-        const m_opt = jsValToString(ctx, mv, alloc);
-        JS_FreeValue(ctx, mv);
-        if (m_opt != null) msg_str = m_opt.?;
-    } else {
-        const m_opt = jsValToString(ctx, e, alloc);
-        if (m_opt != null) msg_str = m_opt.?;
+        const mv_flag = getPropStr(ctx, e, "__capsurf_muted_error");
+        if (jsToBool(ctx, mv_flag)) is_muted = true;
+        JS_FreeValue(ctx, mv_flag);
+        if (!is_muted) {
+            const st_v = getPropStr(ctx, e, "stack");
+            if (jsIsException(st_v)) {
+                clearPendingException(ctx);
+            } else {
+                if (st_v.tag == JS_TAG_STRING) {
+                    if (st_s := jsValToString(ctx, st_v, alloc)) {
+                        if (std.mem.indexOf(u8, st_s, "__capsurf_opaque_script__:") != null) {
+                            is_muted = true;
+                        }
+                        freeSlice(alloc, st_s);
+                    }
+                }
+                JS_FreeValue(ctx, st_v);
+            }
+        }
+    }
+    let msg_str: []u8 = "";
+    if (!is_muted) {
+        if (e.tag == JS_TAG_OBJECT) {
+            const mv = getPropStr(ctx, e, "message");
+            const m_opt = jsValToString(ctx, mv, alloc);
+            JS_FreeValue(ctx, mv);
+            if (m_opt != null) msg_str = m_opt.?;
+        } else {
+            const m_opt = jsValToString(ctx, e, alloc);
+            if (m_opt != null) msg_str = m_opt.?;
+        }
     }
     defer freeSlice(alloc, msg_str);
 
@@ -1991,7 +2030,7 @@ fn reportListenerError(ctx: *JSContext, core: *EventsCoreState, e: JSValue, cb: 
         let lineno: i32 = 0;
         let colno: i32 = 0;
         let fname = newJsStr(ctx, "");
-        if (e.tag == JS_TAG_OBJECT) {
+        if (!is_muted && e.tag == JS_TAG_OBJECT) {
             const fnv = getPropStr(ctx, e, "fileName");
             if (jsToBool(ctx, fnv)) {
                 JS_FreeValue(ctx, fname);
@@ -2007,11 +2046,11 @@ fn reportListenerError(ctx: *JSContext, core: *EventsCoreState, e: JSValue, cb: 
             JS_FreeValue(ctx, cnv);
         }
         unsafe {
-            * = JS_SetPropertyStr(ctx, init_obj, "message", newJsStr(ctx, msg_str));
+            * = JS_SetPropertyStr(ctx, init_obj, "message", newJsStr(ctx, if (is_muted) "Script error." else msg_str));
             * = JS_SetPropertyStr(ctx, init_obj, "filename", fname);
             * = JS_SetPropertyStr(ctx, init_obj, "lineno", jsInt(lineno));
             * = JS_SetPropertyStr(ctx, init_obj, "colno", jsInt(colno));
-            * = JS_SetPropertyStr(ctx, init_obj, "error", JS_DupValue(ctx, e));
+            * = JS_SetPropertyStr(ctx, init_obj, "error", if (is_muted) jsNull() else JS_DupValue(ctx, e));
             * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsTrue());
             * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsFalse());
         }

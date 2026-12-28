@@ -1905,6 +1905,9 @@ pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_post", js_capsurf_bc_post, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_close", js_capsurf_bc_close, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_fetch", js_capsurf_sw_host_fetch, 6);
+    defineMethod(raw_ctx, global_obj, "__capsurf_sw_stream_pull", js_capsurf_sw_stream_pull, 3);
+    defineMethod(raw_ctx, global_obj, "__capsurf_sw_stream_cancel", js_capsurf_sw_stream_cancel, 3);
+    defineMethod(raw_ctx, global_obj, "__capsurf_sw_stream_pull_reply", js_capsurf_sw_stream_pull_reply, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_dispatch_updatefound", js_capsurf_sw_host_dispatch_updatefound, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_dispatch_statechange", js_capsurf_sw_host_dispatch_statechange, 3);
 }
@@ -1931,6 +1934,9 @@ pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_post", js_capsurf_bc_post, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_close", js_capsurf_bc_close, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_fetch", js_capsurf_sw_host_fetch, 6);
+    defineMethod(raw_ctx, global_obj, "__capsurf_sw_stream_pull", js_capsurf_sw_stream_pull, 3);
+    defineMethod(raw_ctx, global_obj, "__capsurf_sw_stream_cancel", js_capsurf_sw_stream_cancel, 3);
+    defineMethod(raw_ctx, global_obj, "__capsurf_sw_stream_pull_reply", js_capsurf_sw_stream_pull_reply, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_dispatch_updatefound", js_capsurf_sw_host_dispatch_updatefound, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_dispatch_statechange", js_capsurf_sw_host_dispatch_statechange, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_eval_module_script", js_capsurf_eval_module_script, 2);
@@ -6100,6 +6106,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "            } else if (typeof body === 'object' && typeof body.getReader === 'function') {\n" ++
     "              this._body = body;\n" ++
     "              this.body = body;\n" ++
+    "              this._isReadableStream = true;\n" ++
     "            } else {\n" ++
     "              this._body = String(body);\n" ++
     "              if (!hasCT && typeof body === 'string') this.headers.set('content-type', 'text/plain;charset=UTF-8');\n" ++
@@ -6489,6 +6496,14 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (st === 204 || st === 205 || st === 304) {\n" ++
     "        return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null };\n" ++
     "      }\n" ++
+    "      if (reqObj && reqObj.allowStream === true && resp._isReadableStream === true && resp.body && typeof resp.body.getReader === 'function') {\n" ++
+    "        try {\n" ++
+    "          if (!g.__capsurf_sw_stream_readers) { g.__capsurf_sw_stream_readers = new Map(); g.__capsurf_sw_stream_next_id = 1; }\n" ++
+    "          var _sid = g.__capsurf_sw_stream_next_id++;\n" ++
+    "          g.__capsurf_sw_stream_readers.set(_sid, resp.body.getReader());\n" ++
+    "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null, swStreamId: _sid, swStreamWid: _workerId, swWorkerStart: _swWs, swFetchStart: _swFs };\n" ++
+    "        } catch (_eSr) {}\n" ++
+    "      }\n" ++
     "      var _ct = String(hdrs['content-type'] || '').toLowerCase();\n" ++
     "      var _isBin = (_ct.indexOf('image/') === 0 || _ct.indexOf('multipart/') === 0 || _ct.indexOf('audio/') === 0 || _ct.indexOf('video/') === 0 || _ct.indexOf('font/') === 0 || _ct.indexOf('application/octet-stream') === 0 || _ct.indexOf('application/wasm') === 0);\n" ++
     "      if (_isBin && typeof resp._capsurf_body_b64 === 'string' && resp._capsurf_body_b64.length > 0) {\n" ++
@@ -6516,6 +6531,37 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      var b = (resp._body === undefined || resp._body === null) ? '' : String(resp._body);\n" ++
     "      return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: b, swWorkerStart: _swWs, swFetchStart: _swFs };\n" ++
     "    });\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_stream_pull_impl = function(sid, cbId) {\n" ++
+    "    var m = g.__capsurf_sw_stream_readers;\n" ++
+    "    var reader = m ? m.get(sid) : null;\n" ++
+    "    var reply = function(obj) {\n" ++
+    "      try { if (typeof g.__capsurf_sw_stream_pull_reply === 'function') g.__capsurf_sw_stream_pull_reply(cbId, JSON.stringify(obj)); } catch (_eCb) {}\n" ++
+    "    };\n" ++
+    "    if (!reader) { reply({ done: true, value: null }); return; }\n" ++
+    "    reader.read().then(function(r) {\n" ++
+    "      if (!r || r.done) { if (m) m.delete(sid); reply({ done: true, value: null }); return; }\n" ++
+    "      var v = r.value;\n" ++
+    "      var arr = null;\n" ++
+    "      if (v && typeof v.byteLength === 'number') {\n" ++
+    "        var u8 = (v instanceof Uint8Array) ? v : new Uint8Array(v.buffer || v, v.byteOffset || 0, v.byteLength);\n" ++
+    "        arr = Array.prototype.slice.call(u8);\n" ++
+    "      } else if (typeof v === 'string' && v.length > 0) {\n" ++
+    "        arr = [];\n" ++
+    "        for (var si = 0; si < v.length; si++) arr.push(v.charCodeAt(si) & 0xff);\n" ++
+    "      }\n" ++
+    "      reply({ done: false, value: arr });\n" ++
+    "    }, function(e) {\n" ++
+    "      if (m) m.delete(sid);\n" ++
+    "      reply({ done: true, error: String(e && e.message ? e.message : e) });\n" ++
+    "    });\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_stream_cancel_impl = function(sid, reason) {\n" ++
+    "    var m = g.__capsurf_sw_stream_readers;\n" ++
+    "    var reader = m ? m.get(sid) : null;\n" ++
+    "    if (!reader) return;\n" ++
+    "    m.delete(sid);\n" ++
+    "    try { reader.cancel(reason); } catch (e) {}\n" ++
     "  };\n" ++
     "  g.__capsurf_sw_lifecycle = function(waitForActive) {\n" ++
     "    _swEvalDone = true;\n" ++
@@ -8354,6 +8400,139 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     return jsNewString(ctx, unsafe { jptr.?[0..jlen] });
 }
 
+const MAX_SW_PULL_CBS: usize = 64;
+@tls let g_sw_pull_cb_ids: [MAX_SW_PULL_CBS]i32 = [0; MAX_SW_PULL_CBS];
+@tls let g_sw_pull_cb_ctxs: [MAX_SW_PULL_CBS](*JSContext)? = [null; MAX_SW_PULL_CBS];
+
+@c fn js_capsurf_sw_stream_pull_reply(w_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    let cb_id: i32 = 0;
+    * = JS_ToInt32(w_ctx, &cb_id, unsafe { argv[0] });
+    if (cb_id <= 0) return jsUndefined();
+    let host_ctx_opt: (*JSContext)? = null;
+    let i: usize = 0;
+    while (i < MAX_SW_PULL_CBS) : (i += 1) {
+        if (g_sw_pull_cb_ids[i] == cb_id) {
+            host_ctx_opt = g_sw_pull_cb_ctxs[i];
+            g_sw_pull_cb_ids[i] = 0;
+            g_sw_pull_cb_ctxs[i] = null;
+            break;
+        }
+    }
+    if (host_ctx_opt == null) return jsUndefined();
+    const host_ctx = host_ctx_opt.?;
+    let jlen: usize = 0;
+    const jptr = JS_ToCStringLen2(w_ctx, &jlen, unsafe { argv[1] }, 0);
+    if (jptr == null) return jsUndefined();
+    defer JS_FreeCString(w_ctx, jptr);
+    const deliver_fn = getGlobalProp(host_ctx, "__capsurf_sw_stream_deliver");
+    if (!JS_IsFunction(host_ctx, deliver_fn)) {
+        JS_FreeValue(host_ctx, deliver_fn);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(host_ctx, deliver_fn);
+    const hg = JS_GetGlobalObject(host_ctx);
+    defer JS_FreeValue(host_ctx, hg);
+    const j_val = jsNewString(host_ctx, unsafe { jptr.?[0..jlen] });
+    let dargs: [2]JSValue = [jsInt(cb_id), j_val];
+    const res = JS_Call(host_ctx, deliver_fn, hg, 2, &dargs);
+    JS_FreeValue(host_ctx, j_val);
+    if (jsIsException(res)) {
+        JS_FreeValue(host_ctx, JS_GetException(host_ctx));
+    } else {
+        JS_FreeValue(host_ctx, res);
+    }
+    return jsUndefined();
+}
+
+@c fn js_capsurf_sw_stream_pull(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsUndefined();
+    let wid: i32 = 0;
+    let sid: i32 = 0;
+    let cb_id: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+    * = JS_ToInt32(ctx, &sid, unsafe { argv[1] });
+    * = JS_ToInt32(ctx, &cb_id, unsafe { argv[2] });
+    if (wid <= 0 || sid <= 0 || cb_id <= 0) return jsUndefined();
+    const w_ctx_opt = getWorkerJsContext(@as(u32, @intCast(wid)));
+    if (w_ctx_opt == null) return jsUndefined();
+    const w_ctx = w_ctx_opt.?;
+    let i: usize = 0;
+    let slot_idx: usize = 0;
+    let placed = false;
+    while (i < MAX_SW_PULL_CBS) : (i += 1) {
+        if (g_sw_pull_cb_ids[i] == 0) {
+            g_sw_pull_cb_ids[i] = cb_id;
+            g_sw_pull_cb_ctxs[i] = ctx;
+            slot_idx = i;
+            placed = true;
+            break;
+        }
+    }
+    if (!placed) return jsUndefined();
+    const pull_fn = getGlobalProp(w_ctx, "__capsurf_sw_stream_pull_impl");
+    if (!JS_IsFunction(w_ctx, pull_fn)) {
+        g_sw_pull_cb_ids[slot_idx] = 0;
+        g_sw_pull_cb_ctxs[slot_idx] = null;
+        JS_FreeValue(w_ctx, pull_fn);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(w_ctx, pull_fn);
+    const wg = JS_GetGlobalObject(w_ctx);
+    defer JS_FreeValue(w_ctx, wg);
+    let pargs: [2]JSValue = [jsInt(sid), jsInt(cb_id)];
+    const res = JS_Call(w_ctx, pull_fn, wg, 2, &pargs);
+    if (jsIsException(res)) {
+        JS_FreeValue(w_ctx, JS_GetException(w_ctx));
+    } else {
+        JS_FreeValue(w_ctx, res);
+    }
+    return jsUndefined();
+}
+
+@c fn js_capsurf_sw_stream_cancel(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    let wid: i32 = 0;
+    let sid: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+    * = JS_ToInt32(ctx, &sid, unsafe { argv[1] });
+    if (wid <= 0 || sid <= 0) return jsUndefined();
+    const w_ctx_opt = getWorkerJsContext(@as(u32, @intCast(wid)));
+    if (w_ctx_opt == null) return jsUndefined();
+    const w_ctx = w_ctx_opt.?;
+    const cancel_fn = getGlobalProp(w_ctx, "__capsurf_sw_stream_cancel_impl");
+    if (!JS_IsFunction(w_ctx, cancel_fn)) {
+        JS_FreeValue(w_ctx, cancel_fn);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(w_ctx, cancel_fn);
+    const wg = JS_GetGlobalObject(w_ctx);
+    defer JS_FreeValue(w_ctx, wg);
+    let r_arg = jsUndefined();
+    let owns_r = false;
+    if (argc >= 3 && unsafe { argv[2] }.tag == JS_TAG_STRING) {
+        let rlen: usize = 0;
+        const rptr = JS_ToCStringLen2(ctx, &rlen, unsafe { argv[2] }, 0);
+        if (rptr != null) {
+            r_arg = jsNewString(w_ctx, unsafe { rptr.?[0..rlen] });
+            owns_r = true;
+            JS_FreeCString(ctx, rptr);
+        }
+    }
+    let cargs: [2]JSValue = [jsInt(sid), r_arg];
+    const res = JS_Call(w_ctx, cancel_fn, wg, 2, &cargs);
+    if (owns_r) JS_FreeValue(w_ctx, r_arg);
+    if (jsIsException(res)) {
+        JS_FreeValue(w_ctx, JS_GetException(w_ctx));
+    } else {
+        JS_FreeValue(w_ctx, res);
+    }
+    return jsUndefined();
+}
+
 @c fn js_capsurf_sw_host_fetch(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsNull();
@@ -8513,6 +8692,12 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
                     * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "keepalive", ka_v) };
                 } else {
                     JS_FreeValue(w_ctx, ka_v);
+                }
+                const as_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "allowStream") };
+                if (as_v.tag == JS_TAG_BOOL) {
+                    * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "allowStream", as_v) };
+                } else {
+                    JS_FreeValue(w_ctx, as_v);
                 }
             } else if (jsIsException(opts_obj)) {
                 const exc = JS_GetException(w_ctx);
@@ -11036,12 +11221,13 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    });\n" ++
     "  };\n" ++
     "  function decodeDataScriptUrl(src) { var hash = src.indexOf('#'); var clean = (hash !== -1) ? src.slice(0, hash) : src; var comma = clean.indexOf(','); if (comma === -1) return ''; var meta = clean.slice(5, comma); var payload = clean.slice(comma + 1); if (/;base64/i.test(meta)) { try { return atob(payload); } catch (e) { return ''; } } try { return decodeURIComponent(payload); } catch (e) { return payload; } }\n" ++
-    "  function evalClassicCode(node, code, isNativeBake) {\n" ++
+    "  function evalClassicCode(node, code, isNativeBake, isOpaqueScript, scriptUrl) {\n" ++
     "    var doc = node.ownerDocument || g.document; var prevScript = doc ? doc._currentScript : null; if (doc) doc._currentScript = node;\n" ++
     "    var gDoc = g.document; var prevGScript = (gDoc && gDoc !== doc) ? gDoc._currentScript : null; if (gDoc && gDoc !== doc) gDoc._currentScript = node;\n" ++
     "    var hadCap = Object.prototype.hasOwnProperty.call(Error, 'captureStackTrace'); var prevCap = Error.captureStackTrace;\n" ++
     "    if (isNativeBake) { Error.captureStackTrace = function() {}; } else { try { delete Error.captureStackTrace; } catch (e) { Error.captureStackTrace = undefined; } }\n" ++
     "    var execCode = code; if (execCode.indexOf('import(') !== -1) execCode = execCode.replace(/\\bimport\\s*\\(/g, 'globalThis.__capsurf_dyn_import(');\n" ++
+    "    if (isOpaqueScript && execCode.indexOf('//# sourceURL=') === -1) { execCode = execCode + '\\n//# sourceURL=__capsurf_opaque_script__:' + String(scriptUrl || ''); }\n" ++
     "    try {\n" ++
     "      if (typeof g.__capsurf_eval_global_script === 'function') {\n" ++
     "        var errStr = g.__capsurf_eval_global_script(execCode);\n" ++
@@ -11272,7 +11458,7 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "          if (typeof g.__capsurf_record_resource_timing === 'function') {\n" ++
     "            try { g.__capsurf_record_resource_timing(ownerWin, absUrl, 'script', codeStr.length); } catch (e) {}\n" ++
     "          }\n" ++
-    "          evalClassicCode(node, codeStr, false);\n" ++
+    "          evalClassicCode(node, codeStr, false, res.type === 'opaque', absUrl);\n" ++
     "          fireScriptEvent(node, 'load');\n" ++
     "        });\n" ++
     "      }).catch(function() { fireScriptEvent(node, 'error'); });\n" ++
@@ -11312,7 +11498,7 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "      g.fetch.call(ownerWin, absUrl, fetchOpts2).then(function(res) {\n" ++
     "        if (!res || (res.type !== 'opaque' && !res.ok)) { fireScriptEvent(node, 'error'); return; }\n" ++
     "        return res.text().then(function(code) {\n" ++
-    "          evalClassicCode(node, String(code), false);\n" ++
+    "          evalClassicCode(node, String(code), false, res.type === 'opaque', absUrl);\n" ++
     "          fireScriptEvent(node, 'load');\n" ++
     "        });\n" ++
     "      }).catch(function() { fireScriptEvent(node, 'error'); });\n" ++

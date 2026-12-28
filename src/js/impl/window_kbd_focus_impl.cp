@@ -4646,7 +4646,30 @@ fn wkfDispatchWasmCspViolation(ctx: *JSContext, global: JSValue, target_win: JSV
     const stk = wkfGetActiveWindowStack(ctx, global);
     defer JS_FreeValue(ctx, stk);
     const stk_len = wkfGetArrayLen(ctx, stk);
-    let sender_win = if (stk_len > 0) JS_GetPropertyUint32(ctx, stk, stk_len - 1) else wkfGetStrProp(ctx, global, "window");
+    let sender_win = jsUndefined();
+    if (stk_len > 0) {
+        sender_win = JS_GetPropertyUint32(ctx, stk, stk_len - 1);
+    } else {
+        const infer_src =
+            "(function(g){try{var st=String((new Error()).stack||'');if(!st||!g.document||typeof g.document.querySelectorAll!=='function')return null;var fs=g.document.querySelectorAll('iframe');for(var i=0;i<fs.length;i++){var fw=fs[i].contentWindow;var fd=fs[i].contentDocument;if(!fw||!fd)continue;var fu=String(fd.URL||fd._url||'').split('#')[0];if(fu&&st.indexOf(fu)!==-1)return fw;}}catch(_e){}return null;})\x00";
+        const infer_fn = unsafe { JS_Eval(ctx, infer_src.ptr, infer_src.len - 1, "<pm-infer-src>", 0) };
+        if (JS_IsFunction(ctx, infer_fn)) {
+            let iargs: [1]JSValue = [global];
+            const ir = unsafe { JS_Call(ctx, infer_fn, global, 1, @ptrCast(&iargs[0])) };
+            if (!jsIsException(ir) && wkfIsObj(ir)) {
+                sender_win = ir;
+            } else if (jsIsException(ir)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else {
+                JS_FreeValue(ctx, ir);
+            }
+        }
+        if (jsIsException(infer_fn)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, infer_fn);
+        if (!wkfIsObj(sender_win)) {
+            JS_FreeValue(ctx, sender_win);
+            sender_win = wkfGetStrProp(ctx, global, "window");
+        }
+    }
     if (!wkfIsObj(sender_win)) {
         JS_FreeValue(ctx, sender_win);
         sender_win = JS_DupValue(ctx, global);

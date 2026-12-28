@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3335–3341 (2026-12-28) — **🎉🎉🏆 `wpt-tier1` 突破 `1,900` (`97.99%`) / 子测 `99.40%`！**
+- `html_image_iframe_impl.cp` + `window_kbd_focus_impl.cp`：`qjs_ii_compile_iframe_fn` 保留 iframe 闭包真实 filename、`wkfDispatchPostMessageFn` 栈回退匹配子 iframe、`isSameDocHash` 存 `__capsurf_sw_creation_url`、`_capsurf_resetForNewDocument()` 清 `__capsurf_sw_creation_url` -> **`client-url-creation-url.https.html` `1/10 -> 10/10 PASS`**。
+- `html_image_iframe_impl.cp`：`_runIframeScripts` 通过 `__capsurf_raw_win` 绕过跨域 `Proxy` 读父窗口 `_cspHdr` 并为所有 iframe 初始化 `__capsurf_configure_iframe_tt_csp` -> **`inheriting-csp-for-local-schemes.html` `2/10 -> 10/10 PASS`**。
+- `html_element_impl.cp` + `node_dom_core_impl.cp`：`precustomized` 升级态生命周期隔离 -> **`custom-element-reaction-queue.html` `2/6 -> 5/6`**。
+- 回退实验性 `ReadableStream` 桥，烟测全绿；`wpt-tier1` **`1,900 / 1,939 (97.99%)`** | 子测 **`9,136 / 9,191 (99.40%)`** | 剩 **35** 真实文件！
+
 ### Phase 3328 (2026-12-28) — **🎉🎉🏆 `fetch-request-resources` `67/67 PASS`！`wpt-tier1` `97.89%` / 子测 `99.21%`！**
 - `html_classes_batch3_impl.cp`：`qjs_media_src_microtask` 按 `el.tagName` 判 `audio`/`video`，`qjs_media_src_set` 置 `__capsurf_media_src_queued`。
 - `window_kbd_focus_impl.cp`：`wkfWrappedAppendChildFn` 跳过已排队媒体元素并补齐 `mode`/`credentials`/`_resourceType` -> **`fetch-request-resources.https.html` `67/67 PASS`！**

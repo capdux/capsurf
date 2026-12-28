@@ -1989,6 +1989,17 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
     }
 
     // 3. Instantiate via constructor
+    let was_connected = false;
+    if (isObjectOrFunction(options)) {
+        const fire_conn = unsafe { JS_GetPropertyStr(ctx, options, "fireConnectedCallback") };
+        const should_fire = JS_ToBool(ctx, fire_conn) > 0;
+        JS_FreeValue(ctx, fire_conn);
+        if (should_fire) {
+            const is_conn = unsafe { JS_GetPropertyStr(ctx, element, "isConnected") };
+            was_connected = JS_ToBool(ctx, is_conn) > 0;
+            JS_FreeValue(ctx, is_conn);
+        }
+    }
     jsSetAdd(ctx, state.upgrading_set, element);
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
@@ -2235,29 +2246,6 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
             }
             JS_FreeValue(ctx, attr);
         }
-
-        const queued = jsCollGet(ctx, state.queued_attr_changes, element);
-        if (isObjectOrFunction(queued)) {
-            const q_len = getPropIntOrNeg1(ctx, queued, "length");
-            let qi: i32 = 0;
-            while (qi < q_len) : (qi += 1) {
-                const q_args = JS_GetPropertyUint32(ctx, queued, @as(u32, @intCast(qi)));
-                if (isObjectOrFunction(q_args)) {
-                    const a0 = JS_GetPropertyUint32(ctx, q_args, 0);
-                    const a1 = JS_GetPropertyUint32(ctx, q_args, 1);
-                    const a2 = JS_GetPropertyUint32(ctx, q_args, 2);
-                    const a3 = JS_GetPropertyUint32(ctx, q_args, 3);
-                    const r = jsCall4(ctx, cb, element, a0, a1, a2, a3);
-                    JS_FreeValue(ctx, r);
-                    JS_FreeValue(ctx, a0);
-                    JS_FreeValue(ctx, a1);
-                    JS_FreeValue(ctx, a2);
-                    JS_FreeValue(ctx, a3);
-                }
-                JS_FreeValue(ctx, q_args);
-            }
-        }
-        JS_FreeValue(ctx, queued);
     }
     * = jsCollDelete(ctx, state.queued_attr_changes, element);
     if (depth_active) {
@@ -2272,28 +2260,18 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
         ceSyncFormDisabled(ctx, state, ctor, element);
     }
 
-    // 5. Fire connectedCallback if requested and connected
-    if (isObjectOrFunction(options)) {
-        const fire_conn = unsafe { JS_GetPropertyStr(ctx, options, "fireConnectedCallback") };
-        const should_fire = JS_ToBool(ctx, fire_conn) > 0;
-        JS_FreeValue(ctx, fire_conn);
-        if (should_fire) {
-            const is_conn = unsafe { JS_GetPropertyStr(ctx, element, "isConnected") };
-            const conn_bool = JS_ToBool(ctx, is_conn) > 0;
-            JS_FreeValue(ctx, is_conn);
-            if (conn_bool) {
-                let conn_cb = unsafe { JS_GetPropertyStr(ctx, element, "connectedCallback") };
-                if (!JS_IsFunction(ctx, conn_cb)) {
-                    JS_FreeValue(ctx, conn_cb);
-                    conn_cb = getStoredLifecycleCallback(ctx, state, ctor, "connectedCallback");
-                }
-                if (JS_IsFunction(ctx, conn_cb)) {
-                    const r = jsCall0(ctx, conn_cb, element);
-                    JS_FreeValue(ctx, r);
-                }
-                JS_FreeValue(ctx, conn_cb);
-            }
+    // 5. Fire connectedCallback if requested and connected before constructor ran
+    if (was_connected) {
+        let conn_cb = unsafe { JS_GetPropertyStr(ctx, element, "connectedCallback") };
+        if (!JS_IsFunction(ctx, conn_cb)) {
+            JS_FreeValue(ctx, conn_cb);
+            conn_cb = getStoredLifecycleCallback(ctx, state, ctor, "connectedCallback");
         }
+        if (JS_IsFunction(ctx, conn_cb)) {
+            const r = jsCall0(ctx, conn_cb, element);
+            JS_FreeValue(ctx, r);
+        }
+        JS_FreeValue(ctx, conn_cb);
     }
 }
 
@@ -3842,25 +3820,8 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, registry_val: JSVa
     const ns_v = if (argc >= 5) unsafe { argv[4] } else jsNull();
 
     if (jsCollHas(ctx, state.upgrading_set, el)) {
-        let queued = jsCollGet(ctx, state.queued_attr_changes, el);
-        if (!isObjectOrFunction(queued)) {
-            JS_FreeValue(ctx, queued);
-            queued = JS_NewArray(ctx);
-            jsCollSet(ctx, state.queued_attr_changes, el, queued);
-        }
-        const entry = JS_NewArray(ctx);
-        * = JS_SetPropertyUint32(ctx, entry, 0, JS_DupValue(ctx, name_arg));
-        * = JS_SetPropertyUint32(ctx, entry, 1, JS_DupValue(ctx, old_v));
-        * = JS_SetPropertyUint32(ctx, entry, 2, JS_DupValue(ctx, new_v));
-        * = JS_SetPropertyUint32(ctx, entry, 3, JS_DupValue(ctx, ns_v));
-        const push_fn = unsafe { JS_GetPropertyStr(ctx, queued, "push") };
-        if (JS_IsFunction(ctx, push_fn)) {
-            const pr = jsCall1(ctx, push_fn, queued, entry);
-            JS_FreeValue(ctx, pr);
-        }
-        JS_FreeValue(ctx, push_fn);
-        JS_FreeValue(ctx, entry);
-        JS_FreeValue(ctx, queued);
+        // HTML spec: attribute mutations while upgrading ("precustomized")
+        // must not enqueue or invoke attributeChangedCallback.
         return jsUndefined();
     }
 

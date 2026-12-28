@@ -2,6 +2,19 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3335–3341 (2026-12-28) — **🎉🎉🏆 `wpt-tier1` 突破 `1,900` 通关文件！`client-url-creation-url` `10/10 PASS` + `inheriting-csp-for-local-schemes` `10/10 PASS` + `custom-element-reaction-queue` `2/6 -> 5/6`！**
+- **`service-workers/service-worker/client-url-creation-url.https.html`：`1/10 -> 10/10 PASS`（+9）**：
+  - `src/js/impl/html_image_iframe_impl.cp`：`isSameDocHash` 补存 `contentWindow.__capsurf_sw_creation_url`；新增 `qjs_ii_compile_iframe_fn` 通过 `JS_Eval` 保留 iframe 函数真实 `filename`；`_capsurf_resetForNewDocument()` 清除 `delete rawContentWindow.__capsurf_sw_creation_url`。
+  - `src/js/impl/window_kbd_focus_impl.cp`：`wkfDispatchPostMessageFn` 在 `async/await` 恢复导致 `stk_len == 0` 时按调用栈匹配子 iframe 的 `contentWindow`。
+- **`trusted-types/inheriting-csp-for-local-schemes.html`：`2/10 -> 10/10 PASS`（vs stats.db `6/10`，+4）**：
+  - `src/js/impl/html_image_iframe_impl.cp`：`_runIframeScripts` 读取父窗口 `_cspHdr` 时通过 `__capsurf_raw_win` 绕过跨域 `Proxy` 并加 `try/catch`（修复 `data:` iframe 同步抛 `SecurityError` 导致 8 条子测试挂起）；`data:` 导航改为 `.then()` 内调用 `__capsurf_apply_iframe_html` 防异常逃逸；`_runIframeScripts` 结束后为所有 iframe（含无脚本 `blank.html`）初始化 `__capsurf_configure_iframe_tt_csp` 实现独立 TT CSP 隔离。
+- **`custom-elements/custom-element-reaction-queue.html`：`2/6 -> 5/6`（+3）**：
+  - `src/js/impl/html_element_impl.cp` + `src/js/impl/node_dom_core_impl.cp`：补齐 `precustomized` 升级态生命周期隔离（构造前快照 `was_connected`、禁止构造中 `attributeChangedCallback`/`connectedCallback`/`disconnectedCallback` 重放与误触发）。
+- **`opaque-script.https.html` 前置接线**：`src/cdp/session_hooks.cp`、`src/js/impl/events_core_impl.cp`、`src/js/impl/node_dom_core_impl.cp`、`src/js/impl/html_image_iframe_impl.cp`（`fetchExternalScript` 置位 `_capsurf_opaque_script` 与 `__capsurf_opaque_script__:` sourceURL 静音）。
+- 回归保护：已回退实验性 `ReadableStream` 桥（`fetch_core_impl.cp`），恢复 `fetch-event-respond-with-readable-stream-chunk` `1/1 PASS` 与 `fetch-event-respond-with-readable-stream` `6/10`。
+- 烟测全绿：`policy-inherited-correctly-by-plznavigate` (`2/2`)、`client-url-creation-url` (`10/10`)、`fetch-request-resources` (`67/67`)、`worker-interception` (`16/16`)、`upgrading-enqueue-reactions` (`5/5`)、`referrer-policy-header` (`3/3`)、`postmessage-to-client` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,900 / 1,939 (97.99%)`** | 子测试 **`9,136 / 9,191` (+18, `99.40%`!!)** | 剩 **39** 文件（含 4 过期路径 = **35** 真实文件）！
+
 ### Phase 3328 (2026-12-28) — **🎉🎉🏆 `service-workers/service-worker/fetch-request-resources.https.html` `67/67 PASS`！`wpt-tier1` 达 `1,898 / 1,939 (97.89%)` / 子测试 `99.21%`！**
 - `src/js/impl/html_classes_batch3_impl.cp`：`qjs_media_src_microtask` 按 `el.tagName` 判定 `audio`/`video`（而非错误用 `magic == 1`）；`qjs_media_src_set` 排入微任务时置 `__capsurf_media_src_queued = true`。
 - `src/js/impl/window_kbd_focus_impl.cp`：`wkfWrappedAppendChildFn` 跳过已由 `qjs_media_src_set` 排队的媒体元素避免抢跑裸 `fetch`；未排队路径补齐 `mode`/`credentials`/`_resourceType` 与 `defaultView` 接收者。
