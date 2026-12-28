@@ -20032,6 +20032,12 @@ pub struct WptNativeRunner {
             "      };\n" ++
             "      _connectDocIframes(document, 0);\n" ++
             "    }\n" ++
+            "    if (Array.isArray(globalThis.__capsurf_deferred_iframe_scripts)) {\n" ++
+            "      var _dfs = globalThis.__capsurf_deferred_iframe_scripts.splice(0);\n" ++
+            "      for (var _dsi = 0; _dsi < _dfs.length; _dsi++) {\n" ++
+            "        try { _dfs[_dsi](); } catch (_e) {}\n" ++
+            "      }\n" ++
+            "    }\n" ++
             "    if (Array.isArray(globalThis.__capsurf_deferred_iframe_loads) && typeof __capsurf_fire_iframe_load === 'function') {\n" ++
             "      var _dfl = globalThis.__capsurf_deferred_iframe_loads.splice(0);\n" ++
             "      for (var _di = 0; _di < _dfl.length; _di++) {\n" ++

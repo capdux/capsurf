@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3232 (2026-12-28) — **🏆 四杀四中！`wpt-tier1` 突破 `1,850` (`1,851/1,939 = 95.46%`)！**
+- `wtg_cache_popup.cp`：补齐 `CacheStorage.prototype.keys`（**`cache-api-nested-worker` `1/1 PASS`**）。
+- `session_hooks.cp`：嵌套 worker 注册 `live_workers` + 继承 `controller_wid`（**`claim-worker-fetch` `2/6 -> 3/6`**）。
+- `html_image_iframe_impl.cp` + `wpt_native_runner.cp`：`_deferLoad` 同步延迟 iframe 内联脚本（**`resource_connection_reuse_mixed_content` `8/8 PASS`**、**`_redirect` `7/8`**）。
+- **`wpt-tier1` `1,851 / 1,939 (95.46%)`** | 子测试 **`8,883 / 9,138 (97.21%)`** | 剩 **88** 文件（含 4 过期路径 = **84** 真实文件）！
+
 ### Phase 3231 (2026-12-28) — **🏆 `navigation-api` 联合遍历双杀！`427/443 (96.39%)`！**
 - `web_apis_misc_impl.cp`：`navRunJointOtherTraverse` + top-first 取消语义，一次拿下 **`navigation-traverseTo-in-iframe-same-document-preventDefault` `1/1`** 与 **`back-forward-multiple-frames` `1/1`**（烟测三连全绿）。
 - **`wpt-tier1` `1,849 / 1,939 (95.36%)`** | 子测试 **`8,870 / 9,138 (97.07%)`** | 剩 **90** 文件（含 4 过期路径 = **86** 真实文件）！

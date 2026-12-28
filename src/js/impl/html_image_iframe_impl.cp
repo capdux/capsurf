@@ -8735,10 +8735,20 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\        } catch (_eAp) {}
             \\      };
             \\      if (typeof globalThis.__capsurf_executeIframeInlineScripts === "function") {
-            \\        return Promise.resolve(globalThis.__capsurf_executeIframeInlineScripts(iframeEl._contentWindow, newDoc, opts)).then(function (res) {
-            \\          runAutoplayMedia();
-            \\          return res;
-            \\        });
+            \\        var _runIframeScripts = function () {
+            \\          if (iframeEl._contentDocument !== newDoc) return Promise.resolve();
+            \\          return Promise.resolve(globalThis.__capsurf_executeIframeInlineScripts(iframeEl._contentWindow, newDoc, opts)).then(function (res) {
+            \\            runAutoplayMedia();
+            \\            return res;
+            \\          });
+            \\        };
+            \\        if (iframeEl._deferLoad) {
+            \\          return new Promise(function (resolve) {
+            \\            var _qs = globalThis.__capsurf_deferred_iframe_scripts || (globalThis.__capsurf_deferred_iframe_scripts = []);
+            \\            _qs.push(function () { Promise.resolve(_runIframeScripts()).then(resolve, resolve); });
+            \\          });
+            \\        }
+            \\        return _runIframeScripts();
             \\      }
             \\      runAutoplayMedia();
             \\    }

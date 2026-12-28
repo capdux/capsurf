@@ -1188,6 +1188,67 @@ fn wtgRejectCacheStorageSecurityError(ctx: *JSContext, global: JSValue, method_n
     return wtgPromiseResolve(ctx, global, jsUndefined());
 }
 
+@c fn wtgCacheStorageKeys(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = argc; * = argv; * = magic;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    if (wtgIsOpaqueSandboxContext(ctx, global, this_val)) {
+        return wtgRejectCacheStorageSecurityError(ctx, global, "keys");
+    }
+    const mem_caches = unsafe { func_data[0] };
+    const out_arr = JS_NewArray(ctx);
+    if (mem_caches.tag == JS_TAG_OBJECT && !jsIsNull(mem_caches)) {
+        const origin_v = wtgCacheOrigin(ctx, global);
+        defer JS_FreeValue(ctx, origin_v);
+        let olen: usize = 0;
+        const optr = JS_ToCStringLen2(ctx, &olen, origin_v, 0);
+        defer if (optr != null) JS_FreeCString(ctx, optr);
+        const origin = if (optr != null) unsafe { optr.?[0..olen] } else "";
+        let pfx_buf: [512]u8 = [0; 512];
+        const pfx = std.fmt.bufPrint(&pfx_buf, "{s}|", .{origin}) catch "";
+        const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Object") };
+        if (obj_ctor.tag == JS_TAG_OBJECT && !jsIsNull(obj_ctor)) {
+            const keys_fn = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "keys") };
+            if (JS_IsFunction(ctx, keys_fn)) {
+                let kargs: [1]JSValue = [mem_caches];
+                const karr = unsafe { JS_Call(ctx, keys_fn, obj_ctor, 1, @ptrCast(&kargs[0])) };
+                if (!jsIsException(karr) && karr.tag == JS_TAG_OBJECT) {
+                    const lv = unsafe { JS_GetPropertyStr(ctx, karr, "length") };
+                    let klen: i32 = 0;
+                    * = JS_ToInt32(ctx, &klen, lv);
+                    JS_FreeValue(ctx, lv);
+                    let out_i: u32 = 0;
+                    let ki: i32 = 0;
+                    while (ki < klen) : (ki += 1) {
+                        const kv = unsafe { JS_GetPropertyUint32(ctx, karr, @intCast(ki)) };
+                        if (kv.tag == JS_TAG_STRING) {
+                            let slen: usize = 0;
+                            const sptr = JS_ToCStringLen2(ctx, &slen, kv, 0);
+                            if (sptr != null) {
+                                const ks = unsafe { sptr.?[0..slen] };
+                                if (pfx.len > 0 && std.mem.startsWith(u8, ks, pfx)) {
+                                    * = unsafe { JS_SetPropertyUint32(ctx, out_arr, out_i, jsNewString(ctx, ks[pfx.len..])) };
+                                    out_i += 1;
+                                }
+                                JS_FreeCString(ctx, sptr);
+                            }
+                        }
+                        JS_FreeValue(ctx, kv);
+                    }
+                    JS_FreeValue(ctx, karr);
+                } else if (jsIsException(karr)) {
+                    wtgClearExc(ctx);
+                } else {
+                    JS_FreeValue(ctx, karr);
+                }
+            }
+            JS_FreeValue(ctx, keys_fn);
+        }
+        JS_FreeValue(ctx, obj_ctor);
+    }
+    return wtgPromiseResolve(ctx, global, out_arr);
+}
+
 pub fn installCacheAndStorage(ctx: *JSContext, global: JSValue) {
     const mem_caches = JS_NewObject(ctx);
     defer JS_FreeValue(ctx, mem_caches);
@@ -1213,6 +1274,7 @@ pub fn installCacheAndStorage(ctx: *JSContext, global: JSValue) {
         * = JS_SetPropertyStr(ctx, cs_proto, "open", JS_NewCFunctionData2(ctx, wtgCacheStorageOpen, "open", 1, 0, 1, @ptrCast(&cc_arr[0])));
         * = JS_SetPropertyStr(ctx, cs_proto, "has", JS_NewCFunctionData2(ctx, wtgCacheStorageHas, "has", 1, 0, 1, @ptrCast(&mc_arr[0])));
         * = JS_SetPropertyStr(ctx, cs_proto, "delete", JS_NewCFunctionData2(ctx, wtgCacheStorageDelete, "delete", 1, 0, 1, @ptrCast(&mc_arr[0])));
+        * = JS_SetPropertyStr(ctx, cs_proto, "keys", JS_NewCFunctionData2(ctx, wtgCacheStorageKeys, "keys", 0, 0, 1, @ptrCast(&mc_arr[0])));
     }
     webidlDefineMethod(ctx, cs_proto, "match", wtgCacheStorageMatch, 1);
     JS_SetConstructor(ctx, cs_ctor, cs_proto);

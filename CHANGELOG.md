@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3232 (2026-12-28) — 🏆 **大满贯 4 杀 4 中！`wpt-tier1` 正式突破 `1,850` (`1,851/1,939 = 95.46%`)！**
+- `src/js/impl/wtg/wtg_cache_popup.cp`：补齐 `CacheStorage.prototype.keys`（`wtgCacheStorageKeys`），拿下 **`service-workers/cache-storage/cache-api-nested-worker.https.html` `0/1 -> 1/1 PASS`**！
+- `src/cdp/session_hooks.cp`：嵌套 Dedicated Worker 注册进 `main_ctx.__capsurf_worker_state.live_workers` 并继承父 worker `controller_wid`，**`claim-worker-fetch.https.html` `2/6 -> 3/6`**（嵌套 `Worker` 成功被 SW `clients.claim()` 拦截！）。
+- `src/js/impl/html_image_iframe_impl.cp` + `src/eval/wpt_native_runner.cp`：`_deferLoad` 为真时同步延迟 `__capsurf_executeIframeInlineScripts` 至 `__capsurf_deferred_iframe_scripts`，一次打通 **`resource_connection_reuse_mixed_content.html` `2/2 FAIL -> 8/8 PASS` (+6)** 与 **`resource_connection_reuse_mixed_content_redirect.html` `2/2 FAIL -> 7/8` (+5)**！
+- 烟测零回归：`fetch-event-within-sw` (`2/2`)、`cache-keys-attributes-for-service-worker` (`2/2`)。
+- `test/stats.db`：**`wpt-tier1` `1,851 / 1,939 (95.46%)`** | 子测试 **`8,883 / 9,138` (+13, `97.21%`)** | **`resource-timing` `73 / 77 (94.81%, 251/254 = 98.82%!)`** | **`service-workers` `156 / 193 (80.83%)`**！
+
 ### Phase 3231 (2026-12-28) — 🏆 **`navigation-api` 联合遍历双杀！`1,849 / 1,939 (95.36%)`！**
 - `src/js/impl/web_apis_misc_impl.cp`：新增 `navRunJointOtherTraverse`，`qjs_nav_traverse_task_cb` Pass 2 按去重最终索引向其他受影响帧派发完整 `navPerformNavigationWithCaps`；iframe 发起且涉及 top 帧时先跑 top 帧，取消则中止并拒绝 `AbortError`。
 - **`navigation-api/navigate-event/navigation-traverseTo-in-iframe-same-document-preventDefault.html`**：`0/1 -> 1/1 PASS`！

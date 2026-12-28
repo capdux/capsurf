@@ -8311,6 +8311,76 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
                 * = pool.createWorkerWithWid(reg, url_s, name_s, @as(u32, @intCast(wid)), bctx, spawn_evts[0..], &spawn_cnt);
             }
         }
+        // Register nested dedicated workers in main_ctx.__capsurf_worker_state.live_workers
+        // so clients.claim() and js_capsurf_sw_worker_fetch can see them.
+        if (!is_service_worker && !is_shared) {
+            if (main_ctx := findCreatorCtxForWorker(w_ctx)) {
+                if (main_ctx != ctx) {
+                    const mg = JS_GetGlobalObject(main_ctx);
+                    let wstate = unsafe { JS_GetPropertyStr(main_ctx, mg, "__capsurf_worker_state") };
+                    if (jsIsException(wstate) || wstate.tag != JS_TAG_OBJECT || jsIsNull(wstate)) {
+                        if (jsIsException(wstate)) JS_FreeValue(main_ctx, JS_GetException(main_ctx)) else JS_FreeValue(main_ctx, wstate);
+                        wstate = JS_NewObject(main_ctx);
+                        * = unsafe { JS_SetPropertyStr(main_ctx, mg, "__capsurf_worker_state", JS_DupValue(main_ctx, wstate)) };
+                    }
+                    let live = unsafe { JS_GetPropertyStr(main_ctx, wstate, "live_workers") };
+                    if (jsIsException(live) || live.tag != JS_TAG_OBJECT || jsIsNull(live)) {
+                        if (jsIsException(live)) JS_FreeValue(main_ctx, JS_GetException(main_ctx)) else JS_FreeValue(main_ctx, live);
+                        live = JS_NewObject(main_ctx);
+                        * = unsafe { JS_SetPropertyStr(main_ctx, wstate, "live_workers", JS_DupValue(main_ctx, live)) };
+                    }
+                    // Inherit controller_wid from parent worker slot if available.
+                    let parent_ctrl_wid: i32 = 0;
+                    let pi_s: usize = 0;
+                    while (pi_s < MAX_WORKER_SLOTS) : (pi_s += 1) {
+                        if (g_worker_slots[pi_s].active) {
+                            if (psc := g_worker_slots[pi_s].ctx) {
+                                if (psc == ctx && g_worker_slots[pi_s].worker_id > 0) {
+                                    let pkey_buf: [16]u8 = [0; 16];
+                                    const pkey = std.fmt.bufPrint(&pkey_buf, "{d}\x00", .{g_worker_slots[pi_s].worker_id}) catch "";
+                                    if (pkey.len > 0) {
+                                        const pws = unsafe { JS_GetPropertyStr(main_ctx, live, pkey.ptr) };
+                                        if (!jsIsException(pws) && pws.tag == JS_TAG_OBJECT && !jsIsNull(pws)) {
+                                            const pcwv = unsafe { JS_GetPropertyStr(main_ctx, pws, "controller_wid") };
+                                            if (!jsIsException(pcwv)) {
+                                                * = JS_ToInt32(main_ctx, &parent_ctrl_wid, pcwv);
+                                                JS_FreeValue(main_ctx, pcwv);
+                                            } else {
+                                                JS_FreeValue(main_ctx, JS_GetException(main_ctx));
+                                            }
+                                        }
+                                        if (jsIsException(pws)) JS_FreeValue(main_ctx, JS_GetException(main_ctx)) else JS_FreeValue(main_ctx, pws);
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    const ws = JS_NewObject(main_ctx);
+                    let cid_buf: [32]u8 = [0; 32];
+                    const cid_str = std.fmt.bufPrint(&cid_buf, "sw-worker-{d}", .{wid}) catch "";
+                    let wkey_buf: [16]u8 = [0; 16];
+                    const wkey = std.fmt.bufPrint(&wkey_buf, "{d}\x00", .{wid}) catch "";
+                    unsafe {
+                        * = JS_SetPropertyStr(main_ctx, ws, "id", jsInt(wid));
+                        * = JS_SetPropertyStr(main_ctx, ws, "url", jsNewString(main_ctx, url_s));
+                        * = JS_SetPropertyStr(main_ctx, ws, "href", jsNewString(main_ctx, url_s));
+                        * = JS_SetPropertyStr(main_ctx, ws, "origin", jsNewString(main_ctx, orig_s));
+                        * = JS_SetPropertyStr(main_ctx, ws, "done", jsInt(0));
+                        * = JS_SetPropertyStr(main_ctx, ws, "client_id", jsNewString(main_ctx, cid_str));
+                        * = JS_SetPropertyStr(main_ctx, ws, "controller_wid", jsInt(parent_ctrl_wid));
+                        if (wkey.len > 0) {
+                            * = JS_SetPropertyStr(main_ctx, live, wkey.ptr, ws);
+                        } else {
+                            JS_FreeValue(main_ctx, ws);
+                        }
+                    }
+                    JS_FreeValue(main_ctx, live);
+                    JS_FreeValue(main_ctx, wstate);
+                    JS_FreeValue(main_ctx, mg);
+                }
+            }
+        }
     }
 
     // Null-terminate source and url for JS_Eval
