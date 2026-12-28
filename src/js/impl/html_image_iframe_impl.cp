@@ -10364,18 +10364,24 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\          }
             \\        }
             \\      }
-            \\      if (typeof setTimeout === "function") {
-            \\        setTimeout(function () {
-            \\          if (iframeEl._navSeq !== seq || !iframeEl.isConnected) {
-            \\            if (typeof globalThis.__capsurf_debug_iframe_log === "function") {
-            \\              globalThis.__capsurf_debug_iframe_log("fireLoad SKIP src=" + (iframeEl.getAttribute ? iframeEl.getAttribute("src") : "") + " navSeq=" + iframeEl._navSeq + " seq=" + seq + " isConnected=" + iframeEl.isConnected);
-            \\            }
-            \\            return;
+            \\      var _fireNow = function () {
+            \\        if (iframeEl._navSeq !== seq || !iframeEl.isConnected) {
+            \\          if (typeof globalThis.__capsurf_debug_iframe_log === "function") {
+            \\            globalThis.__capsurf_debug_iframe_log("fireLoad SKIP src=" + (iframeEl.getAttribute ? iframeEl.getAttribute("src") : "") + " navSeq=" + iframeEl._navSeq + " seq=" + seq + " isConnected=" + iframeEl.isConnected);
             \\          }
-            \\          globalThis.__capsurf_fire_iframe_load(iframeEl);
-            \\        }, 0);
-            \\      } else if (iframeEl.isConnected) {
+            \\          return;
+            \\        }
             \\        globalThis.__capsurf_fire_iframe_load(iframeEl);
+            \\      };
+            \\      var _cdForImg = iframeEl._contentDocument;
+            \\      var _hasImgSrc = false;
+            \\      try {
+            \\        _hasImgSrc = Boolean(_cdForImg && typeof _cdForImg.querySelector === "function" && _cdForImg.querySelector("img[src]"));
+            \\      } catch (_eQImg) {}
+            \\      if (_hasImgSrc && typeof setTimeout === "function") {
+            \\        setTimeout(_fireNow, 0);
+            \\      } else if (iframeEl.isConnected) {
+            \\        _fireNow();
             \\      }
             \\    });
             \\  }).catch(function () {

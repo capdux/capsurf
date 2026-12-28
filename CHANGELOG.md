@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3314 (2026-12-28) — **`client-url-creation-url.https.html` `0/10 -> 1/10` 且零回归保住 `resource-timing-cross-origin.https.html` `2/2 PASS`**
+- `src/js/impl/html_image_iframe_impl.cp`：HTTP iframe 导航完成后仅当 `_contentDocument.querySelector("img[src]")` 存在时才保留 `setTimeout(_fireNow, 0)` 延迟 `load` 事件；无 `<img>` 文档直接在 `.then()` 微任务触发 `frame.onload`，确保先于内联 `<script>` `postMessage('done')` 宏任务。
+- **`service-workers/service-worker/client-url-creation-url.https.html`**：`0/10 -> 1/10`（**+1**）。
+- 烟测全绿：`resource-timing-cross-origin` (`2/2`)、`embed-and-object-are-not-intercepted` (`8/8`)、`local-url-inherit-controller` (`9/9`)、`upgrading-enqueue-reactions` (`5/5`)。
+- `test/stats.db`：**`wpt-tier1` `1,892 / 1,939 (97.58%)`** | 子测试 **`9,071 / 9,156` (+1, `99.07%`!!)** | 剩 **47** 文件（含 4 过期路径 = **43** 真实文件）！
+
 ### Phase 3313 (2026-12-28) — **🏆 `service-workers/service-worker/controlled-dedicatedworker-postMessage.https.html` `2/4 -> 4/4 PASS`！`wpt-tier1` 达 `1,892 / 1,939 (97.58%)`！**
 - `src/cdp/session_hooks.cp`：
   - Worker 端将冻结的 `navigator.serviceWorker` 升级为完整事件容器（`onmessage` getter/setter 自动 `startMessages()`、`addEventListener`/`removeEventListener`/`dispatchEvent`、`_swMsgQueue` 缓冲与 `setTimeout(0)` 自动排空语义）。

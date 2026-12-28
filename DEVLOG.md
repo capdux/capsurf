@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3314 (2026-12-28) — **`client-url-creation-url` `0/10 -> 1/10`（保住 `resource-timing-cross-origin` `2/2`）**
+- `html_image_iframe_impl.cp`：HTTP iframe 仅在含 `img[src]` 时保留 `setTimeout(_fireNow, 0)`，否则微任务直发 `load` -> `client-url-creation-url` `1/10`、子测试 **`9,071 / 9,156 (99.07%)`**。
+
 ### Phase 3313 (2026-12-28) — **🏆 `controlled-dedicatedworker-postMessage` `4/4 PASS`！`wpt-tier1` `97.58%` / 子测 `99.06%`！**
 - `session_hooks.cp`：实现 worker 端 `navigator.serviceWorker` 事件队列与 `startMessages()`、`live_workers` 路由与早期消息缓存冲洗 -> `controlled-dedicatedworker-postMessage.https.html` `4/4 PASS`！
 - **`wpt-tier1` `1,892 / 1,939 (97.58%)`** | 子测试 **`9,070 / 9,156 (99.06%)`** | 剩 **43** 真实文件！
