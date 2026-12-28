@@ -6309,11 +6309,11 @@ fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSS
         cid_v = jsNewString(ctx, "");
     }
     const mode_json: []const u8 = if (!has_co)
-        "{\"mode\":\"no-cors\",\"credentials\":\"include\"}"
+        "{\"mode\":\"no-cors\",\"credentials\":\"include\",\"destination\":\"style\"}"
     else if (co_use_cred)
-        "{\"mode\":\"cors\",\"credentials\":\"include\"}"
+        "{\"mode\":\"cors\",\"credentials\":\"include\",\"destination\":\"style\"}"
     else
-        "{\"mode\":\"cors\",\"credentials\":\"same-origin\"}";
+        "{\"mode\":\"cors\",\"credentials\":\"same-origin\",\"destination\":\"style\"}";
     const url_v = jsNewString(ctx, href_s);
     const method_v = jsNewString(ctx, "GET");
     const hdrs_v = jsNewString(ctx, "{}");

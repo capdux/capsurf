@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3126 (2026-12-28) — **SW `fetch-request-resources` `9/10` + `regObj.active` 顶层求值修复**
+- `cssom_rules_impl.cp` 补 `"destination":"style"` 将 `fetch-request-resources.https.html` 推至 **`9/10`**；`session_hooks.cp` 修复 `regObj.active` 在 `rw == null` 时误返 `_activeSw`，解锁 `registration-attribute-worker.js` 顶层求值。
+- `wpt-tier1` 子测试 **`8,512 / 9,109 (93.45%)`**，`service-workers` 子测试 **`495 / 724 (68.37%)`**。
+
 ### Phase 3125 (2026-12-28) — **SW 再收 `+13`：`fetch-request-resources` `7/10` + `readable-stream` `6/10`**
 - `session_hooks.cp` + `fetch_core_impl.cp` 补齐 SW `req.destination` 与 worker `Response.body` `ReadableStream`；`<img>`/`<link>`/`<script>` 按 `crossorigin` 补齐 `mode`/`credentials`。
 - `wpt-tier1` 子测试 **`8,510 / 9,109 (93.42%)`**，`service-workers` 子测试 **`493 / 724 (68.09%)`**。

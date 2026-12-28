@@ -5104,8 +5104,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        enumerable: true,\n" ++
     "        get: function() {\n" ++
     "          var rw = _getRegWorkersObj();\n" ++
-    "          if (rw) return rw.active ? _wrapSwObj(rw.active) : null;\n" ++
-    "          return _activeSw;\n" ++
+    "          return (rw && rw.active) ? _wrapSwObj(rw.active) : null;\n" ++
     "        },\n" ++
     "        set: function() {}\n" ++
     "      });\n" ++

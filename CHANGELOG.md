@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3126 (2026-12-28) — **SW `fetch-request-resources` `7 -> 9/10` + `registration-attribute` 突破顶层求值！**
+- `src/js/impl/cssom_rules_impl.cp`：`<link rel="stylesheet">` 直调 `__capsurf_sw_host_fetch` 的 `mode_json` 补齐 `"destination":"style"`。
+- `src/cdp/session_hooks.cp`：`regObj.active` getter 在 `rw == null` 时返回 `null`（不再误兜底 `_activeSw` 导致 `registration-attribute-worker.js` 顶层断言抛错中止）。
+- **`service-workers/service-worker/fetch-request-resources.https.html`**：`7/10 -> 9/10`（**+2** 子测，仅剩 `promise did not settle`）。
+- **`service-workers/service-worker/ServiceWorkerGlobalScope/registration-attribute.https.html`**：子测 1 响应从 `""` 推进至 `"updatefound,install,..."`。
+- 6/6 核心 SW 回归全绿（`postmessage` **5/5**、`update-not-allowed` **3/3**、`skip-waiting*` 3/3、`fetch-request-css-base-url` **5/5**）。
+- `test/stats.db`：`wpt-tier1` **`1,774 / 1,936 (91.63%)`** | 子测试 **`8,512 / 9,109` (+2, 93.45%)** | `service-workers` **121/193 (62.69%, 495/724 = 68.37%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3125 (2026-12-28) — 🚀 **SW 再收 `+13` 子测！`fetch-request-resources` `0 -> 7/10` + `fetch-event-respond-with-readable-stream` `0 -> 6/10`！**
 - `src/cdp/session_hooks.cp`：`js_capsurf_sw_host_fetch` 补拷贝 `destination` 字段到 `req_obj`；worker `g.fetch` 的 `_resp`/`_fbResp` 补齐 lazy `body` `ReadableStream` getter。
 - `src/js/impl/fetch_core_impl.cp`：`fcTryDispatchSwFetch` 根据 `st.initiator_type` 映射写入 `opts_obj.destination`。
