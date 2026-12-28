@@ -1561,6 +1561,7 @@ pub struct CacheStorageEntry {
     url: []u8 = [],
     payload: []u8 = [],
     req_flags: u8 = 0,
+    seq: u64 = 0,
     active: bool = false,
 }
 
@@ -1568,6 +1569,12 @@ const MAX_CACHE_ENTRIES: usize = 64;
 @tls let g_cache_entries: [MAX_CACHE_ENTRIES]CacheStorageEntry = undefined;
 @tls let g_cache_entries_inited: bool = false;
 @tls let g_cache_cursor: usize = 0;
+@tls let g_cache_seq: u64 = 0;
+
+fn cacheStripFragment(url: []const u8): []const u8 {
+    if (idx := std.mem.indexOfScalar(u8, url, '#')) return url[0..idx];
+    return url;
+}
 
 fn ensureCacheEntriesInit() {
     if (g_cache_entries_inited) return;
@@ -1610,7 +1617,7 @@ fn ensureCacheEntriesInit() {
     let i: usize = 0;
     while (i < MAX_CACHE_ENTRIES) : (i += 1) {
         let e = &g_cache_entries[i];
-        if (e.active && std.mem.eql(u8, e.origin_buf[0..e.origin_len], origin) && std.mem.eql(u8, e.cache_buf[0..e.cache_len], cname) && std.mem.eql(u8, e.url, url)) {
+        if (e.active && std.mem.eql(u8, e.origin_buf[0..e.origin_len], origin) && std.mem.eql(u8, e.cache_buf[0..e.cache_len], cname) && std.mem.eql(u8, cacheStripFragment(e.url), cacheStripFragment(url))) {
             target = e;
             break;
         }
@@ -1664,6 +1671,10 @@ fn ensureCacheEntriesInit() {
         slot.payload = dup_buf.toOwnedSlice() catch "";
     }
     slot.req_flags = req_flags;
+    if (!slot.active) {
+        g_cache_seq += 1;
+        slot.seq = g_cache_seq;
+    }
     slot.active = true;
     return jsUndefined();
 }
@@ -1684,20 +1695,41 @@ fn ensureCacheEntriesInit() {
     defer JS_FreeCString(ctx, c_ptr);
     const cname = unsafe { c_ptr.?[0..c_len] };
 
-    let out_idx: u32 = 0;
-    for (slot of g_cache_entries) {
+    let order: [MAX_CACHE_ENTRIES]usize = [0; MAX_CACHE_ENTRIES];
+    let count: usize = 0;
+    let si: usize = 0;
+    while (si < MAX_CACHE_ENTRIES) : (si += 1) {
+        const slot = &g_cache_entries[si];
         if (!slot.active) continue;
         if (std.mem.eql(u8, slot.origin_buf[0..slot.origin_len], origin) &&
             std.mem.eql(u8, slot.cache_buf[0..slot.cache_len], cname))
         {
-            const item = JS_NewObject(ctx);
-            unsafe {
-                * = JS_SetPropertyStr(ctx, item, "url", jsNewString(ctx, slot.url));
-                * = JS_SetPropertyStr(ctx, item, "reqFlags", jsInt(@intCast(slot.req_flags)));
-            }
-            * = JS_SetPropertyUint32(ctx, out, out_idx, item);
-            out_idx += 1;
+            order[count] = si;
+            count += 1;
         }
+    }
+    let a: usize = 0;
+    while (a < count) : (a += 1) {
+        let b: usize = a + 1;
+        while (b < count) : (b += 1) {
+            if (g_cache_entries[order[b]].seq < g_cache_entries[order[a]].seq) {
+                const tmp = order[a];
+                order[a] = order[b];
+                order[b] = tmp;
+            }
+        }
+    }
+    let out_idx: u32 = 0;
+    let oi: usize = 0;
+    while (oi < count) : (oi += 1) {
+        const slot = &g_cache_entries[order[oi]];
+        const item = JS_NewObject(ctx);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, item, "url", jsNewString(ctx, slot.url));
+            * = JS_SetPropertyStr(ctx, item, "reqFlags", jsInt(@intCast(slot.req_flags)));
+        }
+        * = JS_SetPropertyUint32(ctx, out, out_idx, item);
+        out_idx += 1;
     }
     return out;
 }
@@ -1730,7 +1762,7 @@ fn ensureCacheEntriesInit() {
         if (!e.active) continue;
         if (!std.mem.eql(u8, e.origin_buf[0..e.origin_len], origin)) continue;
         if (cname.len > 0 && !std.mem.eql(u8, e.cache_buf[0..e.cache_len], cname)) continue;
-        if (std.mem.eql(u8, e.url, url)) {
+        if (std.mem.eql(u8, cacheStripFragment(e.url), cacheStripFragment(url))) {
             return JS_NewStringLen(ctx, e.payload.ptr, e.payload.len);
         }
     }
@@ -1792,7 +1824,7 @@ fn ensureCacheEntriesInit() {
         if (!e.active) continue;
         if (!std.mem.eql(u8, e.origin_buf[0..e.origin_len], origin)) continue;
         if (!std.mem.eql(u8, e.cache_buf[0..e.cache_len], cname)) continue;
-        if (url.len > 0 && !std.mem.eql(u8, e.url, url)) continue;
+        if (url.len > 0 && !std.mem.eql(u8, cacheStripFragment(e.url), cacheStripFragment(url))) continue;
         if (e.url.len > 0) {
             unsafe { std.heap.c_allocator.free(e.url); }
             e.url = [];

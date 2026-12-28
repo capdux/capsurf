@@ -178,8 +178,6 @@ fn wtgCacheResolveUrl(ctx: *JSContext, global: JSValue, req: JSValue): JSValue {
 
     const u_obj = wtgCallNewURL(ctx, global, raw, base_str);
     if (!jsIsException(u_obj)) {
-        const empty_h = jsNewString(ctx, "");
-        * = unsafe { JS_SetPropertyStr(ctx, u_obj, "hash", empty_h) };
         const resolved = unsafe { JS_GetPropertyStr(ctx, u_obj, "href") };
         JS_FreeValue(ctx, u_obj);
         JS_FreeValue(ctx, raw);

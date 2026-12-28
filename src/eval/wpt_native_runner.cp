@@ -14503,6 +14503,24 @@ fn wptDispatchRawHttpRequest(
         const ct_body: []const u8 = if (ct_body_opt != null) ct_body_opt.? else "<b>hi</b>\n";
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, ct_hdr.items, ct_body);
     }
+    if (std.mem.endsWith(u8, path_no_q, "/service-workers/cache-storage/resources/fetch-status.py")) {
+        const st_opt = wptQueryParamAlloc(alloc, query, "status");
+        defer if (st_opt != null) unsafe { alloc.free(st_opt.?); }
+        const status_code: i32 = if (st_opt != null) (std.fmt.parseInt(i32, st_opt.?, 10) catch 200) else 200;
+        const phrase: []const u8 = if (status_code == 206) "Partial Content" else if (status_code == 500) "Internal Server Error" else "OK";
+        return wptMakeHttpMetaJson(raw_ctx, alloc, @intCast(status_code), phrase, raw_url, "", "");
+    }
+    if (std.mem.endsWith(u8, path_no_q, "/service-workers/cache-storage/resources/vary.py")) {
+        let v_hdr = OwnedBytes.init(alloc);
+        defer v_hdr.deinit();
+        const vary_opt = wptQueryParamAlloc(alloc, query, "vary");
+        defer if (vary_opt != null) unsafe { alloc.free(vary_opt.?); }
+        if (vary_opt != null && vary_opt.?.len > 0) {
+            wptAppendJsonHdr(alloc, &v_hdr, "vary", vary_opt.?);
+        }
+        wptAppendJsonHdr(alloc, &v_hdr, "content-type", "text/plain");
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, v_hdr.items, "vary response");
+    }
     if (rel.len == 0 || wptEndsWithIgnoreCase(rel, ".py")) return jsNull();
     if (wptIsTestDriverVendorPath(rel)) {
         let vendor_hdr = OwnedBytes.init(alloc);

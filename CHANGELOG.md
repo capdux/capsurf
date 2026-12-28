@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3258 (2026-12-28) — **`cache-put.https.any.html` `23/27 -> 25/27` (+2 子测试，`cache-storage` 累计 +16！)**
+- `src/eval/wpt_native_runner.cp`：新增 `/service-workers/cache-storage/resources/fetch-status.py` 与 `vary.py` mock。
+- `src/cdp/session_hooks.cp` + `src/js/impl/wtg/wtg_cache_popup.cp`：新增 `cacheStripFragment`（`put`/`match`/`delete` 匹配剥离 `#fragment`，`put` 存储与 `keys` 返回保留原始 `#fragment`）；`CacheStorageEntry` 新增 `seq: u64` 保证 `cache.keys()` 按插入顺序返回。
+- **`service-workers/cache-storage/cache-put.https.any.html`**：`23/27 -> 25/27`（+2，从 `14/27` 累计 **+11**！HTTP 206 与 `#fragment` 覆盖并保留原始 URL 均 PASS！）。
+- 烟测全绿：`cache-match` (`23/25`)、`cache-api-nested-worker` (`1/1`)、`static-router-cross-origin-navigation` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,864 / 1,939 (96.13%)`** | 子测试 **`8,929 / 9,159` (+2, `97.49%`)** | **`service-workers` `162 / 196 (679/802 = 84.66%!)`**！
+
 ### Phase 3257 (2026-12-28) — **`cache-put.https.any.html` `14/27 -> 23/27` (+9 子测试！)**
 - `src/js/impl/wtg/wtg_cache_popup.cp`：新增 `wtgCacheRejectTypeError`，补齐 `Cache.put` 规范校验（非 Response / 206 部分响应 / 非 opaque `Vary: *` / 非 `GET` 方法 / 非 `http(s):` scheme 均 reject `TypeError`）；`wtgCacheBuildResponseValue` 对 `301/302/303/307/308` 空 body 传 `null`（修复 `Response.redirect()` 多出 `content-type: text/plain;charset=UTF-8`）。
 - **`service-workers/cache-storage/cache-put.https.any.html`**：`14/27 -> 23/27`（+9，两轮累计 `cache-storage` **+14 子测试**！）。
