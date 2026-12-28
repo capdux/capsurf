@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3320 (2026-12-28) — **🏆 `customized-built-in-constructor-exceptions` `5/5 PASS`！`wpt-tier1` `97.68%` / `CE` `99.56%`！**
+- `wpt_native_runner.cp`：`wptUpgradeParserCustomElement` 对 customized built-in 禁用 `hideAttributesInConstructor` 与 `HTMLUnknownElement` 回滚 -> `5/5 PASS`！
+- **`wpt-tier1` `1,894 / 1,939 (97.68%)`** | 子测试 **`9,080 / 9,157 (99.16%)`** | 剩 **41** 真实文件！
+
 ### Phase 3318 (2026-12-28) — **`opaque-script` `0/4 -> 2/4` + `ServiceWorkerContainer.startMessages` 与消息队列**
 - `html_image_iframe_impl.cp` + `events_core_impl.cp`：外链 `<script>` `load` 维护 `__capsurf_active_window_stack`，`getCallbackRealmNative` 读栈顶 -> `opaque-script` `2/4`（烟测 `4/4`、`3/3`、`9/9`、`16/16` 全绿）。
 - `web_apis_misc_impl.cp` + `session_hooks.cp`：补齐 `startMessages` 与 `WeakMap` client message queue。

@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3320 (2026-12-28) — **🏆 `custom-elements/customized-built-in-constructor-exceptions.html` `2/5 -> 5/5 PASS`！`wpt-tier1` 达 `1,894 / 1,939 (97.68%)`！**
+- `src/eval/wpt_native_runner.cp`：`wptUpgradeParserCustomElement` 仅对自主自定义元素（`!is_customized_builtin`）设置 `hideAttributesInConstructor` 及执行构造失败/新增属性回滚为 `HTMLUnknownElement.prototype`（customized built-in 走 upgrade 路径，允许修改属性且失败保留自定义原型）。
+- **🏆 `custom-elements/customized-built-in-constructor-exceptions.html`**：`2/5 -> 5/5 PASS`（**+3**）。
+- 烟测全绿：`upgrading.html` (`28/28`)、`upgrading-enqueue-reactions.html` (`5/5`)、`Document-importNode.html` (`2/2`)。
+- `test/stats.db`：**`wpt-tier1` `1,894 / 1,939 (97.68%)`** | 子测试 **`9,080 / 9,157` (+3, `99.16%`!!)** | **`custom-elements` `156 / 161 (99.56%)`** | 剩 **45** 文件（含 4 过期路径 = **41** 真实文件）！
+
 ### Phase 3318 (2026-12-28) — **`opaque-script.https.html` `0/4 -> 2/4` (+2) + Window 侧 `ServiceWorkerContainer.startMessages` 与 client message queue 基础设施**
 - `src/js/impl/html_image_iframe_impl.cp`：外链 `<script>` `load` 事件派发期间 push/pop `__capsurf_active_window_stack`；`fetchExternalScript` 对受控 iframe 跳过 fixture 缓存走 SW；`DOMContentLoaded` 后调用 `__capsurf_sw_start_messages`。
 - `src/js/impl/events_core_impl.cp`：`getCallbackRealmNative` 优先读 `__capsurf_active_window_stack` 栈顶。

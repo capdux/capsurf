@@ -16929,7 +16929,7 @@ fn wptUpgradeParserCustomElement(
     unsafe {
         * = JS_SetPropertyStr(ctx.raw_ctx, opts, "tagName", JS_DupValue(ctx.raw_ctx, tag_js));
         * = JS_SetPropertyStr(ctx.raw_ctx, opts, "fireConnectedCallback", jsBool(!construct_before_append));
-        * = JS_SetPropertyStr(ctx.raw_ctx, opts, "hideAttributesInConstructor", jsBool(true));
+        * = JS_SetPropertyStr(ctx.raw_ctx, opts, "hideAttributesInConstructor", jsBool(!is_customized_builtin));
     }
     // Perform a microtask checkpoint before constructing a custom element for a parser token.
     ctx.drainJobs();
@@ -17038,7 +17038,7 @@ fn wptUpgradeParserCustomElement(
         ctx.freeValue(ce_state_v);
     }
 
-    if (failed_state || after_attr_len > init_attr_len) {
+    if (!is_customized_builtin && (failed_state || after_attr_len > init_attr_len)) {
         if (after_attr_len > init_attr_len) {
             // Remove newly added attributes so the element behaves like a fresh HTMLUnknownElement
             const rem_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, el, "removeAttribute") };
