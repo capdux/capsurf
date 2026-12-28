@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3125 (2026-12-28) — 🚀 **SW 再收 `+13` 子测！`fetch-request-resources` `0 -> 7/10` + `fetch-event-respond-with-readable-stream` `0 -> 6/10`！**
+- `src/cdp/session_hooks.cp`：`js_capsurf_sw_host_fetch` 补拷贝 `destination` 字段到 `req_obj`；worker `g.fetch` 的 `_resp`/`_fbResp` 补齐 lazy `body` `ReadableStream` getter。
+- `src/js/impl/fetch_core_impl.cp`：`fcTryDispatchSwFetch` 根据 `st.initiator_type` 映射写入 `opts_obj.destination`。
+- `src/js/impl/html_image_iframe_impl.cp`、`src/js/impl/cssom_rules_impl.cp`、`src/js/impl/node_dom_core_impl.cp`：`<img>`/`<link rel="stylesheet">`/`<script>` 发起 `fetch` 时按 `crossorigin` 补齐规范 `mode` 与 `credentials`。
+- **`service-workers/service-worker/fetch-request-resources.https.html`**：`0/10 -> 7/10`（**+7** 子测，所有 `mode`/`credentials` 断言已全通）！
+- **`service-workers/service-worker/fetch-event-respond-with-readable-stream.https.html`**：`0/10 -> 6/10`（**+6** 子测，2 个 `fetch stream` 子测转绿）！
+- 5/5 核心 SW 回归全绿（`redirected-response` **13/26**、`fetch-request-css-base-url` **5/5**、`Service-Worker-Allowed-header` **8/8**、`registration-scope` **10/10**、`postmessage` **5/5**）。
+- `test/stats.db`：`wpt-tier1` **`1,774 / 1,936 (91.63%)`** | 子测试 **`8,510 / 9,109` (+13, 93.42%)** | `service-workers` **121/193 (62.69%, 493/724 = 68.09%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3124 (2026-12-28) — 🚀 **SW 大簇突破！`redirected-response` `2 -> 13/26` + `clients-matchall-order` 聚焦序全通（`2 -> 4/7`）！**
 - `src/cdp/session_hooks.cp`：新增并 3 处注册 `js_capsurf_cache_keys`（遍历原生 `g_cache_entries` 返回 URL 数组）；`_winInfo`/worker 客户端读取动态 `__capsurf_lifecycle_state`；`js_capsurf_worker_post` 支持可选第 4 参数 `srcClientId`。
 - `src/js/impl/wtg/wtg_cache_popup.cp`：`wtgCacheKeys` 优先调用 `globalThis.__capsurf_cache_keys(origin, name)` 构造 `Request` 数组（补齐 `wtgCacheUrlMatches` 过滤）。

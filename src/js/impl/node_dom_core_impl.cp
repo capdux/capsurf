@@ -2240,6 +2240,21 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                             * = JS_SetPropertyStr(ctx, opts, "_resourceType", jsNewString(ctx, "script"));
                             if (!has_cross) {
                                 * = JS_SetPropertyStr(ctx, opts, "mode", jsNewString(ctx, "no-cors"));
+                                * = JS_SetPropertyStr(ctx, opts, "credentials", jsNewString(ctx, "include"));
+                            } else {
+                                let use_cred = false;
+                                const co_val = nodeGetAttr(ctx, node, "crossorigin");
+                                if (co_val.tag == JS_TAG_STRING) {
+                                    let co_len: usize = 0;
+                                    const co_ptr = JS_ToCStringLen2(ctx, &co_len, co_val, 0);
+                                    if (co_ptr != null) {
+                                        use_cred = std.ascii.eqlIgnoreCase(unsafe { co_ptr.?[0..co_len] }, "use-credentials");
+                                        JS_FreeCString(ctx, co_ptr.?);
+                                    }
+                                }
+                                JS_FreeValue(ctx, co_val);
+                                * = JS_SetPropertyStr(ctx, opts, "mode", jsNewString(ctx, "cors"));
+                                * = JS_SetPropertyStr(ctx, opts, "credentials", jsNewString(ctx, if (use_cred) "include" else "same-origin"));
                             }
                             let fetch_owner_win = jsUndefined();
                             const owner_doc_f = JS_GetPropertyStr(ctx, node, "ownerDocument");

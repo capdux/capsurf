@@ -2648,6 +2648,23 @@ fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncStat
     * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "mode", jsNewString(ctx, eff_sw_mode)) };
     * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "credentials", jsNewString(ctx, st.credentials)) };
     * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "redirect", jsNewString(ctx, eff_sw_redirect)) };
+    const eff_sw_dest: []const u8 = if (std.mem.eql(u8, st.initiator_type, "img"))
+        "image"
+    else if (std.mem.eql(u8, st.initiator_type, "link") || std.mem.eql(u8, st.initiator_type, "stylesheet") || std.mem.eql(u8, st.initiator_type, "css"))
+        "style"
+    else if (std.mem.eql(u8, st.initiator_type, "script"))
+        "script"
+    else if (std.mem.eql(u8, st.initiator_type, "audio"))
+        "audio"
+    else if (std.mem.eql(u8, st.initiator_type, "video"))
+        "video"
+    else if (std.mem.eql(u8, st.initiator_type, "font"))
+        "font"
+    else if (std.mem.eql(u8, st.initiator_type, "iframe"))
+        "iframe"
+    else
+        "";
+    * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "destination", jsNewString(ctx, eff_sw_dest)) };
     if (st.cache_mode.len > 0) {
         * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "cache", jsNewString(ctx, st.cache_mode)) };
     }

@@ -11573,9 +11573,22 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\      globalThis.__capsurf_current_initiator_url = _imgInitUrl;
         \\      _didSetInitUrl = true;
         \\    }
+        \\    var _imgFetchOpts = { _resourceType: "img" };
+        \\    var _imgHasCross = (img && typeof img.hasAttribute === "function") ? img.hasAttribute("crossorigin") : false;
+        \\    var _imgCrossVal = (_imgHasCross && typeof img.getAttribute === "function") ? img.getAttribute("crossorigin") : null;
+        \\    if (!_imgHasCross) {
+        \\      _imgFetchOpts.mode = "no-cors";
+        \\      _imgFetchOpts.credentials = "include";
+        \\    } else if (_imgCrossVal !== null && String(_imgCrossVal).toLowerCase() === "use-credentials") {
+        \\      _imgFetchOpts.mode = "cors";
+        \\      _imgFetchOpts.credentials = "include";
+        \\    } else {
+        \\      _imgFetchOpts.mode = "cors";
+        \\      _imgFetchOpts.credentials = "same-origin";
+        \\    }
         \\    var _fetchPromise;
         \\    try {
-        \\      _fetchPromise = nativeFetch.call(fetchOwnerWin, resolvedSrc, { _resourceType: "img" });
+        \\      _fetchPromise = nativeFetch.call(fetchOwnerWin, resolvedSrc, _imgFetchOpts);
         \\    } finally {
         \\      if (_didSetInitUrl) {
         \\        if (_prevInitUrl === undefined) {

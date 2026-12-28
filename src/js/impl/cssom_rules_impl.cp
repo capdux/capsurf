@@ -6267,6 +6267,7 @@ fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSS
     if (!JS_IsFunction(ctx, sw_fn)) return false;
 
     let has_co = false;
+    let co_use_cred = false;
     const ha_fn = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "hasAttribute") };
     if (JS_IsFunction(ctx, ha_fn)) {
         let ha_args: [1]JSValue = [jsNewString(ctx, "crossorigin")];
@@ -6280,6 +6281,26 @@ fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSS
         }
     }
     JS_FreeValue(ctx, ha_fn);
+    if (has_co) {
+        const ga_fn = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "getAttribute") };
+        if (JS_IsFunction(ctx, ga_fn)) {
+            let ga_args: [1]JSValue = [jsNewString(ctx, "crossorigin")];
+            const ga_res = unsafe { JS_Call(ctx, ga_fn, data.owner_node, 1, @ptrCast(&ga_args[0])) };
+            JS_FreeValue(ctx, ga_args[0]);
+            if (jsIsException(ga_res)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else {
+                if (ga_res.tag == JS_TAG_STRING) {
+                    if (co_s := jsValToSliceAlloc(ctx, ga_res)) {
+                        co_use_cred = std.ascii.eqlIgnoreCase(co_s, "use-credentials");
+                        freeSliceAlloc(co_s);
+                    }
+                }
+                JS_FreeValue(ctx, ga_res);
+            }
+        }
+        JS_FreeValue(ctx, ga_fn);
+    }
 
     let cid_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_client_id") };
     if (jsIsException(cid_v) || cid_v.tag != JS_TAG_STRING) {
@@ -6287,7 +6308,12 @@ fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSS
         JS_FreeValue(ctx, cid_v);
         cid_v = jsNewString(ctx, "");
     }
-    const mode_json: []const u8 = if (has_co) "{\"mode\":\"cors\"}" else "{\"mode\":\"no-cors\"}";
+    const mode_json: []const u8 = if (!has_co)
+        "{\"mode\":\"no-cors\",\"credentials\":\"include\"}"
+    else if (co_use_cred)
+        "{\"mode\":\"cors\",\"credentials\":\"include\"}"
+    else
+        "{\"mode\":\"cors\",\"credentials\":\"same-origin\"}";
     const url_v = jsNewString(ctx, href_s);
     const method_v = jsNewString(ctx, "GET");
     const hdrs_v = jsNewString(ctx, "{}");

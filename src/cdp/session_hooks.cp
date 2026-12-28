@@ -4361,6 +4361,27 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        arrayBuffer: function() { this.bodyUsed = true; return Promise.resolve(u8.slice(0).buffer); },\n" ++
     "        blob: function() { this.bodyUsed = true; return Promise.resolve(typeof Blob !== 'undefined' ? new Blob([u8.slice(0)], { type: hdrMap['content-type'] || '' }) : { size: u8.length, type: hdrMap['content-type'] || '', text: function() { return Promise.resolve(mtxt); } }); }\n" ++
     "      };\n" ++
+    "      var _bodyStream = null;\n" ++
+    "      var _bodyStreamCreated = false;\n" ++
+    "      Object.defineProperty(_resp, 'body', {\n" ++
+    "        configurable: true,\n" ++
+    "        enumerable: true,\n" ++
+    "        get: function() {\n" ++
+    "          if (_bodyStreamCreated) return _bodyStream;\n" ++
+    "          _bodyStreamCreated = true;\n" ++
+    "          if (typeof g.ReadableStream !== 'function' || this.bodyUsed) return null;\n" ++
+    "          var _bytes = u8;\n" ++
+    "          _bodyStream = new g.ReadableStream({\n" ++
+    "            start: function(controller) {\n" ++
+    "              if (_bytes && _bytes.byteLength > 0) {\n" ++
+    "                controller.enqueue(_bytes.slice(0));\n" ++
+    "              }\n" ++
+    "              controller.close();\n" ++
+    "            }\n" ++
+    "          });\n" ++
+    "          return _bodyStream;\n" ++
+    "        }\n" ++
+    "      });\n" ++
     "      if (meta && typeof meta.bodyBase64 === 'string' && meta.bodyBase64.length > 0) {\n" ++
     "        Object.defineProperty(_resp, '_capsurf_body_b64', { value: meta.bodyBase64, enumerable: false, configurable: false, writable: false });\n" ++
     "      }\n" ++
@@ -4374,13 +4395,36 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var hasBody = (body !== null && body !== undefined);\n" ++
     "    var txt = hasBody ? String(body) : '';\n" ++
     "    _recordWorkerResourceEntry(absUrl, 'fetch', _fetchStart, g.performance.now(), _fetchInitiatorUrl);\n" ++
-    "    return Promise.resolve({\n" ++
+    "    var _fbResp = {\n" ++
     "      ok: hasBody, status: hasBody ? 200 : 404, statusText: hasBody ? 'OK' : 'Not Found', url: absUrl, type: sameOrig ? 'basic' : 'cors',\n" ++
     "      bodyUsed: false,\n" ++
     "      text: function() { this.bodyUsed = true; return Promise.resolve(txt); },\n" ++
     "      json: function() { this.bodyUsed = true; return Promise.resolve(JSON.parse(txt)); },\n" ++
     "      arrayBuffer: function() { this.bodyUsed = true; var b = new Uint8Array(txt.length); for (var i = 0; i < txt.length; i++) b[i] = txt.charCodeAt(i) & 255; return Promise.resolve(b.buffer); }\n" ++
+    "    };\n" ++
+    "    var _fbStream = null;\n" ++
+    "    var _fbStreamCreated = false;\n" ++
+    "    Object.defineProperty(_fbResp, 'body', {\n" ++
+    "      configurable: true,\n" ++
+    "      enumerable: true,\n" ++
+    "      get: function() {\n" ++
+    "        if (_fbStreamCreated) return _fbStream;\n" ++
+    "        _fbStreamCreated = true;\n" ++
+    "        if (typeof g.ReadableStream !== 'function' || this.bodyUsed) return null;\n" ++
+    "        var _fbBytes = new Uint8Array(txt.length);\n" ++
+    "        for (var i = 0; i < txt.length; i++) _fbBytes[i] = txt.charCodeAt(i) & 255;\n" ++
+    "        _fbStream = new g.ReadableStream({\n" ++
+    "          start: function(controller) {\n" ++
+    "            if (_fbBytes.byteLength > 0) {\n" ++
+    "              controller.enqueue(_fbBytes);\n" ++
+    "            }\n" ++
+    "            controller.close();\n" ++
+    "          }\n" ++
+    "        });\n" ++
+    "        return _fbStream;\n" ++
+    "      }\n" ++
     "    });\n" ++
+    "    return Promise.resolve(_fbResp);\n" ++
     "  };\n" ++
     "  function XMLHttpRequest() {\n" ++
     "    this.readyState = 0;\n" ++
@@ -7139,6 +7183,12 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
                     * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "referrer", ref_v) };
                 } else {
                     JS_FreeValue(w_ctx, ref_v);
+                }
+                const dest_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "destination") };
+                if (dest_v.tag == JS_TAG_STRING) {
+                    * = unsafe { JS_SetPropertyStr(w_ctx, req_obj, "destination", dest_v) };
+                } else {
+                    JS_FreeValue(w_ctx, dest_v);
                 }
                 const rp_v = unsafe { JS_GetPropertyStr(w_ctx, opts_obj, "referrerPolicy") };
                 if (rp_v.tag == JS_TAG_STRING) {
