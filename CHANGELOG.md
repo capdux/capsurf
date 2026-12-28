@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3172 (2026-12-28) — 🏆 **`navigation-api/ordering-and-transition/navigate-cross-document-double.html` `1/1 PASS`！`navigation-api` 达 `420/443 (94.81%)`！**
+- `src/js/impl/web_apis_misc_impl.cp`：`navPerformNavigationWithCaps` 跨文档 iframe 分支不再提前清除 `__nav_ongoing_ev`，并始终调用 `navSetOngoing(ctx, nav_obj, ev, ...)`，使第二次同步 `navigate()` 能正确触发 `AbortSignal abort` 与 `navigateerror`。
+- **`navigation-api/ordering-and-transition/navigate-cross-document-double.html`**：`0/1 -> 1/1 PASS`（481ms）！
+- `navigate-cross-document-event-order.html` 与 P3171 基线一致，零回归。
+- `test/stats.db`：`wpt-tier1` **`1,804 / 1,938 (93.09%)`** | 子测试 **`8,644 / 9,136` (+3, 94.61%)** | `navigation-api` **420/443 (94.81%, 477/493 = 96.75%)**。
+
 ### Phase 3171 (2026-12-28) — 🏆 **历史里程碑！`wpt-tier1` 正式突破 `93.0%` (`1,802/1,937 = 93.03%`)！**
 - `src/eval/wpt_native_runner.cp`：`wptHasCustomElementTagAfter` / `wptHasDefinedCustomElementAfter` / `wptUpgradeParserCustomElement` 补齐 `is="..."` customized built-in 元素检测与 `extendsTag` 校验（`customized-built-in-constructor-exceptions.html` 中 `<input>` 子测转绿，并暴露 `<form>` 假 PASS）。
 - 零重编复测收割：**`navigation-api/navigation-history-entry/entries-in-new-javascript-url-iframe.html` `1/1 PASS`（152ms）**！

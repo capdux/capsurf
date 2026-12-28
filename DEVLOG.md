@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3172 (2026-12-28) — **🏆 `navigate-cross-document-double` `1/1 PASS`（`navigation-api` `420/443 = 94.81%`）**
+- `web_apis_misc_impl.cp` `navPerformNavigationWithCaps` 跨文档 iframe 分支保留 `navSetOngoing`，让连续两次 `navigate()` 正确触发 `AbortSignal abort` + `navigateerror`。
+- `wpt-tier1` **`1,804 / 1,938 (93.09%)`** | 子测试 **`8,644 / 9,136 (94.61%)`**。
+
 ### Phase 3171 (2026-12-28) — **🏆 `wpt-tier1` 正式突破 `93.0%` (`1,802/1,937 = 93.03%`)！**
 - `wpt_native_runner.cp` parser-time 自定义元素升级路径补齐 `is="..."` customized built-in 元素支持；零重编收割 `navigation-api/navigation-history-entry/entries-in-new-javascript-url-iframe.html` **`1/1 PASS`**。
 - **`wpt-tier1` `1,802 / 1,937 (93.03%)`** | 子测试 **`8,641 / 9,134 (94.60%)`**。
