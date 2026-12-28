@@ -6236,7 +6236,12 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\      if (integ.length > 0) fOpts.integrity = integ;
             \\      return nativeFetch.call(fetchThis, resolvedSrc, fOpts).then(function (res) {
             \\        if (!res || (res.type !== "opaque" && !res.ok)) return "";
-            \\        if (res.type === "opaque" && sc) sc._capsurf_opaque_script = true;
+            \\        if (res.type === "opaque") {
+            \\          if (sc) sc._capsurf_opaque_script = true;
+            \\          if (typeof res._capsurf_opaque_body === "string" && res._capsurf_opaque_body.length > 0) {
+            \\            return res._capsurf_opaque_body;
+            \\          }
+            \\        }
             \\        return res.text();
             \\      }).catch(function () { return ""; });
             \\    }
@@ -6259,7 +6264,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\      var nonce = sc.nonce ? String(sc.nonce) : (sc.getAttribute ? String(sc.getAttribute("nonce") || "") : "");
             \\      var integrity = sc.getAttribute ? String(sc.getAttribute("integrity") || "") : "";
             \\      var hasCo = sc.hasAttribute && sc.hasAttribute("crossorigin") ? "1" : "0";
-            \\      var rawSrc = sc.getAttribute ? String(sc.getAttribute("src") || "").trim() : "";
+            \\      var rawSrc = sc.getAttribute ? String(sc.getAttribute("src") || sc.src || "").trim() : String(sc.src || "").trim();
             \\      if (rawSrc) {
             \\        var resolvedSrc = rawSrc;
             \\        try { resolvedSrc = new URL(rawSrc, docBase).toString(); } catch (e) {}
@@ -7257,6 +7262,17 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      frameScrollX = 0;
             \\      frameScrollY = 0;
             \\      delete rawContentWindow.__capsurf_sw_creation_url;
+            \\      try {
+            \\        var _qMap = globalThis.__capsurf_sw_client_msg_queues;
+            \\        var _swNav = rawContentWindow.navigator;
+            \\        if (_qMap && _swNav && Object.prototype.hasOwnProperty.call(_swNav, "serviceWorker")) {
+            \\          var _swResetObj = _swNav.serviceWorker;
+            \\          var _topSw = (globalThis.navigator && globalThis.navigator.serviceWorker) || null;
+            \\          if (_swResetObj && _swResetObj !== _topSw && _swResetObj._ownerWin === rawContentWindow) {
+            \\            _qMap.delete(_swResetObj);
+            \\          }
+            \\        }
+            \\      } catch (_eSwR) {}
             \\      rawContentWindow._ttCspConfigured = false;
             \\      rawContentWindow.onmessage = null;
             \\      rawContentWindow.onload = null;

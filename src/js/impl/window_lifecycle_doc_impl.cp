@@ -643,6 +643,29 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
         const dcl = wldNewEvent(ctx, g, "DOMContentLoaded", true, false);
         wldDispatchTrusted(ctx, g, doc, dcl);
         JS_FreeValue(ctx, dcl);
+        const nav_dcl = unsafe { JS_GetPropertyStr(ctx, g, "navigator") };
+        if (nav_dcl.tag == JS_TAG_OBJECT) {
+            const sw_dcl = unsafe { JS_GetPropertyStr(ctx, nav_dcl, "serviceWorker") };
+            if (sw_dcl.tag == JS_TAG_OBJECT) {
+                const sm_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_start_messages") };
+                if (JS_IsFunction(ctx, sm_fn)) {
+                    let sm_args: [1]JSValue = [sw_dcl];
+                    const sm_r = unsafe { JS_Call(ctx, sm_fn, g, 1, @ptrCast(&sm_args[0])) };
+                    if (jsIsException(sm_r)) wldClearExc(ctx) else JS_FreeValue(ctx, sm_r);
+                }
+                if (jsIsException(sm_fn)) wldClearExc(ctx) else JS_FreeValue(ctx, sm_fn);
+                JS_FreeValue(ctx, sw_dcl);
+            } else if (jsIsException(sw_dcl)) {
+                wldClearExc(ctx);
+            } else {
+                JS_FreeValue(ctx, sw_dcl);
+            }
+            JS_FreeValue(ctx, nav_dcl);
+        } else if (jsIsException(nav_dcl)) {
+            wldClearExc(ctx);
+        } else {
+            JS_FreeValue(ctx, nav_dcl);
+        }
     }
 
     // 5. document._readyState = "complete" + readystatechange

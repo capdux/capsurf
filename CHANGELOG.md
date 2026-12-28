@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3345 (2026-12-28) — **🎉🎉🏆 `trusted-types/` 非流式真实用例 100.0% 通关！`Window-eval` `2/2 PASS`！`wpt-tier1` 达 `1,901 / 1,939 (98.04%)`！**
+- `vendor/quickjs/quickjs.h` + `vendor/quickjs/quickjs.c`：新增极简 `JS_SetEvalPrepHook(rt, cb, opaque)` 钩子（仅挂 `OP_eval` / `OP_apply_eval` / `js_global_eval`，不干扰 `Function` 构造器）。
+- `src/js/impl/trusted_types_impl.cp`：注册 `@c fn qjs_tt_eval_prep_hook` 并移除 `wEval` JS 包装，完整保留 ECMAScript direct `eval` 词法作用域。
+- `src/js/impl/html_image_iframe_impl.cp`：`fetchExternalScript` 优先读 `res._capsurf_opaque_body` 并兼容 `sc.src`；`_capsurf_resetForNewDocument()` 仅对自有 `frameSW`（`_ownerWin === rawContentWindow && !== _topSw`）清理队列。
+- `src/js/impl/window_lifecycle_doc_impl.cp`：主窗口 `DOMContentLoaded` 后补调 `__capsurf_sw_start_messages`。
+- **🏆 `trusted-types/trusted-types-reporting-for-Window-eval.html`**：`1/2 -> 2/2 PASS`！
+- 回归全绿（11/11 `trusted-types` eval/Function/report，**`192/192` 子测试**）：`eval-function-constructor` (`65/65`)、`eval-csp-tt-default-policy` (`48/48`)、`eval-csp-tt-no-default-policy` (`26/26`)、`eval-csp-tt-default-policy-mutate` (`12/12`)、`reporting-for-Window-function-constructor` (`12/12`)、`eval-with-permissive-csp` (`9/9`)、`eval-csp-no-tt` (`7/7`)、`Window-block-eval-function-constructor` (`6/6`)、`eval-reporting-report-only` (`3/3`)、`tt-block-eval` (`2/2`)、`csp-block-eval` (`2/2`)。
+- `test/stats.db`：**`wpt-tier1` `1,901 / 1,939 (98.04%)`** | 子测试 **`9,138 / 9,191` (+2, `99.42%`!!)** | 剩 **38** 文件（含 4 过期路径 = **34** 真实文件）！
+
 ### Phase 3335–3341 (2026-12-28) — **🎉🎉🏆 `wpt-tier1` 突破 `1,900` 通关文件！`client-url-creation-url` `10/10 PASS` + `inheriting-csp-for-local-schemes` `10/10 PASS` + `custom-element-reaction-queue` `2/6 -> 5/6`！**
 - **`service-workers/service-worker/client-url-creation-url.https.html`：`1/10 -> 10/10 PASS`（+9）**：
   - `src/js/impl/html_image_iframe_impl.cp`：`isSameDocHash` 补存 `contentWindow.__capsurf_sw_creation_url`；新增 `qjs_ii_compile_iframe_fn` 通过 `JS_Eval` 保留 iframe 函数真实 `filename`；`_capsurf_resetForNewDocument()` 清除 `delete rawContentWindow.__capsurf_sw_creation_url`。

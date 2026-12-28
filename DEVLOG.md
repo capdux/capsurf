@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3345 (2026-12-28) — **🎉🎉🏆 `Window-eval` `2/2 PASS` (`trusted-types/` 非流式 100%)！`wpt-tier1` `98.04%` / 子测 `99.42%`！**
+- `vendor/quickjs/{quickjs.h,quickjs.c}`：新增 `JS_SetEvalPrepHook`（挂 `OP_eval` / `OP_apply_eval` / `js_global_eval`），`trusted_types_impl.cp` 切至原生钩子保留 direct `eval` 词法作用域。
+- `html_image_iframe_impl.cp` + `window_lifecycle_doc_impl.cp`：opaque body 读取兼容、安全队列重置与主窗口 `DOMContentLoaded` 补调 `__capsurf_sw_start_messages`。
+- 11/11 `trusted-types` eval/Function/report 兄弟回归（192/192 子测）全绿；`wpt-tier1` **`1,901 / 1,939 (98.04%)`** | 子测 **`9,138 / 9,191 (99.42%)`** | 剩 **34** 真实文件！
+
 ### Phase 3335–3341 (2026-12-28) — **🎉🎉🏆 `wpt-tier1` 突破 `1,900` (`97.99%`) / 子测 `99.40%`！**
 - `html_image_iframe_impl.cp` + `window_kbd_focus_impl.cp`：`qjs_ii_compile_iframe_fn` 保留 iframe 闭包真实 filename、`wkfDispatchPostMessageFn` 栈回退匹配子 iframe、`isSameDocHash` 存 `__capsurf_sw_creation_url`、`_capsurf_resetForNewDocument()` 清 `__capsurf_sw_creation_url` -> **`client-url-creation-url.https.html` `1/10 -> 10/10 PASS`**。
 - `html_image_iframe_impl.cp`：`_runIframeScripts` 通过 `__capsurf_raw_win` 绕过跨域 `Proxy` 读父窗口 `_cspHdr` 并为所有 iframe 初始化 `__capsurf_configure_iframe_tt_csp` -> **`inheriting-csp-for-local-schemes.html` `2/10 -> 10/10 PASS`**。

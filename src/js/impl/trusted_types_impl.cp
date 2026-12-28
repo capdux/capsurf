@@ -72,6 +72,8 @@ import {
 
 @c {
     fn JS_ToString(ctx: *JSContext, val: JSValue): JSValue;
+    fn JS_GetRuntime(ctx: *JSContext): *JSRuntime;
+    fn JS_SetEvalPrepHook(rt: *JSRuntime, cb: (@c fn (ctx: *JSContext, val: JSValue, is_direct: bool, opaque: (*void)?): JSValue)?, opaque: (*void)?);
 }
 
 const HTML_NAMESPACE: []const u8 = "http://www.w3.org/1999/xhtml";
@@ -1845,9 +1847,13 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
     const script_data_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_script_data, "__capsurf_tt_script_data", 1, JS_CFUNC_generic, 0) };
     * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_tt_script_data", script_data_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
 
-    // Wrap global eval(), Function, AsyncFunction, GeneratorFunction, AsyncGeneratorFunction,
+    const tt_rt = unsafe { JS_GetRuntime(ctx) };
+    unsafe { JS_SetEvalPrepHook(tt_rt, qjs_tt_eval_prep_hook, null); }
+
+    // Wrap global Function, AsyncFunction, GeneratorFunction, AsyncGeneratorFunction,
     // Element.prototype.toggleAttribute, and HTMLIFrameElement.prototype.srcdoc setter
     // per W3C Trusted Types spec.
+    // Note: global eval() uses native JS_SetEvalPrepHook so direct eval keeps lexical scope!
     const eval_wrap_js: []const u8 =
         "(function(g){" ++
         "var req=g.__capsurf_tt_require_script_eval;" ++
@@ -1863,16 +1869,6 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
         "if(!tt)return;" ++
         "if(typeof g.__capsurf_orig_eval!=='function'&&typeof g.eval==='function')g.__capsurf_orig_eval=g.eval;" ++
         "if(typeof g.__capsurf_orig_Function!=='function'&&typeof g.Function==='function')g.__capsurf_orig_Function=g.Function;" ++
-        "var origEval=g.__capsurf_orig_eval||g.eval;" ++
-        "if(typeof origEval==='function'&&!g.eval.__capsurf_tt_wrapped){" ++
-        "var wEval=function eval(x){" ++
-        "if(tt.isScript(x)){var s=getScriptData(x);if(typeof setSrcUrl==='function'&&s.indexOf('sourceURL=')!==-1){var prev=setSrcUrl(s,1);try{return origEval.call(this,s);}finally{setSrcUrl(prev,0);}}return origEval.call(this,s);}" ++
-        "if(typeof x==='string'){var checked=req(x,'eval');if(checked!==x)throw new g.EvalError('Refused to evaluate a string as JavaScript because a Trusted Types default policy modified it.');if(typeof setSrcUrl==='function'&&checked.indexOf('sourceURL=')!==-1){var prev2=setSrcUrl(checked,1);try{return origEval.call(this,checked);}finally{setSrcUrl(prev2,0);}}return origEval.call(this,checked);}" ++
-        "return origEval.apply(this,arguments);" ++
-        "};" ++
-        "wEval.__capsurf_tt_wrapped=true;" ++
-        "try{Object.defineProperty(g,'eval',{value:wEval,writable:true,configurable:true,enumerable:false});}catch(_){g.eval=wEval;}" ++
-        "}" ++
         "function wrapFnCtor(origCtor,fnPrefix){" ++
         "if(typeof origCtor!=='function'||origCtor.__capsurf_tt_wrapped)return origCtor;" ++
         "var w=function(){" ++
@@ -1999,6 +1995,60 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
     }
     g_tt_eval_source_url_len = copy_len;
     return prev_val;
+}
+
+@c fn qjs_tt_eval_prep_hook(ctx: *JSContext, val: JSValue, is_direct: bool, opaque: (*void)?): JSValue {
+    * = is_direct;
+    * = opaque;
+    if (g_tt_bypass_mode > 0) return JS_DupValue(ctx, val);
+    if (ttIsTrustedScript(ctx, val)) {
+        return ttExtractValue(ctx, val, g_trusted_script_class_id);
+    }
+    if (val.tag != JS_TAG_STRING) {
+        return JS_DupValue(ctx, val);
+    }
+    const res = ttRequireScript(ctx, val, "eval");
+    if (!jsIsException(res)) {
+        let orig_len: usize = 0;
+        const orig_ptr = unsafe { JS_ToCStringLen2(ctx, &orig_len, val, 0) };
+        let res_len: usize = 0;
+        const res_ptr = unsafe { JS_ToCStringLen2(ctx, &res_len, res, 0) };
+        let modified = false;
+        if (orig_ptr != null && res_ptr != null) {
+            modified = !std.mem.eql(u8, unsafe { orig_ptr.?[0..orig_len] }, unsafe { res_ptr.?[0..res_len] });
+        }
+        if (orig_ptr != null) unsafe { JS_FreeCString(ctx, orig_ptr); }
+        if (res_ptr != null) unsafe { JS_FreeCString(ctx, res_ptr); }
+        if (modified) {
+            JS_FreeValue(ctx, res);
+            return webidlThrowError(ctx, "EvalError", "Refused to evaluate a string as JavaScript because a Trusted Types default policy modified it.");
+        }
+        return res;
+    }
+    const exc = JS_GetException(ctx);
+    const name_val = unsafe { JS_GetPropertyStr(ctx, exc, "name") };
+    let is_type_error = false;
+    if (!jsIsException(name_val) && !jsIsUndefined(name_val) && !jsIsNull(name_val)) {
+        let nbuf: [256]u8 = [0; 256];
+        if (ns := ttReadExactSlice(ctx, name_val, &nbuf)) {
+            is_type_error = ttEql(ns, "TypeError");
+        }
+    }
+    JS_FreeValue(ctx, name_val);
+    if (is_type_error) {
+        let msg_buf: [256]u8 = [0; 256];
+        let msg: []const u8 = "Refused to evaluate a string as JavaScript because 'require-trusted-types-for' requires a TrustedScript.";
+        const msg_val = unsafe { JS_GetPropertyStr(ctx, exc, "message") };
+        if (!jsIsException(msg_val) && !jsIsUndefined(msg_val) && !jsIsNull(msg_val)) {
+            if (ms := ttReadExactSlice(ctx, msg_val, &msg_buf)) {
+                if (ms.len > 0) msg = ms;
+            }
+        }
+        JS_FreeValue(ctx, msg_val);
+        JS_FreeValue(ctx, exc);
+        return webidlThrowError(ctx, "EvalError", msg);
+    }
+    return unsafe { JS_Throw(ctx, exc) };
 }
 
 @c fn qjs_tt_require_script_eval(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
