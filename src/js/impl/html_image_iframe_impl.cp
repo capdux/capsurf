@@ -8857,6 +8857,88 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      }
             \\    }
             \\  }
+            \\  if (!iframeEl._isTopLevelPopup && typeof resolvedUrl === "string" && resolvedUrl) {
+            \\    var _frameLow = resolvedUrl.trim().toLowerCase();
+            \\    if (!_frameLow.startsWith("about:") && !_frameLow.startsWith("javascript:")) {
+            \\      var _frameOwnerDoc = iframeEl.ownerDocument || null;
+            \\      var _frameOwnerWin = (_frameOwnerDoc && _frameOwnerDoc.defaultView) || globalThis.window || globalThis;
+            \\      var _frameCsp = "";
+            \\      if (_frameOwnerWin && typeof _frameOwnerWin._cspHdr === "string" && _frameOwnerWin._cspHdr) {
+            \\        _frameCsp = _frameOwnerWin._cspHdr;
+            \\      } else if (_frameOwnerDoc && typeof _frameOwnerDoc._cspHeader === "string" && _frameOwnerDoc._cspHeader) {
+            \\        _frameCsp = _frameOwnerDoc._cspHeader;
+            \\      } else if (_frameOwnerWin === globalThis && typeof globalThis.__capsurf_doc_csp === "string" && globalThis.__capsurf_doc_csp) {
+            \\        _frameCsp = globalThis.__capsurf_doc_csp;
+            \\      }
+            \\      var _fDocUrlLow = (_frameOwnerDoc && typeof _frameOwnerDoc.URL === "string") ? _frameOwnerDoc.URL.toLowerCase() : "";
+            \\      var _fIsLocal = (_fDocUrlLow === "" || _fDocUrlLow === "about:blank" || _fDocUrlLow === "about:srcdoc" || !!(_frameOwnerDoc && _frameOwnerDoc._cspInheritedFromParent));
+            \\      if (!_frameCsp && _fIsLocal && _frameOwnerWin) {
+            \\        var _fCur = _frameOwnerWin;
+            \\        for (var _fDepth = 0; _fDepth < 16; _fDepth++) {
+            \\          var _fPar = null;
+            \\          try { _fPar = _fCur.parent; } catch (_eFp) {}
+            \\          if (!_fPar || _fPar === _fCur) break;
+            \\          _fCur = _fPar;
+            \\          if (typeof _fCur._cspHdr === "string" && _fCur._cspHdr) { _frameCsp = _fCur._cspHdr; break; }
+            \\          if (_fCur.document && typeof _fCur.document._cspHeader === "string" && _fCur.document._cspHeader) { _frameCsp = _fCur.document._cspHeader; break; }
+            \\          if (typeof _fCur.__capsurf_doc_csp === "string" && _fCur.__capsurf_doc_csp) { _frameCsp = _fCur.__capsurf_doc_csp; break; }
+            \\        }
+            \\      }
+            \\      if (_frameCsp) {
+            \\        var _fPols = String(_frameCsp).split(/\r?\n/);
+            \\        var _fBlockedPol = null;
+            \\        for (var _fpi = 0; _fpi < _fPols.length; _fpi++) {
+            \\          var _fPol = _fPols[_fpi].trim();
+            \\          if (!_fPol) continue;
+            \\          var _fParts = _fPol.split(";");
+            \\          var _frameDir = null, _childDir = null, _fDefDir = null;
+            \\          for (var _fci = 0; _fci < _fParts.length; _fci++) {
+            \\            var _fcd = _fParts[_fci].trim();
+            \\            if (/^frame-src(?:\s|$)/i.test(_fcd)) { _frameDir = _fcd.replace(/^frame-src\s*/i, "").trim().toLowerCase(); }
+            \\            else if (_childDir === null && /^child-src(?:\s|$)/i.test(_fcd)) { _childDir = _fcd.replace(/^child-src\s*/i, "").trim().toLowerCase(); }
+            \\            else if (_fDefDir === null && /^default-src(?:\s|$)/i.test(_fcd)) { _fDefDir = _fcd.replace(/^default-src\s*/i, "").trim().toLowerCase(); }
+            \\          }
+            \\          var _effFrame = (_frameDir !== null) ? _frameDir : ((_childDir !== null) ? _childDir : _fDefDir);
+            \\          if (_effFrame === "'none'") { _fBlockedPol = _fPol; break; }
+            \\        }
+            \\        if (_fBlockedPol !== null) {
+            \\          var _fBlockedUrl = resolvedUrl;
+            \\          Promise.resolve().then(function () {
+            \\            try {
+            \\              var _spvCtor = (_frameOwnerWin && _frameOwnerWin.SecurityPolicyViolationEvent) || globalThis.SecurityPolicyViolationEvent;
+            \\              if (typeof _spvCtor === "function") {
+            \\                var _spvEv = new _spvCtor("securitypolicyviolation", {
+            \\                  bubbles: true,
+            \\                  composed: true,
+            \\                  documentURI: (_frameOwnerDoc && _frameOwnerDoc.URL) || "",
+            \\                  blockedURI: _fBlockedUrl,
+            \\                  effectiveDirective: "frame-src",
+            \\                  violatedDirective: "frame-src",
+            \\                  originalPolicy: _fBlockedPol,
+            \\                  disposition: "enforce"
+            \\                });
+            \\                var _spvSeen = false;
+            \\                var _spvProbe = function () { _spvSeen = true; };
+            \\                if (_frameOwnerWin && typeof _frameOwnerWin.addEventListener === "function") {
+            \\                  try { _frameOwnerWin.addEventListener("securitypolicyviolation", _spvProbe); } catch (_efp1) {}
+            \\                }
+            \\                if (_frameOwnerDoc && typeof _frameOwnerDoc.dispatchEvent === "function") {
+            \\                  _frameOwnerDoc.dispatchEvent(_spvEv);
+            \\                }
+            \\                if (_frameOwnerWin && typeof _frameOwnerWin.removeEventListener === "function") {
+            \\                  try { _frameOwnerWin.removeEventListener("securitypolicyviolation", _spvProbe); } catch (_efp2) {}
+            \\                }
+            \\                if (!_spvSeen && _frameOwnerWin && typeof _frameOwnerWin.dispatchEvent === "function") {
+            \\                  _frameOwnerWin.dispatchEvent(_spvEv);
+            \\                }
+            \\              }
+            \\            } catch (_eSpvFrame) {}
+            \\          });
+            \\          return;
+            \\        }
+            \\      }
+            \\    }
+            \\  }
             \\  var __hasUnloadTiming = false;
             \\  var __unloadStart = 0;
             \\  var __unloadEnd = 0;

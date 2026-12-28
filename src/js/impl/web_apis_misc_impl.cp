@@ -3138,7 +3138,16 @@ fn swFetchServiceWorkerAllowedHeader(ctx: *JSContext, g: JSValue, abs_url_v: JSV
                 scope_v,
                 jsInt(if (is_module) 1 else 0),
             ];
+            const reuse_is_obj = reuse_reg.tag == JS_TAG_OBJECT && !jsIsNull(reuse_reg);
+            let prev_reg_wid: i32 = 0;
+            if (reuse_is_obj) {
+                prev_reg_wid = swGetGenProp(ctx, reuse_reg, "_sw_worker_id");
+                * = JS_SetPropertyStr(ctx, reuse_reg, "_sw_worker_id", jsInt(wid));
+            }
             const st_v = unsafe { JS_Call(ctx, spawn_fn, g, 12, @ptrCast(&sargs[0])) };
+            if (reuse_is_obj) {
+                * = JS_SetPropertyStr(ctx, reuse_reg, "_sw_worker_id", jsInt(prev_reg_wid));
+            }
             if (jsIsException(st_v)) {
                 swClearExc(ctx);
             } else {

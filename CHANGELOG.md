@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3192–3193 (2026-12-28) — 🏆 **历史里程碑！`content-security-policy` 正式突破 `95.0%` (`233/245 = 95.10%`)！`wpt-tier1` 破 `1,820` (`1,820/1,938 = 93.91%`)！**
+- `src/js/impl/html_image_iframe_impl.cp`：`iiHandleIframeNavigation` 新增 `frame-src`（fallback `child-src` -> `default-src`）`'none'` 拦截与 `_spvProbe` 精确目标 `securitypolicyviolation` 派发（支持 `about:blank`/`about:srcdoc`/`_cspInheritedFromParent` 向上继承）。
+- `src/js/impl/web_apis_misc_impl.cp`：`ServiceWorkerContainer.register` 在复用 `reuse_reg` 调用 `__capsurf_worker_spawn` 期间临时绑定 `_sw_worker_id` 并于返回后恢复，使 `registration-attribute.https.html` 子测 2 推进 **`index 3 -> index 13`**。
+- **`content-security-policy/inheritance/frame-src-javascript-url.html`**：`0/1 -> 1/1 PASS`（239ms）！
+- `test/stats.db`：`wpt-tier1` **`1,820 / 1,938 (93.91%)`** | 子测试 **`8,708 / 9,136` (+1, 95.32%)** | `content-security-policy` **`233 / 245 (95.10%, 514/567 = 90.65%)`**（仅剩 12 个文件！）。
+
 ### Phase 3191 (2026-12-28) — 🏆 **`custom-elements` 正式突破 `95.0%` (`153/161 = 95.03%`)！`newtarget-customized-builtins.html` `10/10 PASS`！**
 - `src/js/impl/html_image_iframe_impl.cp`：新增 per-realm `FrameHTMLParagraphElement` 包装（对齐 `FrameHTMLElement`）。
 - `src/js/impl/html_element_impl.cp`：`qjs_builtin_html_element_ctor` 在 `nt_proto` 非对象时复用 `Proxy` target 解包 + `__capsurf_getCallbackRealm` 的 `GetFunctionRealm` fallback。

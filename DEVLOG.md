@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3192–3193 (2026-12-28) — **🏆 `content-security-policy` 破 `95.0%` (`233/245 = 95.10%`)！`wpt-tier1` 破 `1,820`！**
+- `html_image_iframe_impl.cp`：新增 `frame-src`（fallback `child-src` -> `default-src`）`'none'` 拦截与 SPV 派发，拿下 `frame-src-javascript-url.html` (`1/1 PASS`)。
+- `web_apis_misc_impl.cp`：`register()` 复用 `reuse_reg` 期间临时绑定 `_sw_worker_id`，`registration-attribute.https.html` 子测 2 推进 **`index 3 -> index 13`**。
+- **`wpt-tier1` `1,820 / 1,938 (93.91%)`** | 子测试 **`8,708 / 9,136 (95.32%)`**。
+
 ### Phase 3191 (2026-12-28) — **🏆 `custom-elements` 破 `95.0%` (`153/161 = 95.03%`)！`newtarget-customized-builtins` `10/10 PASS`**
 - `html_image_iframe_impl.cp` + `html_element_impl.cp`：新增 per-realm `FrameHTMLParagraphElement` 与 `qjs_builtin_html_element_ctor` `GetFunctionRealm` fallback，一次拿下 `newtarget-customized-builtins.html` (`2/10 -> 10/10 PASS`)。
 - **`wpt-tier1` `1,819 / 1,938 (93.86%)`** | 子测试 **`8,707 / 9,136 (95.30%)`** | **`custom-elements` `153/161 (4,270/4,308 = 99.12%)`**。
