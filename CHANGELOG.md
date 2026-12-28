@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3268 (2026-12-28) — **`embed-and-object-are-not-intercepted.https.html` `1/8 -> 3/8` (+2！`service-workers` 子测试破 `700`，`wpt-tier1` 子测试破 `8,950`！)**
+- `src/js/impl/html_image_iframe_impl.cp`：`embed`/`object` 导航设置 `fetchInit._bypassServiceWorker = true` 并在 `isSwControlledUrl` 返回 `false`。
+- **`service-workers/service-worker/embed-and-object-are-not-intercepted.https.html`**：`1/8 -> 3/8`（+2，`EMBED`/`OBJECT` 内嵌 HTML 均 PASS！）。
+- 烟测全绿：`secure-context.https.html` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,870 / 1,939 (96.44%)`** | 子测试 **`8,951 / 9,159` (+2, `97.73%`)** | **`service-workers` `168 / 196 (701/802 = 87.41%!)`**！
+
 ### Phase 3267 (2026-12-28) — 🏆 **`multipart-image.https.html` `6/6 PASS`！`wpt-tier1` 突破 `1,870` (`96.44%`)！`embed-and-object` 解除串行阻塞！**
 - `src/cdp/session_hooks.cp`：`_isBin` 补充 `_ct.indexOf('multipart/') === 0`，修复 `multipart/x-mixed-replace` 响应误走 `resp.text()` 破坏 PNG 魔数的问题。
 - `src/js/impl/html_image_iframe_impl.cp`：`nestedFrames` 补充 `embed, object`，静态 `<embed>`/`<object>` 正常触发导航（`embed-and-object-are-not-intercepted.https.html` 子测 1/2 解除 `promise did not settle`，仅剩 `_bypassServiceWorker`）。

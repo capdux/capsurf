@@ -9729,8 +9729,9 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    var nativeFetch = globalThis.__capsurf_native_fetch || (typeof fetch === "function" ? fetch : null);
             \\    if (typeof nativeFetch === "function") {
             \\      var fetchInit = { _resourceType: "document", _isNavigation: true, credentials: "include" };
+            \\      var _navTag = String(iframeEl.tagName || "").toUpperCase();
             \\      var _navOwnerWin = iframeEl.ownerDocument && iframeEl.ownerDocument.defaultView;
-            \\      if ((_navOwnerWin && _navOwnerWin.isSecureContext === false) || (typeof globalThis.isSecureContext === "boolean" && !globalThis.isSecureContext)) fetchInit._bypassServiceWorker = true;
+            \\      if (_navTag === "EMBED" || _navTag === "OBJECT" || (_navOwnerWin && _navOwnerWin.isSecureContext === false) || (typeof globalThis.isSecureContext === "boolean" && !globalThis.isSecureContext)) fetchInit._bypassServiceWorker = true;
             \\      if (navOpts && navOpts.method) fetchInit.method = navOpts.method;
             \\      else if (navType === "reload" && iframeEl._lastNavMethod && iframeEl._lastNavMethod !== "GET") fetchInit.method = iframeEl._lastNavMethod;
             \\      if (navOpts && navOpts.body !== undefined) fetchInit.body = navOpts.body;
@@ -9743,6 +9744,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      if (navType === "reload" || (navOpts && navOpts.isReloadNavigation)) fetchInit._isReloadNavigation = true;
             \\      if (navType === "back_forward" || (navOpts && navOpts.isHistoryNavigation)) fetchInit._isHistoryNavigation = true;
             \\      var isSwControlledUrl = function (u) {
+            \\        if (_navTag === "EMBED" || _navTag === "OBJECT") return false;
             \\        try {
             \\          var _par = iframeEl.ownerDocument && iframeEl.ownerDocument.defaultView;
             \\          if (_par && _par.isSecureContext === false) return false;

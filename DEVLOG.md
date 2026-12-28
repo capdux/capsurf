@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3268 (2026-12-28) — **`embed-and-object` `1/8 -> 3/8` (+2)！SW 子测试破 `700`、`wpt-tier1` 子测试破 `8,950`**
+- `html_image_iframe_impl.cp`：`embed`/`object` 导航置 `_bypassServiceWorker = true`。
+- **`wpt-tier1` `1,870 / 1,939 (96.44%)`** | 子测试 **`8,951 / 9,159 (97.73%)`** | **`service-workers` `701/802 (87.41%)`**！
+
 ### Phase 3267 (2026-12-28) — **🏆 `multipart-image.https.html` `6/6 PASS`！`wpt-tier1` 破 `1,870` (`96.44%`)**
 - `session_hooks.cp`：`_isBin` 补 `multipart/`；`html_image_iframe_impl.cp`：`nestedFrames` 补 `embed, object`。
 - **`wpt-tier1` `1,870 / 1,939 (96.44%)`** | 子测试 **`8,949 / 9,159 (97.71%)`** | **`service-workers` `699/802 (87.16%)`** | 剩 **69** 文件（**65** 真实文件）！
