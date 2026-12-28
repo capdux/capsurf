@@ -3253,7 +3253,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.colorSpace = 'srgb';\n" ++
     "  }\n" ++
     "  g.ImageData = ImageData;\n" ++
-    "  var _workerId = 0, _scriptUrl = '', _scriptSrc = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _isServiceWorker = false, _isModule = false, _swScope = '', _swState = 'installing', _skipWaitingRequested = false, _swEvalDone = false, _swActivatePromise = null, _sharedPort = null;\n" ++
+    "  var _workerId = 0, _scriptUrl = '', _scriptSrc = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _isServiceWorker = false, _isModule = false, _swScope = '', _swState = 'installing', _skipWaitingRequested = false, _swEvalDone = false, _swInstallDone = false, _swImportedScripts = Object.create(null), _swActivatePromise = null, _sharedPort = null;\n" ++
     "  var _listeners = new Map(), _handlers = new Map();\n" ++
     "  var _timers = [], _nextTimerId = 1;\n" ++
     "  var _startHr = g.__capsurf_hr_now(), _timeOrigin = Date.now();\n" ++
@@ -3643,17 +3643,22 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      } catch (e) {\n" ++
     "        throw new DOMException(\"Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '\" + rawUrl + \"' failed to load.\", 'NetworkError');\n" ++
     "      }\n" ++
+    "      if (_isServiceWorker && _swInstallDone && !_swImportedScripts[absUrl]) {\n" ++
+    "        throw new DOMException(\"Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '\" + absUrl + \"' failed to load.\", 'NetworkError');\n" ++
+    "      }\n" ++
     "      var st = typeof g.__capsurf_worker_import_script === 'function' ? g.__capsurf_worker_import_script(absUrl) : 'ERR_NETWORK';\n" ++
     "      if (st !== null && st !== undefined) {\n" ++
     "        if (typeof g.__capsurf_http_get === 'function') {\n" ++
     "          var code = g.__capsurf_http_get(absUrl);\n" ++
     "          if (typeof code === 'string') {\n" ++
     "            (0, eval)(code);\n" ++
+    "            _swImportedScripts[absUrl] = true;\n" ++
     "            continue;\n" ++
     "          }\n" ++
     "        }\n" ++
     "        throw new DOMException(\"Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '\" + absUrl + \"' failed to load.\", 'NetworkError');\n" ++
     "      }\n" ++
+    "      _swImportedScripts[absUrl] = true;\n" ++
     "    }\n" ++
     "  };\n" ++
     "  function addL(t, l, o) {\n" ++
@@ -5824,6 +5829,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      dispatchOnScope('install', ie);\n" ++
     "      return _waitAll(ie).then(function() {\n" ++
     "        if (_closing) return;\n" ++
+    "        _swInstallDone = true;\n" ++
     "        if (typeof g.__capsurf_worker_emit === 'function') g.__capsurf_worker_emit(_workerId, 'sw.state', 'installed');\n" ++
     "        if (waitForActive && !_skipWaitingRequested) {\n" ++
     "          _swState = 'installed';\n" ++
@@ -6057,7 +6063,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    try {\n" ++
     "      if (w.document && w.document.visibilityState) vis = String(w.document.visibilityState);\n" ++
     "      if (g.__capsurf_sw_last_focused_win) focused = (g.__capsurf_sw_last_focused_win === w);\n" ++
-    "      else if (w.document && typeof w.document.hasFocus === 'function') focused = Boolean(w.document.hasFocus());\n" ++
+    "      else if (entry.frameType === 'top-level' && w.document && typeof w.document.hasFocus === 'function') focused = Boolean(w.document.hasFocus());\n" ++
     "    } catch (e) {}\n" ++
     "    return { id: String(w.__capsurf_sw_client_id || ''), url: url, frameType: entry.frameType, type: 'window', visibilityState: vis, focused: focused, lifecycleState: (w && w.__capsurf_lifecycle_state) || 'active' };\n" ++
     "  }\n" ++
@@ -6658,7 +6664,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        src = ctrl;\n" ++
     "      }\n" ++
     "      var MeCtor = (typeof w.MessageEvent === 'function') ? w.MessageEvent : ((typeof g.MessageEvent === 'function') ? g.MessageEvent : null);\n" ++
-    "      var ev = MeCtor ? new MeCtor('message', { data: data, origin: orig, source: src, ports: decodedPorts }) : { type: 'message', data: data, origin: orig, source: src, ports: decodedPorts };\n" ++
+    "      var ev = MeCtor ? new MeCtor('message', { data: data, origin: orig, source: src, ports: decodedPorts, _preserveUndefinedData: true }) : { type: 'message', data: data, origin: orig, source: src, ports: decodedPorts };\n" ++
     "      var _deliverSwClientMsg = function() {\n" ++
     "        var curNavSw = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : navSw;\n" ++
     "        if (!curNavSw) return;\n" ++
@@ -6667,8 +6673,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        try { Object.defineProperty(ev, 'srcElement', { value: curNavSw, configurable: true, enumerable: true }); } catch (_eSE) {}\n" ++
     "        if (typeof curNavSw.dispatchEvent === 'function') {\n" ++
     "          try { curNavSw.dispatchEvent(ev); } catch (e) {}\n" ++
-    "        }\n" ++
-    "        if (typeof curNavSw.onmessage === 'function') {\n" ++
+    "        } else if (typeof curNavSw.onmessage === 'function') {\n" ++
     "          try { curNavSw.onmessage.call(curNavSw, ev); } catch (e) {}\n" ++
     "        }\n" ++
     "      };\n" ++

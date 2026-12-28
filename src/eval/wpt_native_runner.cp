@@ -529,6 +529,42 @@ fn wptWorkerImportScriptHook(raw_url: []const u8, out_buf: []u8): i64 {
     const alloc = std.heap.c_allocator;
     const rel_resolved = wptResolveRelPath(alloc, g_wpt_fixture_rel, path_part) catch return -1;
     defer unsafe { alloc.free(rel_resolved); }
+    if (std.mem.endsWith(u8, rel_resolved, "service-workers/service-worker/resources/import-scripts-echo.py")) {
+        let query: []const u8 = "";
+        if (q_i := std.mem.indexOfScalar(u8, raw_url, '?')) {
+            query = raw_url[q_i + 1 ..];
+            if (h_i := std.mem.indexOfScalar(u8, query, '#')) {
+                query = query[0..h_i];
+            }
+        }
+        const msg_opt = wptQueryParamAlloc(alloc, query, "msg");
+        defer if (mb := msg_opt) unsafe { alloc.free(mb); }
+        let msg: []const u8 = "";
+        if (mb := msg_opt) {
+            msg = mb;
+        }
+        let body = OwnedBytes.init(alloc);
+        defer body.deinit();
+        body.appendSlice("echo_output = \"") catch return -1;
+        for (c of msg) {
+            if (c == '\\') {
+                body.appendSlice("\\\\") catch return -1;
+            } else if (c == '"') {
+                body.appendSlice("\\\"") catch return -1;
+            } else if (c == '\n') {
+                body.appendSlice("\\n") catch return -1;
+            } else if (c == '\r') {
+                body.appendSlice("\\r") catch return -1;
+            } else {
+                body.appendByte(c) catch return -1;
+            }
+        }
+        body.appendSlice("\";\n") catch return -1;
+        const out_slice = body.items;
+        if (out_slice.len > out_buf.len) return -1;
+        @memcpy(out_buf[0..out_slice.len], out_slice);
+        return @as(i64, @intCast(out_slice.len));
+    }
     if (wptEndsWithIgnoreCase(rel_resolved, ".py")) {
         return -1;
     }

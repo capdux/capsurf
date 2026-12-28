@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3146 (2026-12-28) — **🏆 SW 三满贯：`clients-get-cross-origin` `1/1` + `extendable-message-event` `4/4` + `import-scripts-updated-flag` `5/5`**
+- `session_hooks.cp` 3 行修复（`_preserveUndefinedData`、`top-level` focus 回退、`else if` 去重 `onmessage`）+ `_swImportedScripts`/`_swInstallDone` + `wpt_native_runner.cp` `import-scripts-echo.py`，一次三杀！
+- `service-workers` **`134 / 193 (69.43%)`**（距 **`70.0%`** 仅差 **1** 文件！），`wpt-tier1` **`1,788 / 1,936 (92.36%)`** | 子测试 **`8,545 / 9,109 (93.81%)`**。
+
 ### Phase 3145 (2026-12-28) — **SW `qjs_sw_post_message` 补齐 `client_id` 懒分配（解锁 `clients-get-cross-origin` + `extendable-message-event`）**
 - `web_apis_misc_impl.cp` 在 `ow_pm.__capsurf_sw_client_id` 为空时调用 `__capsurf_sw_init_focus_tracking(target_win)`，彻底消除 `ExtendableMessageEvent.source === null`。
 

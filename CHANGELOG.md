@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3146 (2026-12-28) — 🏆 **SW 三满贯！`clients-get-cross-origin` `1/1` + `extendable-message-event` `4/4` + `import-scripts-updated-flag` `5/5`！距 `service-workers` `70.0%` 仅差 1 文件！**
+- `src/cdp/session_hooks.cp`：`_deliverSwClientMsg` 补 `_preserveUndefinedData: true`（`clients-get-cross-origin`）并用 `else if` 消除 `onmessage` 双重派发；`_winInfo` 回退 `hasFocus()` 仅对 `top-level` 生效（`extendable-message-event`）；`g.importScripts` 维护 `_swImportedScripts` 与 `_swInstallDone` 并在安装后拒绝新 URL（`NetworkError`）。
+- `src/eval/wpt_native_runner.cp`：`wptWorkerImportScriptHook` 新增 `/service-workers/service-worker/resources/import-scripts-echo.py` 路由。
+- **`service-workers/service-worker/clients-get-cross-origin.https.html`**：`0/1 -> 1/1 PASS`（649ms）！
+- **`service-workers/service-worker/ServiceWorkerGlobalScope/extendable-message-event.https.html`**：`1/4 -> 4/4 PASS`（279ms）！
+- **`service-workers/service-worker/import-scripts-updated-flag.https.html`**：`1/5 -> 5/5 PASS`（114ms）！
+- 5/5 核心 SW 回归全绿（`clients-matchall-order` **4/7**、`postmessage` **5/5**、`update-not-allowed` **3/3**、`getregistrations` **6/6**、`detached-context` **4/4**）。
+- `test/stats.db`：`wpt-tier1` **`1,788 / 1,936 (92.36%)`** | 子测试 **`8,545 / 9,109` (+8, 93.81%)** | `service-workers` **134/193 (69.43%, 527/724 = 72.79%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3145 (2026-12-28) — **SW `qjs_sw_post_message` 自动初始化发送方 `client_id`（`ExtendableMessageEvent.source` 全簇解锁！）**
 - `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_post_message` 在 `ow_pm.__capsurf_sw_client_id` 为空时调用 `g.__capsurf_sw_init_focus_tracking(target_win)` 分配 `client_id`。
 - 重大解锁：`clients-get-cross-origin.https.html` 从 `promise did not settle` 推进至 `expected undefined got null`；`extendable-message-event.https.html` 全部 3 条 `promise did not settle` 均突破至最终断言！
