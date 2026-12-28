@@ -6117,7 +6117,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "          for (var fi = 0; fi < frames.length; fi++) {\n" ++
     "            var cw = null;\n" ++
     "            try { cw = frames[fi].contentWindow; } catch (e) {}\n" ++
-    "            if (cw) visit(cw, 'nested', frames[fi], curUrl);\n" ++
+    "            if (cw) visit(cw, frames[fi]._isTopLevelPopup ? 'top-level' : 'nested', frames[fi], curUrl);\n" ++
     "          }\n" ++
     "        }\n" ++
     "      } catch (e) {}\n" ++

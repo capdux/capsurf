@@ -3263,12 +3263,15 @@ fn wtgResetFocusedWindow(ctx: *JSContext, global: JSValue, target_win: JSValue) 
     if (!wtgIsObj(target_win)) return;
     const sw_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_switchFocusedWindow") };
     if (JS_IsFunction(ctx, sw_fn)) {
-        const sw_args: [1]JSValue = [ target_win ];
-        const sw_r = unsafe { JS_Call(ctx, sw_fn, global, 1, @ptrCast(&sw_args[0])) };
+        const sw_args: [2]JSValue = [ target_win, jsBool(false) ];
+        const sw_r = unsafe { JS_Call(ctx, sw_fn, global, 2, @ptrCast(&sw_args[0])) };
         if (jsIsException(sw_r)) wtgClearExc(ctx);
         JS_FreeValue(ctx, sw_r);
     } else {
-        unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_focused_window", JS_DupValue(ctx, target_win)); }
+        unsafe {
+            * = JS_SetPropertyStr(ctx, global, "__capsurf_focused_window", JS_DupValue(ctx, target_win));
+            * = JS_SetPropertyStr(ctx, global, "__capsurf_sw_last_focused_win", jsNull());
+        }
     }
     JS_FreeValue(ctx, sw_fn);
 }

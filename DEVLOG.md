@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3196–3197 (2026-12-28) — **🏆 `clients-matchall-frozen` `1/1 PASS`！`promise_setup` 抢跑修复**
+- `wpt_native_runner.cp`：`promise_setup` 补置 `_firstPromiseTestStarted = true`（`inheriting-csp-for-local-schemes` `0/10 -> 4/10`）。
+- `history_location_impl.cp` + `wtg_cache_popup.cp` + `html_image_iframe_impl.cp` + `session_hooks.cp`：区分被动 popup 焦点与显式 `focus()` 并为 `_isTopLevelPopup` 标记 `frameType = 'top-level'`（`clients-matchall-frozen` **`1/1 PASS`**、`clients-matchall` **`1/1 PASS`**）。
+- **`wpt-tier1` `1,821 / 1,938 (93.96%)`** | 子测试 **`8,713 / 9,136 (95.37%)`** | **`service-workers` `140/193 (72.54%)`**。
+
 ### Phase 3192–3193 (2026-12-28) — **🏆 `content-security-policy` 破 `95.0%` (`233/245 = 95.10%`)！`wpt-tier1` 破 `1,820`！**
 - `html_image_iframe_impl.cp`：新增 `frame-src`（fallback `child-src` -> `default-src`）`'none'` 拦截与 SPV 派发，拿下 `frame-src-javascript-url.html` (`1/1 PASS`)。
 - `web_apis_misc_impl.cp`：`register()` 复用 `reuse_reg` 期间临时绑定 `_sw_worker_id`，`registration-attribute.https.html` 子测 2 推进 **`index 3 -> index 13`**。

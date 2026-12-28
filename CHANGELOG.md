@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3196–3197 (2026-12-28) — 🏆 **`clients-matchall-frozen.https.html` `1/1 PASS`！`promise_setup` 抢跑修复推动 `inheriting-csp-for-local-schemes` `0/10 -> 4/10`！**
+- `src/eval/wpt_native_runner.cp`：`promise_setup` 补置 `_firstPromiseTestStarted = true`，修复首个 `promise_test` 抢跑并覆写 `_setupPromise` 的通用缺陷。
+- `src/js/impl/history_location_impl.cp` + `src/js/impl/wtg/wtg_cache_popup.cp` + `src/js/impl/html_image_iframe_impl.cp`：`hlSwitchFocusedWindow` 新增 `record_sw_focus` 参数，避免 `window.open` 被动焦点误写 `__capsurf_sw_last_focused_win`。
+- `src/cdp/session_hooks.cp`：`_collectWindows` 为 `_isTopLevelPopup` 标记 `frameType = 'top-level'`（零回归：`clients-matchall.https.html` **`1/1 PASS`**）。
+- **`service-workers/service-worker/clients-matchall-frozen.https.html`**：`0/1 -> 1/1 PASS`（364ms）！
+- **`trusted-types/inheriting-csp-for-local-schemes.html`**：`0/10 -> 4/10`（+4）！
+- `test/stats.db`：`wpt-tier1` **`1,821 / 1,938 (93.96%)`** | 子测试 **`8,713 / 9,136` (+5, 95.37%)** | `service-workers` **`140 / 193 (72.54%, 568/748 = 75.94%)`** | `trusted-types` **`201 / 213 (94.37%, 2,302/2,333 = 98.67%)`**。
+
 ### Phase 3192–3193 (2026-12-28) — 🏆 **历史里程碑！`content-security-policy` 正式突破 `95.0%` (`233/245 = 95.10%`)！`wpt-tier1` 破 `1,820` (`1,820/1,938 = 93.91%`)！**
 - `src/js/impl/html_image_iframe_impl.cp`：`iiHandleIframeNavigation` 新增 `frame-src`（fallback `child-src` -> `default-src`）`'none'` 拦截与 `_spvProbe` 精确目标 `securitypolicyviolation` 派发（支持 `about:blank`/`about:srcdoc`/`_cspInheritedFromParent` 向上继承）。
 - `src/js/impl/web_apis_misc_impl.cp`：`ServiceWorkerContainer.register` 在复用 `reuse_reg` 调用 `__capsurf_worker_spawn` 期间临时绑定 `_sw_worker_id` 并于返回后恢复，使 `registration-attribute.https.html` 子测 2 推进 **`index 3 -> index 13`**。

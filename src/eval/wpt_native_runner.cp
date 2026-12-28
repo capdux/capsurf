@@ -1527,6 +1527,7 @@ const WPT_SHIM_P1: []const u8 =
     "  function promise_setup(func, properties) {\n" ++
     "    var props = properties;\n" ++
     "    if (typeof func === 'function') {\n" ++
+    "      _firstPromiseTestStarted = true;\n" ++
     "      var token = { _done: false };\n" ++
     "      _activeAsyncTests.push(token);\n" ++
     "      _setupPromise = _setupPromise.then(function() {\n" ++

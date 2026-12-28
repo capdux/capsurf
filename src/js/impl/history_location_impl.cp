@@ -2368,7 +2368,7 @@ fn hlIsAncestorWindow(ctx: *JSContext, candidate: JSValue, win: JSValue): bool {
     return false;
 }
 
-fn hlSwitchFocusedWindow(ctx: *JSContext, global: JSValue, target: JSValue) {
+fn hlSwitchFocusedWindow(ctx: *JSContext, global: JSValue, target: JSValue, record_sw_focus: bool) {
     if (target.tag != JS_TAG_OBJECT || jsIsNull(target)) return;
     let prev = hlGetPropStr(ctx, global, "__capsurf_focused_window");
     if (jsIsException(prev)) {
@@ -2393,7 +2393,11 @@ fn hlSwitchFocusedWindow(ctx: *JSContext, global: JSValue, target: JSValue) {
     defer JS_FreeValue(ctx, prev);
 
     // Maintain monotonic SW focus sequence on global and sync target + ancestor windows.
-    {
+    if (!record_sw_focus) {
+        unsafe {
+            * = JS_SetPropertyStr(ctx, global, "__capsurf_sw_last_focused_win", jsNull());
+        }
+    } else {
         let sw_seq: i32 = 0;
         const sw_seq_v = hlGetPropStr(ctx, global, "__capsurf_sw_focus_seq_counter");
         if (jsIsException(sw_seq_v)) {
@@ -2582,7 +2586,9 @@ fn hlSwitchFocusedWindow(ctx: *JSContext, global: JSValue, target: JSValue) {
         }
         hlDispatchWindowFocusEvent(ctx, global, prev, "blur");
     }
-    hlDispatchWindowFocusEvent(ctx, global, target, "focus");
+    if (record_sw_focus) {
+        hlDispatchWindowFocusEvent(ctx, global, target, "focus");
+    }
 }
 
 @c fn qjs_switch_focused_window(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -2590,7 +2596,8 @@ fn hlSwitchFocusedWindow(ctx: *JSContext, global: JSValue, target: JSValue) {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     if (argc >= 1) {
-        hlSwitchFocusedWindow(ctx, global, unsafe { argv[0] });
+        const rec_sw = if (argc >= 2) jsToBool(ctx, unsafe { argv[1] }) else true;
+        hlSwitchFocusedWindow(ctx, global, unsafe { argv[0] }, rec_sw);
     }
     return jsUndefined();
 }
@@ -2605,7 +2612,7 @@ fn hlSwitchFocusedWindow(ctx: *JSContext, global: JSValue, target: JSValue) {
         if (!hlCheckGlobalThis(ctx, this_val, global)) return jsException();
         target = global;
     }
-    hlSwitchFocusedWindow(ctx, global, target);
+    hlSwitchFocusedWindow(ctx, global, target, true);
     return jsUndefined();
 }
 

@@ -7602,9 +7602,10 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        try { oDoc._activeElement = iframeEl; } catch (_) {}
             \\      }
             \\      if (typeof g.__capsurf_switchFocusedWindow === "function") {
-            \\        g.__capsurf_switchFocusedWindow(contentWindow);
+            \\        g.__capsurf_switchFocusedWindow(contentWindow, false);
             \\      } else {
             \\        g.__capsurf_focused_window = contentWindow;
+            \\        g.__capsurf_sw_last_focused_win = null;
             \\      }
             \\      return;
             \\    }
@@ -7639,9 +7640,10 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        }
             \\      }
             \\      if (typeof g.__capsurf_switchFocusedWindow === "function") {
-            \\        g.__capsurf_switchFocusedWindow(contentWindow);
+            \\        g.__capsurf_switchFocusedWindow(contentWindow, false);
             \\      } else {
             \\        g.__capsurf_focused_window = contentWindow;
+            \\        g.__capsurf_sw_last_focused_win = null;
             \\      }
             \\    } catch (_) {}
             \\  }
