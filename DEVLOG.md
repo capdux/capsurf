@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3090 (2026-12-28) — **`SW getregistration.https.html` `6/6 PASS`，`wpt-tier1` `1,755 / 1,936 (90.65%)`**
+- 修复 `mo_stream_active` 提前摘除隐式空 `<body>` 并在 `ctx.drainJobs()` 前回挂剩余 `deferred_nodes`，`service-workers` 跃升至 **`109 / 193 (56.48%)`**。
+
 ### Phase 3088 (2026-12-28) — **`service-workers` `108 / 193 (55.96%)`，`wpt-tier1` `1,754 / 1,936 (90.60%)`**
 - `qjs_sw_container_register` 修复 `reusing` 吞 404 并通过 `qjs_sw_deferred_register_cb` 串行化同 scope `installing` 注册，一次双杀 `register-same-scope-different-script-url` **`5/5`** 与 `register-wait-forever-in-install-worker` **`1/1`**。
 

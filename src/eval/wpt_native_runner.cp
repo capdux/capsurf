@@ -19361,6 +19361,13 @@ pub struct WptNativeRunner {
                     while (dk < initial_node_count && dk < doc.nodes.items.len) : (dk += 1) {
                         const dparent = doc.nodes.items[dk].parent;
                         if (dparent != NULL_NODE && @as(usize, dparent) < initial_node_count) {
+                            if (dparent == doc.root_element &&
+                                doc.nodes.items[dk].node_type == NodeType.Element &&
+                                std.ascii.eqlIgnoreCase(doc.nodes.items[dk].tag_name, "body") &&
+                                doc.nodes.items[dk].first_child == NULL_NODE)
+                            {
+                                continue;
+                            }
                             deferred_nodes.push(WptDeferredNode{
                                 nid: @as(NodeId, @intCast(dk)),
                                 parent: dparent,
@@ -19518,6 +19525,25 @@ pub struct WptNativeRunner {
                     }
                 } else {
                     ctx.freeValue(eval_val);
+                }
+                if (mo_stream_active && idx + 1 >= script_nodes.items.len) {
+                    while (deferred_cursor < deferred_nodes.items.len) : (deferred_cursor += 1) {
+                        const dn = deferred_nodes.items[deferred_cursor];
+                        if (@as(usize, dn.nid) < doc.nodes.items.len && @as(usize, dn.parent) < doc.nodes.items.len) {
+                            if (doc.nodes.items[@as(usize, dn.nid)].parent == NULL_NODE) {
+                                let appended = false;
+                                if (dc := dom_ctx) {
+                                    appended = wptUpgradeParserCustomElement(&ctx, dc, &doc, dn.nid, dn.parent, deferred_nodes.items[deferred_cursor + 1 ..]);
+                                }
+                                if (!appended && doc.nodes.items[@as(usize, dn.nid)].parent == NULL_NODE) {
+                                    doc.appendChild(dn.parent, dn.nid);
+                                    if (dc := dom_ctx) {
+                                        wptInvalidateChildrenCache(&ctx, dc, dn.parent);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 ctx.drainJobs();
             }

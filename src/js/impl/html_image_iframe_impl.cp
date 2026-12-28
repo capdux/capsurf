@@ -6814,6 +6814,14 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      rawContentWindow.onhashchange = null;
             \\      rawContentWindow.onscroll = null;
             \\      rawContentWindow.onscrollend = null;
+            \\      try {
+            \\        var navResetObj = rawContentWindow.navigation;
+            \\        if (navResetObj && typeof navResetObj === "object") {
+            \\          navResetObj.__nav_ongoing_ev = null;
+            \\          navResetObj.__nav_ongoing_state = null;
+            \\          navResetObj.__nav_ongoing_reject_finished = null;
+            \\        }
+            \\      } catch (_) {}
             \\    },
             \\    get length() {
             \\      var d = this.document;

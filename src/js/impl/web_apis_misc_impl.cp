@@ -7386,9 +7386,15 @@ fn navPerformNavigationWithCaps(
                     JS_FreeValue(ctx, JS_GetException(ctx));
                 }
             }
+            const will_nav_iframe = navRealmWillNavigateIframe(ctx, g, realm_g);
+            if (will_nav_iframe) {
+                navClearOngoing(ctx, nav_obj);
+            }
             navMaybeNavigateIframe(ctx, g, realm_g, target_url_val, nt_slice);
             if (has_outer) return jsUndefined();
-            navSetOngoing(ctx, nav_obj, ev, jsNull(), jsNull());
+            if (!will_nav_iframe) {
+                navSetOngoing(ctx, nav_obj, ev, jsNull(), jsNull());
+            }
             const pending_committed = navMakePendingPromiseInRealm(ctx, realm_g);
             const pending_finished = navMakePendingPromiseInRealm(ctx, realm_g);
             return navMakeResultPair(ctx, realm_g, pending_committed, pending_finished);

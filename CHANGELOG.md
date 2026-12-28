@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3090 (2026-12-28) — 🏆 **`SW getregistration.https.html` `5/6 -> 6/6 PASS`！`wpt-tier1` 达 `1,755 / 1,936 (90.65%)`！**
+- `src/eval/wpt_native_runner.cp`：`mo_stream_active` 延迟挂载收集循环跳过 `html` 下的隐式空 `<body>`；且在最后一条 parser `<script>` 后的 `ctx.drainJobs()` 前先将剩余 `deferred_nodes`（含 `<body>`）回挂 DOM，根除 `with_iframe` 拿到 `document.body === null`。
+- **`service-workers/service-worker/getregistration.https.html`**：`5/6 -> 6/6 PASS`！（`skip-waiting-without-using-registration.https.html` 推进至 `Document controller should still be null`。）
+- 3/3 回归全绿（`unregister.https.html` **4/4**、`register-same-scope-different-script-url` **5/5**、`connected-callbacks` **40/40**）。
+- `test/stats.db`：`wpt-tier1` **`1,755 / 1,936 (90.65%)`** | 子测试 **`7,873 / 9,091` (86.60%)** | `service-workers` **109 / 193 (56.48%, 432/707)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3088 (2026-12-28) — 🏆 **SW 双满贯（`6/6` 子测试）！`service-workers` `108 / 193 (55.96%)`！`wpt-tier1` 达 `1,754 / 1,936 (90.60%)`！**
 - `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_container_register` 移除 `!reusing &&` 使脚本 404 始终 reject 且不覆写已有 registration；前序 `reg.installing` 仍为 `"installing"` 时通过 `qjs_sw_deferred_register_cb` 异步延后替换，修复并发/挂起 `install` 的同 scope 注册。
 - `src/cdp/session_hooks.cp`：导出 `__capsurf_record_resource_timing`，并在 `handleInsertedScript` 中基于 `node.ownerDocument.baseURI` 解析相对路径且记录 classic 外部 `<script>` Resource Timing。
