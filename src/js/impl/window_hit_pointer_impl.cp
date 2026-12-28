@@ -8,6 +8,7 @@
 
 import { OwnedBytes, ManagedVec, ManagedStringMap } from "cap:col";
 import { attachMessagePortBridge, deliverBridgedPortMessage, closeBridgedPort } from "./messaging_impl.cp";
+import { recordResourceTimingForWindow } from "./performance_impl.cp";
 
 @tls let g_next_port_bridge_id: u32 = 1;
 import {
@@ -3357,6 +3358,27 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
             JS_FreeValue(ctx, hr_fn);
         }
         if (!got_src) {
+            {
+                const owner_win_v = unsafe { JS_GetPropertyStr(ctx, ws, "owner_win") };
+                defer JS_FreeValue(ctx, owner_win_v);
+                const is_mod_v = unsafe { JS_GetPropertyStr(ctx, ws, "is_module") };
+                defer JS_FreeValue(ctx, is_mod_v);
+                let is_mod_i: i32 = 0;
+                if (!jsIsException(is_mod_v)) {
+                    * = JS_ToInt32(ctx, &is_mod_i, is_mod_v);
+                } else {
+                    whpClearExc(ctx);
+                }
+                const initiator_type: []const u8 = if (is_mod_i != 0) "script" else "other";
+                let href_len: usize = 0;
+                const href_ptr = JS_ToCStringLen2(ctx, &href_len, href_v, 0);
+                if (href_ptr != null) {
+                    defer JS_FreeCString(ctx, href_ptr);
+                    const href_s = unsafe { href_ptr.?[0..href_len] };
+                    const rt_win = if (owner_win_v.tag == JS_TAG_OBJECT && !jsIsNull(owner_win_v)) owner_win_v else global;
+                    recordResourceTimingForWindow(ctx, rt_win, href_s, initiator_type, 0);
+                }
+            }
             whpFinishWorker(ctx, wstate, ws);
             const ev = whpNewEvent(ctx, global, "error");
             whpDispatchWorkerEvent(ctx, global, ws, ev);
@@ -3366,6 +3388,27 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
     }
 
     const final_src = if (jsIsNull(source) || jsIsUndefined(source)) jsNewString(ctx, "") else JS_DupValue(ctx, source);
+    {
+        const owner_win_v = unsafe { JS_GetPropertyStr(ctx, ws, "owner_win") };
+        defer JS_FreeValue(ctx, owner_win_v);
+        const is_mod_v = unsafe { JS_GetPropertyStr(ctx, ws, "is_module") };
+        defer JS_FreeValue(ctx, is_mod_v);
+        let is_mod_i: i32 = 0;
+        if (!jsIsException(is_mod_v)) {
+            * = JS_ToInt32(ctx, &is_mod_i, is_mod_v);
+        } else {
+            whpClearExc(ctx);
+        }
+        const initiator_type: []const u8 = if (is_mod_i != 0) "script" else "other";
+        let href_len: usize = 0;
+        const href_ptr = JS_ToCStringLen2(ctx, &href_len, href_v, 0);
+        if (href_ptr != null) {
+            defer JS_FreeCString(ctx, href_ptr);
+            const href_s = unsafe { href_ptr.?[0..href_len] };
+            const rt_win = if (owner_win_v.tag == JS_TAG_OBJECT && !jsIsNull(owner_win_v)) owner_win_v else global;
+            recordResourceTimingForWindow(ctx, rt_win, href_s, initiator_type, 0);
+        }
+    }
     whpStartNativeWorker(ctx, global, wstate, ws, final_src);
     JS_FreeValue(ctx, final_src);
 }
@@ -3696,6 +3739,27 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
     }
 
     const final_src = if (jsIsNull(source) || jsIsUndefined(source)) jsNewString(ctx, "") else JS_DupValue(ctx, source);
+    {
+        const owner_win_v = unsafe { JS_GetPropertyStr(ctx, ws, "owner_win") };
+        defer JS_FreeValue(ctx, owner_win_v);
+        const is_mod_v = unsafe { JS_GetPropertyStr(ctx, ws, "is_module") };
+        defer JS_FreeValue(ctx, is_mod_v);
+        let is_mod_i: i32 = 0;
+        if (!jsIsException(is_mod_v)) {
+            * = JS_ToInt32(ctx, &is_mod_i, is_mod_v);
+        } else {
+            whpClearExc(ctx);
+        }
+        const initiator_type: []const u8 = if (is_mod_i != 0) "script" else "other";
+        let href_len: usize = 0;
+        const href_ptr = JS_ToCStringLen2(ctx, &href_len, href_v, 0);
+        if (href_ptr != null) {
+            defer JS_FreeCString(ctx, href_ptr);
+            const href_s = unsafe { href_ptr.?[0..href_len] };
+            const rt_win = if (owner_win_v.tag == JS_TAG_OBJECT && !jsIsNull(owner_win_v)) owner_win_v else global;
+            recordResourceTimingForWindow(ctx, rt_win, href_s, initiator_type, 0);
+        }
+    }
     whpStartNativeWorker(ctx, global, wstate, ws, final_src);
     JS_FreeValue(ctx, final_src);
     return jsUndefined();

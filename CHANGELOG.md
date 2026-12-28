@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3244–3245 (2026-12-28) — 🏆 **`resource-timing/initiator-type/workers.html` `0/2 -> 2/2 PASS`！`wpt-tier1` 突破 `96.0%` (`96.03%`)！**
+- `src/js/impl/window_hit_pointer_impl.cp`：`whpWorkerFallbackFetch` 在 `!got_src` 404 分支与 `whpStartNativeWorker` 前均调用 `recordResourceTimingForWindow` 记录 classic (`"other"`) 与 module (`"script"`) worker RT 条目。
+- `src/eval/wpt_native_runner.cp`：`wptExecuteHttpWithCache` 仅在调用方未显式携带 `If-None-Match`/`If-Modified-Since` 时将 `304` 与缓存 `200` 合并（`connection-reuse.html` HTTP/HTTPS 304 子测推进至 `304 SUPERCOOL` 返回正确，剩余 `transferSize > 0` 与同步 XHR 302 跟随）。
+- **`resource-timing/initiator-type/workers.html`**：`0/2 -> 2/2 PASS`！
+- 烟测全绿：`resource-timing/content-type-minimization.html` (`78/78`)。
+- `test/stats.db`：**`wpt-tier1` `1,862 / 1,939 (96.03%)`** | 子测试 **`8,908 / 9,159` (+3, `97.26%`)** | **`resource-timing` `75 / 78 (96.15%)`** | 剩 **77** 文件（含 4 过期路径 = **73** 真实文件）！
+
 ### Phase 3243 (2026-12-28) — 🏆 **+3 PASS！`history.back()/go(delta)` 接入联合会话历史！`wpt-tier1` 突破 `1,860` (`95.98%`)！**
 - `src/js/impl/web_apis_misc_impl.cp` + `src/js/impl/history_location_impl.cp`：新增 `qjs_nav_traverse_joint_delta` 并注册为 `__capsurf_nav_traverse_joint_delta`；`hlHistoryGoDelta` 在本地 `history_stack` 越界时优先消费 `__capsurf_joint_history`（top 优先遍历，复用 `navRunJointOtherTraverse`），修复父窗口 `history.back()`/`go(-2)` 静默空转。
 - **`navigation-api/state/cross-document-away-and-back.html?method=navigate`**：`0/1 -> 1/1 PASS`！

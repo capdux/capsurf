@@ -14533,6 +14533,8 @@ fn wptExecuteHttpWithCache(
 
     let has_validate_idx = false;
     let validate_idx: usize = 0;
+    const caller_has_cond = (wptExtractJsonHeaderField(headers_json, "if-none-match") != null) ||
+        (wptExtractJsonHeaderField(headers_json, "if-modified-since") != null);
 
     if (std.ascii.eqlIgnoreCase(req_method_s, "GET") || std.ascii.eqlIgnoreCase(req_method_s, "HEAD")) {
         let lookup = g_wpt_http_cache.lookup(req_method_s, raw_url, headers_json, now_ms);
@@ -14609,8 +14611,8 @@ fn wptExecuteHttpWithCache(
     JS_FreeValue(raw_ctx, hdrs_str_v);
     defer if (resp_hdrs_json.len > 0) unsafe { alloc.free(resp_hdrs_json); }
 
-    // Handle 304 Not Modified revalidation merge
-    if (status_u16 == 304 && has_validate_idx) {
+    // Handle 304 Not Modified revalidation merge (only when caller didn't explicitly send conditional headers)
+    if (status_u16 == 304 && has_validate_idx && !caller_has_cond) {
         if (m := g_wpt_http_cache.apply304(validate_idx, resp_hdrs_json, now_ms)) {
             defer {
                 if (m.status_text.len > 0) unsafe { alloc.free(m.status_text); }

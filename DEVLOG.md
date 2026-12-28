@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3244–3245 (2026-12-28) — **🏆 `resource-timing/initiator-type/workers.html` `2/2 PASS`！`wpt-tier1` 突破 `96.0%`**
+- `window_hit_pointer_impl.cp`：`whpWorkerFallbackFetch` 记录 classic/module worker RT（含 `!got_src` 404 分支），`workers.html` `0/2 -> 2/2 PASS`！
+- `wpt_native_runner.cp`：`wptExecuteHttpWithCache` 跳过显式条件请求的 304→200 合并（`connection-reuse.html` 已正确返回 `304 SUPERCOOL`）。
+- **`wpt-tier1` `1,862 / 1,939 (96.03%)`** | 子测试 **`8,908 / 9,159 (97.26%)`** | 剩 **77** 文件（含 4 过期路径 = **73** 真实文件）！
+
 ### Phase 3243 (2026-12-28) — **🏆 +3 PASS！`wpt-tier1` 破 `1,860` (`1,861 / 1,939 = 95.98%`)**
 - `web_apis_misc_impl.cp` + `history_location_impl.cp`：`hlHistoryGoDelta` 接入 `__capsurf_nav_traverse_joint_delta`，消费 `__capsurf_joint_history`（`cross-document-away-and-back?method={navigate,updateCurrentEntry}` 双双 `1/1 PASS`，另收割 `navigate-window-open-self` `1/1 PASS`）。
 - **`wpt-tier1` `1,861 / 1,939 (95.98%)`** | 子测试 **`8,905 / 9,159 (97.23%)`** | 剩 **78** 文件（含 4 过期路径 = **74** 真实文件）！
