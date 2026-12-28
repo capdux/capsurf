@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3311 (2026-12-28) — **🎉🎉 `wpt-tier1` 子测试突破 `99.0%`！`custom-elements/upgrading/upgrading-enqueue-reactions.html` `0/5 -> 5/5 PASS`！**
+- `src/js/impl/html_image_iframe_impl.cp`：`iiApplyLoadedIframeHtml` 创建 `newDoc` 并补齐 `body` 后同步 `newDoc._children = [newDoc.documentElement]`（与 `iiCreateIframePlaceholderDoc` 对齐），确保 `srcdoc` iframe 的 `document.childNodes` 非空。
+- `src/js/impl/html_element_impl.cp`：`upgradeMatchingInShadowTreeDepth` 对 `nt == 9` 且 `kids.length == 0` 增加 `documentElement` 兜底遍历；`reportUpgradeError` 支持按 `ctor` 所属 realm 派发（`P3310` 基础）。
+- `src/js/impl/index_doc_ext_impl.cp`：`has_is_opt` 升级前绑定 realm 原型并保存 `orig_proto`，`_customElementState === "failed"` 时恢复（`P3310` 基础）。
+- **🏆 `custom-elements/upgrading/upgrading-enqueue-reactions.html`**：`0/5 -> 5/5 PASS`（**+5**）。
+- 烟测全绿：`custom-elements/upgrading.html` (`28/28`)、`Document-importNode.html` (`2/2`)。
+- 回退记录：尝试移除 `html_image_iframe_impl.cp:10367` 的 `setTimeout(..., 0)` 虽使 `client-url-creation-url` `0/10 -> 1/10`，但回归 `resource-timing-cross-origin` `2/2 -> 0/2`，已即时回退。
+- `test/stats.db`：**`wpt-tier1` `1,891 / 1,939 (97.52%)`** | 子测试 **`9,068 / 9,156` (+5, `99.04%`!!)** | 剩 **48** 文件（含 4 过期路径 = **44** 真实文件）！
+
 ### Phase 3308–3309 (2026-12-28) — **🏆 `resource-timing-cross-origin.https.html` `1/2 -> 2/2 PASS`！`wpt-tier1` 达 `1,890 / 1,939 (97.47%)` / 子测试 `98.98%`！**
 - `src/js/impl/html_image_iframe_impl.cp`：`qjs_ii_trigger_image_load` 与 `img_fetch_js` 判断 `<img>` 是否受 SW 控制时补查 `navigator.serviceWorker.controller._sw_worker_id > 0`，并优先使用 `ownerDocument.URL`（而非图片 URL）调用 `__capsurf_sw_find_controller_for_url`，彻底根除 `cors` 用例污染全局图片缓存导致 `no-cors` 误命中跳过 SW 拦截与 ResourceTiming 记录。
 - `src/eval/wpt_native_runner.cp`：`wptRecordParserResourceTimings` 改为 `head` 优先两遍扫描，`wptRecordParserBlockingLinkUrls` 记录非 `print` 的 `<head><style>` 原文，`wptScanCssSubresources` 跳过重复 `recordResourceTimingWithBlocking`；`render-blocking-status-link.html` 通过 `stylesheet-inline-imported` 与 `stylesheet-imported` 并推进至 `stylesheet-head-blocking-render-dynamic-innerHTML`。

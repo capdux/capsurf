@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3311 (2026-12-28) — **🎉🎉 `wpt-tier1` 子测试破 `99.0%` (`99.04%`)！`upgrading-enqueue-reactions` `5/5 PASS`！**
+- `html_image_iframe_impl.cp`：`iiApplyLoadedIframeHtml` 同步 `newDoc._children = [newDoc.documentElement]`；`html_element_impl.cp`：`upgradeMatchingInShadowTreeDepth` 增加 `nt == 9` `documentElement` 兜底 -> `upgrading-enqueue-reactions.html` `5/5 PASS`！
+- `html_image_iframe_impl.cp:10367` 移除 `setTimeout` 回归 `resource-timing-cross-origin`，已回退。
+- **`wpt-tier1` `1,891 / 1,939 (97.52%)`** | 子测试 **`9,068 / 9,156 (99.04%)`** | 剩 **44** 真实文件！
+
 ### Phase 3308–3309 (2026-12-28) — **🏆 `resource-timing-cross-origin.https.html` `2/2 PASS`！`wpt-tier1` `97.47%` / 子测 `98.98%`！**
 - `html_image_iframe_impl.cp`：SW 控制下 `<img>` 缓存读写判定补查 `navigator.serviceWorker.controller._sw_worker_id` 且以 `ownerDocument.URL` 为准 -> `resource-timing-cross-origin.https.html` `2/2 PASS`！
 - `wpt_native_runner.cp`：解析期 RT 两遍 `head` 优先 + `<style>` 登记 + `wptScanCssSubresources` 去重 -> `render-blocking-status-link.html` 推进至 `stylesheet-head-blocking-render-dynamic-innerHTML`。

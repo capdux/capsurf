@@ -1741,18 +1741,46 @@ fn heWrapNodeList(ctx: *JSContext, arr: JSValue): JSValue {
 // Custom Element Upgrade & Lifecycle Helpers
 // ============================================================================
 
-fn reportUpgradeError(ctx: *JSContext, err_val: JSValue, tag_name: []const u8) {
+fn reportUpgradeError(ctx: *JSContext, ctor: JSValue, err_val: JSValue, tag_name: []const u8) {
     * = tag_name;
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
-    const report_fn = unsafe { JS_GetPropertyStr(ctx, g, "reportError") };
+    let target_win = jsNull();
+    if (isObjectOrFunction(ctor)) {
+        const direct_realm = unsafe { JS_GetPropertyStr(ctx, ctor, "__capsurf_realm") };
+        if (!jsIsException(direct_realm) && isObjectOrFunction(direct_realm)) {
+            target_win = direct_realm;
+        } else {
+            if (jsIsException(direct_realm)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, direct_realm);
+            const wpt_realm = unsafe { JS_GetPropertyStr(ctx, ctor, "__capsurfWptRealmWin") };
+            if (!jsIsException(wpt_realm) && isObjectOrFunction(wpt_realm)) {
+                target_win = wpt_realm;
+            } else {
+                if (jsIsException(wpt_realm)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, wpt_realm);
+                const getter = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_getCallbackRealm") };
+                if (!jsIsException(getter) && JS_IsFunction(ctx, getter)) {
+                    let gargs: [1]JSValue = [ctor];
+                    const rwin = unsafe { JS_Call(ctx, getter, g, 1, @ptrCast(&gargs[0])) };
+                    if (!jsIsException(rwin) && isObjectOrFunction(rwin)) {
+                        target_win = rwin;
+                    } else {
+                        if (jsIsException(rwin)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, rwin);
+                    }
+                }
+                if (jsIsException(getter)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, getter);
+            }
+        }
+    }
+    defer JS_FreeValue(ctx, target_win);
+    const rep_target = if (isObjectOrFunction(target_win)) target_win else g;
+    const report_fn = unsafe { JS_GetPropertyStr(ctx, rep_target, "reportError") };
     defer JS_FreeValue(ctx, report_fn);
     if (JS_IsFunction(ctx, report_fn)) {
-        const res = jsCall1(ctx, report_fn, g, err_val);
-        JS_FreeValue(ctx, res);
+        const res = jsCall1(ctx, report_fn, rep_target, err_val);
+        if (jsIsException(res)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, res);
         return;
     }
-    const win = unsafe { JS_GetPropertyStr(ctx, g, "window") };
+    const win = if (isObjectOrFunction(target_win)) JS_DupValue(ctx, target_win) else unsafe { JS_GetPropertyStr(ctx, g, "window") };
     defer JS_FreeValue(ctx, win);
     if (isObjectOrFunction(win)) {
         const onerror = unsafe { JS_GetPropertyStr(ctx, win, "onerror") };
@@ -1766,7 +1794,7 @@ fn reportUpgradeError(ctx: *JSContext, err_val: JSValue, tag_name: []const u8) {
             defer JS_FreeValue(ctx, empty_str);
             let args: [5]JSValue = [msg_str, empty_str, jsInt(0), jsInt(0), err_val];
             const res = JS_Call(ctx, onerror, win, 5, unsafe { @ptrCast(&args[0]) });
-            JS_FreeValue(ctx, res);
+            if (jsIsException(res)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, res);
             return;
         }
     }
@@ -1905,7 +1933,7 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
                     unsafe { * = JS_SetPropertyStr(ctx, element, "_customElementState", jsNewString(ctx, "failed")); }
                     * = webidlThrowDOMException(ctx, "Cannot upgrade element with an existing shadow root when shadow is disabled.", "NotSupportedError");
                     const exc_sr = JS_GetException(ctx);
-                    reportUpgradeError(ctx, exc_sr, tag_name_buf);
+                    reportUpgradeError(ctx, ctor, exc_sr, tag_name_buf);
                     JS_FreeValue(ctx, exc_sr);
                     return;
                 }
@@ -2064,7 +2092,7 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
         unsafe { * = JS_SetPropertyStr(ctx, element, "_customElementState", jsNewString(ctx, "failed")); }
         // Upgrading an existing element preserves its current prototype on failure
         // (matching HTML spec / moli FailedExistingConstructionPrototype::PreserveCurrent).
-        reportUpgradeError(ctx, exc, tag_name_buf);
+        reportUpgradeError(ctx, ctor, exc, tag_name_buf);
         JS_FreeValue(ctx, exc);
     } else if (!jsIsUndefined(ctor_res) && !jsSameObj(ctor_res, element)) {
         let local_mismatch = false;
@@ -2085,7 +2113,7 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
             * = webidlThrowTypeError(ctx, "Custom element constructor returned a different object");
         }
         const ret_err = JS_GetException(ctx);
-        reportUpgradeError(ctx, ret_err, tag_name_buf);
+        reportUpgradeError(ctx, ctor, ret_err, tag_name_buf);
         JS_FreeValue(ctx, ret_err);
     } else {
         JS_FreeValue(ctx, ctor_res);
@@ -2147,7 +2175,7 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
             unsafe { * = JS_SetPropertyStr(ctx, element, "_customElementState", jsNewString(ctx, "failed")); }
             * = webidlThrowDOMException(ctx, inv_err_msg, "NotSupportedError");
             const dom_exc = JS_GetException(ctx);
-            reportUpgradeError(ctx, dom_exc, tag_name_buf);
+            reportUpgradeError(ctx, ctor, dom_exc, tag_name_buf);
             JS_FreeValue(ctx, dom_exc);
         }
     }
@@ -2840,6 +2868,13 @@ fn upgradeMatchingInShadowTreeDepth(
             upgradeMatchingInShadowTreeDepth(ctx, registry_val, child, tag_name, has_extends, extends_tag, ctor, up_opts, depth, recurse_iframes);
             JS_FreeValue(ctx, child);
         }
+        if (k_len == 0 && nt == 9) {
+            const doc_el = unsafe { JS_GetPropertyStr(ctx, node, "documentElement") };
+            if (isObjectOrFunction(doc_el)) {
+                upgradeMatchingInShadowTreeDepth(ctx, registry_val, doc_el, tag_name, has_extends, extends_tag, ctor, up_opts, depth, recurse_iframes);
+            }
+            JS_FreeValue(ctx, doc_el);
+        }
     }
     JS_FreeValue(ctx, kids);
 }
@@ -3127,6 +3162,25 @@ fn upgradeMatchingInShadowTree(
         } else {
             is_scoped_reg = JS_ToBool(ctx, sc_flag) > 0;
             JS_FreeValue(ctx, sc_flag);
+        }
+        if (!is_scoped_reg) {
+            const dv_cer = unsafe { JS_GetPropertyStr(ctx, doc, "defaultView") };
+            if (jsIsException(dv_cer)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else {
+                if (isObjectOrFunction(dv_cer)) {
+                    const live_doc = unsafe { JS_GetPropertyStr(ctx, dv_cer, "document") };
+                    if (jsIsException(live_doc)) {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    } else if (isObjectOrFunction(live_doc) && unsafe { live_doc.u.uint64 != doc.u.uint64 }) {
+                        JS_FreeValue(ctx, doc);
+                        doc = live_doc;
+                    } else {
+                        JS_FreeValue(ctx, live_doc);
+                    }
+                }
+                JS_FreeValue(ctx, dv_cer);
+            }
         }
         const up_opts = JS_NewObject(ctx);
         unsafe {

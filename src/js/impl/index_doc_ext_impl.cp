@@ -1419,12 +1419,28 @@ fn deExtractOptCustomElementRegistry(ctx: *JSContext, global: JSValue, opts_arg:
                                     deWeakSetAdd(ctx, up_set, el);
                                     const up_ce = deGetGlobalOrFallback(ctx, global, "upgradeCustomElement");
                                     if (JS_IsFunction(ctx, up_ce)) {
+                                        webidlBindReceiverRealmProto(ctx, el, this_val, "Element");
+                                        const orig_proto = JS_GetPrototype(ctx, el);
+                                        defer JS_FreeValue(ctx, orig_proto);
                                         const opts = JS_NewObject(ctx);
                                         * = JS_SetPropertyStr(ctx, opts, "tagName", JS_GetPropertyStr(ctx, ed, "name"));
                                         * = JS_SetPropertyStr(ctx, opts, "is", JS_DupValue(ctx, is_opt_val));
                                         let uargs: [3]JSValue = [el, ctor, opts];
                                         JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, up_ce, jsUndefined(), 3, &uargs)));
                                         JS_FreeValue(ctx, opts);
+                                        const st_v = JS_GetPropertyStr(ctx, el, "_customElementState");
+                                        if (st_v.tag == JS_TAG_STRING) {
+                                            let slen: usize = 0;
+                                            const scs = JS_ToCStringLen2(ctx, &slen, st_v, 0);
+                                            if (scs != null) {
+                                                const failed = std.mem.eql(u8, unsafe { scs.?[0..slen] }, "failed");
+                                                JS_FreeCString(ctx, scs);
+                                                if (failed && deIsObj(orig_proto)) {
+                                                    * = JS_SetPrototype(ctx, el, orig_proto);
+                                                }
+                                            }
+                                        }
+                                        JS_FreeValue(ctx, st_v);
                                     } else {
                                         if (deIsObj(cproto)) {
                                             * = JS_SetPrototype(ctx, el, cproto);

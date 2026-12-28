@@ -8188,6 +8188,13 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\            try { newDoc.documentElement.appendChild(newDoc.createElement("body")); } catch (_eBody) {}
             \\          }
             \\        }
+            \\        if (newDoc.documentElement) {
+            \\          if (!Array.isArray(newDoc._children) || newDoc._children.length === 0) {
+            \\            newDoc._children = [newDoc.documentElement];
+            \\          }
+            \\          if (!newDoc.documentElement.ownerDocument) newDoc.documentElement.ownerDocument = newDoc;
+            \\          if (!newDoc.documentElement._parentNode) newDoc.documentElement._parentNode = newDoc;
+            \\        }
             \\        if (parseType === "text/html" && newDoc.documentElement) {
             \\          var _ceStack = [{ el: newDoc.documentElement, inheritedNull: false }];
             \\          var _ceVisited = (typeof Set !== "undefined") ? new Set() : null;
