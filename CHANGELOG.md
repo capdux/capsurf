@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3259 (2026-12-28) — 🏆 **`cache-put.https.any.html` `14/27 -> 27/27 PASS`！`service-workers` 子测试突破 `85%` (`85.04%`)！**
+- `src/eval/wpt_native_runner.cp`：`vary.py` mock 移除多余 `content-type: text/plain`（避免跨源 `no-cors` 被 ORB 拦截）。
+- `src/js/impl/wtg/wtg_cache_popup.cp`：`wtgCacheBuildResponseValue` 对无 `content-type` 且空 body 响应传 `null`（修复 HTTP 500 空响应多出 `content-type: text/plain;charset=UTF-8`）。
+- **`service-workers/cache-storage/cache-put.https.any.html`**：`25/27 -> 27/27 PASS`！（自 `14/27` 累计 **+13 子测试**全绿通关！）
+- **`service-workers/cache-storage/cache-match.https.any.html`**：`23/25 -> 24/25`（+1，仅余 `ignoreVary` 最后 1 项！）
+- 烟测全绿：`cache-api-nested-worker` (`1/1`)、`static-router-cross-origin-navigation` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,865 / 1,939 (96.18%)`** | 子测试 **`8,932 / 9,159` (+3, `97.52%`)** | **`service-workers` `163 / 196 (682/802 = 85.04%!)`** | 剩 **74** 文件（含 4 过期路径 = **70** 真实文件）！
+
 ### Phase 3258 (2026-12-28) — **`cache-put.https.any.html` `23/27 -> 25/27` (+2 子测试，`cache-storage` 累计 +16！)**
 - `src/eval/wpt_native_runner.cp`：新增 `/service-workers/cache-storage/resources/fetch-status.py` 与 `vary.py` mock。
 - `src/cdp/session_hooks.cp` + `src/js/impl/wtg/wtg_cache_popup.cp`：新增 `cacheStripFragment`（`put`/`match`/`delete` 匹配剥离 `#fragment`，`put` 存储与 `keys` 返回保留原始 `#fragment`）；`CacheStorageEntry` 新增 `seq: u64` 保证 `cache.keys()` 按插入顺序返回。

@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3259 (2026-12-28) — **🏆 `cache-put.https.any.html` `27/27 PASS`！SW 子测试破 `85%`**
+- `wpt_native_runner.cp`：`vary.py` 移除多余 `content-type: text/plain`；`wtg_cache_popup.cp`：无 `content-type` 空 body 传 `null`。
+- **`cache-put.https.any.html` `27/27 PASS`！** **`cache-match.https.any.html` `24/25`！**
+- **`wpt-tier1` `1,865 / 1,939 (96.18%)`** | 子测试 **`8,932 / 9,159 (97.52%)`** | 剩 **74** 文件（**70** 真实文件）！
+
 ### Phase 3258 (2026-12-28) — **`cache-put.https.any.html` `23/27 -> 25/27` (+2)**
 - `wpt_native_runner.cp`：补 `fetch-status.py`/`vary.py` mock；`session_hooks.cp` + `wtg_cache_popup.cp`：`cacheStripFragment` 匹配去 fragment 但保留存储 URL，`seq: u64` 排序 `cache.keys()`。
 - **`wpt-tier1` `1,864 / 1,939 (96.13%)`** | 子测试 **`8,929 / 9,159 (97.49%)`** | **`service-workers` `679/802 (84.66%)`**。

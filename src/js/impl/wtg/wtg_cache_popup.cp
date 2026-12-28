@@ -316,19 +316,36 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
         }
         break :blk true;
     });
-    const ctor_body = if (is_null_body || is_redir_empty) jsNull() else if (has_decoded_body) decoded_body else p_body;
-    let p_st_text = unsafe { JS_GetPropertyStr(ctx, parsed, "statusText") };
-    if (p_st_text.tag != JS_TAG_STRING) {
-        JS_FreeValue(ctx, p_st_text);
-        p_st_text = jsNewString(ctx, "");
-    }
-    defer JS_FreeValue(ctx, p_st_text);
     let p_headers = unsafe { JS_GetPropertyStr(ctx, parsed, "headers") };
     if (!jsToBool(ctx, p_headers)) {
         JS_FreeValue(ctx, p_headers);
         p_headers = JS_NewObject(ctx);
     }
     defer JS_FreeValue(ctx, p_headers);
+    const has_ct_hdr = blk: {
+        const ct_v = unsafe { JS_GetPropertyStr(ctx, p_headers, "content-type") };
+        const ok = (ct_v.tag == JS_TAG_STRING);
+        JS_FreeValue(ctx, ct_v);
+        break :blk ok;
+    };
+    const is_empty_no_ct = (!has_decoded_body && !has_ct_hdr && blk: {
+        if (p_body.tag == JS_TAG_STRING) {
+            let blen: usize = 0;
+            const bptr = JS_ToCStringLen2(ctx, &blen, p_body, 0);
+            if (bptr != null) {
+                JS_FreeCString(ctx, bptr);
+                break :blk blen == 0;
+            }
+        }
+        break :blk true;
+    });
+    const ctor_body = if (is_null_body || is_redir_empty || is_empty_no_ct) jsNull() else if (has_decoded_body) decoded_body else p_body;
+    let p_st_text = unsafe { JS_GetPropertyStr(ctx, parsed, "statusText") };
+    if (p_st_text.tag != JS_TAG_STRING) {
+        JS_FreeValue(ctx, p_st_text);
+        p_st_text = jsNewString(ctx, "");
+    }
+    defer JS_FreeValue(ctx, p_st_text);
     const p_redirected = unsafe { JS_GetPropertyStr(ctx, parsed, "redirected") };
     defer JS_FreeValue(ctx, p_redirected);
     const p_url = unsafe { JS_GetPropertyStr(ctx, parsed, "url") };

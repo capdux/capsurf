@@ -14518,7 +14518,6 @@ fn wptDispatchRawHttpRequest(
         if (vary_opt != null && vary_opt.?.len > 0) {
             wptAppendJsonHdr(alloc, &v_hdr, "vary", vary_opt.?);
         }
-        wptAppendJsonHdr(alloc, &v_hdr, "content-type", "text/plain");
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, v_hdr.items, "vary response");
     }
     if (rel.len == 0 || wptEndsWithIgnoreCase(rel, ".py")) return jsNull();
