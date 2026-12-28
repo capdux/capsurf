@@ -1834,6 +1834,103 @@ fn ndcScriptTextSink(ctx: *JSContext, node: JSValue): []const u8 {
                     JS_FreeValue(ctx, g_init);
                 }
             }
+            if (is_modulepreload && !is_err && timing_url.len > 0) {
+                const g_mp = JS_GetGlobalObject(ctx);
+                let owner_win_mp = JS_DupValue(ctx, g_mp);
+                const od_mp = JS_GetPropertyStr(ctx, node, "ownerDocument");
+                if (od_mp.tag == JS_TAG_OBJECT) {
+                    const dv_mp = JS_GetPropertyStr(ctx, od_mp, "defaultView");
+                    if (dv_mp.tag == JS_TAG_OBJECT) {
+                        JS_FreeValue(ctx, owner_win_mp);
+                        owner_win_mp = dv_mp;
+                    } else {
+                        JS_FreeValue(ctx, dv_mp);
+                    }
+                }
+                JS_FreeValue(ctx, od_mp);
+                let sw_wid_mp: i32 = 0;
+                const wid_v_mp = JS_GetPropertyStr(ctx, owner_win_mp, "__capsurf_sw_controller_wid");
+                if (jsIsException(wid_v_mp)) clearExc(ctx) else {
+                    * = JS_ToInt32(ctx, &sw_wid_mp, wid_v_mp);
+                    JS_FreeValue(ctx, wid_v_mp);
+                }
+                if (sw_wid_mp <= 0) {
+                    const nav_mp = JS_GetPropertyStr(ctx, owner_win_mp, "navigator");
+                    if (nav_mp.tag == JS_TAG_OBJECT) {
+                        const sw_mp = JS_GetPropertyStr(ctx, nav_mp, "serviceWorker");
+                        if (sw_mp.tag == JS_TAG_OBJECT) {
+                            const ctrl_mp = JS_GetPropertyStr(ctx, sw_mp, "controller");
+                            if (ctrl_mp.tag == JS_TAG_OBJECT) {
+                                const cwid_mp = JS_GetPropertyStr(ctx, ctrl_mp, "_sw_worker_id");
+                                if (jsIsException(cwid_mp)) clearExc(ctx) else {
+                                    * = JS_ToInt32(ctx, &sw_wid_mp, cwid_mp);
+                                    JS_FreeValue(ctx, cwid_mp);
+                                }
+                            }
+                            JS_FreeValue(ctx, ctrl_mp);
+                        }
+                        JS_FreeValue(ctx, sw_mp);
+                    }
+                    JS_FreeValue(ctx, nav_mp);
+                }
+                if (sw_wid_mp > 0) {
+                    let fetch_mp = JS_GetPropertyStr(ctx, owner_win_mp, "fetch");
+                    if (!JS_IsFunction(ctx, fetch_mp)) {
+                        JS_FreeValue(ctx, fetch_mp);
+                        fetch_mp = JS_GetPropertyStr(ctx, g_mp, "fetch");
+                    }
+                    if (JS_IsFunction(ctx, fetch_mp)) {
+                        let creds_s: []const u8 = "same-origin";
+                        const co_v_mp = JS_GetPropertyStr(ctx, node, "crossOrigin");
+                        if (jsIsException(co_v_mp)) clearExc(ctx) else {
+                            if (co_s_mp := jsValToAllocSlice(ctx, co_v_mp, alloc)) {
+                                if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, co_s_mp, " \t\r\n"), "use-credentials")) {
+                                    creds_s = "include";
+                                }
+                                unsafe { alloc.free(co_s_mp); }
+                            }
+                            JS_FreeValue(ctx, co_v_mp);
+                        }
+                        const opts_mp = JS_NewObject(ctx);
+                        * = JS_SetPropertyStr(ctx, opts_mp, "mode", jsNewString(ctx, "cors"));
+                        * = JS_SetPropertyStr(ctx, opts_mp, "credentials", jsNewString(ctx, creds_s));
+                        * = JS_SetPropertyStr(ctx, opts_mp, "_resourceType", jsNewString(ctx, "script"));
+                        let integ_mp = JS_GetPropertyStr(ctx, node, "integrity");
+                        let has_integ_mp = ndcIsNonEmptyString(ctx, integ_mp);
+                        if (!has_integ_mp) {
+                            JS_FreeValue(ctx, integ_mp);
+                            integ_mp = jsUndefined();
+                            const imap_mp = JS_GetPropertyStr(ctx, g_mp, "__capsurf_importmap_integrity");
+                            if (imap_mp.tag == JS_TAG_OBJECT) {
+                                if (tkey_z := ndcDupeZ(alloc, timing_url)) {
+                                    defer unsafe { alloc.free(tkey_z); }
+                                    const iv_mp = JS_GetPropertyStr(ctx, imap_mp, tkey_z.ptr);
+                                    if (ndcIsNonEmptyString(ctx, iv_mp)) {
+                                        integ_mp = iv_mp;
+                                        has_integ_mp = true;
+                                    } else {
+                                        JS_FreeValue(ctx, iv_mp);
+                                    }
+                                }
+                            }
+                            JS_FreeValue(ctx, imap_mp);
+                        }
+                        if (has_integ_mp) {
+                            * = JS_SetPropertyStr(ctx, opts_mp, "integrity", JS_DupValue(ctx, integ_mp));
+                        }
+                        JS_FreeValue(ctx, integ_mp);
+                        const url_js_mp = jsNewString(ctx, timing_url);
+                        let fargs_mp: [2]JSValue = [url_js_mp, opts_mp];
+                        const fp_mp = unsafe { JS_Call(ctx, fetch_mp, owner_win_mp, 2, @ptrCast(&fargs_mp[0])) };
+                        JS_FreeValue(ctx, opts_mp);
+                        JS_FreeValue(ctx, url_js_mp);
+                        if (jsIsException(fp_mp)) clearExc(ctx) else JS_FreeValue(ctx, fp_mp);
+                    }
+                    JS_FreeValue(ctx, fetch_mp);
+                }
+                JS_FreeValue(ctx, owner_win_mp);
+                JS_FreeValue(ctx, g_mp);
+            }
             let path_part = href_s;
             if (qi := std.mem.indexOfAny(u8, path_part, "?#")) path_part = path_part[0..qi];
             if (std.mem.endsWith(u8, path_part, ".asis")) {

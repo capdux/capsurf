@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3170 (2026-12-28) — **SW `<link rel="modulepreload">` 触发 `FetchEvent` + `importmap.integrity`！（`fetch-request-resources` `31/32`）**
+- `src/js/impl/node_dom_core_impl.cp`：`qjs_ndc_link_load_cb` 在 `is_modulepreload && !is_err` 且窗口受 SW 控制时，读取 `integrity`（回退 `__capsurf_importmap_integrity[timing_url]`）并发起 `fetch(timing_url, { mode: 'cors', credentials, _resourceType: 'script', integrity })`。
+- **`service-workers/service-worker/fetch-request-resources.https.html`**：`30/31 -> 31/32`（`modulepreload_integrity_test` 全绿！）。
+- `test/stats.db`：`wpt-tier1` **`1,801 / 1,937 (92.98%)`** | 子测试 **`8,640 / 9,134` (+1, 94.59%)** | `service-workers` **139/193 (72.02%, 566/748 = 75.67%)**。
+
 ### Phase 3169 (2026-12-28) — 🏆 **1 行修复！`resource-timing/image-sequence-of-events.html` `3/3 PASS`！`wpt-tier1` 达 `1,801/1,937 (92.98%)`！**
 - `src/eval/wpt_native_runner.cp`：`wptDispatchParserImgLoadEvents` 跳过已启动异步加载的动态 `<img>`（`_imgLoadStarted || _imgLoadSeq > 0`），避免在真实 `fetch` 与 `ResourceTiming` 入库前抢先触发 `load`。
 - **`resource-timing/image-sequence-of-events.html`**：`0/3 -> 3/3 PASS`（171ms）！

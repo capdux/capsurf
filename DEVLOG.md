@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3170 (2026-12-28) — **SW `<link rel="modulepreload">` 接入 `FetchEvent` + `importmap.integrity`（`fetch-request-resources` `31/32`）**
+- `node_dom_core_impl.cp` `qjs_ndc_link_load_cb` 在 SW 控制窗口下为 `modulepreload` 发起带 `mode: 'cors'` / `credentials` / `integrity` 的 `fetch`，`modulepreload_integrity_test` 转绿（`30/31 -> 31/32`）。
+
 ### Phase 3169 (2026-12-28) — **🏆 1 行修复：`resource-timing/image-sequence-of-events.html` `3/3 PASS`（RT `71/77 = 92.21%`）**
 - `wpt_native_runner.cp` `wptDispatchParserImgLoadEvents` 排除已启动异步加载的动态 `<img>`，一次收官 `image-sequence-of-events.html`（3/3）。
 - **`wpt-tier1` `1,801 / 1,937 (92.98%)`**（距 `93.0%` 仅差 `1` 文件！）| 子测试 **`8,639 / 9,133 (94.59%)`**。
