@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3231 (2026-12-28) — 🏆 **`navigation-api` 联合遍历双杀！`1,849 / 1,939 (95.36%)`！**
+- `src/js/impl/web_apis_misc_impl.cp`：新增 `navRunJointOtherTraverse`，`qjs_nav_traverse_task_cb` Pass 2 按去重最终索引向其他受影响帧派发完整 `navPerformNavigationWithCaps`；iframe 发起且涉及 top 帧时先跑 top 帧，取消则中止并拒绝 `AbortError`。
+- **`navigation-api/navigate-event/navigation-traverseTo-in-iframe-same-document-preventDefault.html`**：`0/1 -> 1/1 PASS`！
+- **`navigation-api/navigation-methods/back-forward-multiple-frames.html`**：`0/1 -> 1/1 PASS`！
+- `navigation-traverseTo-navigates-top-and-same-doc-child-and-cross-doc-child.html`：解除挂起（`promise did not settle -> assert_true`）。
+- 烟测零回归：`dispose-for-navigation-in-child` (`1/1`)、`sandboxing-back-parent` (`1/1`)、`sandboxing-back-sibling` (`1/1`)。
+- `test/stats.db`：`wpt-tier1` **`1,849 / 1,939 (95.36%)`** | 子测试 **`8,870 / 9,138` (+2, `97.07%`)** | **`navigation-api` `427 / 443 (96.39%, 486/493 = 98.58%!)`**！
+
 ### Phase 3230 (2026-12-28) — **嵌套 `new Worker(url)` 贯通！`claim-worker-fetch.https.html` `1/6 -> 2/6` (+1)**
 - `src/cdp/session_hooks.cp`：`findCreatorCtxForWorker` 向上回溯至 root `main_ctx`、新增 `findCreatorCtxByWorkerId` 将嵌套 worker 上游事件路由至直接创建者；worker 全局注册 `__capsurf_worker_spawn`/`post`/`terminate` 并实现 `WORKER_BOOTSTRAP_JS` 嵌套 `g.Worker`（支持 `http(s):` 与 `blob:`）。
 - `src/eval/wpt_native_runner.cp`：`wptStripWptOriginPrefix` -> `wptStripAnyWptOriginPrefix` 覆盖 `not-web-platform.test` 跨源主机名。

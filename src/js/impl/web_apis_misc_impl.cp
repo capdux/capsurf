@@ -9007,6 +9007,67 @@ fn navMakeResult(ctx: *JSContext): JSValue {
     return navPerformNavigation(ctx, this_val, "reload", cur_url, cur_idx, cur_key, cur_id, state_val, has_state, info_val, false);
 }
 
+fn navRunJointOtherTraverse(ctx: *JSContext, sn: JSValue, new_other_idx: i32): bool {
+    const oents = navEnsureEntries(ctx, sn);
+    if (jsIsException(oents)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    defer JS_FreeValue(ctx, oents);
+    const olen: i32 = @intCast(navGetArrayLen(ctx, oents));
+    if (olen <= 0) return false;
+    let clamped = new_other_idx;
+    if (clamped < 0) clamped = 0;
+    if (clamped >= olen) clamped = olen - 1;
+    const cur_o_idx = navGetCurrentIndex(ctx, sn);
+    if (clamped == cur_o_idx) return true;
+
+    const cur_e = unsafe { JS_GetPropertyUint32(ctx, oents, @as(u32, @intCast(if (cur_o_idx >= 0 && cur_o_idx < olen) cur_o_idx else 0))) };
+    const tgt_e = unsafe { JS_GetPropertyUint32(ctx, oents, @as(u32, @intCast(clamped))) };
+    defer JS_FreeValue(ctx, cur_e);
+    defer JS_FreeValue(ctx, tgt_e);
+    if (tgt_e.tag != JS_TAG_OBJECT || jsIsNull(tgt_e)) return false;
+
+    const cur_url = if (cur_e.tag == JS_TAG_OBJECT && !jsIsNull(cur_e)) unsafe { JS_GetPropertyStr(ctx, cur_e, "__nhe_url") } else jsNewString(ctx, "");
+    const t_url = unsafe { JS_GetPropertyStr(ctx, tgt_e, "__nhe_url") };
+    const t_key = unsafe { JS_GetPropertyStr(ctx, tgt_e, "__nhe_key") };
+    const t_id = unsafe { JS_GetPropertyStr(ctx, tgt_e, "__nhe_id") };
+    const t_state = unsafe { JS_GetPropertyStr(ctx, tgt_e, "__nhe_state") };
+    defer JS_FreeValue(ctx, cur_url);
+    defer JS_FreeValue(ctx, t_url);
+    defer JS_FreeValue(ctx, t_key);
+    defer JS_FreeValue(ctx, t_id);
+    defer JS_FreeValue(ctx, t_state);
+
+    const o_same_doc = navIsSameDocument(ctx, cur_url, t_url);
+    const rv = navPerformNavigationWithCaps(
+        ctx,
+        sn,
+        "traverse",
+        t_url,
+        clamped,
+        t_key,
+        t_id,
+        t_state,
+        false,
+        jsUndefined(),
+        o_same_doc,
+        false,
+        jsUndefined(),
+        jsUndefined(),
+        jsUndefined(),
+        jsUndefined(),
+        jsUndefined(),
+        jsUndefined(),
+    );
+    if (jsIsException(rv)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    JS_FreeValue(ctx, rv);
+    return navGetCurrentIndex(ctx, sn) == clamped;
+}
+
 @c fn qjs_nav_traverse_task_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val; * = argc; * = argv; * = magic;
     const task_obj = unsafe { func_data[0] };
@@ -9204,7 +9265,13 @@ fn navMakeResult(ctx: *JSContext): JSValue {
                         JS_FreeValue(ctx, st);
                     }
 
-                    // Pass 2: Sync other frames' __nav_index.
+                    // Pass 2: Collect deduplicated affected other frames (final index wins).
+                    const aff_navs = JS_NewArray(ctx);
+                    defer JS_FreeValue(ctx, aff_navs);
+                    let aff_idxs: [32]i32 = [0; 32];
+                    let aff_cnt: u32 = 0;
+                    let top_aff_pos: i32 = -1;
+
                     sj = if (going_back) cur_j else (cur_j + 1);
                     while (if (going_back) sj > target_j else sj <= target_j) : (sj += if (going_back) @as(i32, -1) else @as(i32, 1)) {
                         const st = unsafe { JS_GetPropertyUint32(ctx, jh, @intCast(sj)) };
@@ -9215,23 +9282,63 @@ fn navMakeResult(ctx: *JSContext): JSValue {
                                 const ov = if (going_back) unsafe { JS_GetPropertyStr(ctx, st, "prevNavIdx") } else unsafe { JS_GetPropertyStr(ctx, st, "navIdx") };
                                 if (!jsIsException(ov) && !jsIsUndefined(ov)) * = unsafe { JS_ToInt32(ctx, &new_other_idx, ov) };
                                 if (jsIsException(ov)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, ov);
-                                const oents = navEnsureEntries(ctx, sn);
-                                if (!jsIsException(oents)) {
-                                    const olen: i32 = @intCast(navGetArrayLen(ctx, oents));
-                                    if (new_other_idx < 0) new_other_idx = 0;
-                                    if (olen > 0 && new_other_idx >= olen) new_other_idx = olen - 1;
-                                    unsafe { * = JS_DefinePropertyValueStr(ctx, sn, "__nav_index", jsInt(new_other_idx), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
-                                    JS_FreeValue(ctx, oents);
-                                } else {
-                                    JS_FreeValue(ctx, JS_GetException(ctx));
+                                let found_pos: i32 = -1;
+                                let ai: u32 = 0;
+                                while (ai < aff_cnt) : (ai += 1) {
+                                    const an = unsafe { JS_GetPropertyUint32(ctx, aff_navs, ai) };
+                                    const eq = navObjEq(an, sn);
+                                    JS_FreeValue(ctx, an);
+                                    if (eq) {
+                                        found_pos = @intCast(ai);
+                                        break;
+                                    }
+                                }
+                                if (found_pos >= 0) {
+                                    aff_idxs[@as(usize, @intCast(found_pos))] = new_other_idx;
+                                } else if (aff_cnt < 32) {
+                                    const other_realm = navGetRealmGlobal(ctx, sn);
+                                    if (!navIsIframeRealm(ctx, other_realm)) top_aff_pos = @intCast(aff_cnt);
+                                    JS_FreeValue(ctx, other_realm);
+                                    * = unsafe { JS_SetPropertyUint32(ctx, aff_navs, aff_cnt, JS_DupValue(ctx, sn)) };
+                                    aff_idxs[aff_cnt] = new_other_idx;
+                                    aff_cnt += 1;
                                 }
                             }
                             JS_FreeValue(ctx, sn);
                         }
                         JS_FreeValue(ctx, st);
                     }
+
+                    // If initiator is an iframe and top is affected, run top FIRST so preventDefault() cancels the traversal.
+                    if (navIsIframeRealm(ctx, caller_realm_jh) && top_aff_pos >= 0) {
+                        const top_nav = unsafe { JS_GetPropertyUint32(ctx, aff_navs, @intCast(top_aff_pos)) };
+                        const top_ok = navRunJointOtherTraverse(ctx, top_nav, aff_idxs[@as(usize, @intCast(top_aff_pos))]);
+                        JS_FreeValue(ctx, top_nav);
+                        if (!top_ok) {
+                            JS_FreeValue(ctx, jh);
+                            const exc = navMakeDOMExceptionInRealm(ctx, caller_realm_jh, "Navigation was aborted.", "AbortError");
+                            let a1: [1]JSValue = [exc];
+                            const r1 = unsafe { JS_Call(ctx, rej_c, jsUndefined(), 1, @ptrCast(&a1[0])) };
+                            if (jsIsException(r1)) JS_FreeValue(ctx, JS_GetException(ctx));
+                            JS_FreeValue(ctx, r1);
+                            let a2: [1]JSValue = [exc];
+                            const r2 = unsafe { JS_Call(ctx, rej_f, jsUndefined(), 1, @ptrCast(&a2[0])) };
+                            if (jsIsException(r2)) JS_FreeValue(ctx, JS_GetException(ctx));
+                            JS_FreeValue(ctx, r2);
+                            JS_FreeValue(ctx, exc);
+                            return jsUndefined();
+                        }
+                    }
+
                     unsafe {
                         * = JS_DefinePropertyValueStr(ctx, top_g_jh, "__capsurf_joint_history_idx", jsInt(target_j), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                    }
+                    let ai2: u32 = 0;
+                    while (ai2 < aff_cnt) : (ai2 += 1) {
+                        if (navIsIframeRealm(ctx, caller_realm_jh) && top_aff_pos >= 0 && @as(i32, @intCast(ai2)) == top_aff_pos) continue;
+                        const o_nav = unsafe { JS_GetPropertyUint32(ctx, aff_navs, ai2) };
+                        * = navRunJointOtherTraverse(ctx, o_nav, aff_idxs[ai2]);
+                        JS_FreeValue(ctx, o_nav);
                     }
                 }
             }

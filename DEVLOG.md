@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3231 (2026-12-28) — **🏆 `navigation-api` 联合遍历双杀！`427/443 (96.39%)`！**
+- `web_apis_misc_impl.cp`：`navRunJointOtherTraverse` + top-first 取消语义，一次拿下 **`navigation-traverseTo-in-iframe-same-document-preventDefault` `1/1`** 与 **`back-forward-multiple-frames` `1/1`**（烟测三连全绿）。
+- **`wpt-tier1` `1,849 / 1,939 (95.36%)`** | 子测试 **`8,870 / 9,138 (97.07%)`** | 剩 **90** 文件（含 4 过期路径 = **86** 真实文件）！
+
 ### Phase 3230 (2026-12-28) — **嵌套 `new Worker` 贯通！`claim-worker-fetch` `1/6 -> 2/6` (+1)**
 - `session_hooks.cp`：打通 Dedicated Worker 嵌套 `new Worker` 创建、消息回传与 root `main_ctx` 路由；`wpt_native_runner.cp`：`wptStripAnyWptOriginPrefix` 覆盖 `not-web-platform.test`。
 - 烟测零回归：`fetch-event-within-sw` **`2/2`**、`worker-client-id` **`1/1`**、`resource-timing-fetch-variants` **`5/5`**。
