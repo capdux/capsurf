@@ -173,6 +173,7 @@ pub struct FetchAsyncState {
     is_sw_response: bool,
     start_mono_ns: u64,
     sw_wid: i32,
+    sw_host_ctx: (*JSContext)?,
     sw_ctrl_win: JSValue,
     sw_url: []u8,
     on_network_upload: JSValue,
@@ -2624,7 +2625,8 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                                         st.redirected = true;
                                         JS_FreeValue(ctx, body_v);
                                         JS_FreeValue(ctx, init_obj);
-                                        if (!fcTryDispatchSwFetch(ctx, state_val, st, st.sw_wid, st.sw_ctrl_win)) {
+                                        const sw_dispatch_ctx = st.sw_host_ctx ?? ctx;
+                                        if (!fcTryDispatchSwFetch(sw_dispatch_ctx, state_val, st, st.sw_wid, st.sw_ctrl_win)) {
                                             fcDriveFetchStep(ctx, state_val, st, alloc);
                                         }
                                         return jsUndefined();
@@ -2857,6 +2859,7 @@ fn fcTryDispatchSwFetch(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncStat
         JS_FreeValue(ctx, sw_fn);
         return false;
     }
+    st.sw_host_ctx = ctx;
     defer JS_FreeValue(ctx, sw_fn);
 
     const hdrs_obj = JS_NewObject(ctx);
@@ -3194,6 +3197,7 @@ fn fcExecuteHttpFetch(
         is_sw_response: false,
         start_mono_ns: perfMonotonicNs(),
         sw_wid: sw_wid,
+        sw_host_ctx: if (sw_wid > 0) ctx else null,
         sw_ctrl_win: JS_DupValue(ctx, ctrl_win),
         sw_url: if (sw_wid > 0) fcAllocCopy(alloc, initial_url) else g_empty_u8[0..0],
         on_network_upload: JS_DupValue(ctx, on_network_upload),

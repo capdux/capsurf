@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3262 (2026-12-28) — **`redirected-response.https.html` `22/26 -> 24/26` (+2 子测试！消除 20/21 跳重定向网络错误)**
+- `src/js/impl/fetch_core_impl.cp`：`FetchAsyncState` 新增 `sw_host_ctx: (*JSContext)?`，在 `qjs_fetch_sw_on_resolve` 重定向追跳时改用发起方 `main_ctx` 派发 `fcTryDispatchSwFetch`，修复第 2..20 跳因在 `w_ctx` 找不到 `__capsurf_sw_host_fetch` 而回退直连网络的 Bug。
+- **`service-workers/service-worker/redirected-response.https.html`**：`22/26 -> 24/26`（`mode: "follow"` generated / manually-generated 均 PASS；`20 times` `Failed to fetch: network error` 彻底消除！）。
+- 烟测全绿：`fetch-event-within-sw` (`2/2`)、`secure-context.https.html` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,866 / 1,939 (96.24%)`** | 子测试 **`8,935 / 9,159` (+2, `97.55%`)** | **`service-workers` `164 / 196 (685/802 = 85.41%!)`**！
+
 ### Phase 3260–3261 (2026-12-28) — 🏆 **`cache-match.https.any.html` `25/25 PASS`！`service-workers/cache-storage/` 全目录 100% 通关！剩余真实文件跌破 `70` (`69`)！**
 - `src/js/impl/wtg/wtg_cache_popup.cp`：`wtgCachePut` 快照请求头至 `_capsurf_req_headers`；新增 `wtgCacheVaryMatches`（忽略 opaque 响应，按规范校验 `Vary` 字段与 `*`），`wtgCacheMatch` 支持 `options.ignoreVary`。
 - `src/net/http_loader.cp` + `src/cdp/session.cp` + `src/net/http_simple.cp`：HTTP 请求/URL 缓冲扩容至 `16384`/`8192` 字节，消除超长重定向 URL 截断/溢出。

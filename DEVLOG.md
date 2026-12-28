@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3262 (2026-12-28) — **`redirected-response.https.html` `22/26 -> 24/26` (+2)**
+- `fetch_core_impl.cp`：`FetchAsyncState` 保存 `sw_host_ctx`，修复 SW 重定向第 2..20 跳误在 `w_ctx` 查 `__capsurf_sw_host_fetch` 回退直连网络的 Bug。
+- **`wpt-tier1` `1,866 / 1,939 (96.24%)`** | 子测试 **`8,935 / 9,159 (97.55%)`** | **`service-workers` `685/802 (85.41%)`**。
+
 ### Phase 3260–3261 (2026-12-28) — **🏆 `cache-match.https.any.html` `25/25 PASS`！`cache-storage/` 全绿通关！真实剩余破 `70` (`69`)**
 - `wtg_cache_popup.cp`：持久化 `_capsurf_req_headers` 并实现 `wtgCacheVaryMatches` + `options.ignoreVary`。
 - `http_loader.cp` + `session.cp` + `http_simple.cp`：扩容 HTTP/URL 缓冲至 `16384`/`8192`。
