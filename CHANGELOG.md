@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3270 (2026-12-28) — 🏆 **+2 PASS！`trusted-types-navigation.html` 全分片 100% 通关！`wpt-tier1` 达 `1,872 / 1,939 (96.54%)`！**
+- `src/eval/wpt_native_runner.cp`：`HTMLAnchorElement.prototype.click` 的 `javascript:` URL 改写分支改用 `with(window)` 绑定目标窗口（并尊重 `target` 属性），彻底修复间接 `eval` 污染顶层 `globalThis.location.href` 导致后续 `window.open("support/...")` 变 404 的 Bug。
+- `src/js/impl/html_image_iframe_impl.cp`：`qjs_ii_on_iframe_attr_changed` 同步补充 `iiUrlLooksLikeDoc` 回退。
+- **`trusted-types/trusted-types-navigation.html?01-05`**：`2/5 -> 5/5 PASS`！（+3）
+- **`trusted-types/trusted-types-navigation.html?06-10`**：`1/5 -> 5/5 PASS`！（+4）
+- 烟测全绿：`trusted-types-navigation.html?26-30` (`5/5`)、`?31-35` (`5/5`)。
+- `test/stats.db`：**`wpt-tier1` `1,872 / 1,939 (96.54%)`** | 子测试 **`8,960 / 9,159` (+7, `97.83%`)** | **`trusted-types` `207 / 214 (2,323/2,341 = 99.23%!)`** | 剩 **67** 文件（含 4 过期路径 = **63** 真实文件）！
+
 ### Phase 3269 (2026-12-28) — **`embed-and-object-are-not-intercepted.https.html` `3/8 -> 5/8` (+2！)**
 - `src/js/impl/html_image_iframe_impl.cp`：新增 `iiIsImageEmbedObjectMime`、`iiUrlLooksLikeImage` 与 `iiStartEmbedObjectImageLoad`，对 `type="image/*"` 或图片后缀的 `<embed>`/`<object>` 异步绕过 SW 加载图片并派发 `load`/`error`。
 - **`service-workers/service-worker/embed-and-object-are-not-intercepted.https.html`**：`3/8 -> 5/8`（+2，自 `1/8` 累计 **+4**！`EMBED`/`OBJECT` 图片子测双双 PASS！）。

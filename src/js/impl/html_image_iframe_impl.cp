@@ -10624,10 +10624,20 @@ fn iiStartEmbedObjectImageLoad(ctx: *JSContext, el: JSValue, raw_url: []const u8
         if (!std.ascii.eqlIgnoreCase(key_s, url_attr)) {
             return jsUndefined();
         }
+        let has_type = false;
         let valid_doc_mime = false;
         if (type_s := iiGetAttrSlice(ctx, iframe_el, "type", alloc)) {
             defer unsafe { alloc.free(type_s); }
-            valid_doc_mime = iiIsDocEmbedObjectMime(type_s);
+            if (std.mem.trim(u8, type_s, " \t\r\n").len > 0) {
+                has_type = true;
+                valid_doc_mime = iiIsDocEmbedObjectMime(type_s);
+            }
+        }
+        if (!has_type) {
+            if (u_s := iiGetAttrSlice(ctx, iframe_el, url_attr, alloc)) {
+                defer unsafe { alloc.free(u_s); }
+                valid_doc_mime = iiUrlLooksLikeDoc(u_s);
+            }
         }
         if (!valid_doc_mime) return jsUndefined();
     } else if (std.ascii.eqlIgnoreCase(key_s, "srcdoc")) {

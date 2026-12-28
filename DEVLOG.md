@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3270 (2026-12-28) — **🏆 +2 PASS！`trusted-types-navigation` 全分片 100% 通关！**
+- `wpt_native_runner.cp`：`HTMLAnchorElement.click` `javascript:` 改写分支改用 `with(window)` 绑定目标窗口（修复间接 `eval` 污染 `globalThis.location.href`）。
+- **`trusted-types-navigation?01-05` `5/5 PASS`！** **`?06-10` `5/5 PASS`！**
+- **`wpt-tier1` `1,872 / 1,939 (96.54%)`** | 子测试 **`8,960 / 9,159 (97.83%)`** | 剩 **67** 文件（**63** 真实文件）！
+
 ### Phase 3269 (2026-12-28) — **`embed-and-object` `3/8 -> 5/8` (+2)**
 - `html_image_iframe_impl.cp`：新增 `iiStartEmbedObjectImageLoad` 支持图片 `<embed>`/`<object>` 异步绕过 SW 加载并派发 `load`/`error`。
 - **`wpt-tier1` `1,870 / 1,939 (96.44%)`** | 子测试 **`8,953 / 9,159 (97.75%)`** | **`service-workers` `703/802 (87.66%)`**！

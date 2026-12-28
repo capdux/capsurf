@@ -4252,14 +4252,24 @@ const WPT_SHIM_P6: []const u8 =
     "                if (!this.dispatchEvent(clkEvtJs) || clkEvtJs.defaultPrevented) return;\n" ++
     "              }\n" ++
     "              var jsCodeNav = nextJsUrl.trim().slice(11);\n" ++
-    "              var rawEvalNav = (oWinJs && oWinJs.__capsurf_orig_eval) || root.__capsurf_orig_eval;\n" ++
-    "              if (typeof rawEvalNav === 'function') {\n" ++
-    "                var schedNav = (oWinJs && oWinJs.setTimeout) || root.setTimeout;\n" ++
-    "                if (typeof schedNav === 'function') {\n" ++
-    "                  schedNav(function() { try { rawEvalNav.call(oWinJs, jsCodeNav); } catch (_eJsNav) {} }, 0);\n" ++
-    "                } else {\n" ++
-    "                  try { rawEvalNav.call(oWinJs, jsCodeNav); } catch (_eJsNav2) {}\n" ++
+    "              var _fnNavCtor = root.__capsurf_orig_Function || root.Function;\n" ++
+    "              if (typeof _fnNavCtor === 'function') {\n" ++
+    "                var _tgtWinNav = oWinJs;\n" ++
+    "                var _aTgtNav = (typeof this.getAttribute === 'function' ? this.getAttribute('target') : '') || this.target || '';\n" ++
+    "                if (_aTgtNav && oDocJs && typeof oDocJs.querySelector === 'function') {\n" ++
+    "                  try {\n" ++
+    "                    var _fElNav = oDocJs.querySelector('iframe[name=\"' + _aTgtNav + '\"], frame[name=\"' + _aTgtNav + '\"]');\n" ++
+    "                    if (_fElNav && _fElNav.contentWindow) _tgtWinNav = _fElNav.contentWindow;\n" ++
+    "                  } catch (_eFNav) {}\n" ++
     "                }\n" ++
+    "                var _runJsNav = function() {\n" ++
+    "                  try {\n" ++
+    "                    var _f = new _fnNavCtor('window', 'self', 'document', 'parent', 'top', 'location', 'with(window){' + jsCodeNav + '}');\n" ++
+    "                    _f.call(_tgtWinNav, _tgtWinNav, _tgtWinNav, _tgtWinNav.document || oDocJs, _tgtWinNav.parent || root, _tgtWinNav.top || root, _tgtWinNav.location || oWinJs.location);\n" ++
+    "                  } catch (_eJsNav) {}\n" ++
+    "                };\n" ++
+    "                var schedNav = (oWinJs && oWinJs.setTimeout) || root.setTimeout;\n" ++
+    "                if (typeof schedNav === 'function') schedNav(_runJsNav, 0); else _runJsNav();\n" ++
     "                return;\n" ++
     "              }\n" ++
     "            }\n" ++
