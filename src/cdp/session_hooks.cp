@@ -8534,7 +8534,27 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     if (fn_len > 0) @memcpy(fn_buf[0..fn_len], url_s[0..fn_len]);
     fn_buf[fn_len] = 0;
 
-    const eval_res = JS_Eval(w_ctx, src_z.ptr, src_s.len, &fn_buf, 0);
+    let eval_res = jsUndefined();
+    if (is_module) {
+        const compiled = JS_Eval(w_ctx, src_z.ptr, src_s.len, &fn_buf, 33);
+        if (jsIsException(compiled)) {
+            eval_res = compiled;
+        } else {
+            const ptr_val = @as(usize, @intCast(compiled.u.uint64));
+            const m: *JSModuleDef = unsafe { @ptrFromInt(ptr_val) };
+            const meta = JS_GetImportMeta(w_ctx, m);
+            if (!jsIsException(meta)) {
+                const uval = JS_NewStringLen(w_ctx, &fn_buf, fn_len);
+                * = JS_SetPropertyStr(w_ctx, meta, "url", uval);
+                JS_FreeValue(w_ctx, meta);
+            } else {
+                JS_FreeValue(w_ctx, JS_GetException(w_ctx));
+            }
+            eval_res = JS_EvalFunction(w_ctx, compiled);
+        }
+    } else {
+        eval_res = JS_Eval(w_ctx, src_z.ptr, src_s.len, &fn_buf, 0);
+    }
     if (jsIsException(eval_res)) {
         const exc = JS_GetException(w_ctx);
         const ename_val = JS_GetPropertyStr(w_ctx, exc, "name");

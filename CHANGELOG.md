@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3239 (2026-12-28) — **ES Module ServiceWorker 支持落地！`registration-scope-module-static-import.https.html` `0/3 -> 2/3` (+2)**
+- `src/cdp/session_hooks.cp`：`js_capsurf_worker_spawn` 在 `is_module == true` 时改用 `JS_Eval(..., 33)` + `JS_GetImportMeta` + `JS_EvalFunction`，修复所有 ES module Worker/SW 误按 classic script 解析报 `SyntaxError` 的问题。
+- **`service-workers/service-worker/registration-scope-module-static-import.https.html`**：`0/3 -> 2/3`（+2，剩余 1 项为 `./redirect.py?Redirect=...` 静态导入重定向）。
+- 烟测零回归：`fetch-event-within-sw` (`2/2`)、`claim-worker-fetch` (`6/6`)。
+- `test/stats.db`：`wpt-tier1` **`1,856 / 1,939 (95.72%)`** | 子测试 **`8,895 / 9,150` (+2, `97.21%`)** | **`service-workers` `158 / 193 (81.87%, 625/748 = 83.56%!)`**！
+
 ### Phase 3238 (2026-12-28) — **Worker / SW 上下文注册原生 `URLPattern`**
 - `src/js/native_webapis.cp` + `src/cdp/session_hooks.cp`：导出并在 `js_capsurf_worker_spawn` 调用 `registerUrlPatternClass(w_ctx, wg)`，消除 SW 静态路由 `new URLPattern(...)` 的 `ReferenceError`。
 - 烟测零回归：`skip-waiting.https.html` (`1/1`)、`registration-attribute.https.html` (`1/2`)。
