@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3150 (2026-12-28) — **SW `<script>` `mode`/`credentials` 全链路透传 + `FontFace.load()` SW fetch（`fetch-request-resources` `21/22`）**
+- 统一在 `session_hooks.cp`、`html_image_iframe_impl.cp`、`wpt_native_runner.cp` 补齐 `<script>` fetch 的 `mode`/`credentials`/`integrity`；`fonts_impl.cp` `qjs_fontface_load` 解包 `url(...)` 发起 font fetch。
+- `fetch-request-resources.https.html` **`17/22 -> 21/22`**（4 条 script load 全转绿）；`wpt-tier1` 子测试 **`8,567 / 9,123 (93.91%)`**。
+
 ### Phase 3149 (2026-12-28) — **🏆 `custom-elements` 破 `90.0%`：1 行修复双杀 `pseudo-class-defined*`（`wpt-tier1` `1,792/1,936 = 92.56%`）**
 - `window_css_rawmap_impl.cp` `rwSheetTextHasDomDepSel` 补 `:defined`，使升级后 `getComputedStyle` 样式缓存失效，双杀 `pseudo-class-defined.html`（24/24）与 `pseudo-class-defined-customized-builtins.html`（16/16）。
 - `custom-elements` **`146 / 161 (90.68%)`** | `wpt-tier1` **`1,792 / 1,936 (92.56%)`** | 子测试 **`8,555 / 9,111 (93.90%)`**。

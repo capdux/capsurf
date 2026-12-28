@@ -4758,8 +4758,15 @@ const WPT_SHIM_P7: []const u8 =
     "                  }\n" ++
     "                  var fetchFn = root.__capsurf_native_fetch || root.fetch;\n" ++
     "                  if (typeof fetchFn === 'function') {\n" ++
-    "                    return Promise.resolve(fetchFn.call(win, resolvedSrc, { _resourceType: 'script' })).then(function(res) {\n" ++
-    "                      if (!res || (!res.ok && res.status !== 200)) {\n" ++
+    "                    var _scHasCo = sc && sc.hasAttribute && sc.hasAttribute('crossorigin');\n" ++
+    "                    var _scCoRaw = _scHasCo ? String((sc.getAttribute('crossorigin') !== null && sc.getAttribute('crossorigin') !== undefined) ? sc.getAttribute('crossorigin') : (sc.crossOrigin || '')).trim().toLowerCase() : null;\n" ++
+    "                    var _scMode = (_scCoRaw === null) ? 'no-cors' : 'cors';\n" ++
+    "                    var _scCreds = (_scCoRaw === null || _scCoRaw === 'use-credentials') ? 'include' : 'same-origin';\n" ++
+    "                    var _scOpts = { _resourceType: 'script', mode: _scMode, credentials: _scCreds };\n" ++
+    "                    var _scInteg = sc && sc.getAttribute ? String(sc.getAttribute('integrity') || '') : '';\n" ++
+    "                    if (_scInteg.length > 0) _scOpts.integrity = _scInteg;\n" ++
+    "                    return Promise.resolve(fetchFn.call(win, resolvedSrc, _scOpts)).then(function(res) {\n" ++
+    "                      if (!res || (res.type !== 'opaque' && !res.ok && res.status !== 200)) {\n" ++
     "                        _dispatchDynScriptEvt(sc, 'error');\n" ++
     "                        return;\n" ++
     "                      }\n" ++

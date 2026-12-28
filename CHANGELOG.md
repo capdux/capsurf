@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3150 (2026-12-28) — **SW `fetch-request-resources.https.html` `17/22 -> 21/22`！（+4 子测，`wpt-tier1` 子测试 `93.91%`）**
+- `src/cdp/session_hooks.cp`、`src/js/impl/html_image_iframe_impl.cp`、`src/eval/wpt_native_runner.cp`：补齐全部 `<script>` 内部 fetch 调用的 `mode`（无 `crossorigin` 为 `no-cors`，有则为 `cors`）、`credentials`（无或 `use-credentials` 为 `include`，否则 `same-origin`）与 `integrity` 透传，并允许 `res.type === 'opaque'`。
+- `src/js/impl/fonts_impl.cp`：`qjs_fontface_load` 在活跃 SW 窗口下解包 `_capsurfFontSrc` 并发起 `fetch(url, { mode: 'cors', credentials: 'same-origin', _resourceType: 'font' })`。
+- **`service-workers/service-worker/fetch-request-resources.https.html`**：`17/22 -> 21/22`（test10/12/13/15 全部 PASS，仅余 1 条 `Verify FetchEvent for resources.`）。
+- `test/stats.db`：`wpt-tier1` **`1,792 / 1,936 (92.56%)`** | 子测试 **`8,567 / 9,123` (+12, 93.91%)**。
+
 ### Phase 3149 (2026-12-28) — 🏆 **`custom-elements` 正式突破 `90.0%` (`146/161 = 90.68%`)！1 行双杀 `pseudo-class-defined*`！**
 - `src/js/impl/window_css_rawmap_impl.cp`：`rwSheetTextHasDomDepSel` 补入 `:defined`，修复自定义元素升级后 `getComputedStyle` 缓存未失效。
 - **`custom-elements/pseudo-class-defined.html`**：`22/24 -> 24/24 PASS`（234ms）！

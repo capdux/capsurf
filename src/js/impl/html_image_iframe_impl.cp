@@ -5847,7 +5847,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\    }
             \\    try { return decodeURIComponent(payload); } catch (e) { return payload; }
             \\  }
-            \\  function fetchExternalScript(resolvedSrc) {
+            \\  function fetchExternalScript(resolvedSrc, sc) {
             \\    if (resolvedSrc.startsWith("data:")) return Promise.resolve(decodeDataUrlText(resolvedSrc));
             \\    if (typeof globalThis.__capsurf_native_load_fixture === "function") {
             \\      var fx = globalThis.__capsurf_native_load_fixture(resolvedSrc);
@@ -5855,8 +5855,15 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\    }
             \\    if (typeof nativeFetch === "function") {
             \\      var fetchThis = (nativeFetch === globalThis.__capsurf_native_fetch) ? win : globalThis;
-            \\      return nativeFetch.call(fetchThis, resolvedSrc, { _resourceType: "script" }).then(function (res) {
-            \\        if (!res || !res.ok) return "";
+            \\      var hasCoAttr = sc && sc.hasAttribute && sc.hasAttribute("crossorigin");
+            \\      var coRaw = hasCoAttr ? String((sc.getAttribute("crossorigin") !== null && sc.getAttribute("crossorigin") !== undefined) ? sc.getAttribute("crossorigin") : (sc.crossOrigin || "")).trim().toLowerCase() : null;
+            \\      var fMode = (coRaw === null) ? "no-cors" : "cors";
+            \\      var fCreds = (coRaw === null || coRaw === "use-credentials") ? "include" : "same-origin";
+            \\      var fOpts = { _resourceType: "script", mode: fMode, credentials: fCreds };
+            \\      var integ = sc && sc.getAttribute ? String(sc.getAttribute("integrity") || "") : "";
+            \\      if (integ.length > 0) fOpts.integrity = integ;
+            \\      return nativeFetch.call(fetchThis, resolvedSrc, fOpts).then(function (res) {
+            \\        if (!res || (res.type !== "opaque" && !res.ok)) return "";
             \\        return res.text();
             \\      }).catch(function () { return ""; });
             \\    }
@@ -5881,7 +5888,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\          if (allowed === null || allowed === undefined) return;
             \\        }
             \\        chain = chain.then(function () {
-            \\          return fetchExternalScript(resolvedSrc).then(function (code) {
+            \\          return fetchExternalScript(resolvedSrc, sc).then(function (code) {
             \\            runCode(code, isModule, resolvedSrc);
             \\            if (opts && opts.fireScriptLoad) {
             \\              try {

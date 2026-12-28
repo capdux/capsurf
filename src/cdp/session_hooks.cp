@@ -9979,8 +9979,13 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "      return;\n" ++
     "    }\n" ++
     "    if (typeof g.__capsurf_should_intercept_fetch === 'function' && g.__capsurf_should_intercept_fetch(absUrl, 'Script') && typeof g.fetch === 'function') {\n" ++
-    "      g.fetch(absUrl, { _resourceType: 'script' }).then(function(res) {\n" ++
-    "        if (!res || !res.ok) { fireScriptEvent(node, 'error'); return; }\n" ++
+    "      var coRaw2 = hasCrossOrigin ? String((node.getAttribute && node.getAttribute('crossorigin') !== null && node.getAttribute('crossorigin') !== undefined) ? node.getAttribute('crossorigin') : (node.crossOrigin || '')).trim().toLowerCase() : null;\n" ++
+    "      var fetchMode2 = (coRaw2 === null) ? 'no-cors' : 'cors';\n" ++
+    "      var fetchCreds2 = (coRaw2 === null || coRaw2 === 'use-credentials') ? 'include' : 'same-origin';\n" ++
+    "      var fetchOpts2 = { _resourceType: 'script', mode: fetchMode2, credentials: fetchCreds2 };\n" ++
+    "      if (integrityAttr.length > 0) fetchOpts2.integrity = integrityAttr;\n" ++
+    "      g.fetch.call(ownerWin, absUrl, fetchOpts2).then(function(res) {\n" ++
+    "        if (!res || (res.type !== 'opaque' && !res.ok)) { fireScriptEvent(node, 'error'); return; }\n" ++
     "        return res.text().then(function(code) {\n" ++
     "          evalClassicCode(node, String(code), false);\n" ++
     "          fireScriptEvent(node, 'load');\n" ++

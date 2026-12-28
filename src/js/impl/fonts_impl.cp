@@ -1003,6 +1003,50 @@ fn recordLoadedWebfontMetrics(ctx: *JSContext, ff_obj: JSValue) {
 @c fn qjs_fontface_load(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    const g_ff = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g_ff);
+    const sw_wid_v = unsafe { JS_GetPropertyStr(ctx, g_ff, "__capsurf_sw_controller_wid") };
+    let sw_wid: i32 = 0;
+    * = JS_ToInt32(ctx, &sw_wid, sw_wid_v);
+    JS_FreeValue(ctx, sw_wid_v);
+    if (sw_wid > 0) {
+        const src_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_capsurfFontSrc") };
+        defer JS_FreeValue(ctx, src_v);
+        if (!jsIsUndefined(src_v) && !jsIsNull(src_v)) {
+            const alloc_ff = std.heap.c_allocator;
+            let src_ok = true;
+            const src_raw = toJsStringSlice(ctx, src_v, alloc_ff, &src_ok);
+            defer { unsafe { if (src_raw.len > 0) alloc_ff.free(src_raw); } }
+            let fetch_url = trimAscii(src_raw);
+            if (fetch_url.len >= 5 && containsIgnoreCaseAscii(fetch_url[0..4], "url(")) {
+                if (end_paren := std.mem.indexOfScalar(u8, fetch_url[4..], ')')) {
+                    fetch_url = stripOuterQuotes(trimAscii(fetch_url[4 .. 4 + end_paren]));
+                }
+            }
+            if (src_ok && fetch_url.len > 0 && (std.mem.startsWith(u8, fetch_url, "http://") || std.mem.startsWith(u8, fetch_url, "https://") || fetch_url[0] == '/')) {
+                const fetch_fn = unsafe { JS_GetPropertyStr(ctx, g_ff, "fetch") };
+                defer JS_FreeValue(ctx, fetch_fn);
+                if (JS_IsFunction(ctx, fetch_fn)) {
+                    const url_js = newJsStr(ctx, fetch_url);
+                    const opts = JS_NewObject(ctx);
+                    unsafe {
+                        * = JS_SetPropertyStr(ctx, opts, "mode", newJsStr(ctx, "cors"));
+                        * = JS_SetPropertyStr(ctx, opts, "credentials", newJsStr(ctx, "same-origin"));
+                        * = JS_SetPropertyStr(ctx, opts, "_resourceType", newJsStr(ctx, "font"));
+                    }
+                    let fargs: [2]JSValue = [url_js, opts];
+                    const fp = unsafe { JS_Call(ctx, fetch_fn, g_ff, 2, @ptrCast(&fargs[0])) };
+                    JS_FreeValue(ctx, opts);
+                    JS_FreeValue(ctx, url_js);
+                    if (jsIsException(fp)) {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    } else {
+                        JS_FreeValue(ctx, fp);
+                    }
+                }
+            }
+        }
+    }
     unsafe { * = JS_SetPropertyStr(ctx, this_val, "status", newJsStr(ctx, "loaded")); }
     recordLoadedWebfontMetrics(ctx, this_val);
     const prom = resolvePromiseWithValue(ctx, this_val);
