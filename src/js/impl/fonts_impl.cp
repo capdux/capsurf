@@ -3,7 +3,7 @@
 // (FontFace, FontFaceSet, FontFaceSetLoadEvent, document.fonts)
 
 import { OwnedBytes, ManagedStringMap } from "cap:col";
-import { webidlBindReceiverRealmProto } from "./realm_proto_impl.cp";
+import { webidlBindReceiverRealmProto, webidlResolveReceiverRealmWindow } from "./realm_proto_impl.cp";
 
 import {
     JSRuntime,
@@ -1005,10 +1005,33 @@ fn recordLoadedWebfontMetrics(ctx: *JSContext, ff_obj: JSValue) {
     * = argv;
     const g_ff = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g_ff);
-    const sw_wid_v = unsafe { JS_GetPropertyStr(ctx, g_ff, "__capsurf_sw_controller_wid") };
+    let owner_win = webidlResolveReceiverRealmWindow(ctx, this_val);
+    if (jsIsUndefined(owner_win) || jsIsNull(owner_win)) {
+        JS_FreeValue(ctx, owner_win);
+        owner_win = JS_DupValue(ctx, g_ff);
+    }
+    defer JS_FreeValue(ctx, owner_win);
+    const sw_wid_v = unsafe { JS_GetPropertyStr(ctx, owner_win, "__capsurf_sw_controller_wid") };
     let sw_wid: i32 = 0;
     * = JS_ToInt32(ctx, &sw_wid, sw_wid_v);
     JS_FreeValue(ctx, sw_wid_v);
+    if (sw_wid <= 0) {
+        const nav_v = unsafe { JS_GetPropertyStr(ctx, owner_win, "navigator") };
+        if (!jsIsUndefined(nav_v) && !jsIsNull(nav_v)) {
+            const sw_v = unsafe { JS_GetPropertyStr(ctx, nav_v, "serviceWorker") };
+            if (!jsIsUndefined(sw_v) && !jsIsNull(sw_v)) {
+                const ctrl_v = unsafe { JS_GetPropertyStr(ctx, sw_v, "controller") };
+                if (!jsIsUndefined(ctrl_v) && !jsIsNull(ctrl_v)) {
+                    const cwid_v = unsafe { JS_GetPropertyStr(ctx, ctrl_v, "_sw_worker_id") };
+                    * = JS_ToInt32(ctx, &sw_wid, cwid_v);
+                    JS_FreeValue(ctx, cwid_v);
+                }
+                JS_FreeValue(ctx, ctrl_v);
+            }
+            JS_FreeValue(ctx, sw_v);
+        }
+        JS_FreeValue(ctx, nav_v);
+    }
     if (sw_wid > 0) {
         const src_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_capsurfFontSrc") };
         defer JS_FreeValue(ctx, src_v);
@@ -1024,7 +1047,11 @@ fn recordLoadedWebfontMetrics(ctx: *JSContext, ff_obj: JSValue) {
                 }
             }
             if (src_ok && fetch_url.len > 0 && (std.mem.startsWith(u8, fetch_url, "http://") || std.mem.startsWith(u8, fetch_url, "https://") || fetch_url[0] == '/')) {
-                const fetch_fn = unsafe { JS_GetPropertyStr(ctx, g_ff, "fetch") };
+                let fetch_fn = unsafe { JS_GetPropertyStr(ctx, owner_win, "fetch") };
+                if (!JS_IsFunction(ctx, fetch_fn)) {
+                    JS_FreeValue(ctx, fetch_fn);
+                    fetch_fn = unsafe { JS_GetPropertyStr(ctx, g_ff, "fetch") };
+                }
                 defer JS_FreeValue(ctx, fetch_fn);
                 if (JS_IsFunction(ctx, fetch_fn)) {
                     const url_js = newJsStr(ctx, fetch_url);
@@ -1035,7 +1062,7 @@ fn recordLoadedWebfontMetrics(ctx: *JSContext, ff_obj: JSValue) {
                         * = JS_SetPropertyStr(ctx, opts, "_resourceType", newJsStr(ctx, "font"));
                     }
                     let fargs: [2]JSValue = [url_js, opts];
-                    const fp = unsafe { JS_Call(ctx, fetch_fn, g_ff, 2, @ptrCast(&fargs[0])) };
+                    const fp = unsafe { JS_Call(ctx, fetch_fn, owner_win, 2, @ptrCast(&fargs[0])) };
                     JS_FreeValue(ctx, opts);
                     JS_FreeValue(ctx, url_js);
                     if (jsIsException(fp)) {

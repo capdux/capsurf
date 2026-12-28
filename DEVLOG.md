@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3151 (2026-12-28) — **🏆 `fetch-request-css-images` `4/4 PASS` + `fetch-request-resources` `29/31`（SW `137/193 = 70.98%`）**
+- `events_core_impl.cp` trusted event listener 间补齐 microtask checkpoint，一次性收官 `fetch-request-css-images.https.html`（4/4）。
+- `fonts_impl.cp` `qjs_fontface_load` 使用 `webidlResolveReceiverRealmWindow` 定位 iframe `owner_win`，解锁 `font_face_test` + `script_integrity_test`（`fetch-request-resources` `21/22 -> 29/31`）。
+- `wpt-tier1` **`1,793 / 1,936 (92.61%)`** | 子测试 **`8,579 / 9,132 (93.94%)`**。
+
 ### Phase 3150 (2026-12-28) — **SW `<script>` `mode`/`credentials` 全链路透传 + `FontFace.load()` SW fetch（`fetch-request-resources` `21/22`）**
 - 统一在 `session_hooks.cp`、`html_image_iframe_impl.cp`、`wpt_native_runner.cp` 补齐 `<script>` fetch 的 `mode`/`credentials`/`integrity`；`fonts_impl.cp` `qjs_fontface_load` 解包 `url(...)` 发起 font fetch。
 - `fetch-request-resources.https.html` **`17/22 -> 21/22`**（4 条 script load 全转绿）；`wpt-tier1` 子测试 **`8,567 / 9,123 (93.91%)`**。

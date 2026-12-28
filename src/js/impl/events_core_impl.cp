@@ -8,6 +8,7 @@ import {
     JSRuntime,
     JSContext,
     JS_GetRuntime,
+    JS_ExecutePendingJob,
     JSGCObjectHeader,
     JSClassDef,
     JSValue,
@@ -3599,6 +3600,19 @@ fn invokePhaseEntry(
                         }
                         JS_FreeValue(ctx, cb_realm);
                         if (s := ev_state) s.in_passive_listener = prev_passive;
+                        if (s := ev_state) {
+                            if (s.is_trusted) {
+                                let pctx: (*JSContext)? = null;
+                                let mt_guard: u32 = 0;
+                                while (mt_guard < 1024) : (mt_guard += 1) {
+                                    const rc = unsafe { JS_ExecutePendingJob(JS_GetRuntime(ctx), &pctx) };
+                                    if (rc <= 0) {
+                                        if (rc < 0 && pctx != null) clearPendingException(pctx.?);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

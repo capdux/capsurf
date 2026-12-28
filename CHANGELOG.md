@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3151 (2026-12-28) — 🏆 **SW `fetch-request-css-images.https.html` `4/4 PASS`！`fetch-request-resources` `21/22 -> 29/31`！`wpt-tier1` `1,793/1,936 (92.61%)`！**
+- `src/js/impl/events_core_impl.cp`：在 `invokePhaseEntry` 中，每次 trusted event listener 执行完毕后执行 microtask checkpoint（`JS_ExecutePendingJob`），对齐 HTML 规范并修复 `MessagePort` 多监听器竞态。
+- `src/js/impl/fonts_impl.cp`：`qjs_fontface_load` 改用 `webidlResolveReceiverRealmWindow(ctx, this_val)` 解析 `FontFace` 所属 iframe window 以正确触发 SW `FetchEvent`（`font_face_test` 与 `script_integrity_test` 全绿）。
+- **`service-workers/service-worker/fetch-request-css-images.https.html`**：`0/4 -> 4/4 PASS`（435ms）！
+- **`service-workers/service-worker/fetch-request-resources.https.html`**：`21/22 -> 29/31`（仅剩 `Module Script load` `mode` 为 `no-cors` 应 `cors`）。
+- 4/4 SW 兄弟回归全绿（`extendable-message-event` **4/4**、`clients-get-cross-origin` **1/1**、`fetch-request-css-cross-origin` **4/4**、`postmessage` **5/5**）；25 文件 `dom/events` 冒烟与 P3150 零回退（`Event-dispatch-bubbles-false`/`Event-dispatch-click` 在 P3150 上结果一致）。
+- `test/stats.db`：`wpt-tier1` **`1,793 / 1,936 (92.61%)`** | 子测试 **`8,579 / 9,132` (+12, 93.94%)** | `service-workers` **137/193 (70.98%, 557/747 = 74.56%)** | `custom-elements` **146/161 (90.68%)**。
+
 ### Phase 3150 (2026-12-28) — **SW `fetch-request-resources.https.html` `17/22 -> 21/22`！（+4 子测，`wpt-tier1` 子测试 `93.91%`）**
 - `src/cdp/session_hooks.cp`、`src/js/impl/html_image_iframe_impl.cp`、`src/eval/wpt_native_runner.cp`：补齐全部 `<script>` 内部 fetch 调用的 `mode`（无 `crossorigin` 为 `no-cors`，有则为 `cors`）、`credentials`（无或 `use-credentials` 为 `include`，否则 `same-origin`）与 `integrity` 透传，并允许 `res.type === 'opaque'`。
 - `src/js/impl/fonts_impl.cp`：`qjs_fontface_load` 在活跃 SW 窗口下解包 `_capsurfFontSrc` 并发起 `fetch(url, { mode: 'cors', credentials: 'same-origin', _resourceType: 'font' })`。
