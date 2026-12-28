@@ -17,7 +17,10 @@
     "webdriver": "latest",
     "font-types": "latest",
     "read-fonts": "latest",
-    "skrifa": "latest"
+    "skrifa": "latest",
+    "@cap/ui": "latest",
+    "@cap/ui-host": "latest",
+    "@cap/motion": "latest"
   },
   "bin": {
     "quickjs": "0.1.0",
@@ -57,6 +60,10 @@
     "wpt_dbg": {
       "entry": "test/wpt/wpt_native_cli.cp",
       "out_bin": "bin_wpt_dbg/wpt_native_cli/test/wpt/wpt_native_cli"
+    },
+    "gui": {
+      "entry": "src/main_gui.cp",
+      "out_bin": "bin/capsurf-gui"
     }
   },
   "nest": {

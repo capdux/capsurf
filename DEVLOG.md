@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3357 (2026-12-29) — **原生 GPU GUI 壳 `profiles.gui` (`bin/capsurf-gui`) 落地并通过 Vulkan 1.3 无头烟雾测试**
+- `cap.json` + `src/main_gui.cp`：接入 `@cap/ui v1.1.0` + `@cap/ui-host v0.3.0` + `@cap/motion v0.1.0`；Strict-RAII 0 违规；`--headless-smoke` 实跑 Vulkan 1.3 `readbackRgba (32,128,224,255)` + Chrome 栏 + CJK IME + hscroll + 0 泄漏 PASS；`wpt_dbg` 零依赖污染。
+
 ### Phase 3353 (2026-12-28) — **🎉🎉🏆 `custom-elements/` 非流式真实用例 100.0%！`enqueue-...` `8/8 PASS`！**
 - `html_innertext_slot_impl.cp`：`qjs_its_html_element_ctor` 查询 `g.__capsurf_ce_ctor_to_state.get(new_target)._ownerDocument` -> **`8/8 PASS`**（烟测 6/6 全绿）。
 - **`wpt-tier1` `1,903 / 1,939 (98.14%)`** | 子测 **`9,146 / 9,191 (99.51%)`** | 剩 **32** 真实文件！

@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3357 (2026-12-29) — **🎉 落地原生 GPU GUI 壳原型 `profiles.gui` (`bin/capsurf-gui`) 与 Vulkan 1.3 CI 无头烟雾测试（结单 `task-cp-20261229-capsurf-gui-profile-mvp`）**
+- `cap.json`：新增 `@cap/ui`、`@cap/ui-host`、`@cap/motion` 依赖与独立 `profiles.gui`（`entry: src/main_gui.cp`, `out_bin: bin/capsurf-gui`）；创建 `cap_modules/@cap/{ui,ui-host,motion}` 软链。
+- `src/main_gui.cp`（100% Pure Safe CP Strict-RAII：`raw_alloc: 0, zig_unmanaged: 0`）：支持普通窗口模式、`--app` 无地址栏应用壳模式、`--headless-smoke` 无头 Vulkan 1.3 CI 烟雾模式；顶部 `@cap/ui` Chrome 外壳（`ui.field.TextField` 地址栏含 CJK IME、`ui.kit` 配色按钮、`ui.routing.OverscrollAxisPair`）；下方网页视口通过 `uiHost.ExternalSurfaceBridge.attach(win, 1)` 零转换上传 CapSurf `Canvas.pixels`（RGBA8888, `stride = width * 4`）并在同帧 `presentFrame` 合成，完成点击/横纵滚轮/键盘/CJK IME 坐标转换分发。
+- 实跑验证：`./bin/capsurf-gui --headless-smoke` 输出 `Vulkan GPU: llvmpipe (LLVM 23.1.3, 256 bits)`、`PASS: capsurf-gui --headless-smoke (... readbackRgba (32,128,224,255) + @cap/ui Chrome + CJK IME + hscroll + 0 leaks)`；`cap build -p wpt_dbg`（`213ms`, `transpiled=0`）与 `ldd` 确认 `wpt_dbg` 零 `ui_host`/`vulkan` 依赖污染。
+
 ### Phase 3353 (2026-12-28) — **🎉🎉🏆 `custom-elements/` 非流式真实用例 100.0% 通关！`enqueue-...` `8/8 PASS`！`wpt-tier1` 达 `1,903 / 1,939 (98.14%)` / 子测 `99.51%`！**
 - `src/js/impl/html_innertext_slot_impl.cp`：`qjs_its_html_element_ctor` 查询 `g.__capsurf_ce_ctor_to_state.get(new_target)._ownerDocument` 作为新建自定义元素的 `ownerDocument`（不再硬编码 `g.document`）。
 - **🏆 `custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html`**：`7/8 -> 8/8 PASS`（自 `1/8` 累计 **+7，大满贯！**）。
