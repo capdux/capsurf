@@ -14519,6 +14519,31 @@ fn wptDispatchRawHttpRequest(
         wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain");
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, "MAYBE NOT");
     }
+    if (std.mem.endsWith(u8, path_no_q, "/service-workers/service-worker/resources/multipart-image.py")) {
+        let hdr_buf = OwnedBytes.init(alloc);
+        defer hdr_buf.deinit();
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "multipart/x-mixed-replace; boundary=cutHere");
+        if (std.mem.indexOf(u8, query, "approvecors") != null) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
+        }
+        const red_b64 = "iVBORw0KGgoAAAANSUhEUgAAAGQAAAAyAQMAAACQ++z9AAAAA1BMVEX/AAAZ4gk3AAAAD0lEQVQoFWNgGAWjYGgCAAK8AAEb3eOQAAAAAElFTkSuQmCC";
+        const red16_b64 = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQEAIAAADAAbR1AAAACXBIWXMAAABIAAAASABGyWs+AAAACXZwQWcAAAAQAAAAEABcxq3DAAAAH0lEQVQ4y2P8/5+BpoCJtsaPWjBqwagFoxaMWkAdAAB4pwIe5A9hWQAAAABJRU5ErkJggg==";
+        let body_buf = OwnedBytes.init(alloc);
+        defer body_buf.deinit();
+        const red_len = std.base64.standard.Decoder.calcSizeForSlice(red_b64) catch return jsNull();
+        const red16_len = std.base64.standard.Decoder.calcSizeForSlice(red16_b64) catch return jsNull();
+        let red_buf: [128]u8 = [0; 128];
+        let red16_buf: [256]u8 = [0; 256];
+        std.base64.standard.Decoder.decode(red_buf[0..red_len], red_b64) catch return jsNull();
+        std.base64.standard.Decoder.decode(red16_buf[0..red16_len], red16_b64) catch return jsNull();
+        body_buf.appendSlice("Content-Type: image/png\r\n\r\n") catch return jsNull();
+        body_buf.appendSlice(red_buf[0..red_len]) catch return jsNull();
+        body_buf.appendSlice("--cutHere") catch return jsNull();
+        body_buf.appendSlice("Content-Type: image/png\r\n\r\n") catch return jsNull();
+        body_buf.appendSlice(red16_buf[0..red16_len]) catch return jsNull();
+        body_buf.appendSlice("--cutHere") catch return jsNull();
+        return wptMakeHttpMetaJsonRaw(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, body_buf.items, false);
+    }
     if (std.mem.endsWith(u8, path_no_q, "/fetch/content-type/resources/content-type.py")) {
         let ct_hdr = OwnedBytes.init(alloc);
         defer ct_hdr.deinit();

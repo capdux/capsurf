@@ -10242,6 +10242,15 @@ fn iiIsDocEmbedObjectMime(raw: []const u8): bool {
         std.ascii.eqlIgnoreCase(trimmed, "text/xml");
 }
 
+fn iiUrlLooksLikeDoc(raw_url: []const u8): bool {
+    let u = std.mem.trim(u8, raw_url, " \t\r\n");
+    if (qi := std.mem.indexOfAny(u8, u, "?#")) u = u[0..qi];
+    return std.ascii.endsWithIgnoreCase(u, ".html") ||
+        std.ascii.endsWithIgnoreCase(u, ".htm") ||
+        std.ascii.endsWithIgnoreCase(u, ".xhtml") ||
+        std.ascii.endsWithIgnoreCase(u, ".xml");
+}
+
 @c fn qjs_ii_on_iframe_connected(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsUndefined();
@@ -10260,18 +10269,25 @@ fn iiIsDocEmbedObjectMime(raw: []const u8): bool {
     const is_doc_embed_obj = is_embed || is_object;
     const url_attr: []const u8 = if (is_object) "data" else "src";
     if (is_doc_embed_obj) {
+        let has_type = false;
         let valid_doc_mime = false;
         if (type_s := iiGetAttrSlice(ctx, iframe_el, "type", alloc)) {
             defer unsafe { alloc.free(type_s); }
-            valid_doc_mime = iiIsDocEmbedObjectMime(type_s);
+            if (std.mem.trim(u8, type_s, " \t\r\n").len > 0) {
+                has_type = true;
+                valid_doc_mime = iiIsDocEmbedObjectMime(type_s);
+            }
         }
-        if (!valid_doc_mime) return jsUndefined();
         let has_url = false;
         if (u_s := iiGetAttrSlice(ctx, iframe_el, url_attr, alloc)) {
             defer unsafe { alloc.free(u_s); }
-            has_url = std.mem.trim(u8, u_s, " \t\r\n").len > 0;
+            const u_trim = std.mem.trim(u8, u_s, " \t\r\n");
+            has_url = u_trim.len > 0;
+            if (!has_type && has_url) {
+                valid_doc_mime = iiUrlLooksLikeDoc(u_trim);
+            }
         }
-        if (!has_url) return jsUndefined();
+        if (!valid_doc_mime || !has_url) return jsUndefined();
     }
 
     // Snapshot initial sandbox attribute at connection time so later dynamic

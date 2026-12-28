@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3266 (2026-12-28) — **`multipart-image.https.html` `3/6 -> 4/6` (+1 子测试！`service-workers` 逼近 `700` 子测试 `697/802`)**
+- `src/eval/wpt_native_runner.cp`：新增 `/service-workers/service-worker/resources/multipart-image.py` mock（真实 `red.png` / `red-16x16.png` 双 part multipart 响应，支持 `approvecors`）。
+- `src/js/impl/html_image_iframe_impl.cp`：`qjs_ii_on_iframe_connected` 新增 `iiUrlLooksLikeDoc` 回退允许无显式 `type` 的 `.html`/`.xhtml`/`.xml` `<embed>`/`<object>` 走子文档加载。
+- **`service-workers/service-worker/multipart-image.https.html`**：`3/6 -> 4/6`（+1，`no-cors` opaque multipart 图片 taint 校验 PASS！）。
+- 烟测全绿：`webvtt-cross-origin` (`10/10`)、`redirected-response` (`26/26`)。
+- `test/stats.db`：**`wpt-tier1` `1,869 / 1,939 (96.39%)`** | 子测试 **`8,947 / 9,159` (+1, `97.69%`)** | **`service-workers` `167 / 196 (697/802 = 86.91%!)`**！
+
 ### Phase 3265 (2026-12-28) — 🏆 **`service-workers/service-worker/webvtt-cross-origin.https.html` `4/10 -> 10/10 PASS`！`service-workers` 子测试逼近 `87%` (`86.78%`)！**
 - `src/js/impl/html_classes_batch3_impl.cp`：`qjs_track_load_microtask` 绑定 `owner_win` 并对无 `crossorigin` 属性的 `<track>` 传入 `mode: "same-origin"`/`credentials: "same-origin"`；`qjs_track_fetch_res` 在 `same-origin` 模式下拒绝 `res.type` 非 `"basic"`/`"default"` 的响应。
 - `src/js/impl/html_image_iframe_impl.cp`：`__capsurf_fetchImageLoad` 增加 `multipart/x-mixed-replace` 首 part 剥离与 `img.__capsurf_opaque_withheld` taint 标记。

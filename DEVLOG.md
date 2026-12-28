@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3266 (2026-12-28) — **`multipart-image.https.html` `3/6 -> 4/6` (+1)**
+- `wpt_native_runner.cp`：新增 `multipart-image.py` mock；`html_image_iframe_impl.cp`：`qjs_ii_on_iframe_connected` 支持无 `type` `.html`/`.xml` `<embed>`/`<object>`。
+- **`wpt-tier1` `1,869 / 1,939 (96.39%)`** | 子测试 **`8,947 / 9,159 (97.69%)`** | **`service-workers` `697/802 (86.91%)`**！
+
 ### Phase 3265 (2026-12-28) — **🏆 `webvtt-cross-origin.https.html` `10/10 PASS`！SW 子测试达 `86.78%`**
 - `html_classes_batch3_impl.cp`：`<track>` 绑定 `owner_win` 并按 `crossorigin` 校验 `same-origin` 响应类型；`html_image_iframe_impl.cp`：补 `multipart/x-mixed-replace` 解包与 `__capsurf_opaque_withheld`。
 - **`wpt-tier1` `1,869 / 1,939 (96.39%)`** | 子测试 **`8,946 / 9,159 (97.67%)`** | **`service-workers` `696/802 (86.78%)`** | 剩 **70** 文件（**66** 真实文件）！
