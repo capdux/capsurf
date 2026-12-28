@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3291 (2026-12-28) — **🎉 `content-security-policy/resource-hints/prefetch-generate-directives.html` `25/26 -> 26/26 PASS`！`CSP` 达 `238/245 (97.14%)`！**
+- `src/net/csp.cp`：`CspPolicy.directives` 容量从 `[8]` 扩展至 `[24]`（修复超过 8 条指令时 `default-src 'none'` 被截断）。
+- **`content-security-policy/resource-hints/prefetch-generate-directives.html`**：`25/26 -> 26/26 PASS`（自 `0/26` 累计 **+26**！仅余 1 个真实 `CSP` 文件：`policy-inherited-correctly-by-plznavigate.html`）。
+- 烟测全绿：`document-write-iframe.html` (`3/3`)、`postMessage-wasm-module.html` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,879 / 1,939 (96.91%)`** | 子测试 **`9,008 / 9,156` (+1, `98.38%`!!)** | 剩 **60** 文件（含 4 过期路径 = **56** 真实文件）！
+
 ### Phase 3290 (2026-12-28) — **🎉 `prefetch-generate-directives.html` `0/26 -> 25/26` (+25！`wpt-tier1` 子测试破 `9,000`！)**
 - `src/js/impl/performance_impl.cp`：`recordResourceTimingWithSizes` 统一使用 `getGlobalPerfData(ctx)`，与 `qjs_perf_obs_observe` 共享同一 `PerfData` 实例（修复弹窗 `PerformanceObserver` 收不到 `pass.png` 条目）。
 - `src/js/impl/index_doc_ext_impl.cp`：`deIndirectEval` 优先使用 `top_g.__capsurf_orig_Function` 而非被 TT 包装的 `top_g.Function`，消除子帧 `onmessage` 异常回落污染顶层 `global.onmessage`。

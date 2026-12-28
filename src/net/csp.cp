@@ -7,7 +7,7 @@ pub struct CspDirective {
 }
 
 pub struct CspPolicy {
-    directives: [8]CspDirective = [CspDirective{}; 8],
+    directives: [24]CspDirective = [CspDirective{}; 24],
     directive_count: usize = 0,
     raw_text: []const u8 = "",
 }
@@ -74,7 +74,7 @@ pub fn parseCsp(raw_header: []const u8): CspPolicy {
         }
         if (already_exists) continue;
 
-        if (policy.directive_count >= 8) break;
+        if (policy.directive_count >= 24) break;
 
         let directive = CspDirective{
             name: name,

@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3291 (2026-12-28) — **🎉 `prefetch-generate-directives` `26/26 PASS`！`CSP` `97.14%`（仅余 1 真实文件！）**
+- `src/net/csp.cp`：`CspPolicy.directives` 从 `[8]` 扩至 `[24]`。
+- **`wpt-tier1` `1,879 / 1,939 (96.91%)`** | 子测试 **`9,008 / 9,156 (98.38%)`** | 剩 **56** 真实文件！
+
 ### Phase 3290 (2026-12-28) — **🎉 `prefetch-generate-directives` `0/26 -> 25/26` (+25！子测破 `9,000`！)**
 - `performance_impl.cp`：`recordResourceTimingWithSizes` 对齐 `getGlobalPerfData(ctx)` 与 `qjs_perf_obs_observe` 共享同一 `PerfData`。
 - `index_doc_ext_impl.cp`：`deIndirectEval` 优先取 `top_g.__capsurf_orig_Function`，消除 `global.onmessage` 污染。
