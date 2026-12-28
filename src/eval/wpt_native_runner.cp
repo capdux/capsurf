@@ -16167,6 +16167,15 @@ fn wptUpgradeParserCustomElement(
             }
             ctx.freeValue(conn_cb);
         }
+        {
+            const sf_p1 = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "__capsurf_syncFaceState") };
+            if (JS_IsFunction(ctx.raw_ctx, sf_p1)) {
+                let sargs: [1]JSValue = [ctor_res];
+                const sr = unsafe { JS_Call(ctx.raw_ctx, sf_p1, g, 1, @ptrCast(&sargs[0])) };
+                if (jsIsException(sr)) ctx.freeValue(ctx.getException()) else ctx.freeValue(sr);
+            }
+            ctx.freeValue(sf_p1);
+        }
 
         ctx.drainJobs();
         return true;
@@ -16204,6 +16213,15 @@ fn wptUpgradeParserCustomElement(
                 if (jsIsException(cr)) ctx.freeValue(ctx.getException()) else ctx.freeValue(cr);
             }
             ctx.freeValue(conn_cb);
+        }
+        {
+            const sf_p2 = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "__capsurf_syncFaceState") };
+            if (JS_IsFunction(ctx.raw_ctx, sf_p2)) {
+                let sargs: [1]JSValue = [el];
+                const sr = unsafe { JS_Call(ctx.raw_ctx, sf_p2, g, 1, @ptrCast(&sargs[0])) };
+                if (jsIsException(sr)) ctx.freeValue(ctx.getException()) else ctx.freeValue(sr);
+            }
+            ctx.freeValue(sf_p2);
         }
     }
 

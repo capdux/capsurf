@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3165 (2026-12-28) — 🏆 **`custom-elements/form-associated/form-disabled-callback.html` `10/10 PASS`！CE 突破 `93.0%` (`150/161`)！`wpt-tier1` `1,798/1,937`！**
+- `src/js/impl/node_core_impl.cp` & `src/js/impl/node_dom_core_impl.cp`：在非连接子树插入/移除时补调 `__capsurf_syncFaceState(child)`（修复 `<fieldset>` 内断开子树联动）。
+- `src/eval/wpt_native_runner.cp`：parser 建元素挂树并触发 `connectedCallback` 后补调 `__capsurf_syncFaceState`（`form-associated-callback` `Associate by parser` 已触发 `formAssociatedCallback(form1)`！）。
+- `src/js/impl/window_hit_pointer_impl.cp`：Worker `__capsurf_sw_host_fetch` 补传第 6 参 `opts_json`（`destination` 与 `resultingClientId`）。
+- **`custom-elements/form-associated/form-disabled-callback.html`**：`9/10 -> 10/10 PASS`（218ms，累计 `2/10 -> 10/10`！）！
+- `test/stats.db`：`wpt-tier1` **`1,798 / 1,937 (92.82%)`** | 子测试 **`8,629 / 9,133` (+1, 94.48%)** | `custom-elements` **150/161 (93.17%, 4,253/4,308 = 98.72%)**。
+
 ### Phase 3164 (2026-12-28) — **CE `formAssociatedCallback` / `formDisabledCallback` 全链路打通！（+11 子测，`custom-elements` 子测 `98.70%`）**
 - `src/js/impl/html_element_impl.cp`：抽离 `heResolveFormOwner` / `heIsActuallyDisabledFace`，新增 `ceSyncFormAssociated` / `ceSyncFormDisabled` 并注册 `__capsurf_syncFaceState`；在升级路径标记 `_capsurf_is_face` 并同步触发；`setFormValue` 镜像 `_capsurf_form_value`。
 - `src/js/impl/node_dom_core_impl.cp` & `src/js/impl/element_core_impl.cp`：在连接、断开及 `form`/`disabled`/`id` 属性变更时调用 `__capsurf_syncFaceState`（`<fieldset disabled>` / `<form id>` 联动后代 FACE）。

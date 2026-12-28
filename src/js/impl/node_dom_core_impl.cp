@@ -3308,6 +3308,16 @@ fn detachChildInternalHelper(ctx: *JSContext, parent: JSValue, child: JSValue, s
 
     if (was_connected && !suppress_lifecycle) {
         notifyDisconnectedCustomElementsHelper(ctx, child);
+    } else if (!suppress_lifecycle) {
+        const g_sf2 = JS_GetGlobalObject(ctx);
+        const sf_nd = JS_GetPropertyStr(ctx, g_sf2, "__capsurf_syncFaceState");
+        if (JS_IsFunction(ctx, sf_nd)) {
+            let sargs: [1]JSValue = [child];
+            const sr_nd = unsafe { JS_Call(ctx, sf_nd, g_sf2, 1, @ptrCast(&sargs[0])) };
+            if (jsIsException(sr_nd)) clearExc(ctx) else JS_FreeValue(ctx, sr_nd);
+        }
+        JS_FreeValue(ctx, sf_nd);
+        JS_FreeValue(ctx, g_sf2);
     }
 
     const g = JS_GetGlobalObject(ctx);

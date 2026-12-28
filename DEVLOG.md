@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3165 (2026-12-28) — **🏆 `form-disabled-callback` `10/10 PASS`（CE `150/161 = 93.17%`, `wpt-tier1` `1,798/1,937`）**
+- `node_core_impl.cp` + `node_dom_core_impl.cp` 补齐断开子树 `__capsurf_syncFaceState`，`wpt_native_runner.cp` parser 挂树后补调 `__capsurf_syncFaceState`，`window_hit_pointer_impl.cp` 补传 Worker SW fetch 第 6 参 `opts_json`。
+- **`form-disabled-callback.html` `10/10 PASS`**；`wpt-tier1` 距 **`1,800` PASS** 仅差 **2** 文件！
+
 ### Phase 3164 (2026-12-28) — **CE `formAssociatedCallback` + `formDisabledCallback` + `:disabled` + `FormData` 全链路（+11 子测）**
 - `html_element_impl.cp` + `node_dom_core_impl.cp` + `element_core_impl.cp` + `element_ext_impl.cp` + `element_style_dir_impl.cp` + `formdata_filereader_impl.cp` 一举打通 FACE 生命周期回调、`:enabled`/`:disabled` 与 `FormData` 提交。
 - `form-associated-callback.html` **`0/5 -> 4/5`**、`form-disabled-callback.html` **`2/10 -> 9/10`**；`wpt-tier1` 子测试 **`8,628 / 9,133 (94.47%)`** | CE 子测试 **`4,252 / 4,308 (98.70%)`**。

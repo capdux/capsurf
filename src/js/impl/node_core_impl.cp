@@ -2133,6 +2133,8 @@ fn postInsertHooks(ctx: *JSContext, parent: JSValue, child: JSValue, was_connect
         if (will_be_connected && (!was_connected || doc_changed)) {
             callGlobal1(ctx, "notifyConnectedCustomElements", child);
             ncUpgradeScopedInSubtree(ctx, child, 0);
+        } else {
+            callGlobal1(ctx, "__capsurf_syncFaceState", child);
         }
         if (will_be_connected || nodeIsConnected(ctx, child)) {
             ncHideNoncesInSubtree(ctx, child, 0);
@@ -2412,6 +2414,8 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
 
     if (!suppress_lifecycle && was_connected) {
         callGlobal1(ctx, "notifyDisconnectedCustomElements", child);
+    } else if (!suppress_lifecycle) {
+        callGlobal1(ctx, "__capsurf_syncFaceState", child);
     }
     markDocumentIdDirty(ctx, parent);
     if (was_connected && getNodeType(ctx, child) == ELEMENT_NODE) {

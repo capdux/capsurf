@@ -3499,8 +3499,28 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
                 }
                 const method_v = jsNewString(ctx, "GET");
                 const hdrs_v = jsNewString(ctx, "{}");
-                const sw_args: [5]JSValue = [ jsInt(ctrl_wid), href_v, method_v, hdrs_v, cid_v ];
-                const sw_prom = unsafe { JS_Call(ctx, sw_fetch_fn, global, 5, @ptrCast(&sw_args[0])) };
+                const is_sh_v = unsafe { JS_GetPropertyStr(ctx, ws, "is_shared") };
+                let is_sh = false;
+                if (jsIsException(is_sh_v)) {
+                    whpClearExc(ctx);
+                } else {
+                    is_sh = jsToBool(ctx, is_sh_v);
+                    JS_FreeValue(ctx, is_sh_v);
+                }
+                const opts_obj = JS_NewObject(ctx);
+                unsafe {
+                    * = JS_SetPropertyStr(ctx, opts_obj, "destination", jsNewString(ctx, if (is_sh) "sharedworker" else "worker"));
+                    * = JS_SetPropertyStr(ctx, opts_obj, "resultingClientId", JS_DupValue(ctx, cid_v));
+                }
+                let opts_arg = JS_JSONStringify(ctx, opts_obj, jsUndefined(), jsUndefined());
+                JS_FreeValue(ctx, opts_obj);
+                if (jsIsException(opts_arg)) {
+                    whpClearExc(ctx);
+                    opts_arg = jsNewString(ctx, "{}");
+                }
+                const sw_args: [6]JSValue = [ jsInt(ctrl_wid), href_v, method_v, hdrs_v, cid_v, opts_arg ];
+                const sw_prom = unsafe { JS_Call(ctx, sw_fetch_fn, global, 6, @ptrCast(&sw_args[0])) };
+                JS_FreeValue(ctx, opts_arg);
                 JS_FreeValue(ctx, method_v);
                 JS_FreeValue(ctx, hdrs_v);
                 JS_FreeValue(ctx, cid_v);
