@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3147 (2026-12-28) — **🏆 `performance-timeline.https.html` `4/4 PASS`（SW `135/193`, `wpt-tier1` `92.41%`）**
+- `session_hooks.cp` 补齐 Worker 端 User Timing（`mark`/`measure`/`clearMarks`/`clearMeasures`）与 Resource Timing buffer 控制（`clearResourceTimings`/`setResourceTimingBufferSize`/`onresourcetimingbufferfull`）及 `importScripts` 资源计时上报，一次收官 `performance-timeline.https.html`。
+- `service-workers` **`135 / 193 (69.95%)`**，`wpt-tier1` **`1,789 / 1,936 (92.41%)`** | 子测试 **`8,550 / 9,111 (93.84%)`**。
+
 ### Phase 3146 (2026-12-28) — **🏆 SW 三满贯：`clients-get-cross-origin` `1/1` + `extendable-message-event` `4/4` + `import-scripts-updated-flag` `5/5`**
 - `session_hooks.cp` 3 行修复（`_preserveUndefinedData`、`top-level` focus 回退、`else if` 去重 `onmessage`）+ `_swImportedScripts`/`_swInstallDone` + `wpt_native_runner.cp` `import-scripts-echo.py`，一次三杀！
 - `service-workers` **`134 / 193 (69.43%)`**（距 **`70.0%`** 仅差 **1** 文件！），`wpt-tier1` **`1,788 / 1,936 (92.36%)`** | 子测试 **`8,545 / 9,109 (93.81%)`**。

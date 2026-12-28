@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3147 (2026-12-28) — 🏆 **SW `performance-timeline.https.html` `4/4 PASS`！`wpt-tier1` `1,789 / 1,936 (92.41%)`！**
+- `src/cdp/session_hooks.cp`：Worker 端 `g.performance` 补齐 `mark`、`measure`、`clearMarks`、`clearMeasures`、`clearResourceTimings`、`setResourceTimingBufferSize`、`onresourcetimingbufferfull`（超上限触发回调），`PerformanceObserver.supportedEntryTypes` 增加 `'mark', 'measure'`；`g.importScripts` 加载成功双分支补调 `_recordWorkerResourceEntry`。
+- **`service-workers/service-worker/performance-timeline.https.html`**：`2/4 -> 4/4 PASS`（2,341ms）！
+- 3/3 P3146 SW 兄弟回归全绿（`import-scripts-updated-flag` **5/5**、`clients-get-cross-origin` **1/1**、`extendable-message-event` **4/4**）。
+- `test/stats.db`：`wpt-tier1` **`1,789 / 1,936 (92.41%)`** | 子测试 **`8,550 / 9,111` (+5, 93.84%)** | `service-workers` **135/193 (69.95%, 532/726 = 73.28%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3146 (2026-12-28) — 🏆 **SW 三满贯！`clients-get-cross-origin` `1/1` + `extendable-message-event` `4/4` + `import-scripts-updated-flag` `5/5`！距 `service-workers` `70.0%` 仅差 1 文件！**
 - `src/cdp/session_hooks.cp`：`_deliverSwClientMsg` 补 `_preserveUndefinedData: true`（`clients-get-cross-origin`）并用 `else if` 消除 `onmessage` 双重派发；`_winInfo` 回退 `hasFocus()` 仅对 `top-level` 生效（`extendable-message-event`）；`g.importScripts` 维护 `_swImportedScripts` 与 `_swInstallDone` 并在安装后拒绝新 URL（`NetworkError`）。
 - `src/eval/wpt_native_runner.cp`：`wptWorkerImportScriptHook` 新增 `/service-workers/service-worker/resources/import-scripts-echo.py` 路由。

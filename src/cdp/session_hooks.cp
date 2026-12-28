@@ -3296,7 +3296,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this._active = false;\n" ++
     "    this._scheduled = false;\n" ++
     "  }\n" ++
-    "  PerformanceObserver.supportedEntryTypes = ['resource'];\n" ++
+    "  PerformanceObserver.supportedEntryTypes = ['resource', 'mark', 'measure'];\n" ++
     "  PerformanceObserver.prototype.observe = function(options) {\n" ++
     "    if (!options || typeof options !== 'object') throw new TypeError(\"Failed to execute 'observe' on 'PerformanceObserver': parameter 1 is not an object.\");\n" ++
     "    var types = [];\n" ++
@@ -3330,18 +3330,72 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    return recs;\n" ++
     "  };\n" ++
     "  g.PerformanceObserver = PerformanceObserver;\n" ++
+    "  var _resBufMax = 250;\n" ++
+    "  var _resBufFullHandler = null;\n" ++
     "  function _recordWorkerResourceEntry(url, initiatorType, startTime, endTime, initiatorUrl) {\n" ++
+    "    var resCount = 0;\n" ++
+    "    for (var ri = 0; ri < _perfEntries.length; ri++) { if (_perfEntries[ri].entryType === 'resource') resCount++; }\n" ++
+    "    if (resCount >= _resBufMax) {\n" ++
+    "      if (typeof _resBufFullHandler === 'function') { try { _resBufFullHandler({ type: 'resourcetimingbufferfull', target: g.performance, currentTarget: g.performance }); } catch (_e) {} }\n" ++
+    "      return;\n" ++
+    "    }\n" ++
     "    var initUrl = (initiatorUrl !== undefined && initiatorUrl !== null) ? String(initiatorUrl) : (_scriptUrl || (g.location && g.location.href) || '');\n" ++
-    "    var entry = { name: String(url || ''), entryType: 'resource', startTime: startTime, duration: Math.max(0, endTime - startTime), initiatorType: initiatorType || 'other', initiatorUrl: initUrl, nextHopProtocol: '', workerStart: 0, redirectStart: 0, redirectEnd: 0, fetchStart: startTime, domainLookupStart: startTime, domainLookupEnd: startTime, connectStart: startTime, secureConnectionStart: 0, connectEnd: startTime, requestStart: startTime, responseStart: endTime, responseEnd: endTime, transferSize: 0, encodedBodySize: 0, decodedBodySize: 0 };\n" ++
+    "    var st = (typeof startTime === 'number' && startTime > 0) ? startTime : 0.01;\n" ++
+    "    var et = (typeof endTime === 'number' && endTime > st) ? endTime : (st + 0.01);\n" ++
+    "    var entry = { name: String(url || ''), entryType: 'resource', startTime: st, duration: Math.max(0, et - st), initiatorType: initiatorType || 'other', initiatorUrl: initUrl, nextHopProtocol: '', workerStart: 0, redirectStart: 0, redirectEnd: 0, fetchStart: st, domainLookupStart: st, domainLookupEnd: st, connectStart: st, secureConnectionStart: 0, connectEnd: st, requestStart: st, responseStart: et, responseEnd: et, transferSize: 0, encodedBodySize: 0, decodedBodySize: 0 };\n" ++
     "    _perfEntries.push(entry);\n" ++
     "    _notifyPerfObservers(entry);\n" ++
     "  }\n" ++
+    "  function _resolveMarkTime(nameOrTime) {\n" ++
+    "    if (typeof nameOrTime === 'number') return nameOrTime;\n" ++
+    "    var key = String(nameOrTime);\n" ++
+    "    for (var mi = _perfEntries.length - 1; mi >= 0; mi--) {\n" ++
+    "      if (_perfEntries[mi].entryType === 'mark' && _perfEntries[mi].name === key) return _perfEntries[mi].startTime;\n" ++
+    "    }\n" ++
+    "    return 0;\n" ++
+    "  }\n" ++
     "  g.performance = {\n" ++
     "    get timeOrigin() { return _timeOrigin; },\n" ++
+    "    get onresourcetimingbufferfull() { return _resBufFullHandler; },\n" ++
+    "    set onresourcetimingbufferfull(fn) { _resBufFullHandler = (typeof fn === 'function') ? fn : null; },\n" ++
     "    now: function() { return Math.max(0.01, g.__capsurf_hr_now() - _startHr); },\n" ++
     "    getEntries: function() { return _perfEntries.slice(); },\n" ++
     "    getEntriesByType: function(t) { var ts = String(t); return _perfEntries.filter(function(e) { return e.entryType === ts; }); },\n" ++
-    "    getEntriesByName: function(n, t) { var ns = String(n); return _perfEntries.filter(function(e) { return e.name === ns && (t === undefined || e.entryType === String(t)); }); }\n" ++
+    "    getEntriesByName: function(n, t) { var ns = String(n); return _perfEntries.filter(function(e) { return e.name === ns && (t === undefined || e.entryType === String(t)); }); },\n" ++
+    "    mark: function(name, opts) {\n" ++
+    "      var st = (opts && typeof opts === 'object' && typeof opts.startTime === 'number') ? opts.startTime : g.performance.now();\n" ++
+    "      var detail = (opts && typeof opts === 'object' && 'detail' in opts) ? opts.detail : null;\n" ++
+    "      var entry = { name: String(name), entryType: 'mark', startTime: st, duration: 0, detail: detail };\n" ++
+    "      _perfEntries.push(entry);\n" ++
+    "      _notifyPerfObservers(entry);\n" ++
+    "      return entry;\n" ++
+    "    },\n" ++
+    "    measure: function(name, startOrOpts, endMark) {\n" ++
+    "      var st = 0, et = g.performance.now(), detail = null;\n" ++
+    "      if (startOrOpts && typeof startOrOpts === 'object') {\n" ++
+    "        if ('detail' in startOrOpts) detail = startOrOpts.detail;\n" ++
+    "        if (startOrOpts.start !== undefined) st = _resolveMarkTime(startOrOpts.start);\n" ++
+    "        if (startOrOpts.end !== undefined) et = _resolveMarkTime(startOrOpts.end);\n" ++
+    "        else if (typeof startOrOpts.duration === 'number') et = st + startOrOpts.duration;\n" ++
+    "      } else {\n" ++
+    "        if (startOrOpts !== undefined) st = _resolveMarkTime(startOrOpts);\n" ++
+    "        if (endMark !== undefined) et = _resolveMarkTime(endMark);\n" ++
+    "      }\n" ++
+    "      var entry = { name: String(name), entryType: 'measure', startTime: st, duration: et - st, detail: detail };\n" ++
+    "      _perfEntries.push(entry);\n" ++
+    "      _notifyPerfObservers(entry);\n" ++
+    "      return entry;\n" ++
+    "    },\n" ++
+    "    clearMarks: function(name) {\n" ++
+    "      _perfEntries = _perfEntries.filter(function(e) { return e.entryType !== 'mark' || (name !== undefined && e.name !== String(name)); });\n" ++
+    "    },\n" ++
+    "    clearMeasures: function(name) {\n" ++
+    "      _perfEntries = _perfEntries.filter(function(e) { return e.entryType !== 'measure' || (name !== undefined && e.name !== String(name)); });\n" ++
+    "    },\n" ++
+    "    clearResourceTimings: function() {\n" ++
+    "      _perfEntries = _perfEntries.filter(function(e) { return e.entryType !== 'resource'; });\n" ++
+    "    },\n" ++
+    "    setResourceTimingBufferSize: function(maxSize) { _resBufMax = Math.max(0, Number(maxSize) || 0); }\n" ++
     "  };\n" ++
     "  g.setTimeout = function(fn) {\n" ++
     "    var ms = arguments[1];\n" ++
@@ -3646,6 +3700,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (_isServiceWorker && _swInstallDone && !_swImportedScripts[absUrl]) {\n" ++
     "        throw new DOMException(\"Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '\" + absUrl + \"' failed to load.\", 'NetworkError');\n" ++
     "      }\n" ++
+    "      var _impStart = g.performance.now();\n" ++
     "      var st = typeof g.__capsurf_worker_import_script === 'function' ? g.__capsurf_worker_import_script(absUrl) : 'ERR_NETWORK';\n" ++
     "      if (st !== null && st !== undefined) {\n" ++
     "        if (typeof g.__capsurf_http_get === 'function') {\n" ++
@@ -3653,12 +3708,14 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          if (typeof code === 'string') {\n" ++
     "            (0, eval)(code);\n" ++
     "            _swImportedScripts[absUrl] = true;\n" ++
+    "            _recordWorkerResourceEntry(absUrl, 'script', _impStart, g.performance.now());\n" ++
     "            continue;\n" ++
     "          }\n" ++
     "        }\n" ++
     "        throw new DOMException(\"Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '\" + absUrl + \"' failed to load.\", 'NetworkError');\n" ++
     "      }\n" ++
     "      _swImportedScripts[absUrl] = true;\n" ++
+    "      _recordWorkerResourceEntry(absUrl, 'script', _impStart, g.performance.now());\n" ++
     "    }\n" ++
     "  };\n" ++
     "  function addL(t, l, o) {\n" ++
