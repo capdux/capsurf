@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3199 (2026-12-28) — 🏆 **`service-workers` 突破 `74.0%` (`143/193 = 74.09%`)！`fetch-mixed-content-to-outscope` `1/1` + 零重编收割 `resource-timing-fetch-variants` `5/5`！**
+- `src/eval/wpt_native_runner.cp`：`fetch-access-control.py` 模拟处理器补齐 `?PNGIMAGE` 分支（零堆栈解码返回 16×16 `image/png`）。
+- `src/js/impl/fetch_core_impl.cp`：`fetch()` 入口新增最小 Mixed Content 拦截（`https://` 页面/Worker 发起的非 loopback `http://` 子资源请求直接 reject）。
+- **`service-workers/service-worker/fetch-mixed-content-to-outscope.https.html`**：`0/1 -> 1/1 PASS`（320ms）！
+- `service-workers/service-worker/fetch-mixed-content-to-inscope.https.html`：`FAIL(1)FAIL(2)finish` (13.7s) -> `FAIL(3)FAIL(4)finish` (341ms)。
+- 零重编收割：**`service-workers/service-worker/resource-timing-fetch-variants.https.html` `5/5 PASS`（922ms）**！
+- `test/stats.db`：`wpt-tier1` **`1,824 / 1,938 (94.12%)`** | 子测试 **`8,721 / 9,136` (+6, 95.46%)** | `service-workers` **`143 / 193 (74.09%, 576/748 = 77.01%)`**。
+
 ### Phase 3198 (2026-12-28) — 🏆 **`service-workers` 突破 `73.0%` (`141/193 = 73.06%`)！`fetch-event-within-sw.https.html` `2/2 PASS`！**
 - `src/js/impl/html_image_iframe_impl.cp`：为非沙盒 iframe 包装 `win.caches`（`open()` 返回的 `Cache` 对 `add`/`put`/`match` 按 `win.location.href` 解析相对路径并走 `win.fetch`），修复 `cache.add('sample.txt')` 解析到父目录的问题。
 - `src/js/impl/html_forms_core_impl.cp`：表单提交目标匹配补充 `doc.defaultView.name === ft_trimmed` 分支。

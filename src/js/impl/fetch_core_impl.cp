@@ -3428,6 +3428,27 @@ fn fcExecuteHttpFetch(
             }
         }
     }
+
+    // Minimal Mixed Content check (block http:// subresource fetches from https:// documents/workers).
+    if (!is_navigation &&
+        (fcStartsWithIgnoreCase(loc_info.origin, "https://") || fcStartsWithIgnoreCase(loc_info.href, "https://")) &&
+        fcStartsWithIgnoreCase(url_s, "http://"))
+    {
+        const rest = url_s["http://".len..];
+        let host_end = rest.len;
+        if (p := std.mem.indexOfAny(u8, rest, "/?#:")) {
+            host_end = p;
+        }
+        const host = rest[0..host_end];
+        const is_loopback = std.ascii.eqlIgnoreCase(host, "localhost") ||
+            std.mem.eql(u8, host, "127.0.0.1") ||
+            std.mem.eql(u8, host, "[::1]") ||
+            std.mem.eql(u8, host, "::1") ||
+            std.ascii.endsWithIgnoreCase(host, ".localhost");
+        if (!is_loopback) {
+            return fcRejectTypeError(ctx, "Failed to fetch: Mixed Content blocked");
+        }
+    }
     const initiator_type: []const u8 = if (initiator_type_s.len == 0)
         "fetch"
     else if (std.mem.eql(u8, initiator_type_s, "xhr"))

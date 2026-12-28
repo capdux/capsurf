@@ -12641,7 +12641,6 @@ fn wptDispatchRawHttpRequest(
         let hdr_buf = OwnedBytes.init(alloc);
         defer hdr_buf.deinit();
         wptAppendJsonHdr(alloc, &hdr_buf, "x-serviceworker-serverheader", "SetInTheServer");
-        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain; charset=utf-8");
 
         let get_buf = OwnedBytes.init(alloc);
         defer get_buf.deinit();
@@ -12652,6 +12651,7 @@ fn wptDispatchRawHttpRequest(
         defer dec_v.deinit();
         let has_auth_param = false;
         let has_auth_fail_param = false;
+        let has_png_image_param = false;
 
         let q_it = std.mem.splitScalar(u8, query, '&');
         while (part := q_it.next()) {
@@ -12716,6 +12716,8 @@ fn wptDispatchRawHttpRequest(
                 has_auth_param = true;
             } else if (std.mem.eql(u8, dk, "AuthFail")) {
                 has_auth_fail_param = true;
+            } else if (std.mem.eql(u8, dk, "PNGIMAGE")) {
+                has_png_image_param = true;
             }
             if (!get_first) get_buf.appendByte(',') catch return jsNull();
             get_first = false;
@@ -12736,9 +12738,20 @@ fn wptDispatchRawHttpRequest(
             if (std.mem.eql(u8, cv, "1")) authed = true;
         }
         if (has_auth_fail_param || (has_auth_param && !authed)) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain; charset=utf-8");
             wptAppendJsonHdr(alloc, &hdr_buf, "www-authenticate", "Basic realm=\"Restricted\"");
             return wptMakeHttpMetaJson(raw_ctx, alloc, 401, "Unauthorized", raw_url, hdr_buf.items, "Authentication canceled");
         }
+        if (has_png_image_param) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "image/png");
+            const png_b64 = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsQAAA7EAZUrDhsAAAAhSURBVDhPY3wro/KfgQLABKXJBqMGjBoAAqMGDLwBDAwAEsoCTFWunmQAAAAASUVORK5CYII=";
+            const dec_len = std.base64.standard.Decoder.calcSizeForSlice(png_b64) catch 0;
+            if (dec_len == 0 || dec_len > 512) return jsNull();
+            let png_buf: [512]u8 = [0; 512];
+            std.base64.standard.Decoder.decode(png_buf[0..dec_len], png_b64) catch return jsNull();
+            return wptMakeHttpMetaJsonRaw(raw_ctx, alloc, 200, "OK", raw_url, hdr_buf.items, png_buf[0..dec_len], false);
+        }
+        wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/plain; charset=utf-8");
 
         let body_buf = OwnedBytes.init(alloc);
         defer body_buf.deinit();
