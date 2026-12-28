@@ -2,6 +2,17 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3302–3303 (2026-12-28) — **🎉🎉 `static-router-*` 大满贯 +3 PASS / +29 子测试！`wpt-tier1` 达 `1,887 / 1,939 (97.32%)`、真实剩文件破 `50` (`48`)！**
+- `src/cdp/session_hooks.cp`：
+  - `InstallEvent.prototype.addRoutes` 补齐 4 类规范校验：`requestMethod`（ByteString/HTTP token/forbidden）、`condition` 递归深度上限（10）、规则数上限（1024）、无 fetch handler 时拒绝 `fetch-event`/`race-network-and-fetch-handler`。
+  - `_matchRouteCond` 补齐 `cond.or` 分支，修正 `URLPattern` 构造的 `baseURL` 为 `_scriptUrl`（对象输入不传第 2 参），并在 `network` / `cache` 回退 `g.fetch` 中透传 `mode: req.mode`、`credentials: req.credentials`。
+- **🏆 `service-workers/service-worker/static-router-invalid-rules.https.html`**：`0/8 -> 8/8 PASS`！（**+8**）
+- **🏆 `service-workers/service-worker/static-router-no-fetch-handler.https.html`**：`0/3 -> 3/3 PASS`！（**+3**）
+- **🏆 `service-workers/service-worker/static-router-main-resource.https.html`**：`0/9 -> 9/9 PASS`！（**+9**）
+- **`service-workers/service-worker/static-router-subresource.https.html`**：`8/18 -> 17/18`！（**+9**，全组仅余 1 条子测 `expected "opaque" but got "cors"`）
+- 烟测全绿：`static-router-fetch-event.https.html` (`2/2`)、`static-router-request-destination.https.html` (`2/2`)。
+- `test/stats.db`：**`wpt-tier1` `1,887 / 1,939 (97.32%)`** | 子测试 **`9,059 / 9,156` (+29, `98.94%`!!)** | **`service-workers` `174 / 193 (706 / 748 = 94.39%!!)`** | 剩 **52** 文件（含 4 过期路径 = **48** 真实文件，**破 50！**）！
+
 ### Phase 3300–3301 (2026-12-28) — **🎉 `service-workers/service-worker/local-url-inherit-controller.https.html` `7/9 -> 9/9 PASS`！`wpt-tier1` 达 `1,884 / 1,939 (97.16%)`！**
 - `src/cdp/session_hooks.cp`：导出 `__capsurf_sw_script_url_for_wid`，并在 `js_capsurf_worker_spawn` 调用 `__capsurf_worker_init` 前写入 `w_ctx.__capsurf_worker_ctrl_url`，使同源 `blob:` `Worker`/`SharedWorker` 正确继承 `navigator.serviceWorker.controller.scriptURL`。
 - `src/eval/wpt_native_runner.cp`：`wptScanCssSubresources` 透传 `render_blocking` 至 `@import` 并跳过 detached `<style>` 节点，`render-blocking-status-link.html` 通过 `stylesheet-inline-imported` 并推进至 `stylesheet-imported`。

@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3302–3303 (2026-12-28) — **🎉🎉 `static-router-*` +3 PASS / +29 子测！真实剩文件破 `50` (`48`)！**
+- `session_hooks.cp`：补齐 `InstallEvent.prototype.addRoutes` 4 类校验、`_matchRouteCond` `cond.or` / `URLPattern` `baseURL`、透传 `mode: req.mode`。
+- `invalid-rules` `8/8`、`no-fetch-handler` `3/3`、`main-resource` `9/9`、`subresource` `17/18`！
+- **`wpt-tier1` `1,887 / 1,939 (97.32%)`** | 子测试 **`9,059 / 9,156 (98.94%)`** | **`SW` 子测 `94.39%`!** | 剩 **48** 真实文件！
+
 ### Phase 3300–3301 (2026-12-28) — **🎉 `local-url-inherit-controller` `9/9 PASS`！`wpt-tier1` `97.16%` / `SW` `90.51%`**
 - `session_hooks.cp`：导出 `__capsurf_sw_script_url_for_wid` 并透传 `w_ctx.__capsurf_worker_ctrl_url`。
 - `wpt_native_runner.cp`：`wptScanCssSubresources` 透传 `render_blocking` 并跳过 detached `<style>`。

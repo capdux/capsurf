@@ -3349,13 +3349,49 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      return Promise.reject(new TypeError(\"Failed to execute 'addRoutes' on 'InstallEvent': 1 argument required.\"));\n" ++
     "    }\n" ++
     "    var list = Array.isArray(rules) ? rules : [rules];\n" ++
+    "    if (_swStaticRoutes.length + list.length > 1024) {\n" ++
+    "      return Promise.reject(new TypeError(\"Failed to execute 'addRoutes' on 'InstallEvent': router rules exceed the maximum length of 1024.\"));\n" ++
+    "    }\n" ++
+    "    var _hasFetchHandler = Boolean(_handlers.get('fetch')) || ((_listeners.get('fetch') || []).length > 0);\n" ++
+    "    function _validateCond(cond, depth) {\n" ++
+    "      if (!cond || typeof cond !== 'object') return 'invalid route condition.';\n" ++
+    "      if (depth > 10) return 'router condition exceeds maximum recursion depth.';\n" ++
+    "      if (cond.requestMethod !== undefined) {\n" ++
+    "        var rm = String(cond.requestMethod);\n" ++
+    "        if (/[^\\x00-\\xFF]/.test(rm)) return 'invalid ByteString requestMethod.';\n" ++
+    "        if (!/^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$/.test(rm)) return 'invalid HTTP requestMethod.';\n" ++
+    "        var rmu = rm.toUpperCase();\n" ++
+    "        if (rmu === 'CONNECT' || rmu === 'TRACE' || rmu === 'TRACK') return 'forbidden requestMethod.';\n" ++
+    "      }\n" ++
+    "      if (cond.not !== undefined) {\n" ++
+    "        var ne = _validateCond(cond.not, depth + 1);\n" ++
+    "        if (ne) return ne;\n" ++
+    "      }\n" ++
+    "      if (cond.or !== undefined) {\n" ++
+    "        if (!Array.isArray(cond.or)) return 'invalid or condition.';\n" ++
+    "        for (var j = 0; j < cond.or.length; j++) {\n" ++
+    "          var oe = _validateCond(cond.or[j], depth + 1);\n" ++
+    "          if (oe) return oe;\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      return '';\n" ++
+    "    }\n" ++
+    "    var pending = [];\n" ++
     "    for (var i = 0; i < list.length; i++) {\n" ++
     "      var r = list[i];\n" ++
     "      if (!r || typeof r !== 'object' || typeof r.condition !== 'object' || r.condition === null || r.source === undefined) {\n" ++
     "        return Promise.reject(new TypeError(\"Failed to execute 'addRoutes' on 'InstallEvent': invalid route rule.\"));\n" ++
     "      }\n" ++
-    "      _swStaticRoutes.push(r);\n" ++
+    "      var ce = _validateCond(r.condition, 1);\n" ++
+    "      if (ce) {\n" ++
+    "        return Promise.reject(new TypeError(\"Failed to execute 'addRoutes' on 'InstallEvent': \" + ce));\n" ++
+    "      }\n" ++
+    "      if ((r.source === 'fetch-event' || r.source === 'race-network-and-fetch-handler') && !_hasFetchHandler) {\n" ++
+    "        return Promise.reject(new TypeError(\"Failed to execute 'addRoutes' on 'InstallEvent': fetch handler is required for source '\" + r.source + \"'.\"));\n" ++
+    "      }\n" ++
+    "      pending.push(r);\n" ++
     "    }\n" ++
+    "    for (var k = 0; k < pending.length; k++) _swStaticRoutes.push(pending[k]);\n" ++
     "    return Promise.resolve();\n" ++
     "  };\n" ++
     "  g.InstallEvent = InstallEvent;\n" ++
@@ -6238,6 +6274,12 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      var _matchRouteCond = function(cond) {\n" ++
     "        if (!cond || typeof cond !== 'object') return false;\n" ++
     "        if (cond.not) return !_matchRouteCond(cond.not);\n" ++
+    "        if (Array.isArray(cond.or)) {\n" ++
+    "          for (var _oi = 0; _oi < cond.or.length; _oi++) {\n" ++
+    "            if (_matchRouteCond(cond.or[_oi])) return true;\n" ++
+    "          }\n" ++
+    "          return false;\n" ++
+    "        }\n" ++
     "        if (cond.requestMethod && String(cond.requestMethod).toUpperCase() !== String(req.method || 'GET').toUpperCase()) return false;\n" ++
     "        if (cond.requestMode && String(cond.requestMode) !== String(req.mode || '')) return false;\n" ++
     "        if (cond.requestDestination !== undefined && String(cond.requestDestination) !== String(req.destination || '')) return false;\n" ++
@@ -6245,7 +6287,13 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          try {\n" ++
     "            var _up = cond.urlPattern;\n" ++
     "            if (typeof _up.test === 'function') { if (!_up.test(req.url)) return false; }\n" ++
-    "            else if (typeof g.URLPattern === 'function') { if (!(new g.URLPattern(_up, req.url)).test(req.url)) return false; }\n" ++
+    "            else if (typeof g.URLPattern === 'function') {\n" ++
+    "              var _base = _scriptUrl || req.url;\n" ++
+    "              var _pat = (_up && typeof _up === 'object')\n" ++
+    "                ? new g.URLPattern(_up.baseURL !== undefined ? _up : Object.assign({}, _up, { baseURL: _base }))\n" ++
+    "                : new g.URLPattern(_up, _base);\n" ++
+    "              if (!_pat.test(req.url)) return false;\n" ++
+    "            }\n" ++
     "          } catch (_eUp) { return false; }\n" ++
     "        }\n" ++
     "        return true;\n" ++
@@ -6259,12 +6307,12 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "            var _cp = (typeof _src === 'object' && _src.cacheName) ? g.caches.open(_src.cacheName).then(function(c) { return c.match(req); }) : g.caches.match(req);\n" ++
     "            return Promise.resolve(_cp).then(function(cachedResp) {\n" ++
     "              if (cachedResp) return { responded: true, response: cachedResp, workerStart: _ws, fetchStart: _fs };\n" ++
-    "              if (typeof g.fetch === 'function') return g.fetch(req.url, { method: req.method || 'GET', redirect: req.redirect || 'manual' }).then(function(nr) { return { responded: true, response: nr, workerStart: _ws, fetchStart: _fs }; });\n" ++
+    "              if (typeof g.fetch === 'function') return g.fetch(req.url, { method: req.method || 'GET', mode: req.mode || 'cors', credentials: req.credentials || 'same-origin', redirect: req.redirect || 'manual' }).then(function(nr) { return { responded: true, response: nr, workerStart: _ws, fetchStart: _fs }; });\n" ++
     "              return { responded: false, response: null, workerStart: _ws, fetchStart: _fs };\n" ++
     "            });\n" ++
     "          }\n" ++
     "          if (_src === 'network' && typeof g.fetch === 'function') {\n" ++
-    "            return g.fetch(req.url, { method: req.method || 'GET', redirect: req.redirect || 'manual' }).then(function(nr) { return { responded: true, response: nr, workerStart: _ws, fetchStart: _fs }; });\n" ++
+    "            return g.fetch(req.url, { method: req.method || 'GET', mode: req.mode || 'cors', credentials: req.credentials || 'same-origin', redirect: req.redirect || 'manual' }).then(function(nr) { return { responded: true, response: nr, workerStart: _ws, fetchStart: _fs }; });\n" ++
     "          }\n" ++
     "          break;\n" ++
     "        }\n" ++
