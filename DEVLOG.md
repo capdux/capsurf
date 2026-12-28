@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3148 (2026-12-28) — **🏆 `service-workers` 破 `70.0%`：`next-hop-protocol.https.html` `2/2 PASS`（`wpt-tier1` `1,790/1,936 = 92.46%`）**
+- `fetch_core_impl.cp` 按 URL 路径 `.h2.` 区分 `nextHopProtocol`（`"h2"` vs `"http/1.1"`），收官 `next-hop-protocol.https.html`。
+- `service-workers` **`136 / 193 (70.47%)`**，`wpt-tier1` **`1,790 / 1,936 (92.46%)`** | 子测试 **`8,551 / 9,111 (93.85%)`**。
+
 ### Phase 3147 (2026-12-28) — **🏆 `performance-timeline.https.html` `4/4 PASS`（SW `135/193`, `wpt-tier1` `92.41%`）**
 - `session_hooks.cp` 补齐 Worker 端 User Timing（`mark`/`measure`/`clearMarks`/`clearMeasures`）与 Resource Timing buffer 控制（`clearResourceTimings`/`setResourceTimingBufferSize`/`onresourcetimingbufferfull`）及 `importScripts` 资源计时上报，一次收官 `performance-timeline.https.html`。
 - `service-workers` **`135 / 193 (69.95%)`**，`wpt-tier1` **`1,789 / 1,936 (92.41%)`** | 子测试 **`8,550 / 9,111 (93.84%)`**。

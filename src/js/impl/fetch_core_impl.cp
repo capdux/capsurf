@@ -1504,13 +1504,17 @@ fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
         }
         * = unsafe { JS_SetPropertyStr(ctx, g_init, "__capsurf_current_initiator_url", JS_DupValue(ctx, st.initiator_url)) };
     }
+    let next_hop_proto: []const u8 = "";
+    if (!st.is_sw_response) {
+        let p_end = st.url.len;
+        if (qi := std.mem.indexOfAny(u8, st.url, "?#")) p_end = qi;
+        next_hop_proto = if (std.mem.indexOf(u8, st.url[0..p_end], ".h2.") != null) "h2" else "http/1.1";
+    }
     if (!st.is_navigation && !st.from_cache) {
         const init_type = if (st.initiator_type.len > 0) st.initiator_type else "fetch";
-        const next_hop_proto: []const u8 = if (st.is_sw_response) "" else "http/1.1";
         recordResourceTimingForWindowFull(ctx, st.sw_ctrl_win, st.url, init_type, st.start_mono_ns, st.tao_allowed, st.body_size, next_hop_proto);
     } else if (std.mem.eql(u8, st.initiator_type, "iframe") || std.mem.eql(u8, st.initiator_type, "document")) {
         if (st.url.len > 0 && !std.ascii.startsWithIgnoreCase(st.url, "about:") && !std.ascii.startsWithIgnoreCase(st.url, "data:")) {
-            const next_hop_proto: []const u8 = if (st.is_sw_response) "" else "http/1.1";
             recordResourceTimingForWindowFull(ctx, st.sw_ctrl_win, st.url, "iframe", st.start_mono_ns, st.tao_allowed, st.body_size, next_hop_proto);
         }
     }

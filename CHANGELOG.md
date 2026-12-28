@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3148 (2026-12-28) — 🏆 **`service-workers` 正式突破 `70.0%` (`136/193 = 70.47%`)！`next-hop-protocol.https.html` `2/2 PASS`！**
+- `src/js/impl/fetch_core_impl.cp`：`fcResolveFetchState` 对非 SW 响应路径（去掉 query/hash）含 `.h2.` 时报告 `nextHopProtocol = "h2"`，否则 `"http/1.1"`。
+- **`service-workers/service-worker/next-hop-protocol.https.html`**：`1/2 -> 2/2 PASS`（280ms）！
+- 2/2 RT 兄弟回归全绿（`navigation-timing-sizes` **3/3**、`load-from-mem-cache-transfer-size` **1/1**）。
+- `test/stats.db`：`wpt-tier1` **`1,790 / 1,936 (92.46%)`** | 子测试 **`8,551 / 9,111` (+1, 93.85%)** | `service-workers` **136/193 (70.47%, 533/726 = 73.42%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3147 (2026-12-28) — 🏆 **SW `performance-timeline.https.html` `4/4 PASS`！`wpt-tier1` `1,789 / 1,936 (92.41%)`！**
 - `src/cdp/session_hooks.cp`：Worker 端 `g.performance` 补齐 `mark`、`measure`、`clearMarks`、`clearMeasures`、`clearResourceTimings`、`setResourceTimingBufferSize`、`onresourcetimingbufferfull`（超上限触发回调），`PerformanceObserver.supportedEntryTypes` 增加 `'mark', 'measure'`；`g.importScripts` 加载成功双分支补调 `_recordWorkerResourceEntry`。
 - **`service-workers/service-worker/performance-timeline.https.html`**：`2/4 -> 4/4 PASS`（2,341ms）！
