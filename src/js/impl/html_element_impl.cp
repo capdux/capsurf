@@ -2444,8 +2444,83 @@ fn createCustomElementRegistryInstance(ctx: *JSContext, existing_state_holder: J
                         }
                         if (isObjectOrFunction(nt_proto)) {
                             * = JS_SetPrototype(ctx, el, nt_proto);
+                            JS_FreeValue(ctx, nt_proto);
+                        } else {
+                            JS_FreeValue(ctx, nt_proto);
+                            let realm_win = jsUndefined();
+                            let cur_nt = JS_DupValue(ctx, new_target);
+                            let ptm = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_proxy_target_map") };
+                            if (isObjectOrFunction(ptm)) {
+                                const get_fn = unsafe { JS_GetPropertyStr(ctx, ptm, "get") };
+                                if (JS_IsFunction(ctx, get_fn)) {
+                                    let depth: i32 = 0;
+                                    while (depth < 16) : (depth += 1) {
+                                        let g_args: [1]JSValue = [ cur_nt ];
+                                        const next_t = unsafe { JS_Call(ctx, get_fn, ptm, 1, @ptrCast(&g_args[0])) };
+                                        if (jsIsException(next_t)) {
+                                            const e = JS_GetException(ctx);
+                                            JS_FreeValue(ctx, e);
+                                            break;
+                                        }
+                                        if (!isObjectOrFunction(next_t)) {
+                                            JS_FreeValue(ctx, next_t);
+                                            break;
+                                        }
+                                        JS_FreeValue(ctx, cur_nt);
+                                        cur_nt = next_t;
+                                    }
+                                }
+                                JS_FreeValue(ctx, get_fn);
+                            }
+                            JS_FreeValue(ctx, ptm);
+                            const gcr = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_getCallbackRealm") };
+                            if (JS_IsFunction(ctx, gcr)) {
+                                let r_args: [1]JSValue = [ cur_nt ];
+                                const rv = unsafe { JS_Call(ctx, gcr, g, 1, @ptrCast(&r_args[0])) };
+                                if (jsIsException(rv)) {
+                                    const e = JS_GetException(ctx);
+                                    JS_FreeValue(ctx, e);
+                                } else if (isObjectOrFunction(rv)) {
+                                    realm_win = rv;
+                                } else {
+                                    JS_FreeValue(ctx, rv);
+                                }
+                            }
+                            JS_FreeValue(ctx, gcr);
+                            JS_FreeValue(ctx, cur_nt);
+                            let ctor_name = jsUndefined();
+                            const el_proto = JS_GetPrototype(ctx, el);
+                            if (isObjectOrFunction(el_proto)) {
+                                const el_ctor = unsafe { JS_GetPropertyStr(ctx, el_proto, "constructor") };
+                                if (isObjectOrFunction(el_ctor)) {
+                                    ctor_name = unsafe { JS_GetPropertyStr(ctx, el_ctor, "name") };
+                                }
+                                JS_FreeValue(ctx, el_ctor);
+                            }
+                            JS_FreeValue(ctx, el_proto);
+                            let realm_ctor = jsUndefined();
+                            if (ctor_name.tag == JS_TAG_STRING) {
+                                const cn_atom = JS_ValueToAtom(ctx, ctor_name);
+                                if (isObjectOrFunction(realm_win)) {
+                                    realm_ctor = JS_GetProperty(ctx, realm_win, cn_atom);
+                                }
+                                if (!isObjectOrFunction(realm_ctor)) {
+                                    JS_FreeValue(ctx, realm_ctor);
+                                    realm_ctor = JS_GetProperty(ctx, g, cn_atom);
+                                }
+                                JS_FreeAtom(ctx, cn_atom);
+                            }
+                            JS_FreeValue(ctx, ctor_name);
+                            JS_FreeValue(ctx, realm_win);
+                            if (isObjectOrFunction(realm_ctor)) {
+                                const fallback_proto = unsafe { JS_GetPropertyStr(ctx, realm_ctor, "prototype") };
+                                if (isObjectOrFunction(fallback_proto)) {
+                                    * = JS_SetPrototype(ctx, el, fallback_proto);
+                                }
+                                JS_FreeValue(ctx, fallback_proto);
+                            }
+                            JS_FreeValue(ctx, realm_ctor);
                         }
-                        JS_FreeValue(ctx, nt_proto);
                         return el;
                     }
                     JS_FreeValue(ctx, el);

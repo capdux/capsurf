@@ -4086,6 +4086,18 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    markNativeFn(FrameHTMLElement, "HTMLElement");
             \\    Object.defineProperty(win, "HTMLElement", { value: FrameHTMLElement, writable: true, enumerable: false, configurable: true });
             \\  }
+            \\  if (typeof pageGlobal.HTMLParagraphElement === "function" && (!win.HTMLParagraphElement || win.HTMLParagraphElement === pageGlobal.HTMLParagraphElement)) {
+            \\    var BaseHTMLParagraphElement = pageGlobal.HTMLParagraphElement;
+            \\    var FrameHTMLParagraphElement = function HTMLParagraphElement() {
+            \\      if (new.target === FrameHTMLParagraphElement) throw new TypeError("Illegal constructor");
+            \\      return Reflect.construct(BaseHTMLParagraphElement, arguments, new.target || FrameHTMLParagraphElement);
+            \\    };
+            \\    FrameHTMLParagraphElement.prototype = Object.create(BaseHTMLParagraphElement.prototype);
+            \\    Object.defineProperty(FrameHTMLParagraphElement.prototype, "constructor", { value: FrameHTMLParagraphElement, writable: true, enumerable: false, configurable: true });
+            \\    Object.setPrototypeOf(FrameHTMLParagraphElement, BaseHTMLParagraphElement);
+            \\    markNativeFn(FrameHTMLParagraphElement, "HTMLParagraphElement");
+            \\    Object.defineProperty(win, "HTMLParagraphElement", { value: FrameHTMLParagraphElement, writable: true, enumerable: false, configurable: true });
+            \\  }
             \\  if (typeof pageGlobal.DOMParser === "function" && (!win.DOMParser || win.DOMParser === pageGlobal.DOMParser)) {
             \\    var BaseDP = pageGlobal.DOMParser;
             \\    var FrameDOMParser = function DOMParser() {

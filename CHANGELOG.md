@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3191 (2026-12-28) — 🏆 **`custom-elements` 正式突破 `95.0%` (`153/161 = 95.03%`)！`newtarget-customized-builtins.html` `10/10 PASS`！**
+- `src/js/impl/html_image_iframe_impl.cp`：新增 per-realm `FrameHTMLParagraphElement` 包装（对齐 `FrameHTMLElement`）。
+- `src/js/impl/html_element_impl.cp`：`qjs_builtin_html_element_ctor` 在 `nt_proto` 非对象时复用 `Proxy` target 解包 + `__capsurf_getCallbackRealm` 的 `GetFunctionRealm` fallback。
+- **`custom-elements/htmlconstructor/newtarget-customized-builtins.html`**：`2/10 -> 10/10 PASS`（+8）！
+- `test/stats.db`：`wpt-tier1` **`1,819 / 1,938 (93.86%)`** | 子测试 **`8,707 / 9,136` (+8, 95.30%)** | `custom-elements` **`153 / 161 (95.03%, 4,270/4,308 = 99.12%)`**（仅剩 8 个文件！）。
+
 ### Phase 3188–3190 (2026-12-28) — 🏆 **`trusted-types` 破 `200` (`201/213 = 94.37%`)！`wpt-tier1` 达 `1,818/1,938 (93.81%)`！**
 - `src/js/impl/html_image_iframe_impl.cp` + `src/js/impl/trusted_types_impl.cp`：在 `qjs_tt_configure_iframe_csp` 中重置 `factory.default_policy` 阻止跨子测泄漏；同时恢复 `!win._ttCspConfigured` 守卫并在 `_capsurf_resetForNewDocument` 与新响应头到来时清零 `_ttCspConfigured`，彻底修复 `DOMContentLoaded` 回调误清空当页 `default_policy` 的缺陷。
 - `src/cdp/session_hooks.cp`：为 `__capsurf_sw_notify_statechange` 增加单调状态序守卫并在 `__capsurf_sw_lifecycle` 中同步自通知 `installed`/`activating`/`activated`（零回归：`skip-waiting` **`1/1 PASS`**、`update-not-allowed` **`3/3 PASS`**）；优化 `__capsurf_sw_flush_early_msgs` 的 `_pendingResulting` 匹配条件。

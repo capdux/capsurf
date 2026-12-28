@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3191 (2026-12-28) — **🏆 `custom-elements` 破 `95.0%` (`153/161 = 95.03%`)！`newtarget-customized-builtins` `10/10 PASS`**
+- `html_image_iframe_impl.cp` + `html_element_impl.cp`：新增 per-realm `FrameHTMLParagraphElement` 与 `qjs_builtin_html_element_ctor` `GetFunctionRealm` fallback，一次拿下 `newtarget-customized-builtins.html` (`2/10 -> 10/10 PASS`)。
+- **`wpt-tier1` `1,819 / 1,938 (93.86%)`** | 子测试 **`8,707 / 9,136 (95.30%)`** | **`custom-elements` `153/161 (4,270/4,308 = 99.12%)`**。
+
 ### Phase 3188–3190 (2026-12-28) — **🏆 `trusted-types` 破 `200` (`201/213 = 94.37%`)！`registration-attribute` `0/2 -> 1/2`**
 - `html_image_iframe_impl.cp` + `trusted_types_impl.cp`：`_ttCspConfigured` 守卫 + `_capsurf_resetForNewDocument` 复位 + `qjs_tt_configure_iframe_csp` 重置 `default_policy`，拿下 `?11-15` (`5/5 PASS`) 与 `?16-20` (`5/5 PASS`)，`?26-30` 达 `4/5`。
 - `session_hooks.cp`：单调状态序守卫 + 同步自通知修复 `registration-attribute` 子测 1（`skip-waiting` 1/1 & `update-not-allowed` 3/3 零回归）。
