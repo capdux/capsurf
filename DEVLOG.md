@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3269 (2026-12-28) — **`embed-and-object` `3/8 -> 5/8` (+2)**
+- `html_image_iframe_impl.cp`：新增 `iiStartEmbedObjectImageLoad` 支持图片 `<embed>`/`<object>` 异步绕过 SW 加载并派发 `load`/`error`。
+- **`wpt-tier1` `1,870 / 1,939 (96.44%)`** | 子测试 **`8,953 / 9,159 (97.75%)`** | **`service-workers` `703/802 (87.66%)`**！
+
 ### Phase 3268 (2026-12-28) — **`embed-and-object` `1/8 -> 3/8` (+2)！SW 子测试破 `700`、`wpt-tier1` 子测试破 `8,950`**
 - `html_image_iframe_impl.cp`：`embed`/`object` 导航置 `_bypassServiceWorker = true`。
 - **`wpt-tier1` `1,870 / 1,939 (96.44%)`** | 子测试 **`8,951 / 9,159 (97.73%)`** | **`service-workers` `701/802 (87.41%)`**！

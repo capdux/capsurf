@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3269 (2026-12-28) — **`embed-and-object-are-not-intercepted.https.html` `3/8 -> 5/8` (+2！)**
+- `src/js/impl/html_image_iframe_impl.cp`：新增 `iiIsImageEmbedObjectMime`、`iiUrlLooksLikeImage` 与 `iiStartEmbedObjectImageLoad`，对 `type="image/*"` 或图片后缀的 `<embed>`/`<object>` 异步绕过 SW 加载图片并派发 `load`/`error`。
+- **`service-workers/service-worker/embed-and-object-are-not-intercepted.https.html`**：`3/8 -> 5/8`（+2，自 `1/8` 累计 **+4**！`EMBED`/`OBJECT` 图片子测双双 PASS！）。
+- 烟测全绿：`secure-context.https.html` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,870 / 1,939 (96.44%)`** | 子测试 **`8,953 / 9,159` (+2, `97.75%`)** | **`service-workers` `168 / 196 (703/802 = 87.66%!)`**！
+
 ### Phase 3268 (2026-12-28) — **`embed-and-object-are-not-intercepted.https.html` `1/8 -> 3/8` (+2！`service-workers` 子测试破 `700`，`wpt-tier1` 子测试破 `8,950`！)**
 - `src/js/impl/html_image_iframe_impl.cp`：`embed`/`object` 导航设置 `fetchInit._bypassServiceWorker = true` 并在 `isSwControlledUrl` 返回 `false`。
 - **`service-workers/service-worker/embed-and-object-are-not-intercepted.https.html`**：`1/8 -> 3/8`（+2，`EMBED`/`OBJECT` 内嵌 HTML 均 PASS！）。

@@ -10253,6 +10253,68 @@ fn iiUrlLooksLikeDoc(raw_url: []const u8): bool {
         std.ascii.endsWithIgnoreCase(u, ".xml");
 }
 
+fn iiIsImageEmbedObjectMime(raw: []const u8): bool {
+    let base = raw;
+    if (semi := std.mem.indexOfScalar(u8, raw, ';')) {
+        base = raw[0..semi];
+    }
+    const trimmed = std.mem.trim(u8, base, " \t\r\n");
+    return std.ascii.startsWithIgnoreCase(trimmed, "image/");
+}
+
+fn iiUrlLooksLikeImage(raw_url: []const u8): bool {
+    let u = std.mem.trim(u8, raw_url, " \t\r\n");
+    if (qi := std.mem.indexOfAny(u8, u, "?#")) u = u[0..qi];
+    return std.ascii.endsWithIgnoreCase(u, ".png") ||
+        std.ascii.endsWithIgnoreCase(u, ".jpg") ||
+        std.ascii.endsWithIgnoreCase(u, ".jpeg") ||
+        std.ascii.endsWithIgnoreCase(u, ".gif") ||
+        std.ascii.endsWithIgnoreCase(u, ".webp") ||
+        std.ascii.endsWithIgnoreCase(u, ".svg") ||
+        std.ascii.endsWithIgnoreCase(u, ".bmp") ||
+        std.ascii.endsWithIgnoreCase(u, ".ico") ||
+        std.ascii.endsWithIgnoreCase(u, ".avif");
+}
+
+fn iiStartEmbedObjectImageLoad(ctx: *JSContext, el: JSValue, raw_url: []const u8) {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const js_code =
+        \\(function(el, rawUrl) {
+        \\  var doc = el.ownerDocument || document;
+        \\  var base = (doc && doc.baseURI && doc.baseURI !== "about:blank") ? doc.baseURI : (globalThis.location ? globalThis.location.href : "http://localhost/");
+        \\  var resolved = rawUrl;
+        \\  try { resolved = new URL(rawUrl, base).href; } catch (_e) {}
+        \\  var f = globalThis.__capsurf_native_fetch || (typeof fetch === "function" ? fetch : null);
+        \\  if (typeof f !== "function") return;
+        \\  Promise.resolve().then(function() {
+        \\    return f(resolved, { _resourceType: "image", _bypassServiceWorker: true, credentials: "include" });
+        \\  }).then(function(resp) {
+        \\    var ok = Boolean(resp && resp.ok);
+        \\    try { el.dispatchEvent(new Event(ok ? "load" : "error")); } catch (_ev) {}
+        \\  }, function() {
+        \\    try { el.dispatchEvent(new Event("error")); } catch (_ev2) {}
+        \\  });
+        \\})
+    ;
+    const fn_v = unsafe { JS_Eval(ctx, js_code.ptr, js_code.len, "<embed-img-load>", 0) };
+    if (jsIsException(fn_v)) {
+        iiClearExc(ctx);
+        return;
+    }
+    defer JS_FreeValue(ctx, fn_v);
+    if (!JS_IsFunction(ctx, fn_v)) return;
+    const url_v = jsNewString(ctx, raw_url);
+    defer JS_FreeValue(ctx, url_v);
+    let cargs: [2]JSValue = [el, url_v];
+    const r = unsafe { JS_Call(ctx, fn_v, g, 2, @ptrCast(&cargs[0])) };
+    if (jsIsException(r)) {
+        iiClearExc(ctx);
+    } else {
+        JS_FreeValue(ctx, r);
+    }
+}
+
 @c fn qjs_ii_on_iframe_connected(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsUndefined();
@@ -10273,21 +10335,32 @@ fn iiUrlLooksLikeDoc(raw_url: []const u8): bool {
     if (is_doc_embed_obj) {
         let has_type = false;
         let valid_doc_mime = false;
+        let valid_image_mime = false;
         if (type_s := iiGetAttrSlice(ctx, iframe_el, "type", alloc)) {
             defer unsafe { alloc.free(type_s); }
             if (std.mem.trim(u8, type_s, " \t\r\n").len > 0) {
                 has_type = true;
                 valid_doc_mime = iiIsDocEmbedObjectMime(type_s);
+                valid_image_mime = iiIsImageEmbedObjectMime(type_s);
             }
         }
         let has_url = false;
+        let url_owned: ([]u8)? = null;
+        defer if (uo := url_owned) unsafe { alloc.free(uo); }
         if (u_s := iiGetAttrSlice(ctx, iframe_el, url_attr, alloc)) {
-            defer unsafe { alloc.free(u_s); }
             const u_trim = std.mem.trim(u8, u_s, " \t\r\n");
             has_url = u_trim.len > 0;
             if (!has_type && has_url) {
                 valid_doc_mime = iiUrlLooksLikeDoc(u_trim);
+                valid_image_mime = iiUrlLooksLikeImage(u_trim);
             }
+            url_owned = u_s;
+        }
+        if (valid_image_mime && has_url) {
+            if (uo := url_owned) {
+                iiStartEmbedObjectImageLoad(ctx, iframe_el, std.mem.trim(u8, uo, " \t\r\n"));
+            }
+            return jsUndefined();
         }
         if (!valid_doc_mime || !has_url) return jsUndefined();
     }
