@@ -3636,6 +3636,46 @@ fn deMarkParserInsertedLinks(ctx: *JSContext, doc: JSValue, in_head: bool, node:
                         }
                     }
                 }
+            } else if (std.ascii.eqlIgnoreCase(ts, "style")) {
+                * = JS_SetPropertyStr(ctx, node, "_isParserInserted", jsBool(true));
+                let is_print = false;
+                const ga_st = JS_GetPropertyStr(ctx, node, "getAttribute");
+                if (JS_IsFunction(ctx, ga_st)) {
+                    const mk_st = jsNewString(ctx, "media");
+                    let ma_st: [1]JSValue = [mk_st];
+                    const mv_st = deClearException(ctx, JS_Call(ctx, ga_st, node, 1, &ma_st));
+                    JS_FreeValue(ctx, mk_st);
+                    if (!jsIsNull(mv_st) && !jsIsUndefined(mv_st)) {
+                        let mlen: usize = 0;
+                        const mptr = JS_ToCStringLen2(ctx, &mlen, mv_st, 0);
+                        if (mptr != null) {
+                            const mt = std.mem.trim(u8, unsafe { mptr.?[0..mlen] }, " \t\r\n");
+                            if (std.ascii.eqlIgnoreCase(mt, "print")) is_print = true;
+                            JS_FreeCString(ctx, mptr);
+                        }
+                    }
+                    JS_FreeValue(ctx, mv_st);
+                }
+                JS_FreeValue(ctx, ga_st);
+                if (!is_print) {
+                    const tc_v = JS_GetPropertyStr(ctx, node, "textContent");
+                    if (!jsIsNull(tc_v) && !jsIsUndefined(tc_v)) {
+                        let tlen_st: usize = 0;
+                        const tptr_st = JS_ToCStringLen2(ctx, &tlen_st, tc_v, 0);
+                        if (tptr_st != null) {
+                            const trimmed_st = std.mem.trim(u8, unsafe { tptr_st.?[0..tlen_st] }, " \t\r\n");
+                            if (trimmed_st.len > 0 && trimmed_st.len + 10 < 1024) {
+                                let sp_buf: [1025]u8 = undefined;
+                                const pfx = "__style__:";
+                                @memcpy(sp_buf[0..pfx.len], pfx);
+                                @memcpy(sp_buf[pfx.len .. pfx.len + trimmed_st.len], trimmed_st);
+                                deSetParserBlockingLinkEntry(ctx, doc, sp_buf[0 .. pfx.len + trimmed_st.len]);
+                            }
+                            JS_FreeCString(ctx, tptr_st);
+                        }
+                    }
+                    JS_FreeValue(ctx, tc_v);
+                }
             }
             JS_FreeCString(ctx, tptr);
         }

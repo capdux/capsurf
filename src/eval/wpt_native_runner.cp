@@ -17453,7 +17453,7 @@ fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document, initial
                 }
                 ch = cn.next_sibling;
             }
-            if (!style_is_parser && st_in_head && !st_is_print && pb_map_rt.tag == JS_TAG_OBJECT) {
+            if (!style_is_parser && !st_is_print && pb_map_rt.tag == JS_TAG_OBJECT) {
                 const trimmed_css = std.mem.trim(u8, css_buf.items, " \t\r\n");
                 if (trimmed_css.len > 0 && trimmed_css.len + 10 < 1024) {
                     let spk_buf: [1025]u8 = undefined;

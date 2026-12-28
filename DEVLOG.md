@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3327 (2026-12-28) — **🎉🎉 `resource-timing/` 真实文件 100% 通关 (`261/261` 子测)！`render-blocking-status-link` `1/1 PASS`！**
+- `index_doc_ext_impl.cp`：`deMarkParserInsertedLinks` 登记 `document.write` 非 `print` `<style>`；`wpt_native_runner.cp`：查表移除 `st_in_head` 限制 -> `1/1 PASS`！
+- **`wpt-tier1` `1,897 / 1,939 (97.83%)`** | 子测试 **`9,106 / 9,191 (99.08%)`** | 剩 **38** 真实文件！
+
 ### Phase 3324–3326 (2026-12-28) — **🎉🎉 `navigation-api/` 非 bfcache 100% 通关！`reentrancy-on-serialize` `1/1 PASS` + `fetch-request-resources` `55/67` (+23！)**
 - `tree_builder.cp`：fragment EOF 不再在 `<head>` 合成幽灵 `<body>`；`wpt_native_runner.cp`：`WptPendingDynImport` 快照 `sw_wid`/`sw_client_id`；`cssom_rules_impl.cp`：CSS `<link>` SW fetch 透传 `integrity`；`web_apis_misc_impl.cp`：`window.open` popup 派发 `pageswap`。
 - **`wpt-tier1` `1,896 / 1,939 (97.78%)`** | 子测试 **`9,105 / 9,191 (99.06%)`** | **真实剩文件破 `40` (`39`)！**

@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3327 (2026-12-28) — **🎉🎉 `resource-timing/` 真实文件 100.0% 通关！`render-blocking-status-link.html` `0/1 -> 1/1 PASS`！**
+- `src/js/impl/index_doc_ext_impl.cp`：`deMarkParserInsertedLinks` 为 `document.write` 插入的非 `media=print` `<style>` 标记 `_isParserInserted = true` 并登记 `"__style__:<trimmed_css>"` 至 `doc._capsurf_parser_blocking_links`。
+- `src/eval/wpt_native_runner.cp`：`wptRecordParserResourceTimings` `<style>` 查表移除 `st_in_head` 限制。
+- **🏆 `resource-timing/render-blocking-status-link.html`**：`0/1 -> 1/1 PASS`！（**`resource-timing/` 真实文件 100.0%，子测试 `261 / 261 = 100.0%`！**）
+- 烟测全绿：`connection-reuse` (`6/6`)、`prefetch-generate-directives` (`26/26`)、`upgrading` (`28/28`)。
+- `test/stats.db`：**`wpt-tier1` `1,897 / 1,939 (97.83%)`** | 子测试 **`9,106 / 9,191` (+1, `99.08%`)** | 剩 **42** 文件（含 4 过期路径 = **38** 真实文件）！
+
 ### Phase 3324–3326 (2026-12-28) — **🎉🎉 `navigation-api/` 非 bfcache 真实文件 100.0% 通关！`reentrancy-on-serialize` `1/1 PASS` + `fetch-request-resources` `32/33 -> 55/67` (+23！)**
 - `src/html/tree_builder.cp`：`processInHead` / `processAfterHead` 在 `is_fragment == true` 遇 `Token.Eof` 直接返回，不再向 `<head>` 合成幽灵 `<body></body>`；`render-blocking-status-link.html` 推进至 `stylesheet-inline-imported-dynamic-docwrite`。
 - `src/eval/wpt_native_runner.cp`：`WptPendingDynImport` 在 `setTimeout(15)` 入队时快照 `__capsurf_active_mod_sw_wid` / `__capsurf_active_mod_client_id` 并在执行期临时恢复，`fetch-request-resources.https.html` 突破动态 `import()` 推进 `32/33 -> 49/67`（**+17**）。
