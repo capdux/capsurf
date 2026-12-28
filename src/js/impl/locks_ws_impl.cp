@@ -3,6 +3,7 @@
 // and WebSocket (EventTarget subclass with PNA check & async error/close lifecycle).
 
 import { OwnedBytes, ManagedVec } from "cap:col";
+import { WsClient, WsClientOptions, WsRecvKind } from "cap:ws";
 import {
     JSRuntime,
     JSContext,
@@ -16,6 +17,7 @@ import {
     JS_NewObject,
     JS_NewObjectClass,
     JS_NewArray,
+    JS_NewArrayBufferCopy,
     JS_SetClassProto,
     JS_SetPrototype,
     JS_SetConstructor,
@@ -376,7 +378,7 @@ fn lwCreateLockInstance(ctx: *JSContext, name: []const u8, mode: []const u8): JS
 
 @c fn qjs_lock_mgr_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(*JSRuntime, *JSGCObjectHeader))?) {
     if (ptr := JS_GetOpaque(val, g_lock_mgr_class_id)) {
-        const mgr = unsafe { @as(*LockManagerData, @ptrCast(ptr)) };
+        let mgr = unsafe { @as(*LockManagerData, @ptrCast(ptr)) };
         for (h of mgr.held.items) {
             JS_MarkValue(rt, h.req_val, mark_func);
             JS_MarkValue(rt, h.lock_val, mark_func);
@@ -389,27 +391,51 @@ fn lwCreateLockInstance(ctx: *JSContext, name: []const u8, mode: []const u8): JS
     }
 }
 
-@c fn qjs_lock_mgr_finalizer(rt: *JSRuntime, val: JSValue) {
-    if (ptr := JS_GetOpaque(val, g_lock_mgr_class_id)) {
-        const mgr = unsafe { @as(*LockManagerData, @ptrCast(ptr)) };
-        const alloc = std.heap.c_allocator;
-        for (h of mgr.held.items) {
-            JS_FreeValueRT(rt, h.req_val);
-            JS_FreeValueRT(rt, h.lock_val);
-            unsafe { alloc.free(h.name); }
-            unsafe { alloc.free(h.mode); }
-        }
-        mgr.held.deinit();
-        for (*q of mgr.queues.items) {
-            for (item of q.items.items) {
-                JS_FreeValueRT(rt, item);
-            }
-            q.items.deinit();
-            unsafe { alloc.free(q.name); }
-        }
-        mgr.queues.deinit();
-        unsafe { alloc.destroy(mgr); } // QJS opaque GC finalizer
+fn lwFreeMgrFields(rt: *JSRuntime, mgr: *LockManagerData) {
+    const alloc = std.heap.c_allocator;
+    let hi: usize = 0;
+    while (hi < mgr.held.items.len) : (hi += 1) {
+        const h = mgr.held.items[hi];
+        JS_FreeValueRT(rt, h.req_val);
+        JS_FreeValueRT(rt, h.lock_val);
+        unsafe { alloc.free(h.name); }
+        unsafe { alloc.free(h.mode); }
     }
+    unsafe {
+        if (mgr.held.buf.len > 0) mgr.held.alloc.free(mgr.held.buf);
+        mgr.held.buf = mgr.held.buf[0..0];
+        mgr.held.len = 0;
+        mgr.held.items = mgr.held.buf[0..0];
+    }
+    let qi: usize = 0;
+    while (qi < mgr.queues.items.len) : (qi += 1) {
+        let q = &mgr.queues.items[qi];
+        let ii: usize = 0;
+        while (ii < q.items.items.len) : (ii += 1) {
+            JS_FreeValueRT(rt, q.items.items[ii]);
+        }
+        unsafe {
+            if (q.items.buf.len > 0) q.items.alloc.free(q.items.buf);
+            q.items.buf = q.items.buf[0..0];
+            q.items.len = 0;
+            q.items.items = q.items.buf[0..0];
+            alloc.free(q.name);
+        }
+    }
+    unsafe {
+        if (mgr.queues.buf.len > 0) mgr.queues.alloc.free(mgr.queues.buf);
+        mgr.queues.buf = mgr.queues.buf[0..0];
+        mgr.queues.len = 0;
+        mgr.queues.items = mgr.queues.buf[0..0];
+        alloc.destroy(mgr); // QJS opaque GC finalizer
+    }
+}
+
+@c fn qjs_lock_mgr_finalizer(rt: *JSRuntime, val: JSValue) {
+    const ptr = JS_GetOpaque(val, g_lock_mgr_class_id);
+    if (ptr == null) return;
+    let mgr = unsafe { @as(*LockManagerData, @ptrCast(ptr.?)) };
+    lwFreeMgrFields(rt, mgr);
 }
 
 fn lwCreateLockManagerInstance(ctx: *JSContext): JSValue {
@@ -667,7 +693,12 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
     if (q_idx < mgr.queues.items.len && mgr.queues.items[q_idx].items.items.len == 0) {
         if (removed_q := mgr.queues.orderedRemove(q_idx)) {
             let rq = removed_q;
-            rq.items.deinit();
+            unsafe {
+                if (rq.items.buf.len > 0) rq.items.alloc.free(rq.items.buf);
+                rq.items.buf = rq.items.buf[0..0];
+                rq.items.len = 0;
+                rq.items.items = rq.items.buf[0..0];
+            }
             unsafe { alloc.free(rq.name); }
         }
     }
@@ -744,7 +775,12 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
             if (q.items.items.len == 0) {
                 if (removed_q := mgr.queues.orderedRemove(q_idx)) {
                     let rq = removed_q;
-                    rq.items.deinit();
+                    unsafe {
+                if (rq.items.buf.len > 0) rq.items.alloc.free(rq.items.buf);
+                rq.items.buf = rq.items.buf[0..0];
+                rq.items.len = 0;
+                rq.items.items = rq.items.buf[0..0];
+            }
                     unsafe { alloc.free(rq.name); }
                 }
             }
@@ -1312,6 +1348,144 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
     return jsUndefined();
 }
 
+@c fn qjs_ws_finalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    const ptr = JS_GetOpaque(val, g_ws_class_id);
+    if (ptr == null) return;
+    let client = unsafe { @as(*WsClient, @ptrCast(ptr.?)) };
+    WsClient.deinit(client);
+    unsafe { std.heap.c_allocator.destroy(client); }
+}
+
+fn wsDispatchCloseEvent(ctx: *JSContext, ws_obj: JSValue, code_num: i32, reason_js: JSValue, was_clean: bool) {
+    const close_evt = lwCreateEvent(ctx, "close");
+    * = unsafe { JS_SetPropertyStr(ctx, close_evt, "code", jsInt(code_num)) };
+    * = unsafe { JS_SetPropertyStr(ctx, close_evt, "reason", reason_js) };
+    * = unsafe { JS_SetPropertyStr(ctx, close_evt, "wasClean", jsBool(was_clean)) };
+    * = unsafe { JS_SetPropertyStr(ctx, close_evt, "target", JS_DupValue(ctx, ws_obj)) };
+    * = unsafe { JS_SetPropertyStr(ctx, close_evt, "currentTarget", JS_DupValue(ctx, ws_obj)) };
+    lwCallHandlerAndDispatch(ctx, ws_obj, "onclose", close_evt);
+    JS_FreeValue(ctx, close_evt);
+}
+
+@c fn qjs_ws_async_recv_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const ws_obj = unsafe { func_data[0] };
+    const rs_val = unsafe { JS_GetPropertyStr(ctx, ws_obj, "readyState") };
+    let rs: i32 = 0;
+    if (rs_val.tag == 0) * = JS_ToInt32(ctx, &rs, rs_val);
+    JS_FreeValue(ctx, rs_val);
+    if (rs != 1) return jsUndefined();
+
+    const ptr = JS_GetOpaque(ws_obj, g_ws_class_id);
+    if (ptr == null) return jsUndefined();
+    let client = unsafe { @as(*WsClient, @ptrCast(ptr.?)) };
+
+    let msg = WsClient.recv(client) catch {
+        if (WsClient.isClosed(client.*)) {
+            WsClient.deinit(client);
+            unsafe { std.heap.c_allocator.destroy(client); }
+            * = JS_SetOpaque(ws_obj, null);
+            * = unsafe { JS_SetPropertyStr(ctx, ws_obj, "readyState", jsInt(3)) };
+            wsDispatchCloseEvent(ctx, ws_obj, 1006, jsNewString(ctx, ""), false);
+        }
+        return jsUndefined();
+    };
+    switch (msg.kind) {
+        .Text => {
+            const msg_evt = lwCreateEvent(ctx, "message");
+            * = unsafe { JS_SetPropertyStr(ctx, msg_evt, "data", jsNewString(ctx, msg.asSlice())) };
+            * = unsafe { JS_SetPropertyStr(ctx, msg_evt, "target", JS_DupValue(ctx, ws_obj)) };
+            * = unsafe { JS_SetPropertyStr(ctx, msg_evt, "currentTarget", JS_DupValue(ctx, ws_obj)) };
+            lwCallHandlerAndDispatch(ctx, ws_obj, "onmessage", msg_evt);
+            JS_FreeValue(ctx, msg_evt);
+        },
+        .Binary => {
+            const slice = msg.asSlice();
+            const ab = JS_NewArrayBufferCopy(ctx, slice.ptr, slice.len);
+            const msg_evt = lwCreateEvent(ctx, "message");
+            * = unsafe { JS_SetPropertyStr(ctx, msg_evt, "data", ab) };
+            * = unsafe { JS_SetPropertyStr(ctx, msg_evt, "target", JS_DupValue(ctx, ws_obj)) };
+            * = unsafe { JS_SetPropertyStr(ctx, msg_evt, "currentTarget", JS_DupValue(ctx, ws_obj)) };
+            lwCallHandlerAndDispatch(ctx, ws_obj, "onmessage", msg_evt);
+            JS_FreeValue(ctx, msg_evt);
+        },
+        .Close => {
+            const code_i: i32 = @as(i32, msg.close_code);
+            const reason_js = jsNewString(ctx, msg.asSlice());
+            WsClient.deinit(client);
+            unsafe { std.heap.c_allocator.destroy(client); }
+            * = JS_SetOpaque(ws_obj, null);
+            * = unsafe { JS_SetPropertyStr(ctx, ws_obj, "readyState", jsInt(3)) };
+            wsDispatchCloseEvent(ctx, ws_obj, code_i, reason_js, true);
+            return jsUndefined();
+        },
+        .Pong => {},
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ws_async_connect_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const ws_obj = unsafe { func_data[0] };
+    const rs_val = unsafe { JS_GetPropertyStr(ctx, ws_obj, "readyState") };
+    let rs: i32 = 0;
+    if (rs_val.tag == 0) * = JS_ToInt32(ctx, &rs, rs_val);
+    JS_FreeValue(ctx, rs_val);
+    if (rs != 0) return jsUndefined();
+
+    const url_prop = unsafe { JS_GetPropertyStr(ctx, ws_obj, "url") };
+    defer JS_FreeValue(ctx, url_prop);
+    let ulen: usize = 0;
+    const uptr = JS_ToCStringLen2(ctx, &ulen, url_prop, 0);
+    if (uptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, uptr);
+    const url_s = unsafe { uptr.?[0..ulen] };
+
+    const opts = WsClientOptions{
+        insecure: true,
+        verify_hostname: false,
+        connect_timeout_ms: 5000,
+        read_timeout_ms: 2000,
+    };
+    let client = WsClient.connect(std.heap.c_allocator, url_s, opts) catch {
+        * = unsafe { JS_SetPropertyStr(ctx, ws_obj, "readyState", jsInt(3)) };
+        const err_evt = lwCreateEvent(ctx, "error");
+        * = unsafe { JS_SetPropertyStr(ctx, err_evt, "target", JS_DupValue(ctx, ws_obj)) };
+        * = unsafe { JS_SetPropertyStr(ctx, err_evt, "currentTarget", JS_DupValue(ctx, ws_obj)) };
+        lwCallHandlerAndDispatch(ctx, ws_obj, "onerror", err_evt);
+        JS_FreeValue(ctx, err_evt);
+        wsDispatchCloseEvent(ctx, ws_obj, 1006, jsNewString(ctx, ""), false);
+        return jsUndefined();
+    };
+
+    let c_ptr = unsafe { std.heap.c_allocator.create(WsClient) } catch {
+        let tmp = client;
+        WsClient.deinit(&tmp);
+        return jsUndefined();
+    };
+    c_ptr.* = move client;
+    * = JS_SetOpaque(ws_obj, c_ptr);
+    const sel_proto = WsClient.selectedProtocol(c_ptr);
+    if (sel_proto.len > 0) {
+        * = unsafe { JS_SetPropertyStr(ctx, ws_obj, "protocol", jsNewString(ctx, sel_proto)) };
+    }
+    * = unsafe { JS_SetPropertyStr(ctx, ws_obj, "readyState", jsInt(1)) };
+
+    const open_evt = lwCreateEvent(ctx, "open");
+    * = unsafe { JS_SetPropertyStr(ctx, open_evt, "target", JS_DupValue(ctx, ws_obj)) };
+    * = unsafe { JS_SetPropertyStr(ctx, open_evt, "currentTarget", JS_DupValue(ctx, ws_obj)) };
+    lwCallHandlerAndDispatch(ctx, ws_obj, "onopen", open_evt);
+    JS_FreeValue(ctx, open_evt);
+    return jsUndefined();
+}
+
 @c fn qjs_ws_async_fail_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = argc;
@@ -1484,8 +1658,21 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
     }
 
     const host_val = unsafe { JS_GetPropertyStr(ctx, parsed, "hostname") };
-    const host_s = lwToOwnedSlice(ctx, alloc, host_val);
+    let host_s = lwToOwnedSlice(ctx, alloc, host_val);
     JS_FreeValue(ctx, host_val);
+    if (host_s.len == 0) {
+        if (scheme_idx := std.mem.indexOf(u8, url_arg_s, "://")) {
+            let rest = url_arg_s[scheme_idx + 3 ..];
+            if (slash_i := std.mem.indexOfAny(u8, rest, "/?#")) rest = rest[0..slash_i];
+            if (colon_i := std.mem.lastIndexOfScalar(u8, rest, ':')) {
+                if (std.mem.indexOfScalar(u8, rest, ']') == null) rest = rest[0..colon_i];
+            }
+            if (rest.len > 0) {
+                unsafe { alloc.free(host_s); }
+                host_s = lwDupeSlice(alloc, rest);
+            }
+        }
+    }
     defer unsafe { alloc.free(host_s); }
 
     if (host_s.len == 0 || lwHasWhitespace(host_s)) {
@@ -1497,7 +1684,11 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
         return webidlThrowDOMException(ctx, msg_buf.asSlice(), "SyntaxError");
     }
 
-    const href_out = unsafe { JS_GetPropertyStr(ctx, parsed, "href") };
+    let href_out = unsafe { JS_GetPropertyStr(ctx, parsed, "href") };
+    if (jsIsUndefined(href_out) || jsIsNull(href_out) || !jsToBool(ctx, href_out)) {
+        JS_FreeValue(ctx, href_out);
+        href_out = jsNewString(ctx, url_arg_s);
+    }
     const ws_url_check = JS_DupValue(ctx, href_out);
     * = unsafe { JS_SetPropertyStr(ctx, obj, "url", href_out) };
     * = unsafe { JS_SetPropertyStr(ctx, obj, "readyState", jsInt(0)) };
@@ -1739,22 +1930,37 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
     }
 
     let fd: [1]JSValue = [obj];
-    const fail_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_ws_async_fail_cb, "wsAsyncFail", 0, 0, 1, @ptrCast(&fd[0])) };
-    lwScheduleTimeout0(ctx, fail_cb);
-    JS_FreeValue(ctx, fail_cb);
+    const conn_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_ws_async_connect_cb, "wsAsyncConnect", 0, 0, 1, @ptrCast(&fd[0])) };
+    lwScheduleTimeout0(ctx, conn_cb);
+    JS_FreeValue(ctx, conn_cb);
 
     return obj;
 }
 
 @c fn qjs_ws_send(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = argc;
-    * = argv;
     const rs_val = unsafe { JS_GetPropertyStr(ctx, this_val, "readyState") };
     let rs: i32 = -1;
     if (rs_val.tag == 0) * = JS_ToInt32(ctx, &rs, rs_val);
     JS_FreeValue(ctx, rs_val);
     if (rs == 0) {
         return webidlThrowDOMException(ctx, "Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.", "InvalidStateError");
+    }
+    if (rs != 1 || argc < 1) return jsUndefined();
+    const ptr = JS_GetOpaque(this_val, g_ws_class_id);
+    if (ptr == null) return jsUndefined();
+    let client = unsafe { @as(*WsClient, @ptrCast(ptr.?)) };
+
+    const data_arg = unsafe { argv[0] };
+    let slen: usize = 0;
+    const sptr = JS_ToCStringLen2(ctx, &slen, data_arg, 0);
+    if (sptr != null) {
+        defer JS_FreeCString(ctx, sptr);
+        const s = unsafe { sptr.?[0..slen] };
+        WsClient.sendText(client, s) catch return jsUndefined();
+        let rfd: [1]JSValue = [this_val];
+        const recv_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_ws_async_recv_cb, "wsAsyncRecv", 0, 0, 1, @ptrCast(&rfd[0])) };
+        lwScheduleTimeout0(ctx, recv_cb);
+        JS_FreeValue(ctx, recv_cb);
     }
     return jsUndefined();
 }
@@ -1770,6 +1976,21 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
 
     const code_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const reason_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    let close_code: u16 = 1000;
+    if (!jsIsUndefined(code_arg) && !jsIsNull(code_arg)) {
+        let parsed: i32 = 1000;
+        if (JS_ToInt32(ctx, &parsed, code_arg) == 0 && parsed >= 1000 && parsed <= 4999) {
+            close_code = @as(u16, @intCast(parsed));
+        }
+    }
+    const ptr = JS_GetOpaque(this_val, g_ws_class_id);
+    if (ptr != null) {
+        let client = unsafe { @as(*WsClient, @ptrCast(ptr.?)) };
+        WsClient.close(client, close_code, "");
+        WsClient.deinit(client);
+        unsafe { std.heap.c_allocator.destroy(client); }
+        * = JS_SetOpaque(this_val, null);
+    }
     let fd: [3]JSValue = [this_val, code_arg, reason_arg];
     const close_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_ws_async_close_cb, "wsAsyncClose", 0, 0, 3, @ptrCast(&fd[0])) };
     lwScheduleTimeout0(ctx, close_cb);
@@ -1861,7 +2082,7 @@ pub fn registerLocksAndWsClasses(ctx: *JSContext, global: JSValue) {
     }
     let ws_def = JSClassDef{
         class_name: "WebSocket",
-        finalizer: null,
+        finalizer: qjs_ws_finalizer,
         gc_mark: null,
         call_fn: null,
         exotic: null,
