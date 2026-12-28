@@ -10084,8 +10084,20 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
             const g_bump = JS_GetGlobalObject(ctx);
             const realm_g_bump = navGetRealmGlobal(ctx, nav_obj);
             navBumpJointHistoryExtra(ctx, g_bump, realm_g_bump);
-            if (!reset_cross_origin) {
-                navRecordJointPush(ctx, g_bump, nav_obj, prev_entry, dest_key, cur_idx, new_idx);
+            navRecordJointPush(ctx, g_bump, nav_obj, prev_entry, dest_key, cur_idx, new_idx);
+            if (reset_cross_origin) {
+                const jh_co = unsafe { JS_GetPropertyStr(ctx, g_bump, "__capsurf_joint_history") };
+                if (!jsIsException(jh_co) && jh_co.tag == JS_TAG_OBJECT && !jsIsNull(jh_co)) {
+                    const jh_idx_co = navGetJointHistoryIdx(ctx, g_bump);
+                    const st_co = unsafe { JS_GetPropertyUint32(ctx, jh_co, @intCast(jh_idx_co)) };
+                    if (st_co.tag == JS_TAG_OBJECT && !jsIsNull(st_co)) {
+                        unsafe {
+                            * = JS_DefinePropertyValueStr(ctx, st_co, "crossOriginReset", jsBool(true), JS_PROP_C_W_E);
+                        }
+                    }
+                    JS_FreeValue(ctx, st_co);
+                }
+                if (jsIsException(jh_co)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, jh_co);
             }
             JS_FreeValue(ctx, realm_g_bump);
             JS_FreeValue(ctx, g_bump);
@@ -10119,17 +10131,44 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
             JS_FreeValue(ctx, JS_GetException(ctx));
         }
     } else if (std.mem.eql(u8, effective_nt, "traverse")) {
-        JS_FreeValue(ctx, committed_entry);
-        committed_entry = unsafe { JS_GetPropertyUint32(ctx, entries, @intCast(target_idx)) };
-        unsafe {
-            * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_index", jsInt(target_idx), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
-        }
-        if (!is_same_doc_sync) {
-            const new_doc_id = navGetDocId(ctx, committed_entry);
+        const nc_v = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_traverse_non_contiguous") };
+        const non_contig_tr = !jsIsException(nc_v) && jsToBool(ctx, nc_v);
+        if (jsIsException(nc_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, nc_v);
+        if (non_contig_tr) {
             unsafe {
-                * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_cur_doc_id", jsInt(new_doc_id), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_traverse_non_contiguous", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_last_traverse_non_contig", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
             }
-            navUpdateSameDocumentFlags(ctx, entries, new_doc_id);
+            const new_arr_nc = JS_NewArray(ctx);
+            const new_entry_nc = navCreateEntry(ctx, nav_obj, url_val, dest_key, dest_id, 0, false, entry_state_val);
+            if (!jsIsException(new_entry_nc)) {
+                const new_doc_id = navGetDocId(ctx, new_entry_nc);
+                JS_FreeValue(ctx, committed_entry);
+                committed_entry = JS_DupValue(ctx, new_entry_nc);
+                unsafe {
+                    * = JS_SetPropertyUint32(ctx, new_arr_nc, 0, new_entry_nc);
+                    * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_entries", new_arr_nc, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                    * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_index", jsInt(0), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                    * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_cur_doc_id", jsInt(new_doc_id), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                }
+                navUpdateSameDocumentFlags(ctx, new_arr_nc, new_doc_id);
+            } else {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                JS_FreeValue(ctx, new_arr_nc);
+            }
+        } else {
+            JS_FreeValue(ctx, committed_entry);
+            committed_entry = unsafe { JS_GetPropertyUint32(ctx, entries, @intCast(target_idx)) };
+            unsafe {
+                * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_index", jsInt(target_idx), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            }
+            if (!is_same_doc_sync) {
+                const new_doc_id = navGetDocId(ctx, committed_entry);
+                unsafe {
+                    * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_cur_doc_id", jsInt(new_doc_id), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+                }
+                navUpdateSameDocumentFlags(ctx, entries, new_doc_id);
+            }
         }
     }
 
@@ -10142,7 +10181,13 @@ fn navTraverseToIndex(ctx: *JSContext, nav_obj: JSValue, entries: JSValue, targe
                 JS_FreeValue(ctx, JS_GetException(ctx));
                 prev_url = jsNewString(ctx, "");
             }
-            const same_origin = !prev_is_initial_blank && navIsSameOriginUrl(ctx, prev_url, url_val);
+            const nc_flag_v = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_last_traverse_non_contig") };
+            const is_nc_act = !jsIsException(nc_flag_v) && jsToBool(ctx, nc_flag_v);
+            if (jsIsException(nc_flag_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, nc_flag_v);
+            if (is_nc_act) {
+                unsafe { * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_last_traverse_non_contig", jsBool(false), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+            }
+            const same_origin = !prev_is_initial_blank && !is_nc_act && navIsSameOriginUrl(ctx, prev_url, url_val);
             JS_FreeValue(ctx, prev_url);
             const act_from = if (same_origin) prev_entry else jsNull();
             const act = navCreateActivation(ctx, committed_entry, act_from, effective_nt_val);
@@ -11546,6 +11591,8 @@ fn navCopyGlobalCtorToRealm(ctx: *JSContext, top_g: JSValue, realm_val: JSValue,
     const aff_navs = JS_NewArray(ctx);
     defer JS_FreeValue(ctx, aff_navs);
     let aff_idxs: [32]i32 = [0; 32];
+    let aff_crossed_co: [32]bool = [false; 32];
+    let aff_deltas: [32]i32 = [0; 32];
     let aff_cnt: u32 = 0;
     let top_aff_pos: i32 = -1;
 
@@ -11559,6 +11606,10 @@ fn navCopyGlobalCtorToRealm(ctx: *JSContext, top_g: JSValue, realm_val: JSValue,
                 const ov = if (going_back) unsafe { JS_GetPropertyStr(ctx, st, "prevNavIdx") } else unsafe { JS_GetPropertyStr(ctx, st, "navIdx") };
                 if (!jsIsException(ov) && !jsIsUndefined(ov)) * = unsafe { JS_ToInt32(ctx, &new_idx, ov) };
                 if (jsIsException(ov)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, ov);
+                const co_v = unsafe { JS_GetPropertyStr(ctx, st, "crossOriginReset") };
+                const step_co = !jsIsException(co_v) && jsToBool(ctx, co_v);
+                if (jsIsException(co_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, co_v);
+                const step_delta: i32 = if (going_back) -1 else 1;
 
                 let found_pos: i32 = -1;
                 let ai: u32 = 0;
@@ -11572,13 +11623,18 @@ fn navCopyGlobalCtorToRealm(ctx: *JSContext, top_g: JSValue, realm_val: JSValue,
                     }
                 }
                 if (found_pos >= 0) {
-                    aff_idxs[@as(usize, @intCast(found_pos))] = new_idx;
+                    const fp = @as(usize, @intCast(found_pos));
+                    aff_idxs[fp] = new_idx;
+                    aff_deltas[fp] += step_delta;
+                    if (step_co) aff_crossed_co[fp] = true;
                 } else if (aff_cnt < 32) {
                     const other_realm = navGetRealmGlobal(ctx, sn);
                     if (!navIsIframeRealm(ctx, other_realm)) top_aff_pos = @intCast(aff_cnt);
                     JS_FreeValue(ctx, other_realm);
                     * = unsafe { JS_SetPropertyUint32(ctx, aff_navs, aff_cnt, JS_DupValue(ctx, sn)) };
                     aff_idxs[aff_cnt] = new_idx;
+                    aff_deltas[aff_cnt] = step_delta;
+                    aff_crossed_co[aff_cnt] = step_co;
                     aff_cnt += 1;
                 }
             }
@@ -11599,7 +11655,28 @@ fn navCopyGlobalCtorToRealm(ctx: *JSContext, top_g: JSValue, realm_val: JSValue,
     while (ai2 < aff_cnt) : (ai2 += 1) {
         if (top_aff_pos >= 0 && @as(i32, @intCast(ai2)) == top_aff_pos) continue;
         const o_nav = unsafe { JS_GetPropertyUint32(ctx, aff_navs, ai2) };
-        * = navRunJointOtherTraverse(ctx, o_nav, aff_idxs[ai2]);
+        if (aff_crossed_co[ai2]) {
+            unsafe {
+                * = JS_DefinePropertyValueStr(ctx, o_nav, "__nav_traverse_non_contiguous", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            }
+            const o_realm = navGetRealmGlobal(ctx, o_nav);
+            if (o_realm.tag == JS_TAG_OBJECT && !jsIsNull(o_realm)) {
+                const o_hist = unsafe { JS_GetPropertyStr(ctx, o_realm, "history") };
+                if (!jsIsException(o_hist) && o_hist.tag == JS_TAG_OBJECT && !jsIsNull(o_hist)) {
+                    const o_go = unsafe { JS_GetPropertyStr(ctx, o_hist, "go") };
+                    if (!jsIsException(o_go) && JS_IsFunction(ctx, o_go)) {
+                        let go_args: [1]JSValue = [jsInt(aff_deltas[ai2])];
+                        const go_r = unsafe { JS_Call(ctx, o_go, o_hist, 1, @ptrCast(&go_args[0])) };
+                        if (jsIsException(go_r)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, go_r);
+                    }
+                    if (jsIsException(o_go)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, o_go);
+                }
+                if (jsIsException(o_hist)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, o_hist);
+            }
+            JS_FreeValue(ctx, o_realm);
+        } else {
+            * = navRunJointOtherTraverse(ctx, o_nav, aff_idxs[ai2]);
+        }
         JS_FreeValue(ctx, o_nav);
     }
     return jsBool(aff_cnt > 0);

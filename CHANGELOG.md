@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3295–3296 (2026-12-28) — **🎉 `activation-traverse-not-in-entries.html` `1/1 PASS` + `worker-interception.https.html` `6/16 -> 12/16` (+6！`wpt-tier1` `97.06%` / 子测试 `98.49%`！)**
+- `src/js/impl/web_apis_misc_impl.cp`：`qjs_capsurf_nav_sync_history` 跨源重置 push 也记录到 `__capsurf_joint_history` 并标记 `crossOriginReset`；`qjs_nav_traverse_joint_delta` 跨过 `crossOriginReset` 时走 iframe 自身 `history.go(delta)` 并标记 `__nav_traverse_non_contiguous`，确保 `activation.from = null` 与 `entries.length = 1`。
+- `src/js/impl/window_hit_pointer_impl.cp`：`whpWorkerStartMicrotask` 向 `__capsurf_sw_host_fetch` 传入发起文档窗口 `__capsurf_sw_client_id`（保留 `resultingClientId` 为 worker 自身 ID）；`whpWorkerSwFetchThen` 对 `responded && (error || status < 200 || status >= 300 || type in cors/opaque/opaqueredirect/error)` 派发 `error` 事件中止启动。
+- **`navigation-api/navigation-activation/activation-traverse-not-in-entries.html`**：`0/1 -> 1/1 PASS`！（`navigation-api` 子测试达 **`491 / 494 = 99.39%`**！）
+- **`service-workers/service-worker/worker-interception.https.html`**：`6/16 -> 12/16`（**+6**，较 `5/16` **+7**！）。
+- 烟测全绿：`dedicated-worker-service-worker-interception.https.html` (`3/3`)、`static-router-cross-origin-navigation.https.html` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,882 / 1,939 (97.06%)`** | 子测试 **`9,018 / 9,156` (+7, `98.49%`!!)** | 剩 **57** 文件（含 4 过期路径 = **53** 真实文件）！
+
 ### Phase 3294 (2026-12-28) — **🎉 `service-workers/service-worker/http-to-https-redirect-and-register.https.html` `0/2 -> 2/2 PASS`！`wpt-tier1` 破 `97.0%` (`1,881 / 1,939`)！**
 - `src/js/impl/fetch_core_impl.cp`：跨源重定向 CORS 检查跳过导航请求（`!st.is_navigation`）。
 - `src/js/impl/html_image_iframe_impl.cp`：非安全 `http://`（非 loopback）页面同样通过 `_maskedNav` 屏蔽 `navigator.serviceWorker`（与 `data:` 一致）。

@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3295–3296 (2026-12-28) — **🎉 `activation-traverse-not-in-entries` `1/1 PASS` + `worker-interception` `12/16` (+6！)**
+- `web_apis_misc_impl.cp`：跨源重置记录 `crossOriginReset` joint history step，回退走 iframe 自身 `history.go(delta)` 并置 `activation.from = null`。
+- `window_hit_pointer_impl.cp`：worker SW fetch 传入发起窗口 `clientId`，校验 SW `Response.type`/`status` 对 `cors`/`opaque` 派发 `error`。
+- **`wpt-tier1` `1,882 / 1,939 (97.06%)`** | 子测试 **`9,018 / 9,156 (98.49%)`** | 剩 **53** 真实文件！
+
 ### Phase 3294 (2026-12-28) — **🎉 `http-to-https-redirect-and-register` `2/2 PASS`！`wpt-tier1` 破 `97.0%`！**
 - `fetch_core_impl.cp`：跨源重定向 CORS 检查跳过导航请求；`html_image_iframe_impl.cp`：非安全 `http://` 屏蔽 `navigator.serviceWorker`。
 - **`wpt-tier1` `1,881 / 1,939 (97.01%)`** | 子测试 **`9,011 / 9,156 (98.42%)`** | 剩 **54** 真实文件！

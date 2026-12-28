@@ -3444,13 +3444,54 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
         const err_v = unsafe { JS_GetPropertyStr(ctx, sw_res, "error") };
         const has_err = jsToBool(ctx, err_v);
         JS_FreeValue(ctx, err_v);
-        if (responded && !has_err) {
-            const body_v = unsafe { JS_GetPropertyStr(ctx, sw_res, "body") };
-            defer JS_FreeValue(ctx, body_v);
-            if (body_v.tag == JS_TAG_STRING) {
-                whpStartNativeWorker(ctx, global, wstate, ws, body_v);
-                return jsUndefined();
+        if (responded) {
+            let should_fail = has_err;
+            if (!should_fail) {
+                const st_v = unsafe { JS_GetPropertyStr(ctx, sw_res, "status") };
+                let st_i: i32 = 200;
+                if (jsIsException(st_v)) {
+                    whpClearExc(ctx);
+                    should_fail = true;
+                } else {
+                    if (!jsIsUndefined(st_v) && !jsIsNull(st_v)) {
+                        * = JS_ToInt32(ctx, &st_i, st_v);
+                    }
+                    JS_FreeValue(ctx, st_v);
+                    if (st_i < 200 || st_i >= 300) should_fail = true;
+                }
             }
+            if (!should_fail) {
+                const rt_v = unsafe { JS_GetPropertyStr(ctx, sw_res, "type") };
+                if (jsIsException(rt_v)) {
+                    whpClearExc(ctx);
+                } else if (rt_v.tag == JS_TAG_STRING) {
+                    let rt_len: usize = 0;
+                    const rt_p = JS_ToCStringLen2(ctx, &rt_len, rt_v, 0);
+                    if (rt_p != null) {
+                        const rt_s = unsafe { rt_p.?[0..rt_len] };
+                        if (std.mem.eql(u8, rt_s, "cors") || std.mem.eql(u8, rt_s, "opaque") || std.mem.eql(u8, rt_s, "opaqueredirect") || std.mem.eql(u8, rt_s, "error")) {
+                            should_fail = true;
+                        }
+                        JS_FreeCString(ctx, rt_p);
+                    }
+                    JS_FreeValue(ctx, rt_v);
+                } else {
+                    JS_FreeValue(ctx, rt_v);
+                }
+            }
+            if (!should_fail) {
+                const body_v = unsafe { JS_GetPropertyStr(ctx, sw_res, "body") };
+                defer JS_FreeValue(ctx, body_v);
+                if (body_v.tag == JS_TAG_STRING) {
+                    whpStartNativeWorker(ctx, global, wstate, ws, body_v);
+                    return jsUndefined();
+                }
+            }
+            whpFinishWorker(ctx, wstate, ws);
+            const ev = whpNewEvent(ctx, global, "error");
+            whpDispatchWorkerEvent(ctx, global, ws, ev);
+            JS_FreeValue(ctx, ev);
+            return jsUndefined();
         }
     }
     whpWorkerFallbackFetch(ctx, global, wstate, ws, href_v);
@@ -3658,11 +3699,39 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
                     whpClearExc(ctx);
                     opts_arg = jsNewString(ctx, "{}");
                 }
-                const sw_args: [6]JSValue = [ jsInt(ctrl_wid), href_v, method_v, hdrs_v, cid_v, opts_arg ];
+                let owner_cid_v = jsNewString(ctx, "");
+                {
+                    let src_win = unsafe { JS_GetPropertyStr(ctx, ws, "owner_win") };
+                    if (jsIsException(src_win) || !whpIsObj(src_win)) {
+                        if (jsIsException(src_win)) whpClearExc(ctx) else JS_FreeValue(ctx, src_win);
+                        src_win = JS_DupValue(ctx, global);
+                    }
+                    let oc_v = unsafe { JS_GetPropertyStr(ctx, src_win, "__capsurf_sw_client_id") };
+                    if (jsIsException(oc_v) || oc_v.tag != JS_TAG_STRING) {
+                        if (jsIsException(oc_v)) whpClearExc(ctx) else JS_FreeValue(ctx, oc_v);
+                        const init_fc = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_init_focus_tracking") };
+                        if (JS_IsFunction(ctx, init_fc)) {
+                            let dargs: [1]JSValue = [src_win];
+                            const ir = unsafe { JS_Call(ctx, init_fc, global, 1, @ptrCast(&dargs[0])) };
+                            if (jsIsException(ir)) whpClearExc(ctx) else JS_FreeValue(ctx, ir);
+                        }
+                        if (jsIsException(init_fc)) whpClearExc(ctx) else JS_FreeValue(ctx, init_fc);
+                        oc_v = unsafe { JS_GetPropertyStr(ctx, src_win, "__capsurf_sw_client_id") };
+                    }
+                    if (!jsIsException(oc_v) && oc_v.tag == JS_TAG_STRING) {
+                        JS_FreeValue(ctx, owner_cid_v);
+                        owner_cid_v = oc_v;
+                    } else {
+                        if (jsIsException(oc_v)) whpClearExc(ctx) else JS_FreeValue(ctx, oc_v);
+                    }
+                    JS_FreeValue(ctx, src_win);
+                }
+                const sw_args: [6]JSValue = [ jsInt(ctrl_wid), href_v, method_v, hdrs_v, owner_cid_v, opts_arg ];
                 const sw_prom = unsafe { JS_Call(ctx, sw_fetch_fn, global, 6, @ptrCast(&sw_args[0])) };
                 JS_FreeValue(ctx, opts_arg);
                 JS_FreeValue(ctx, method_v);
                 JS_FreeValue(ctx, hdrs_v);
+                JS_FreeValue(ctx, owner_cid_v);
                 JS_FreeValue(ctx, cid_v);
                 if (!jsIsException(sw_prom) && whpIsObj(sw_prom)) {
                     // Wrap cross-realm SW Promise into caller realm so C callbacks get main ctx.
