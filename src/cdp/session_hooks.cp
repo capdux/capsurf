@@ -5411,7 +5411,10 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (!resp || typeof resp !== 'object') return { responded: false };\n" ++
     "      var st = (resp.status !== undefined) ? Number(resp.status) : 200;\n" ++
     "      var stxt = (resp.statusText !== undefined) ? String(resp.statusText) : '';\n" ++
-    "      var rurl = (resp.url !== undefined) ? String(resp.url) : '';\n" ++
+    "      var rurl = (resp.url !== undefined && resp.url !== null) ? String(resp.url) : '';\n" ++
+    "      if (!rurl && reqObj) {\n" ++
+    "        rurl = (typeof reqObj === 'object') ? ((reqObj.url !== undefined && reqObj.url !== null) ? String(reqObj.url) : '') : String(reqObj);\n" ++
+    "      }\n" ++
     "      var rtype = (resp.type !== undefined) ? String(resp.type) : '';\n" ++
     "      var rredir = Boolean(resp.redirected);\n" ++
     "      var hdrs = {};\n" ++
@@ -6016,6 +6019,11 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    var nextSw = found.reg.waiting;\n" ++
     "    found.reg.waiting = null;\n" ++
     "    found.reg.active = nextSw;\n" ++
+    "    if (!(found.reg._sw_activated_gen >= 0)) {\n" ++
+    "      var _nextActGen = (Number(g.__capsurf_sw_gen) || 0) + 1;\n" ++
+    "      g.__capsurf_sw_gen = _nextActGen;\n" ++
+    "      found.reg._sw_activated_gen = _nextActGen;\n" ++
+    "    }\n" ++
     "    var EvC = (typeof g.Event === 'function') ? g.Event : null;\n" ++
     "    if (oldActive && oldActive !== nextSw && oldActive.state !== 'redundant') {\n" ++
     "      oldActive.state = 'redundant';\n" ++
@@ -6034,7 +6042,9 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      var w = wins[wi].win;\n" ++
     "      var wurl = _entryUrl(wins[wi]);\n" ++
     "      var cwid = w.__capsurf_sw_controller_wid || 0;\n" ++
-    "      var wasCtrl = (oldWid > 0 && cwid === oldWid) || (cwid === 0 && effScope && (swOrig === 'null' || _originOf(wurl) === swOrig) && wurl.indexOf(effScope) === 0);\n" ++
+    "      var navSw = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : null;\n" ++
+    "      var curCtrl = (navSw && oldWid > 0) ? navSw.controller : null;\n" ++
+    "      var wasCtrl = oldWid > 0 && (cwid === oldWid || (cwid === 0 && curCtrl && Number(curCtrl._sw_worker_id || 0) === oldWid));\n" ++
     "      if (!wasCtrl) continue;\n" ++
     "      try {\n" ++
     "        Object.defineProperty(w, '__capsurf_sw_controller_wid', { value: wid, configurable: true, writable: true, enumerable: false });\n" ++
@@ -6043,7 +6053,6 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        w.__capsurf_sw_controller_wid = wid;\n" ++
     "        w.__capsurf_sw_claimed_controller = nextSw;\n" ++
     "      }\n" ++
-    "      var navSw = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : null;\n" ++
     "      if (navSw && typeof navSw.dispatchEvent === 'function') {\n" ++
     "        var WE = (typeof w.Event === 'function') ? w.Event : g.Event;\n" ++
     "        var ce = (typeof WE === 'function') ? new WE('controllerchange') : { type: 'controllerchange' };\n" ++

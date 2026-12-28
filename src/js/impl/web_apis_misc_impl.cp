@@ -7932,6 +7932,7 @@ fn navMakeResult(ctx: *JSContext): JSValue {
         return navMakeRejectedResultForNav(ctx, this_val, "NotSupportedError", "A navigation with history: \"push\" cannot be performed on the initial about:blank document.");
     }
 
+    const was_explicit_replace = is_replace;
     if (is_auto) {
         if (navIsInitialAboutBlank(ctx, cur_entry)) {
             is_replace = true;
@@ -7955,7 +7956,7 @@ fn navMakeResult(ctx: *JSContext): JSValue {
     defer JS_FreeValue(ctx, new_id);
 
     let same_doc = navIsSameDocument(ctx, cur_url, resolved_url);
-    if (!is_replace && same_doc && navIsExactSameUrl(ctx, cur_url, resolved_url)) {
+    if (!was_explicit_replace && same_doc && navIsExactSameUrl(ctx, cur_url, resolved_url)) {
         same_doc = false;
     }
     if (is_replace) {

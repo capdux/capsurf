@@ -8725,19 +8725,29 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  var __unloadEnd = 0;
             \\  var __shouldUnloadOnNav = Boolean(iframeEl._contentWindow && (iframeEl._hasLoadedDocument || (iframeEl._isTopLevelPopup && iframeEl._navSeq > 0)) && !isJsUrlEarly && typeof iframeEl._contentWindow.dispatchEvent === "function");
             \\  var __deferUnload = __shouldUnloadOnNav && typeof resolvedUrl === "string" && /^https?:\/\//i.test(resolvedUrl.trim());
+            \\  var __beforeUnloadDone = false;
             \\  var __unloadDone = false;
+            \\  var __doBeforeUnload = function () {
+            \\    if (!__shouldUnloadOnNav || __beforeUnloadDone || !iframeEl._contentWindow) return;
+            \\    __beforeUnloadDone = true;
+            \\    iframeEl._contentWindow._nav_unloading = true;
+            \\    try {
+            \\      var buEv = null;
+            \\      if (typeof BeforeUnloadEvent === "function") {
+            \\        try { buEv = new BeforeUnloadEvent("beforeunload", { bubbles: false, cancelable: true }); } catch (_eBu) {}
+            \\      }
+            \\      if (!buEv) buEv = new Event("beforeunload", { bubbles: false, cancelable: true });
+            \\      iframeEl._contentWindow.dispatchEvent(buEv);
+            \\    } catch (e) {} finally {
+            \\      iframeEl._contentWindow._nav_unloading = false;
+            \\    }
+            \\  };
             \\  var __doUnloadAndReset = function () {
             \\    if (!__shouldUnloadOnNav || !iframeEl._contentWindow) return;
             \\    iframeEl._contentWindow._nav_unloading = true;
             \\    try {
-            \\      try {
-            \\        var buEv = null;
-            \\        if (typeof BeforeUnloadEvent === "function") {
-            \\          try { buEv = new BeforeUnloadEvent("beforeunload", { bubbles: false, cancelable: true }); } catch (_eBu) {}
-            \\        }
-            \\        if (!buEv) buEv = new Event("beforeunload", { bubbles: false, cancelable: true });
-            \\        iframeEl._contentWindow.dispatchEvent(buEv);
-            \\      } catch (e) {}
+            \\      __doBeforeUnload();
+            \\      iframeEl._contentWindow._nav_unloading = true;
             \\      var __phWin = iframeEl._contentWindow;
             \\      if (typeof Promise === "function") {
             \\        Promise.resolve().then(function () {
@@ -8772,6 +8782,8 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  } else if (__shouldUnloadOnNav && !__deferUnload) {
             \\    __unloadDone = true;
             \\    __doUnloadAndReset();
+            \\  } else if (__shouldUnloadOnNav && __deferUnload) {
+            \\    __doBeforeUnload();
             \\  }
             \\  var seq = (iframeEl._navSeq = (iframeEl._navSeq || 0) + 1);
             \\  iframeEl._loadEventFired = false;

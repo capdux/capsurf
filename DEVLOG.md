@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3094 (2026-12-28) — **`navigation-api` `418 / 443 (94.36%)`，`wpt-tier1` `1,756 / 1,936 (90.70%)`**
+- `was_explicit_replace` + 同步 `__doBeforeUnload()` 收官 **`back-beforeunload.html` `1/1 PASS`**；同步推进 `xhr-response-url` (`3/6 -> 4/6`)、`update-not-allowed`（消除 404）与 `skip-waiting-without-using-registration`（通过 `controller === null`）。
+
 ### Phase 3090 (2026-12-28) — **`SW getregistration.https.html` `6/6 PASS`，`wpt-tier1` `1,755 / 1,936 (90.65%)`**
 - 修复 `mo_stream_active` 提前摘除隐式空 `<body>` 并在 `ctx.drainJobs()` 前回挂剩余 `deferred_nodes`，`service-workers` 跃升至 **`109 / 193 (56.48%)`**。
 

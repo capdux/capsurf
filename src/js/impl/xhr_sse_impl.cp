@@ -1302,6 +1302,25 @@ fn parseDocumentResponse(ctx: *JSContext, d: *XhrData, body_text: []const u8): J
     if (!jsIsNull(doc) && !jsIsUndefined(doc) && !std.mem.eql(u8, parse_mime, "text/html")) {
         unsafe { * = JS_SetPropertyStr(ctx, doc, "contentType", newJsStr(ctx, parse_mime)); }
     }
+    if (!jsIsNull(doc) && !jsIsUndefined(doc) && d.response_url.len > 0) {
+        const cur_url_val = unsafe { JS_GetPropertyStr(ctx, doc, "URL") };
+        let need_set_url = jsIsUndefined(cur_url_val) || jsIsNull(cur_url_val);
+        if (!need_set_url && !jsIsException(cur_url_val)) {
+            if (cur_u := jsValToOwnedSlice(ctx, cur_url_val)) {
+                if (cur_u.len == 0 || std.mem.eql(u8, cur_u, "about:blank")) {
+                    need_set_url = true;
+                }
+                freeSlice(cur_u);
+            }
+        }
+        if (jsIsException(cur_url_val)) clearPendingException(ctx) else JS_FreeValue(ctx, cur_url_val);
+        if (need_set_url) {
+            unsafe {
+                * = JS_DefinePropertyValueStr(ctx, doc, "URL", newJsStr(ctx, d.response_url), JS_PROP_C_W_E);
+                * = JS_DefinePropertyValueStr(ctx, doc, "documentURI", newJsStr(ctx, d.response_url), JS_PROP_C_W_E);
+            }
+        }
+    }
     return doc;
 }
 
@@ -1731,7 +1750,12 @@ fn xhrDecodeResponseBytes(ctx: *JSContext, d: *const XhrData, bytes: []const u8)
     if (!jsIsUndefined(url_val) && !jsIsNull(url_val) && !jsIsException(url_val)) {
         if (u := jsValToOwnedSlice(ctx, url_val)) {
             freeSlice(d.response_url);
-            d.response_url = u;
+            if (u.len > 0) {
+                d.response_url = u;
+            } else {
+                freeSlice(u);
+                d.response_url = dupSlice(d.url);
+            }
         }
     } else {
         freeSlice(d.response_url);
@@ -2009,7 +2033,12 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
     if (!jsIsUndefined(url_v) && !jsIsNull(url_v) && !jsIsException(url_v)) {
         if (u := jsValToOwnedSlice(ctx, url_v)) {
             freeSlice(d.response_url);
-            d.response_url = u;
+            if (u.len > 0) {
+                d.response_url = u;
+            } else {
+                freeSlice(u);
+                d.response_url = dupSlice(d.url);
+            }
         }
     } else {
         freeSlice(d.response_url);

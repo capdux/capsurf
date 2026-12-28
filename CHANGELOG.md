@@ -2,6 +2,16 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3094 (2026-12-28) — 🏆 **`NavAPI back-beforeunload` `0/1 -> 1/1 PASS`！`navigation-api` 达 `418 / 443 (94.36%)`！`wpt-tier1` `1,756 / 1,936 (90.70%)`！**
+- `src/js/impl/web_apis_misc_impl.cp`：`qjs_navigation_navigate` 在 `if (is_auto)` 前保留 `was_explicit_replace`，避免 `history: "auto"` 同 URL 导航短路 `navIsExactSameUrl` 误走 `same_doc = true`。
+- `src/js/impl/html_image_iframe_impl.cp`：拆分 `__doBeforeUnload()`，在 HTTP(S) 导航同步派发 `beforeunload`（保留 `pagehide`/`unload`/`_capsurf_resetForNewDocument()` 延后至确认非 `result.ignore` 后）。
+- `src/cdp/session_hooks.cp`：SW `respondWith(new Response(...))` 空 `resp.url` 回退请求 URL（`xhr-response-url.https.html` `3/6 -> 4/6`）；`__capsurf_sw_host_skip_waiting` 补写 `_sw_activated_gen` 并收窄 `wasCtrl` 要求 `oldWid > 0`。
+- `src/js/impl/xhr_sse_impl.cp`：异步/同步 XHR 空 `responseURL` 回退 `d.url`，`parseDocumentResponse` 同步设置 `doc.URL`/`documentURI`。
+- `src/eval/wpt_native_runner.cp`：补齐 `/service-workers/service-worker/resources/update-during-installation-worker.py` handler（彻底消除 `update-not-allowed.https.html` 404）。
+- **`navigation-api/navigation-methods/return-value/back-beforeunload.html`**：`0/1 -> 1/1 PASS`！
+- 3/3 回归全绿（`back-204-205-download` **3/3**、`getregistration.https.html` **6/6**、`unregister.https.html` **4/4**）。
+- `test/stats.db`：`wpt-tier1` **`1,756 / 1,936 (90.70%)`** | 子测试 **`7,875 / 9,091` (86.62%)** | `navigation-api` **418 / 443 (94.36%, 475/493 = 96.35%)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3090 (2026-12-28) — 🏆 **`SW getregistration.https.html` `5/6 -> 6/6 PASS`！`wpt-tier1` 达 `1,755 / 1,936 (90.65%)`！**
 - `src/eval/wpt_native_runner.cp`：`mo_stream_active` 延迟挂载收集循环跳过 `html` 下的隐式空 `<body>`；且在最后一条 parser `<script>` 后的 `ctx.drainJobs()` 前先将剩余 `deferred_nodes`（含 `<body>`）回挂 DOM，根除 `with_iframe` 拿到 `document.body === null`。
 - **`service-workers/service-worker/getregistration.https.html`**：`5/6 -> 6/6 PASS`！（`skip-waiting-without-using-registration.https.html` 推进至 `Document controller should still be null`。）

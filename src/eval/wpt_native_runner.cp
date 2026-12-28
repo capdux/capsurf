@@ -12183,6 +12183,22 @@ fn wptDispatchRawHttpRequest(
         );
     }
 
+    // /service-workers/service-worker/resources/update-during-installation-worker.py
+    if (std.mem.endsWith(u8, path_no_q, "/service-workers/service-worker/resources/update-during-installation-worker.py")) {
+        g_wpt_update_worker_seq += 1;
+        let body_arr: [128]u8 = [0; 128];
+        const body = std.fmt.bufPrint(&body_arr, "// {d}\nimportScripts('update-during-installation-worker.js');\n", .{g_wpt_update_worker_seq}) catch "// 0\nimportScripts('update-during-installation-worker.js');\n";
+        return wptMakeHttpMetaJson(
+            raw_ctx,
+            alloc,
+            200,
+            "OK",
+            raw_url,
+            "\"content-type\":\"application/javascript\",\"cache-control\":\"max-age=0\"",
+            body,
+        );
+    }
+
     // /fetch/content-encoding/*/resources/bad-*-body.py
     if (std.mem.endsWith(u8, path_no_q, "/resources/bad-gzip-body.py")) {
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-encoding\":\"gzip\",\"access-control-allow-origin\":\"*\"", "not actually gzip");
