@@ -5733,6 +5733,28 @@ fn navDispatchErrorEvent(ctx: *JSContext, nav_obj: JSValue, err_val: JSValue) {
             }
             JS_FreeValue(ctx, st_v);
         }
+        if (jsIsUndefined(filename_val) && navIsDetached(ctx, nav_obj)) {
+            const top_g_err = JS_GetGlobalObject(ctx);
+            const loc_err = unsafe { JS_GetPropertyStr(ctx, top_g_err, "location") };
+            if (!jsIsException(loc_err) && loc_err.tag == JS_TAG_OBJECT) {
+                const href_err = unsafe { JS_GetPropertyStr(ctx, loc_err, "href") };
+                if (!jsIsException(href_err) && href_err.tag == JS_TAG_STRING) {
+                    let hu_len: usize = 0;
+                    const hu_ptr = wmToStringSlice(ctx, href_err, &hu_len);
+                    if (hu_ptr != null) {
+                        if (hu_len > 0) filename_val = JS_DupValue(ctx, href_err);
+                        JS_FreeCString(ctx, hu_ptr);
+                    }
+                } else if (jsIsException(href_err)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                }
+                JS_FreeValue(ctx, href_err);
+            } else if (jsIsException(loc_err)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+            JS_FreeValue(ctx, loc_err);
+            JS_FreeValue(ctx, top_g_err);
+        }
         if (jsIsUndefined(filename_val)) {
             const tr_obj = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_transition") };
             if (!jsIsException(tr_obj) && tr_obj.tag == JS_TAG_OBJECT) {

@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3177 (2026-12-28) — 🏆 **CSP 三连满贯！`inheritance/window.html` `4/4` + `image-document-applies-csp.html` `1/1` + `to-javascript-parent-initiated-parent-csp.html` `7/7`！**
+- `src/js/impl/html_image_iframe_impl.cp`：`__capsurf_apply_iframe_html` 新增光栅图片 `isImageDoc` 合成 HTML 文档分支；`__capsurf_fetchImageLoad` 对 `img-src`/`default-src` `'none'` 执行拦截（支持 `about:blank` 弹窗继承 `opener.__capsurf_doc_csp`）。
+- `src/js/impl/html_innertext_slot_impl.cp`：`qjs_its_html_ev_get` 使用 Safe CP `OwnedBytes` 为跨 realm 内联事件绑定 `owner_win`/`owner_doc` 并压入/弹出 `__capsurf_active_window_stack`。
+- `src/js/impl/web_apis_misc_impl.cp`：`navDispatchErrorEvent` 在 `navIsDetached` 时回退 `top_g.location.href`（`traverseTo-detach` 已过 `filename`/`lineno`/`colno` 断言）。
+- **`content-security-policy/generic/image-document-applies-csp.html`**：`0/1 -> 1/1 PASS`（229ms）！
+- **`content-security-policy/inheritance/window.html`**：`3/4 -> 4/4 PASS`（306ms）！
+- 零重编收割：**`content-security-policy/navigation/to-javascript-parent-initiated-parent-csp.html` `7/7 PASS`（224ms）**！
+- `test/stats.db`：`wpt-tier1` **`1,807 / 1,938 (93.24%)`** | 子测试 **`8,653 / 9,136` (+9, 94.71%)** | `content-security-policy` **227/245 (92.65%, 500/567 = 88.18%)**。
+
 ### Phase 3172 (2026-12-28) — 🏆 **`navigation-api/ordering-and-transition/navigate-cross-document-double.html` `1/1 PASS`！`navigation-api` 达 `420/443 (94.81%)`！**
 - `src/js/impl/web_apis_misc_impl.cp`：`navPerformNavigationWithCaps` 跨文档 iframe 分支不再提前清除 `__nav_ongoing_ev`，并始终调用 `navSetOngoing(ctx, nav_obj, ev, ...)`，使第二次同步 `navigate()` 能正确触发 `AbortSignal abort` 与 `navigateerror`。
 - **`navigation-api/ordering-and-transition/navigate-cross-document-double.html`**：`0/1 -> 1/1 PASS`（481ms）！

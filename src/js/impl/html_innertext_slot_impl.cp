@@ -3,6 +3,7 @@
 // innerText/outerText rendering engine, Shadow DOM slot assignment,
 // hyperlink decomposition, defineAttrTokenList, and script forceAsync tracking.
 
+import { OwnedBytes } from "cap:col";
 import {
     JSRuntime,
     JSContext,
@@ -776,8 +777,48 @@ fn itsIsValidHtmlElementReceiver(ctx: *JSContext, obj: JSValue): bool {
 
             const fn_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Function") };
             defer JS_FreeValue(ctx, fn_ctor);
+            let owner_doc = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+            let owner_win = if (itsIsObject(owner_doc)) unsafe { JS_GetPropertyStr(ctx, owner_doc, "defaultView") } else jsUndefined();
+            const use_owner_realm = itsIsObject(owner_win) && owner_win.u.uint64 != g.u.uint64;
+            defer JS_FreeValue(ctx, owner_win);
+            defer JS_FreeValue(ctx, owner_doc);
             let compiled = jsUndefined();
-            if (std.mem.eql(u8, prop_slice, "onerror")) {
+            if (use_owner_realm) {
+                const body_wrap_js =
+                    if (std.mem.eql(u8, prop_slice, "onerror"))
+                        "return (function(window,document,event,source,lineno,colno,error){var _s=globalThis.__capsurf_active_window_stack;if(!Array.isArray(_s)){_s=[];globalThis.__capsurf_active_window_stack=_s;}_s.push(window);try{with(window){"
+                    else
+                        "return (function(window,document,event){var _s=globalThis.__capsurf_active_window_stack;if(!Array.isArray(_s)){_s=[];globalThis.__capsurf_active_window_stack=_s;}_s.push(window);try{with(window){";
+                let attr_len: usize = 0;
+                const attr_ptr = JS_ToCStringLen2(ctx, &attr_len, attr, 0);
+                if (attr_ptr != null) {
+                    const attr_s = unsafe { attr_ptr.?[0..attr_len] };
+                    const tail_s = "}}finally{_s.pop();}}).bind(null,__win,__doc);";
+                    let buf = OwnedBytes.init(std.heap.c_allocator);
+                    defer buf.deinit();
+                    const ok_b = (buf.appendSlice(body_wrap_js) catch null) != null &&
+                        (buf.appendSlice(attr_s) catch null) != null &&
+                        (buf.appendSlice(tail_s) catch null) != null;
+                    JS_FreeCString(ctx, attr_ptr);
+                    if (ok_b) {
+                        const w0 = jsNewString(ctx, "__win");
+                        const w1 = jsNewString(ctx, "__doc");
+                        const wb = jsNewString(ctx, buf.asSlice());
+                        let wargs: [3]JSValue = [w0, w1, wb];
+                        const factory = JS_CallConstructor(ctx, fn_ctor, 3, unsafe { @ptrCast(&wargs[0]) });
+                        JS_FreeValue(ctx, w0);
+                        JS_FreeValue(ctx, w1);
+                        JS_FreeValue(ctx, wb);
+                        if (!jsIsException(factory)) {
+                            let cargs2: [2]JSValue = [owner_win, owner_doc];
+                            compiled = JS_Call(ctx, factory, jsUndefined(), 2, unsafe { @ptrCast(&cargs2[0]) });
+                            JS_FreeValue(ctx, factory);
+                        } else {
+                            compiled = factory;
+                        }
+                    }
+                }
+            } else if (std.mem.eql(u8, prop_slice, "onerror")) {
                 const s0 = jsNewString(ctx, "event");
                 const s1 = jsNewString(ctx, "source");
                 const s2 = jsNewString(ctx, "lineno");

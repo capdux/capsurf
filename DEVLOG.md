@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3177 (2026-12-28) — **🏆 CSP 三连满贯：`window.html` `4/4` + `image-document-applies-csp` `1/1` + `to-javascript-parent-initiated-parent-csp` `7/7`**
+- `html_image_iframe_impl.cp` 新增 `isImageDoc` 合成 HTML + `__capsurf_fetchImageLoad` `img-src`/`default-src 'none'` 拦截（含 `about:blank` 弹窗继承 `opener.__capsurf_doc_csp`）；`html_innertext_slot_impl.cp` 使用 `OwnedBytes` 绑定跨 realm 事件处理器并维护 `__capsurf_active_window_stack`。
+- `content-security-policy` **`227 / 245 (92.65%)`** | `wpt-tier1` **`1,807 / 1,938 (93.24%)`** | 子测试 **`8,653 / 9,136 (94.71%)`**。
+
 ### Phase 3172 (2026-12-28) — **🏆 `navigate-cross-document-double` `1/1 PASS`（`navigation-api` `420/443 = 94.81%`）**
 - `web_apis_misc_impl.cp` `navPerformNavigationWithCaps` 跨文档 iframe 分支保留 `navSetOngoing`，让连续两次 `navigate()` 正确触发 `AbortSignal abort` + `navigateerror`。
 - `wpt-tier1` **`1,804 / 1,938 (93.09%)`** | 子测试 **`8,644 / 9,136 (94.61%)`**。

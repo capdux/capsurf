@@ -7833,14 +7833,17 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\      var parser = new Ctor();
             \\      var reqMime = (opts && opts.mimeType) ? String(opts.mimeType).toLowerCase() : "text/html";
             \\      var isPdfDoc = (reqMime === "application/pdf" || reqMime.indexOf("pdf") !== -1 || (!opts.isSrcdoc && /\.pdf(?:[?#]|$)/i.test(String(resolvedUrl || ""))));
-            \\      var parseType = isPdfDoc ? "text/html" : ((reqMime === "text/xml" || reqMime === "application/xml" || reqMime.endsWith("+xml") || reqMime === "image/svg+xml" || reqMime === "application/xhtml+xml") ? reqMime : "text/html");
+            \\      var isImageDoc = (reqMime === "image/png" || reqMime === "image/apng" || reqMime === "image/jpeg" || reqMime === "image/jpg" || reqMime === "image/pjpeg" || reqMime === "image/gif" || reqMime === "image/webp");
+            \\      var parseType = (isPdfDoc || isImageDoc) ? "text/html" : ((reqMime === "text/xml" || reqMime === "application/xml" || reqMime.endsWith("+xml") || reqMime === "image/svg+xml" || reqMime === "application/xhtml+xml") ? reqMime : "text/html");
             \\      var parseInput = isPdfDoc
             \\        ? ((hasSandbox || hasCspSandbox)
             \\          ? "<!doctype html><html><head></head><body></body></html>"
             \\          : "<!doctype html><html><head></head><body style=\"margin:0;background:#525659;\"><embed type=\"application/pdf\" style=\"width:100%;height:100%;display:block;\"></embed></body></html>")
-            \\        : ((reqMime === "text/plain")
-            \\          ? ("<!doctype html><html><head></head><body><pre>" + String(html).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</pre></body></html>")
-            \\          : html);
+            \\        : (isImageDoc
+            \\          ? ("<!doctype html><html><head></head><body><img src=\"" + String(resolvedUrl || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;") + "\"></body></html>")
+            \\          : ((reqMime === "text/plain")
+            \\            ? ("<!doctype html><html><head></head><body><pre>" + String(html).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</pre></body></html>")
+            \\            : html));
             \\      newDoc = (typeof globalThis.__capsurf_internal_parse_from_string === "function")
             \\        ? globalThis.__capsurf_internal_parse_from_string(parser, parseInput, parseType)
             \\        : parser.parseFromString(parseInput, parseType);
@@ -11662,6 +11665,34 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\    var _imgInitUrl = (typeof globalThis.__capsurf_current_initiator_url === "string" && globalThis.__capsurf_current_initiator_url) ||
         \\      (typeof document !== "undefined" && document && document._currentScript && typeof document._currentScript.src === "string" && document._currentScript.src) || "";
         \\    var fetchOwnerWin = (img && img.ownerDocument && img.ownerDocument.defaultView) ? img.ownerDocument.defaultView : globalThis;
+        \\    var _ownCspHdr = (fetchOwnerWin && typeof fetchOwnerWin._cspHdr === "string" && fetchOwnerWin._cspHdr) ? fetchOwnerWin._cspHdr : "";
+        \\    if (!_ownCspHdr && fetchOwnerWin && fetchOwnerWin.document && fetchOwnerWin.document.URL === "about:blank" && fetchOwnerWin.opener && typeof fetchOwnerWin.opener.__capsurf_doc_csp === "string") {
+        \\      _ownCspHdr = fetchOwnerWin.opener.__capsurf_doc_csp;
+        \\    }
+        \\    if (!_ownCspHdr && fetchOwnerWin === globalThis && typeof globalThis.__capsurf_doc_csp === "string") {
+        \\      _ownCspHdr = globalThis.__capsurf_doc_csp;
+        \\    }
+        \\    if (_ownCspHdr) {
+        \\      var _cParts = _ownCspHdr.split(";");
+        \\      var _imgDir = null;
+        \\      var _defDir = null;
+        \\      for (var _ci = 0; _ci < _cParts.length; _ci++) {
+        \\        var _cd = _cParts[_ci].trim();
+        \\        if (/^img-src(?:\s|$)/i.test(_cd)) { _imgDir = _cd.replace(/^img-src\s*/i, "").trim().toLowerCase(); break; }
+        \\        if (_defDir === null && /^default-src(?:\s|$)/i.test(_cd)) { _defDir = _cd.replace(/^default-src\s*/i, "").trim().toLowerCase(); }
+        \\      }
+        \\      var _effImg = (_imgDir !== null) ? _imgDir : _defDir;
+        \\      if (_effImg === "'none'") {
+        \\        Promise.resolve().then(function() {
+        \\          img._imgComplete = true;
+        \\          img._imgError = true;
+        \\          img._lastCandidate = rawSrc;
+        \\          img._lastDims = { width: 0, height: 0 };
+        \\          try { img.dispatchEvent(new (fetchOwnerWin.Event || Event)("error")); } catch (_eImgCsp) {}
+        \\        });
+        \\        return;
+        \\      }
+        \\    }
         \\    var _prevInitUrl = globalThis.__capsurf_current_initiator_url;
         \\    var _didSetInitUrl = false;
         \\    if (_imgInitUrl) {
