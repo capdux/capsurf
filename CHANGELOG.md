@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3257 (2026-12-28) — **`cache-put.https.any.html` `14/27 -> 23/27` (+9 子测试！)**
+- `src/js/impl/wtg/wtg_cache_popup.cp`：新增 `wtgCacheRejectTypeError`，补齐 `Cache.put` 规范校验（非 Response / 206 部分响应 / 非 opaque `Vary: *` / 非 `GET` 方法 / 非 `http(s):` scheme 均 reject `TypeError`）；`wtgCacheBuildResponseValue` 对 `301/302/303/307/308` 空 body 传 `null`（修复 `Response.redirect()` 多出 `content-type: text/plain;charset=UTF-8`）。
+- **`service-workers/cache-storage/cache-put.https.any.html`**：`14/27 -> 23/27`（+9，两轮累计 `cache-storage` **+14 子测试**！）。
+- 烟测全绿：`cache-match` (`23/25`)、`cache-api-nested-worker` (`1/1`)、`static-router-cross-origin-navigation` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,864 / 1,939 (96.13%)`** | 子测试 **`8,927 / 9,159` (+9, `97.47%`)** | **`service-workers` `162 / 196 (677/802 = 84.41%!)`**！
+
 ### Phase 3256 (2026-12-28) — **`cache-match.https.any.html` `18/25 -> 23/25` (+5 子测试！)**
 - `src/js/impl/wtg/wtg_cache_popup.cp`：`wtgCacheResolveUrl` 剥离 URL `#fragment`；`wtgCacheBuildResponseValue` 对 `status == 0` / `type == "error"` 传 `null` body（不补 `content-type: text/plain;charset=UTF-8`）；`wtgCacheMatch` 读取 `options.ignoreMethod` 并按规范默认仅匹配 `GET`。
 - `src/eval/wpt_native_runner.cp`：`wptRecordParserBlockingLinkUrls` 同步写入 `href_trimmed`。

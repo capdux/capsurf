@@ -307,7 +307,18 @@ fn wtgCacheBuildResponseValue(ctx: *JSContext, global: JSValue, raw_json: JSValu
             JS_FreeValue(ctx, dec_v);
         }
     }
-    const ctor_body = if (is_null_body) jsNull() else if (has_decoded_body) decoded_body else p_body;
+    const is_redir_empty = ((status_num == 301 || status_num == 302 || status_num == 303 || status_num == 307 || status_num == 308) && !has_decoded_body && blk: {
+        if (p_body.tag == JS_TAG_STRING) {
+            let blen: usize = 0;
+            const bptr = JS_ToCStringLen2(ctx, &blen, p_body, 0);
+            if (bptr != null) {
+                JS_FreeCString(ctx, bptr);
+                break :blk blen == 0;
+            }
+        }
+        break :blk true;
+    });
+    const ctor_body = if (is_null_body || is_redir_empty) jsNull() else if (has_decoded_body) decoded_body else p_body;
     let p_st_text = unsafe { JS_GetPropertyStr(ctx, parsed, "statusText") };
     if (p_st_text.tag != JS_TAG_STRING) {
         JS_FreeValue(ctx, p_st_text);
@@ -601,6 +612,24 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
     return jsUndefined();
 }
 
+fn wtgCacheRejectTypeError(ctx: *JSContext, global: JSValue, msg: []const u8): JSValue {
+    const te_ctor = unsafe { JS_GetPropertyStr(ctx, global, "TypeError") };
+    defer JS_FreeValue(ctx, te_ctor);
+    if (JS_IsFunction(ctx, te_ctor)) {
+        const mv = jsNewString(ctx, msg);
+        let targs: [1]JSValue = [mv];
+        const te = unsafe { JS_CallConstructor(ctx, te_ctor, 1, @ptrCast(&targs[0])) };
+        JS_FreeValue(ctx, mv);
+        if (!jsIsException(te)) {
+            const rej = wtgPromiseReject(ctx, global, te);
+            JS_FreeValue(ctx, te);
+            return rej;
+        }
+        wtgClearExc(ctx);
+    }
+    return webidlThrowTypeError(ctx, msg);
+}
+
 @c fn wtgCachePut(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     const global = JS_GetGlobalObject(ctx);
@@ -609,11 +638,112 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
     const req = wtgGetArg(argc, argv, 0);
     const res = wtgGetArg(argc, argv, 1);
 
+    // 1. Validate response is a Response-like object
+    if (!wtgIsObj(res)) {
+        return wtgCacheRejectTypeError(ctx, global, "Failed to execute 'put' on 'Cache': parameter 2 is not of type 'Response'.");
+    }
+    const r_hdrs = unsafe { JS_GetPropertyStr(ctx, res, "headers") };
+    const r_has_hdrs = wtgIsObj(r_hdrs);
+    if (!r_has_hdrs) {
+        JS_FreeValue(ctx, r_hdrs);
+        return wtgCacheRejectTypeError(ctx, global, "Failed to execute 'put' on 'Cache': parameter 2 is not of type 'Response'.");
+    }
+    defer JS_FreeValue(ctx, r_hdrs);
+
+    // 2. Reject synthetic/HTTP 206 Partial Content responses
+    const r_status_v = unsafe { JS_GetPropertyStr(ctx, res, "status") };
+    let r_status: i32 = 200;
+    if (!jsIsException(r_status_v) && !jsIsUndefined(r_status_v)) {
+        * = JS_ToInt32(ctx, &r_status, r_status_v);
+    }
+    if (jsIsException(r_status_v)) wtgClearExc(ctx) else JS_FreeValue(ctx, r_status_v);
+    if (r_status == 206) {
+        return wtgCacheRejectTypeError(ctx, global, "Failed to execute 'put' on 'Cache': Partial response (status code 206) is unsupported.");
+    }
+
+    // 3. Reject non-opaque responses with Vary: *
+    const r_type_v = unsafe { JS_GetPropertyStr(ctx, res, "type") };
+    let r_is_opaque = false;
+    if (r_type_v.tag == JS_TAG_STRING) {
+        let rtlen: usize = 0;
+        const rtptr = JS_ToCStringLen2(ctx, &rtlen, r_type_v, 0);
+        if (rtptr != null) {
+            r_is_opaque = std.mem.eql(u8, unsafe { rtptr.?[0..rtlen] }, "opaque");
+            JS_FreeCString(ctx, rtptr);
+        }
+    }
+    JS_FreeValue(ctx, r_type_v);
+    if (!r_is_opaque) {
+        const h_get = unsafe { JS_GetPropertyStr(ctx, r_hdrs, "get") };
+        if (JS_IsFunction(ctx, h_get)) {
+            const vk = jsNewString(ctx, "vary");
+            let vargs: [1]JSValue = [vk];
+            const vary_v = unsafe { JS_Call(ctx, h_get, r_hdrs, 1, @ptrCast(&vargs[0])) };
+            JS_FreeValue(ctx, vk);
+            if (!jsIsException(vary_v) && vary_v.tag == JS_TAG_STRING) {
+                let vlen: usize = 0;
+                const vptr = JS_ToCStringLen2(ctx, &vlen, vary_v, 0);
+                if (vptr != null) {
+                    const vs = unsafe { vptr.?[0..vlen] };
+                    let has_star = false;
+                    let vit = std.mem.splitScalar(u8, vs, ',');
+                    while (tok := vit.next()) {
+                        if (std.mem.eql(u8, std.mem.trim(u8, tok, " \t\r\n"), "*")) {
+                            has_star = true;
+                            break;
+                        }
+                    }
+                    JS_FreeCString(ctx, vptr);
+                    if (has_star) {
+                        JS_FreeValue(ctx, vary_v);
+                        JS_FreeValue(ctx, h_get);
+                        return wtgCacheRejectTypeError(ctx, global, "Failed to execute 'put' on 'Cache': Vary header contains *.");
+                    }
+                }
+            }
+            if (jsIsException(vary_v)) wtgClearExc(ctx) else JS_FreeValue(ctx, vary_v);
+        }
+        JS_FreeValue(ctx, h_get);
+    }
+
+    // 4. Validate Request method is GET
+    if (wtgIsObj(req)) {
+        const mv = unsafe { JS_GetPropertyStr(ctx, req, "method") };
+        if (mv.tag == JS_TAG_STRING) {
+            let mlen: usize = 0;
+            const mptr = JS_ToCStringLen2(ctx, &mlen, mv, 0);
+            if (mptr != null) {
+                const ms = unsafe { mptr.?[0..mlen] };
+                const is_get = std.ascii.eqlIgnoreCase(ms, "GET");
+                JS_FreeCString(ctx, mptr);
+                if (!is_get) {
+                    JS_FreeValue(ctx, mv);
+                    return wtgCacheRejectTypeError(ctx, global, "Failed to execute 'put' on 'Cache': Request method is unsupported.");
+                }
+            }
+        }
+        JS_FreeValue(ctx, mv);
+    }
+
     const origin = wtgCacheOrigin(ctx, global);
     defer JS_FreeValue(ctx, origin);
     const full_url = wtgCacheResolveUrl(ctx, global, req);
     if (jsIsException(full_url)) return full_url;
     defer JS_FreeValue(ctx, full_url);
+
+    // 5. Validate scheme is http:// or https://
+    if (full_url.tag == JS_TAG_STRING) {
+        let ulen: usize = 0;
+        const uptr = JS_ToCStringLen2(ctx, &ulen, full_url, 0);
+        if (uptr != null) {
+            const us = unsafe { uptr.?[0..ulen] };
+            const is_http = std.ascii.startsWithIgnoreCase(us, "http://") || std.ascii.startsWithIgnoreCase(us, "https://");
+            JS_FreeCString(ctx, uptr);
+            if (!is_http) {
+                return wtgCacheRejectTypeError(ctx, global, "Failed to execute 'put' on 'Cache': Request scheme is unsupported.");
+            }
+        }
+    }
     const name = unsafe { JS_GetPropertyStr(ctx, this_val, "_name") };
     defer JS_FreeValue(ctx, name);
 

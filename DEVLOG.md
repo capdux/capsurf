@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3257 (2026-12-28) — **`cache-put.https.any.html` `14/27 -> 23/27` (+9)**
+- `wtg_cache_popup.cp`：补齐 `Cache.put` 规范 `TypeError` 校验与 redirect 空 body 处理（`service-workers` 子测试升至 `677/802 = 84.41%`）。
+- **`wpt-tier1` `1,864 / 1,939 (96.13%)`** | 子测试 **`8,927 / 9,159 (97.47%)`**。
+
 ### Phase 3256 (2026-12-28) — **`cache-match.https.any.html` `18/25 -> 23/25` (+5)**
 - `wtg_cache_popup.cp`：剥离 `#fragment`、`status==0`/`type=="error"` 传 `null` body、`wtgCacheMatch` 校验 `ignoreMethod` 默认 `GET`。
 - **`wpt-tier1` `1,864 / 1,939 (96.13%)`** | 子测试 **`8,918 / 9,159 (97.37%)`**。
