@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3230 (2026-12-28) — **嵌套 `new Worker` 贯通！`claim-worker-fetch` `1/6 -> 2/6` (+1)**
+- `session_hooks.cp`：打通 Dedicated Worker 嵌套 `new Worker` 创建、消息回传与 root `main_ctx` 路由；`wpt_native_runner.cp`：`wptStripAnyWptOriginPrefix` 覆盖 `not-web-platform.test`。
+- 烟测零回归：`fetch-event-within-sw` **`2/2`**、`worker-client-id` **`1/1`**、`resource-timing-fetch-variants` **`5/5`**。
+- **`wpt-tier1` `1,847 / 1,939 (95.26%)`** | 子测试 **`8,868 / 9,138 (97.05%)`**。
+
 ### Phase 3227–3228 (2026-12-28) — **🏆 `content-type-minimization` `0/78 -> 78/78 PASS`！`wpt-tier1` 子测试突破 `97.0%` (`97.03%`)，SW 破 `80.0%` (`80.31%`)！**
 - `fetch_core_impl.cp`：`qjs_fc_deferred_rt_resolve` 将 `fetch()` RT 通知与 resolve 延迟 1 个微任务（保留 `start_mono_ns` 纳秒精度），使紧随 `fetch(url)` 的 `PerformanceObserver.observe` 不再漏接。
 - `performance_impl.cp`：复用 `cap:mime` `essence_buf` 并排除 `image/jpe`（**`content-type-minimization.html` `78/78 PASS`**，**`resource-timing-fetch-variants` `5/5 PASS`** 零回归）。

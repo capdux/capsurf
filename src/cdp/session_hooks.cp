@@ -1991,12 +1991,38 @@ fn scheduleWorkerPumpOnMainCtx(main_ctx: *JSContext, delay_ms: i32) {
 }
 
 fn findCreatorCtxForWorker(w_ctx: *JSContext): (*JSContext)? {
+    let cur: *JSContext = w_ctx;
+    let last_creator: (*JSContext)? = null;
+    let hop: usize = 0;
+    while (hop < MAX_WORKER_SLOTS) : (hop += 1) {
+        let next_creator: (*JSContext)? = null;
+        let i: usize = 0;
+        while (i < MAX_WORKER_SLOTS) : (i += 1) {
+            if (g_worker_slots[i].active) {
+                if (sc := g_worker_slots[i].ctx) {
+                    if (sc == cur) {
+                        next_creator = g_worker_slots[i].creator_ctx;
+                        break;
+                    }
+                }
+            }
+        }
+        if (next_creator != null) {
+            if (next_creator.? == cur) break;
+            last_creator = next_creator;
+            cur = next_creator.?;
+        } else {
+            break;
+        }
+    }
+    return last_creator;
+}
+
+fn findCreatorCtxByWorkerId(wid: i32): (*JSContext)? {
     let i: usize = 0;
     while (i < MAX_WORKER_SLOTS) : (i += 1) {
-        if (g_worker_slots[i].active) {
-            if (sc := g_worker_slots[i].ctx) {
-                if (sc == w_ctx) return g_worker_slots[i].creator_ctx;
-            }
+        if (g_worker_slots[i].active && g_worker_slots[i].worker_id == wid) {
+            return g_worker_slots[i].creator_ctx;
         }
     }
     return null;
@@ -4896,7 +4922,26 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        if (allowed) return null;\n" ++
     "        return { violatedDirective: matchedName, effectiveDirective: 'worker-src', originalPolicy: _workerCsp, blockedURI: targetUrl };\n" ++
     "      }\n" ++
-    "      g.Worker = function(scriptURL) {\n" ++
+    "      var _nestedWorkers = new Map();\n" ++
+    "      var _nextNestedWid = 200001 + (_workerId > 0 ? ((_workerId % 100) * 1000) : 0);\n" ++
+    "      g.__capsurf_worker_on_upstream = function(wid, evName, payload) {\n" ++
+    "        var ent = _nestedWorkers.get(wid);\n" ++
+    "        if (!ent) return;\n" ++
+    "        if (evName === 'worker.message') {\n" ++
+    "          var d = _decodePayload(payload);\n" ++
+    "          ent.worker.dispatchEvent(new MessageEvent('message', { data: d, _trusted: true }));\n" ++
+    "        } else if (evName === 'worker.error') {\n" ++
+    "          var info = {};\n" ++
+    "          try { info = JSON.parse(payload || '{}'); } catch (e) {}\n" ++
+    "          var ee = new g.Event('error');\n" ++
+    "          ee.message = info.message || ''; ee.filename = info.filename || ''; ee.lineno = info.lineno || 0; ee.colno = info.colno || 0;\n" ++
+    "          ent.worker.dispatchEvent(ee);\n" ++
+    "        } else if (evName === 'worker.closed') {\n" ++
+    "          ent.closed = true;\n" ++
+    "          _nestedWorkers.delete(wid);\n" ++
+    "        }\n" ++
+    "      };\n" ++
+    "      g.Worker = function(scriptURL, opts) {\n" ++
     "        if (!(this instanceof g.Worker)) throw new TypeError(\"Failed to construct 'Worker': Please use the 'new' operator.\");\n" ++
     "        var absUrl = String(scriptURL || '');\n" ++
     "        try { absUrl = new URL(absUrl, g.location.href).toString(); } catch (e) {}\n" ++
@@ -4923,10 +4968,10 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          if (arr) { for (var i = 0; i < arr.length; i++) arr[i].call(selfW, ev); }\n" ++
     "          return !(ev && ev.defaultPrevented);\n" ++
     "        };\n" ++
-    "        this.postMessage = function() {};\n" ++
-    "        this.terminate = function() {};\n" ++
     "        var viol = _checkWorkerCsp(absUrl);\n" ++
     "        if (viol) {\n" ++
+    "          this.postMessage = function() {};\n" ++
+    "          this.terminate = function() {};\n" ++
     "          g.setTimeout(function() {\n" ++
     "            var spv = new g.Event('securitypolicyviolation');\n" ++
     "            spv.blockedURI = viol.blockedURI;\n" ++
@@ -4939,7 +4984,48 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "            var errEv = new g.Event('error');\n" ++
     "            selfW.dispatchEvent(errEv);\n" ++
     "          }, 0);\n" ++
+    "          return;\n" ++
     "        }\n" ++
+    "        var wid = _nextNestedWid++;\n" ++
+    "        var entry = { id: wid, worker: selfW, closed: false, ready: false, pending: [] };\n" ++
+    "        _nestedWorkers.set(wid, entry);\n" ++
+    "        this.postMessage = function(msg) {\n" ++
+    "          if (entry.closed) return;\n" ++
+    "          var enc = _encodePayload(msg);\n" ++
+    "          if (entry.ready && typeof g.__capsurf_worker_post === 'function') g.__capsurf_worker_post(wid, enc, 0, '');\n" ++
+    "          else entry.pending.push(enc);\n" ++
+    "        };\n" ++
+    "        this.terminate = function() {\n" ++
+    "          if (entry.closed) return;\n" ++
+    "          entry.closed = true;\n" ++
+    "          _nestedWorkers.delete(wid);\n" ++
+    "          if (typeof g.__capsurf_worker_terminate === 'function') g.__capsurf_worker_terminate(wid);\n" ++
+    "        };\n" ++
+    "        if (typeof g.__capsurf_worker_spawn !== 'function') return;\n" ++
+    "        var src = null;\n" ++
+    "        if (absUrl.indexOf('blob:') === 0 && typeof g.__capsurf_blob_read === 'function') {\n" ++
+    "          src = g.__capsurf_blob_read(absUrl);\n" ++
+    "        } else if (typeof g.__capsurf_http_get === 'function') {\n" ++
+    "          src = g.__capsurf_http_get(absUrl);\n" ++
+    "        }\n" ++
+    "        if (typeof src !== 'string') {\n" ++
+    "          entry.closed = true;\n" ++
+    "          _nestedWorkers.delete(wid);\n" ++
+    "          g.setTimeout(function() { selfW.dispatchEvent(new g.Event('error')); }, 0);\n" ++
+    "          return;\n" ++
+    "        }\n" ++
+    "        var status = g.__capsurf_worker_spawn(wid, absUrl, (opts && opts.name) || '', src, (g.navigator && g.navigator.userAgent) || '', _workerOrigin, Date.now(), _bcPartKey, 0, 0, '', (opts && opts.type === 'module') ? 1 : 0);\n" ++
+    "        if (status !== 'OK') {\n" ++
+    "          entry.closed = true;\n" ++
+    "          _nestedWorkers.delete(wid);\n" ++
+    "          g.setTimeout(function() { selfW.dispatchEvent(new g.Event('error')); }, 0);\n" ++
+    "          return;\n" ++
+    "        }\n" ++
+    "        entry.ready = true;\n" ++
+    "        for (var pi = 0; pi < entry.pending.length; pi++) {\n" ++
+    "          if (typeof g.__capsurf_worker_post === 'function') g.__capsurf_worker_post(wid, entry.pending[pi], 0, '');\n" ++
+    "        }\n" ++
+    "        entry.pending.length = 0;\n" ++
     "      };\n" ++
     "    }\n" ++
     "    if (_isServiceWorker) {\n" ++
@@ -8073,6 +8159,9 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     defineMethod(w_ctx, wg, "__capsurf_worker_close", js_capsurf_worker_close, 1);
     defineMethod(w_ctx, wg, "__capsurf_worker_import_script", js_capsurf_worker_import_script, 1);
     defineMethod(w_ctx, wg, "__capsurf_worker_notify_timer", js_capsurf_worker_notify_timer, 1);
+    defineMethod(w_ctx, wg, "__capsurf_worker_spawn", js_capsurf_worker_spawn, 7);
+    defineMethod(w_ctx, wg, "__capsurf_worker_post", js_capsurf_worker_post, 2);
+    defineMethod(w_ctx, wg, "__capsurf_worker_terminate", js_capsurf_worker_terminate, 1);
     defineMethod(w_ctx, wg, "__capsurf_fixture_fetch", js_capsurf_fixture_fetch, 2);
     defineMethod(w_ctx, wg, "__capsurf_wpt_stash_put", js_capsurf_wpt_stash_put, 2);
     defineMethod(w_ctx, wg, "__capsurf_wpt_stash_take", js_capsurf_wpt_stash_take, 1);
@@ -8557,7 +8646,8 @@ fn resolveSwSourceClientId(ctx: *JSContext, buf: *[64]u8): []const u8 {
     const pay_s = unsafe { pay_ptr.?[0..pay_len] };
     deliverWorkerPayload(wid, pay_s, include_ua, src_cid);
     if (g_worker_upstream_count > 0) {
-        scheduleWorkerPumpOnMainCtx(ctx, 0);
+        const pump_ctx = findCreatorCtxForWorker(ctx) ?? ctx;
+        scheduleWorkerPumpOnMainCtx(pump_ctx, 0);
     }
     return jsUndefined();
 }
@@ -8636,16 +8726,35 @@ fn resolveSwSourceClientId(ctx: *JSContext, buf: *[64]u8): []const u8 {
         g_worker_upstream_head = (g_worker_upstream_head + 1) % MAX_WORKER_UPSTREAM;
         g_worker_upstream_count -= 1;
         if (item.used) {
-            if (has_up) {
-                let uargs: [3]JSValue = [
-                    jsInt(item.worker_id),
-                    jsNewString(ctx, item.ev_buf[0..item.ev_len]),
-                    jsNewString(ctx, item.payload),
-                ];
-                const ur = JS_Call(ctx, up_fn, pg, 3, &uargs);
-                JS_FreeValue(ctx, ur);
-                JS_FreeValue(ctx, uargs[1]);
-                JS_FreeValue(ctx, uargs[2]);
+            const target_ctx = findCreatorCtxByWorkerId(item.worker_id) orelse ctx;
+            if (target_ctx == ctx) {
+                if (has_up) {
+                    let uargs: [3]JSValue = [
+                        jsInt(item.worker_id),
+                        jsNewString(ctx, item.ev_buf[0..item.ev_len]),
+                        jsNewString(ctx, item.payload),
+                    ];
+                    const ur = JS_Call(ctx, up_fn, pg, 3, &uargs);
+                    JS_FreeValue(ctx, ur);
+                    JS_FreeValue(ctx, uargs[1]);
+                    JS_FreeValue(ctx, uargs[2]);
+                }
+            } else {
+                const t_up = getGlobalProp(target_ctx, "__capsurf_worker_on_upstream");
+                if (JS_IsFunction(target_ctx, t_up)) {
+                    const t_pg = JS_GetGlobalObject(target_ctx);
+                    let uargs: [3]JSValue = [
+                        jsInt(item.worker_id),
+                        jsNewString(target_ctx, item.ev_buf[0..item.ev_len]),
+                        jsNewString(target_ctx, item.payload),
+                    ];
+                    const ur = JS_Call(target_ctx, t_up, t_pg, 3, &uargs);
+                    if (jsIsException(ur)) JS_FreeValue(target_ctx, JS_GetException(target_ctx)) else JS_FreeValue(target_ctx, ur);
+                    JS_FreeValue(target_ctx, uargs[1]);
+                    JS_FreeValue(target_ctx, uargs[2]);
+                    JS_FreeValue(target_ctx, t_pg);
+                }
+                JS_FreeValue(target_ctx, t_up);
             }
             if (item.payload.len > 0) {
                 unsafe { std.heap.page_allocator.free(item.payload); }

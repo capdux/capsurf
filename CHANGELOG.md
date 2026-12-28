@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3230 (2026-12-28) — **嵌套 `new Worker(url)` 贯通！`claim-worker-fetch.https.html` `1/6 -> 2/6` (+1)**
+- `src/cdp/session_hooks.cp`：`findCreatorCtxForWorker` 向上回溯至 root `main_ctx`、新增 `findCreatorCtxByWorkerId` 将嵌套 worker 上游事件路由至直接创建者；worker 全局注册 `__capsurf_worker_spawn`/`post`/`terminate` 并实现 `WORKER_BOOTSTRAP_JS` 嵌套 `g.Worker`（支持 `http(s):` 与 `blob:`）。
+- `src/eval/wpt_native_runner.cp`：`wptStripWptOriginPrefix` -> `wptStripAnyWptOriginPrefix` 覆盖 `not-web-platform.test` 跨源主机名。
+- **`service-workers/service-worker/claim-worker-fetch.https.html`**：`1/6 -> 2/6`（嵌套 `new Worker` 已成功创建、通信并完成 `fetch`，待透传父 `controller_wid`）；烟测 `fetch-event-within-sw` (`2/2`)、`worker-client-id` (`1/1`)、`resource-timing-fetch-variants` (`5/5`) 全部零回归。
+- `test/stats.db`：`wpt-tier1` **`1,847 / 1,939 (95.26%)`** | 子测试 **`8,868 / 9,138` (+1, `97.05%`)**！
+
 ### Phase 3227–3228 (2026-12-28) — 🏆 **史诗级大捷！`content-type-minimization.html` `0/78 -> 78/78 PASS` (+78) + `worker-client-id` `1/1 PASS`！**
 - `src/js/impl/fetch_core_impl.cp`：`fcResolveFetchState` 通过 `Promise.resolve().then(...)`（`qjs_fc_deferred_rt_resolve`）将同步 `fetch()` 的 `recordResourceTimingForWindowWithContentType` 与 `resolve_fn` 延迟 1 个微任务，并完整透传 `st.start_mono_ns`（高低 32 位拆分打包）与 `st.body_size`。
 - `src/js/impl/performance_impl.cp`：`minimizeResourceContentType` 直接复用 `cap:mime` `essence_buf`，并排除非标准 `image/jpe`。

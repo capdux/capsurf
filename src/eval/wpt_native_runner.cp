@@ -14047,7 +14047,7 @@ fn wptDispatchRawHttpRequest(
 
     // Fallback to static WPT fixture file (including .asis and pipe=header(...))
     if (g_wpt_fixture_root.len == 0) return jsNull();
-    const path_opt = wptStripWptOriginPrefix(path_no_q);
+    const path_opt = wptStripAnyWptOriginPrefix(path_no_q);
     if (path_opt == null) return jsNull();
     const path_after = path_opt.?;
     let rel = path_after;
@@ -16762,7 +16762,7 @@ fn wptCheckAsisTaoAllowed(raw_url: []const u8): bool {
     if (g_wpt_fixture_root.len == 0) return false;
     const path_no_q = wptStripQueryAndHash(raw_url);
     if (!wptEndsWithIgnoreCase(path_no_q, ".asis")) return false;
-    const path_opt = wptStripWptOriginPrefix(path_no_q);
+    const path_opt = wptStripAnyWptOriginPrefix(path_no_q);
     if (path_opt == null) return false;
     let rel = path_opt.?;
     while (rel.len > 0 && rel[0] == '/') rel = rel[1..];
