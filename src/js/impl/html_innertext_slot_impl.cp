@@ -607,9 +607,24 @@ fn itsIsAlreadyConstructedSentinel(ctx: *JSContext, val: JSValue): bool {
                             unsafe { * = JS_DefinePropertyValueStr(ctx, el, "_isValue", JS_DupValue(ctx, name_v), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
                         }
                         const target_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
-                        defer JS_FreeValue(ctx, target_proto);
+                        if (jsIsException(target_proto)) {
+                            JS_FreeValue(ctx, el);
+                            return target_proto;
+                        }
                         if (itsIsObject(target_proto)) {
                             * = JS_SetPrototype(ctx, el, target_proto);
+                            JS_FreeValue(ctx, target_proto);
+                        } else {
+                            JS_FreeValue(ctx, target_proto);
+                            const html_ctor = unsafe { JS_GetPropertyStr(ctx, g, "HTMLElement") };
+                            if (itsIsObject(html_ctor)) {
+                                const fallback_proto = unsafe { JS_GetPropertyStr(ctx, html_ctor, "prototype") };
+                                if (itsIsObject(fallback_proto)) {
+                                    * = JS_SetPrototype(ctx, el, fallback_proto);
+                                }
+                                JS_FreeValue(ctx, fallback_proto);
+                            }
+                            JS_FreeValue(ctx, html_ctor);
                         }
                         const state_str = jsNewString(ctx, "custom");
                         unsafe { * = JS_SetPropertyStr(ctx, el, "_customElementState", state_str); }

@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3123 (2026-12-28) — **🎉 `wpt-tier1` 子测试突破 `93.0%` (`8,484 / 9,109`)，CE 跨 registry 反查打通**
+- `html_element_impl.cp` + `html_innertext_slot_impl.cp` 打通 `g.__capsurf_ce_ctor_to_state` 跨 `frameCER` 反查，4 文件同步提分：`throw-on-dynamic-markup-insertion-counter-reactions` **`0 -> 6/11`**、`upgrading` **`12 -> 17/28`**、`newtarget` **`0 -> 2/10`**、`enqueue-custom-element-callback-reactions-inside-another-callback` **`0 -> 1/8`**。
+- `custom-elements` 子测试 **`4,203 / 4,308 (97.56%)`**，仅剩 105 子测。
+
 ### Phase 3122 (2026-12-28) — **🏆 CE 双满分：`builtin-coverage` `444/444` + `CSSStyleDeclaration` `30/30`（子测 `97.24%`）**
 - `html_element_impl.cp`（`dialog`）+ `html_forms_core_impl.cp`（`optgroup`/`select`/`textarea`）改用 `JS_CallConstructor2` 委托 `HTMLElement`，满分收官 **`builtin-coverage.html` `444/444 PASS`**。
 - `css_style_decl_impl.cp` + `cssom_style_decl_impl.cp` 补齐 `border-width` 折叠与 `"-webkit-filter" -> "filter"`，满分收官 **`reactions/CSSStyleDeclaration.html` `30/30 PASS`**。

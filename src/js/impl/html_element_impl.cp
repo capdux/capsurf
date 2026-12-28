@@ -536,6 +536,87 @@ fn getCerState(ctx: *JSContext, this_val: JSValue): (*CeRealmState)? {
     return getCeRealmState(ctx);
 }
 
+fn getCerStateExact(ctx: *JSContext, reg: JSValue): (*CeRealmState)? {
+    * = ctx;
+    if (!isObjectOrFunction(reg)) return null;
+    if (ptr := JS_GetOpaque(reg, g_custom_element_registry_class_id)) {
+        const data = unsafe { @as(*CustomElementRegistryData, @ptrCast(ptr)) };
+        if (isObjectOrFunction(data.state_holder)) {
+            if (sp := JS_GetOpaque(data.state_holder, g_ce_realm_state_class_id)) {
+                return unsafe { @as(*CeRealmState, @ptrCast(sp)) };
+            }
+        }
+    }
+    return null;
+}
+
+fn getOrCreateCtorToRegMap(ctx: *JSContext): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let map = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_ce_ctor_to_state") };
+    if (!isObjectOrFunction(map)) {
+        JS_FreeValue(ctx, map);
+        map = jsNewGlobalInstance(ctx, "WeakMap");
+        if (isObjectOrFunction(map)) {
+            unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_ce_ctor_to_state", JS_DupValue(ctx, map)); }
+        }
+    }
+    return map;
+}
+
+fn getCeStateByCtor(ctx: *JSContext, ctor: JSValue): (*CeRealmState)? {
+    if (!isObjectOrFunction(ctor)) return null;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const map = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_ce_ctor_to_state") };
+    defer JS_FreeValue(ctx, map);
+    if (!isObjectOrFunction(map)) return null;
+    const reg = jsCollGet(ctx, map, ctor);
+    defer JS_FreeValue(ctx, reg);
+    if (!isObjectOrFunction(reg)) return null;
+    return getCerStateExact(ctx, reg);
+}
+
+fn getCeStateFromOwnerDoc(ctx: *JSContext, element: JSValue): (*CeRealmState)? {
+    if (!isObjectOrFunction(element)) return null;
+    const od = unsafe { JS_GetPropertyStr(ctx, element, "ownerDocument") };
+    if (jsIsException(od)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return null;
+    }
+    defer JS_FreeValue(ctx, od);
+    if (!isObjectOrFunction(od)) return null;
+    const dv = unsafe { JS_GetPropertyStr(ctx, od, "defaultView") };
+    if (jsIsException(dv)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return null;
+    }
+    defer JS_FreeValue(ctx, dv);
+    if (!isObjectOrFunction(dv)) return null;
+    const ce = unsafe { JS_GetPropertyStr(ctx, dv, "customElements") };
+    if (jsIsException(ce)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return null;
+    }
+    defer JS_FreeValue(ctx, ce);
+    return getCerStateExact(ctx, ce);
+}
+
+fn restoreDynamicMarkupInsertionDepth(ctx: *JSContext, g: JSValue, owner_doc: JSValue, has_owner_doc: bool) {
+    if (has_owner_doc) {
+        const d_after = getPropIntOrNeg1(ctx, owner_doc, "_throwOnDynamicMarkupInsertionDepth");
+        const d_restored: i32 = if (d_after > 1) d_after - 1 else 0;
+        unsafe { * = JS_SetPropertyStr(ctx, owner_doc, "_throwOnDynamicMarkupInsertionDepth", jsInt(d_restored)); }
+    } else {
+        const after_depth = getPropIntOrNeg1(ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth");
+        const restored_depth: i32 = if (after_depth > 1) after_depth - 1 else 0;
+        unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth", jsInt(restored_depth)); }
+    }
+}
+
 // Records a document associated with a scoped CustomElementRegistry in first-association order.
 pub fn registerScopedRegistryDoc(ctx: *JSContext, registry_val: JSValue, doc: JSValue) {
     if (!isObjectOrFunction(registry_val) || !isObjectOrFunction(doc)) return;
@@ -1374,7 +1455,27 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
     if (!isObjectOrFunction(element) || !JS_IsFunction(ctx, ctor)) return;
     if (isCtorProtoOfElement(ctx, ctor, element)) return;
 
-    const state = getCeRealmState(ctx) orelse return;
+    let state_opt: (*CeRealmState)? = null;
+    if (isObjectOrFunction(options)) {
+        const opt_reg = unsafe { JS_GetPropertyStr(ctx, options, "registry") };
+        if (jsIsException(opt_reg)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        } else {
+            state_opt = getCerStateExact(ctx, opt_reg);
+            JS_FreeValue(ctx, opt_reg);
+        }
+    }
+    if (state_opt == null) {
+        state_opt = getCeStateByCtor(ctx, ctor);
+    }
+    if (state_opt == null) {
+        state_opt = getCeStateFromOwnerDoc(ctx, element);
+    }
+    if (state_opt == null) {
+        state_opt = getCeRealmState(ctx);
+    }
+    const state = state_opt orelse return;
     const alloc = std.heap.c_allocator;
 
     // Determine tagName
@@ -1528,6 +1629,7 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
     JS_FreeValue(ctx, html_el_ctor);
 
     const owner_doc = unsafe { JS_GetPropertyStr(ctx, element, "ownerDocument") };
+    defer JS_FreeValue(ctx, owner_doc);
     const has_owner_doc = isObjectOrFunction(owner_doc);
     if (has_owner_doc) {
         const d_prev = getPropIntOrNeg1(ctx, owner_doc, "_throwOnDynamicMarkupInsertionDepth");
@@ -1538,6 +1640,8 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
         const cur_depth: i32 = if (prev_depth < 0) 0 else prev_depth;
         unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth", jsInt(cur_depth + 1)); }
     }
+    let depth_active = true;
+    defer if (depth_active) restoreDynamicMarkupInsertionDepth(ctx, g, owner_doc, has_owner_doc);
 
     let hide_attrs_in_ctor = false;
     let check_create_invariants = false;
@@ -1685,17 +1789,11 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
         }
     }
 
-    // Restore depth & cleanup construction stack
-    if (has_owner_doc) {
-        const d_after = getPropIntOrNeg1(ctx, owner_doc, "_throwOnDynamicMarkupInsertionDepth");
-        const d_restored: i32 = if (d_after > 1) d_after - 1 else 0;
-        unsafe { * = JS_SetPropertyStr(ctx, owner_doc, "_throwOnDynamicMarkupInsertionDepth", jsInt(d_restored)); }
-    } else {
-        const after_depth = getPropIntOrNeg1(ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth");
-        const restored_depth: i32 = if (after_depth > 1) after_depth - 1 else 0;
-        unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_throwOnDynamicMarkupInsertionDepth", jsInt(restored_depth)); }
+    // Restore depth (keep active through initial attributeChangedCallback on parser path) & cleanup construction stack
+    if (!hide_attrs_in_ctor && depth_active) {
+        restoreDynamicMarkupInsertionDepth(ctx, g, owner_doc, has_owner_doc);
+        depth_active = false;
     }
-    JS_FreeValue(ctx, owner_doc);
 
     if (isObjectOrFunction(stack)) {
         const pop_fn = unsafe { JS_GetPropertyStr(ctx, stack, "pop") };
@@ -1775,6 +1873,10 @@ fn upgradeCustomElementInternal(ctx: *JSContext, element: JSValue, ctor: JSValue
         JS_FreeValue(ctx, queued);
     }
     * = jsCollDelete(ctx, state.queued_attr_changes, element);
+    if (depth_active) {
+        restoreDynamicMarkupInsertionDepth(ctx, g, owner_doc, has_owner_doc);
+        depth_active = false;
+    }
 
     // 5. Fire connectedCallback if requested and connected
     if (isObjectOrFunction(options)) {
@@ -2543,6 +2645,11 @@ fn upgradeMatchingInShadowTree(
     }
     jsCollSet(ctx, state.registry_map, tag_name_js, def_obj);
     jsCollSet(ctx, state.by_ctor_map, ctor, def_obj);
+    const ctor_to_reg = getOrCreateCtorToRegMap(ctx);
+    if (isObjectOrFunction(ctor_to_reg)) {
+        jsCollSet(ctx, ctor_to_reg, ctor, this_val);
+    }
+    JS_FreeValue(ctx, ctor_to_reg);
     JS_FreeValue(ctx, def_obj);
 
     // 12. Unset element definition is running flag BEFORE upgrading custom elements
@@ -3154,7 +3261,22 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, registry_val: JSVa
     if (argc < 4) return jsUndefined();
     const el = unsafe { argv[0] };
     if (!isObjectOrFunction(el)) return jsUndefined();
-    const state = getCeRealmState(ctx) orelse return jsUndefined();
+    let state_opt: (*CeRealmState)? = null;
+    const el_ctor_for_state = unsafe { JS_GetPropertyStr(ctx, el, "constructor") };
+    if (jsIsException(el_ctor_for_state)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+    } else {
+        state_opt = getCeStateByCtor(ctx, el_ctor_for_state);
+        JS_FreeValue(ctx, el_ctor_for_state);
+    }
+    if (state_opt == null) {
+        state_opt = getCeStateFromOwnerDoc(ctx, el);
+    }
+    if (state_opt == null) {
+        state_opt = getCeRealmState(ctx);
+    }
+    const state = state_opt orelse return jsUndefined();
     const alloc = std.heap.c_allocator;
     const local_s = getElementLocalLower(ctx, el, alloc) orelse return jsUndefined();
     defer heFree(alloc, local_s);
@@ -3381,13 +3503,22 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, registry_val: JSVa
 @c fn qjs_helper_get_ce_by_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsNull();
-    const state = getCeRealmState(ctx) orelse return jsNull();
-    const def = jsCollGet(ctx, state.by_ctor_map, unsafe { argv[0] });
-    if (jsIsUndefined(def)) {
+    const ctor = unsafe { argv[0] };
+    if (state := getCeRealmState(ctx)) {
+        const def = jsCollGet(ctx, state.by_ctor_map, ctor);
+        if (!jsIsUndefined(def)) {
+            return def;
+        }
         JS_FreeValue(ctx, def);
-        return jsNull();
     }
-    return def;
+    if (mapped_state := getCeStateByCtor(ctx, ctor)) {
+        const def = jsCollGet(ctx, mapped_state.by_ctor_map, ctor);
+        if (!jsIsUndefined(def)) {
+            return def;
+        }
+        JS_FreeValue(ctx, def);
+    }
+    return jsNull();
 }
 
 @c fn qjs_get_custom_elements(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

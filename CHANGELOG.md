@@ -2,6 +2,16 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3123 (2026-12-28) — 🎉 **`wpt-tier1` 子测试突破 `93.0%` (`8,484 / 9,109 = 93.14%`)！CE 跨 registry 反查打通，4 文件齐升 `+14` 子测！**
+- `src/js/impl/html_element_impl.cp`：新增 `getCerStateExact`、`getOrCreateCtorToRegMap`（`g.__capsurf_ce_ctor_to_state`）、`getCeStateByCtor`、`getCeStateFromOwnerDoc`、`restoreDynamicMarkupInsertionDepth`；打通 `qjs_cer_define`、`qjs_helper_get_ce_by_ctor`、`upgradeCustomElementInternal`、`qjs_helper_notify_attr_changed` 的 iframe `frameCER` 跨 registry 反查。
+- `src/js/impl/html_innertext_slot_impl.cp`：`qjs_its_html_element_ctor` 对 `new_target.prototype` 异常原样重抛、非对象回退至 `HTMLElement.prototype`。
+- **`custom-elements/throw-on-dynamic-markup-insertion-counter-reactions.html`**：`0/11 -> 6/11`（**+6** 子测）！
+- **`custom-elements/upgrading.html`**：`12/28 -> 17/28`（**+5** 子测）！
+- **`custom-elements/htmlconstructor/newtarget.html`**：`0/10 -> 2/10`（**+2** 子测，`Illegal constructor` 清零）！
+- **`custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html`**：`0/8 -> 1/8`（**+1** 子测，`Illegal constructor` 清零）！
+- 4/4 金标回归全绿（`builtin-coverage` **444/444**、`reactions/CSSStyleDeclaration` **30/30**、`reactions/Document` **12/12**、`valid-custom-element-names` **2,371/2,371**）。
+- `test/stats.db`：`wpt-tier1` **`1,774 / 1,936 (91.63%)`** | 子测试 **`8,484 / 9,109` (+14, 93.14%)** | `custom-elements` **144/161 (89.44%, 4,203/4,308 = 97.56%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3122 (2026-12-28) — 🏆 **CE 双满分收官！`builtin-coverage.html` `444/444` + `CSSStyleDeclaration.html` `30/30`！`custom-elements` 子测破 `97%`！**
 - `src/js/impl/html_element_impl.cp`：`qjs_html_dialog_element_ctor` 改用 `JS_CallConstructor2` 透传 `new_target`；`src/js/impl/html_forms_core_impl.cp`：`qjs_html_optgroup_ctor`、`qjs_html_select_ctor`、`qjs_html_textarea_ctor` 改为委托 `HTMLElement`（`JS_CallConstructor2`）。
 - `src/js/impl/css_style_decl_impl.cp`：`tryFoldShorthand` 补齐 `border-width` 四边简写折叠；`lookupStyleAlias` 与 `src/js/impl/cssom_style_decl_impl.cp` `lookupLegacyAlias` 补齐 `"-webkit-filter" -> "filter"`。
