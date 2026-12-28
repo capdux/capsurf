@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3135 (2026-12-28) — 🏆 **SW `navigation-timing-sizes` `3/3 PASS` + `next-hop-protocol` `1/2`！`service-workers` 子测破 `70.0%` (`509/724`)！**
+- `src/js/impl/performance_impl.cp`：新增 `getPerfResourceProtoFromWin` / `ensurePerfResourceProto` / `recordResourceTimingIntoPerfWithOwner`，修复跨 realm `JSContext*` 调用 `JS_NewObjectClass(ctx, g_perf_resource_class_id)` 缺失 `class_proto` 导致 `entryType === undefined` 被 `getEntriesByType("resource")` 静默过滤的缺陷。
+- **`service-workers/service-worker/navigation-timing-sizes.https.html`**：`0/3 -> 3/3 PASS`（329ms）！
+- **`service-workers/service-worker/next-hop-protocol.https.html`**：`0/2 -> 1/2`（255ms，H1 PASS）！
+- 3/3 回归全绿（`load-from-mem-cache-transfer-size` **1/1**、`resource_reparenting` **PASS**、`redirected-response` **21/26**）。
+- `test/stats.db`：`wpt-tier1` **`1,778 / 1,936 (91.84%)`** | 子测试 **`8,527 / 9,109` (+4, 93.61%)** | `service-workers` **124/193 (64.25%, 509/724 = 70.30%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3134 (2026-12-28) — 🚀 **SW `redirected-response` `13 -> 21/26`（累计 `2 -> 21/26`, `+19`！）！`service-workers` 子测破 `500` (`505/724`)！**
 - `src/cdp/session_hooks.cp`：补全 `g.Response.redirect(url, status)`；`__capsurf_sw_dispatch_fetch_flat` 对 3xx 响应保留空 `resp.url`。
 - `src/js/impl/fetch_core_impl.cp`：`qjs_fetch_sw_on_resolve` 按 Fetch 规范补齐 `opaqueredirect`/`redirect_mode`（`error`/`manual`/`follow`）校验与多跳跟随（递增 `redirect_count`、清空 `st.sw_url`、保留 `st.redirected`）。

@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3135 (2026-12-28) — **🏆 `navigation-timing-sizes` `3/3 PASS`，SW 子测破 `70.0%` (`509/724`)**
+- `performance_impl.cp` 修复跨 realm `PerformanceResourceTiming` 原型缺失，`navigation-timing-sizes.https.html` **`0/3 -> 3/3 PASS`**、`next-hop-protocol.https.html` **`0/2 -> 1/2`**。
+- `wpt-tier1` **`1,778 / 1,936 (91.84%)`** | 子测试 **`8,527 / 9,109 (93.61%)`**。
+
 ### Phase 3134 (2026-12-28) — **SW `redirected-response` `21/26 (+8)`，SW 子测破 `500` (`505/724`)**
 - `session_hooks.cp` + `fetch_core_impl.cp` 补齐 `g.Response.redirect` 与 SW 重定向模式校验/多跳跟随，`redirected-response.https.html` 累计 **`2/26 -> 21/26 (+19)`**；`xhr_sse_impl.cp` `qjs_xhr_open` 支持 `username`/`password`。
 - `wpt-tier1` 子测试 **`8,523 / 9,109 (93.57%)`**，`service-workers` 子测试 **`505 / 724 (69.75%)`**。

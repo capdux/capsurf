@@ -1074,7 +1074,7 @@ pub fn recordResourceTimingForWindowFull(
         }
     }
     const pdata = pdata_opt ?? getGlobalPerfData(ctx) ?? return;
-    recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, false, start_mono_ns, body_size, tao_allowed, next_hop_protocol);
+    recordResourceTimingIntoPerfWithOwner(ctx, pdata, owner_win, name, initiator_type, false, start_mono_ns, body_size, tao_allowed, next_hop_protocol);
 }
 
 pub fn recordResourceTimingWithBlocking(ctx: *JSContext, name: []const u8, initiator_type: []const u8, render_blocking: bool) {
@@ -1203,9 +1203,78 @@ pub fn recordResourceTimingWithSizes(
     recordResourceTimingIntoPerf(ctx, pdata, name, initiator_type, render_blocking, 0, body_size, tao_allowed, "");
 }
 
+fn getPerfResourceProtoFromWin(ctx: *JSContext, win: JSValue): JSValue {
+    if (win.tag != JS_TAG_OBJECT || jsIsNull(win)) return jsUndefined();
+    const ctor = unsafe { JS_GetPropertyStr(ctx, win, "PerformanceResourceTiming") };
+    if (jsIsException(ctor)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, ctor);
+    if (ctor.tag != JS_TAG_OBJECT || jsIsNull(ctor)) return jsUndefined();
+    const proto = unsafe { JS_GetPropertyStr(ctx, ctor, "prototype") };
+    if (jsIsException(proto)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsUndefined();
+    }
+    if (proto.tag == JS_TAG_OBJECT && !jsIsNull(proto)) return proto;
+    JS_FreeValue(ctx, proto);
+    return jsUndefined();
+}
+
+fn ensurePerfResourceProto(ctx: *JSContext, obj: JSValue, owner_win: JSValue) {
+    const et = unsafe { JS_GetPropertyStr(ctx, obj, "entryType") };
+    if (jsIsException(et)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else if (!jsIsUndefined(et)) {
+        JS_FreeValue(ctx, et);
+        return;
+    } else {
+        JS_FreeValue(ctx, et);
+    }
+    let proto = getPerfResourceProtoFromWin(ctx, owner_win);
+    if (proto.tag != JS_TAG_OBJECT || jsIsNull(proto)) {
+        JS_FreeValue(ctx, proto);
+        const global = JS_GetGlobalObject(ctx);
+        proto = getPerfResourceProtoFromWin(ctx, global);
+        JS_FreeValue(ctx, global);
+    }
+    if (proto.tag == JS_TAG_OBJECT && !jsIsNull(proto)) {
+        const rc = JS_SetPrototype(ctx, obj, proto);
+        if (rc < 0) JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    JS_FreeValue(ctx, proto);
+}
+
 fn recordResourceTimingIntoPerf(
     ctx: *JSContext,
     pdata: *PerfData,
+    name: []const u8,
+    initiator_type: []const u8,
+    render_blocking: bool,
+    start_mono_ns: u64,
+    body_size: usize,
+    tao_allowed: bool,
+    next_hop_protocol: []const u8,
+) {
+    recordResourceTimingIntoPerfWithOwner(
+        ctx,
+        pdata,
+        jsUndefined(),
+        name,
+        initiator_type,
+        render_blocking,
+        start_mono_ns,
+        body_size,
+        tao_allowed,
+        next_hop_protocol,
+    );
+}
+
+fn recordResourceTimingIntoPerfWithOwner(
+    ctx: *JSContext,
+    pdata: *PerfData,
+    owner_win: JSValue,
     name: []const u8,
     initiator_type: []const u8,
     render_blocking: bool,
@@ -1302,6 +1371,7 @@ fn recordResourceTimingIntoPerf(
     }
     data.response_end = now_ms;
     * = JS_SetOpaque(obj, data);
+    ensurePerfResourceProto(ctx, obj, owner_win);
     notifyPerfObservers(ctx, pdata, OBS_TYPE_RESOURCE, obj);
     const is_full = !canAddResourceTimingEntry(ctx, pdata);
     if (is_full || pdata.buffer_full_task_queued || pdata.secondary_entries.len > 0) {
