@@ -2227,6 +2227,17 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
                     }
                 }
             }
+            if (odata.bridge_port_id > 0) {
+                cdata.bridge_worker_id = odata.bridge_worker_id;
+                cdata.bridge_port_id = odata.bridge_port_id;
+                const btbl = getBridgePortsTable(ctx, true);
+                if (btbl.tag == JS_TAG_OBJECT && !jsIsNull(btbl)) {
+                    * = JS_SetPropertyUint32(ctx, btbl, cdata.bridge_port_id, JS_DupValue(ctx, pt.cloned));
+                }
+                JS_FreeValue(ctx, btbl);
+                odata.bridge_worker_id = 0;
+                odata.bridge_port_id = 0;
+            }
             odata.entangled_slot = 0;
             odata.closed = true;
         }

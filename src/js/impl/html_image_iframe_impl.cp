@@ -9645,6 +9645,11 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, dinfo.html, dopts)).then(function () {
             \\        if (iframeEl._navSeq !== seq) return;
             \\        globalThis.__capsurf_fire_iframe_load(iframeEl);
+            \\      }).catch(function (eData) {
+            \\        if (typeof globalThis.__capsurf_debug_iframe_log === "function") {
+            \\          globalThis.__capsurf_debug_iframe_log("data_nav_err=" + String(eData && eData.stack ? eData.stack : eData));
+            \\        }
+            \\        if (iframeEl._navSeq === seq) globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\      });
             \\    });
             \\    return;
