@@ -9864,30 +9864,36 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\  loadPromise.then(function (result) {
             \\    if (iframeEl._navSeq !== seq) return;
             \\    if (result && result.ignore) {
-            \\      if (navType === "back_forward") {
-            \\        try {
-            \\          var _ignWin = iframeEl._contentWindow || null;
-            \\          var _ignNav = _ignWin && _ignWin.navigation;
-            \\          if (_ignNav && typeof _ignNav.__nav_pending_prev_index === "number") {
-            \\            _ignNav.__nav_index = _ignNav.__nav_pending_prev_index;
-            \\            delete _ignNav.__nav_pending_prev_index;
-            \\            if (typeof _ignNav.__nav_pending_prev_doc_id === "number") {
-            \\              var _ignDocId = _ignNav.__nav_pending_prev_doc_id;
-            \\              _ignNav.__nav_cur_doc_id = _ignDocId;
-            \\              delete _ignNav.__nav_pending_prev_doc_id;
-            \\              var _ignEnts = _ignNav.__nav_entries;
-            \\              if (Array.isArray(_ignEnts)) {
-            \\                for (var _ei = 0; _ei < _ignEnts.length; _ei++) {
-            \\                  var _ent = _ignEnts[_ei];
-            \\                  if (_ent && typeof _ent === "object") {
-            \\                    _ent.__nhe_sameDocument = (_ent.__nhe_docId === _ignDocId);
-            \\                  }
+            \\      try {
+            \\        var _ignWin = iframeEl._contentWindow || null;
+            \\        var _ignNav = _ignWin && _ignWin.navigation;
+            \\        if (_ignNav && typeof _ignNav.__nav_pending_prev_index === "number") {
+            \\          if (Array.isArray(_ignNav.__nav_pending_prev_entries)) {
+            \\            var _prevEnts = _ignNav.__nav_pending_prev_entries;
+            \\            for (var _pi = 0; _pi < _prevEnts.length; _pi++) {
+            \\              if (_prevEnts[_pi] && typeof _prevEnts[_pi] === "object") _prevEnts[_pi].__nhe_index = _pi;
+            \\            }
+            \\            _ignNav.__nav_entries = _prevEnts;
+            \\            delete _ignNav.__nav_pending_prev_entries;
+            \\          }
+            \\          _ignNav.__nav_index = _ignNav.__nav_pending_prev_index;
+            \\          delete _ignNav.__nav_pending_prev_index;
+            \\          if (typeof _ignNav.__nav_pending_prev_doc_id === "number") {
+            \\            var _ignDocId = _ignNav.__nav_pending_prev_doc_id;
+            \\            _ignNav.__nav_cur_doc_id = _ignDocId;
+            \\            delete _ignNav.__nav_pending_prev_doc_id;
+            \\            var _ignEnts = _ignNav.__nav_entries;
+            \\            if (Array.isArray(_ignEnts)) {
+            \\              for (var _ei = 0; _ei < _ignEnts.length; _ei++) {
+            \\                var _ent = _ignEnts[_ei];
+            \\                if (_ent && typeof _ent === "object") {
+            \\                  _ent.__nhe_sameDocument = (_ent.__nhe_docId === _ignDocId);
             \\                }
             \\              }
             \\            }
             \\          }
-            \\        } catch (_eIgnNav) {}
-            \\      }
+            \\        }
+            \\      } catch (_eIgnNav) {}
             \\      return;
             \\    }
             \\    if (navType === "back_forward") {

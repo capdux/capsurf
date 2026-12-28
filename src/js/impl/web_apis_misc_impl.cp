@@ -7876,6 +7876,11 @@ fn navPerformNavigationWithCaps(
     if (!effective_same_doc) {
         const prev_doc_id = navGetCurrentDocId(ctx, nav_obj);
         navSnapshotDocNoReferrer(ctx, nav_obj, entries, prev_doc_id);
+        unsafe {
+            * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_pending_prev_entries", JS_DupValue(ctx, entries), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_pending_prev_index", jsInt(cur_idx), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+            * = JS_DefinePropertyValueStr(ctx, nav_obj, "__nav_pending_prev_doc_id", jsInt(prev_doc_id), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        }
     }
     if (std.mem.eql(u8, nt_slice, "push")) {
         const old_len = navGetArrayLen(ctx, entries);

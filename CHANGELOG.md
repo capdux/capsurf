@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3219 (2026-12-28) — 🏆 **`navigate-204-205-download-then-same-document.html` `0/3 -> 3/3 PASS`！**
+- `src/js/impl/web_apis_misc_impl.cp`：跨文档 `push`/`replace`/`traverse` 在变更前保存 `__nav_pending_prev_entries`、`__nav_pending_prev_index`、`__nav_pending_prev_doc_id`。
+- `src/js/impl/html_image_iframe_impl.cp`：`result.ignore`（204/205/`Content-Disposition: attachment`）不限于 `back_forward`，统一回滚 `navigation` 条目与索引。
+- **`navigation-api/ordering-and-transition/navigate-204-205-download-then-same-document.html`**：`0/3 -> 3/3 PASS`！
+- `test/stats.db`：`wpt-tier1` **`1,841 / 1,939 (94.95%)`** | 子测试 **`8,782 / 9,138` (+3, 96.10%)** | `navigation-api` **`422 / 443 (95.26%)`**！
+
 ### Phase 3216–3218 (2026-12-28) — 🏆 **+5 PASS 文件！`wpt-tier1` 突破 `1,840` (`1,840/1,939 = 94.89%`)，四目录齐破 `95%`！**
 - `src/cdp/session_hooks.cp`：新增 `__capsurf_sw_worker_fetch_sync` 并在 Worker `XMLHttpRequest.prototype._perform` 接入 SW 拦截（**`fetch-request-xhr-sync-on-worker.https.html` `0/1 -> 1/1 PASS`**）。
 - `src/js/impl/html_forms_core_impl.cp`：修复 `else if` 死分支，使 `target="frame"` 回落匹配 `doc.defaultView.name`（**`trusted-types-navigation.html?26-30` `4/5 -> 5/5 PASS`**，**`?31-35` `0/5 -> 5/5 PASS`**）。

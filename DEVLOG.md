@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3219 (2026-12-28) — **🏆 `navigate-204-205-download-then-same-document` `3/3 PASS`！`wpt-tier1` `94.95%`**
+- `web_apis_misc_impl.cp` + `html_image_iframe_impl.cp`：跨文档导航前保存 `__nav_pending_prev_*` 快照，204/205/`attachment` `result.ignore` 时统一回滚 `navigation` 状态。
+- **`wpt-tier1` `1,841 / 1,939 (94.95%)`** | 子测试 **`8,782 / 9,138 (96.10%)`** | **`navigation-api` `422/443 (95.26%)`**。
+
 ### Phase 3216–3218 (2026-12-28) — **🏆 +5 PASS！`wpt-tier1` 破 `1,840` (`94.89%`) & 子测试破 `96.0%` (`96.07%`)**
 - `session_hooks.cp`：Worker 同步 XHR 接入 `__capsurf_sw_worker_fetch_sync`（**`fetch-request-xhr-sync-on-worker.https.html` `1/1 PASS`**）。
 - `html_forms_core_impl.cp`：修复 `else if` 死分支支持 `window.name` 匹配（**`trusted-types-navigation.html?26-30` `5/5`、`?31-35` `5/5 PASS`**）。
