@@ -2953,6 +2953,87 @@ fn findPoolForNativeWid(wid: i32): (*DedicatedWorkerPool)? {
     defer JS_FreeCString(ctx, url_ptr);
     const url = unsafe { url_ptr.?[0..url_len] };
 
+    // Intercept importScripts() via Service Worker if this worker is SW-controlled.
+    if (std.mem.startsWith(u8, url, "http://") || std.mem.startsWith(u8, url, "https://")) {
+        const wg_sw = JS_GetGlobalObject(ctx);
+        const wid_v = unsafe { JS_GetPropertyStr(ctx, wg_sw, "__capsurf_worker_id") };
+        let my_wid: i32 = 0;
+        if (jsIsException(wid_v)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            if (!jsIsUndefined(wid_v) && !jsIsNull(wid_v)) * = JS_ToInt32(ctx, &my_wid, wid_v);
+            JS_FreeValue(ctx, wid_v);
+        }
+        const sw_sync_fn = unsafe { JS_GetPropertyStr(ctx, wg_sw, "__capsurf_sw_worker_fetch_sync") };
+        if (my_wid > 0 && JS_IsFunction(ctx, sw_sync_fn)) {
+            let sw_args: [4]JSValue = [jsInt(my_wid), jsNewString(ctx, url), jsNewString(ctx, "GET"), jsNewString(ctx, "{}")];
+            let sw_res = unsafe { JS_Call(ctx, sw_sync_fn, wg_sw, 4, &sw_args) };
+            JS_FreeValue(ctx, sw_args[1]);
+            JS_FreeValue(ctx, sw_args[2]);
+            JS_FreeValue(ctx, sw_args[3]);
+            if (!jsIsException(sw_res) && (sw_res.tag == JS_TAG_STRING || sw_res.tag == -6)) {
+                let slen: usize = 0;
+                const sp = JS_ToCStringLen2(ctx, &slen, sw_res, 0);
+                if (sp != null) {
+                    const ss = unsafe { sp.?[0..slen] };
+                    const parsed = if (slen > 0 && ss[0] == '{') unsafe { JS_ParseJSON(ctx, sp, slen, "<sw-import-json>") } else jsNull();
+                    JS_FreeCString(ctx, sp);
+                    JS_FreeValue(ctx, sw_res);
+                    sw_res = parsed;
+                }
+            }
+            if (jsIsException(sw_res)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else if (sw_res.tag == JS_TAG_OBJECT && !jsIsNull(sw_res)) {
+                const resp_v = unsafe { JS_GetPropertyStr(ctx, sw_res, "responded") };
+                const responded = !jsIsException(resp_v) && resp_v.tag == JS_TAG_BOOL && (resp_v.u.uint64 & 0xffffffff) != 0;
+                if (jsIsException(resp_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, resp_v);
+                if (responded) {
+                    const err_v = unsafe { JS_GetPropertyStr(ctx, sw_res, "error") };
+                    const has_err = !jsIsException(err_v) && !jsIsUndefined(err_v) && !jsIsNull(err_v);
+                    if (jsIsException(err_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, err_v);
+                    if (has_err) {
+                        JS_FreeValue(ctx, sw_res);
+                        JS_FreeValue(ctx, sw_sync_fn);
+                        JS_FreeValue(ctx, wg_sw);
+                        return jsNewString(ctx, "ERR_NETWORK");
+                    }
+                    const body_v = unsafe { JS_GetPropertyStr(ctx, sw_res, "body") };
+                    if (!jsIsException(body_v) && body_v.tag == JS_TAG_STRING) {
+                        let blen: usize = 0;
+                        const bptr = JS_ToCStringLen2(ctx, &blen, body_v, 0);
+                        if (bptr != null) {
+                            let bbuf = OwnedBytes.init(std.heap.c_allocator);
+                            bbuf.appendSlice(unsafe { bptr.?[0..blen] }) catch {};
+                            bbuf.appendByte(0) catch {};
+                            JS_FreeCString(ctx, bptr);
+                            JS_FreeValue(ctx, body_v);
+                            JS_FreeValue(ctx, sw_res);
+                            JS_FreeValue(ctx, sw_sync_fn);
+                            JS_FreeValue(ctx, wg_sw);
+                            let fn_buf: [1024]u8 = undefined;
+                            const fn_len = @min(url.len, fn_buf.len - 1);
+                            if (fn_len > 0) @memcpy(fn_buf[0..fn_len], url[0..fn_len]);
+                            fn_buf[fn_len] = 0;
+                            const eval_res = JS_Eval(ctx, bbuf.items.ptr, blen, unsafe { @ptrCast(&fn_buf) }, 0);
+                            if (jsIsException(eval_res)) return eval_res;
+                            JS_FreeValue(ctx, eval_res);
+                            return jsNull();
+                        }
+                    }
+                    if (jsIsException(body_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, body_v);
+                }
+                JS_FreeValue(ctx, sw_res);
+            } else {
+                JS_FreeValue(ctx, sw_res);
+            }
+        } else if (jsIsException(sw_sync_fn)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+        JS_FreeValue(ctx, sw_sync_fn);
+        JS_FreeValue(ctx, wg_sw);
+    }
+
     const resolved_sess_ptr = resolveSessionForCtx(ctx);
     if (resolved_sess_ptr != null || g_worker_import_script_hook != null) {
         let buf_vec = OwnedBytes.init(std.heap.c_allocator);
@@ -5009,8 +5090,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var _workerOrigin = (loc.origin && loc.origin !== 'null') ? loc.origin : _creatorOrigin;\n" ++
     "    g.origin = _workerOrigin;\n" ++
     "    g.location = Object.freeze({ href: loc.href, origin: _workerOrigin, protocol: loc.protocol, host: loc.host, hostname: loc.hostname, port: loc.port, pathname: loc.pathname, search: loc.search, hash: loc.hash, toString: function(){ return loc.href; } });\n" ++
-    "    g.navigator = Object.freeze({ userAgent: ua || '', language: 'en-US', languages: Object.freeze(['en-US']), platform: 'Linux x86_64', onLine: true, hardwareConcurrency: 1 });\n" ++
-    "    if (!_isShared && !_isServiceWorker) {\n" ++
+    "    var _navCtrlObj = (typeof g.__capsurf_worker_ctrl_url === 'string' && g.__capsurf_worker_ctrl_url) ? Object.freeze({ scriptURL: g.__capsurf_worker_ctrl_url, state: 'activated' }) : null;\n" ++
+    "    g.navigator = Object.freeze({ userAgent: ua || '', language: 'en-US', languages: Object.freeze(['en-US']), platform: 'Linux x86_64', onLine: true, hardwareConcurrency: 1, serviceWorker: _isServiceWorker ? undefined : Object.freeze({ controller: _navCtrlObj }) });\n" ++
+    "    if (!_isServiceWorker) {\n" ++
     "      try {\n" ++
     "        var _pipeRaw = loc.searchParams ? (loc.searchParams.get('pipe') || '') : '';\n" ++
     "        if (_pipeRaw) {\n" ++
@@ -8553,6 +8635,23 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
                                 }
                             }
                         }
+                    }
+                    if (parent_ctrl_wid <= 0 && (std.mem.startsWith(u8, url_s, "http://") || std.mem.startsWith(u8, url_s, "https://"))) {
+                        const find_fn = unsafe { JS_GetPropertyStr(main_ctx, mg, "__capsurf_sw_find_controller_for_url") };
+                        if (JS_IsFunction(main_ctx, find_fn)) {
+                            let fargs: [1]JSValue = [jsNewString(main_ctx, url_s)];
+                            const fr = unsafe { JS_Call(main_ctx, find_fn, mg, 1, &fargs) };
+                            JS_FreeValue(main_ctx, fargs[0]);
+                            if (!jsIsException(fr)) {
+                                * = JS_ToInt32(main_ctx, &parent_ctrl_wid, fr);
+                                JS_FreeValue(main_ctx, fr);
+                            } else {
+                                JS_FreeValue(main_ctx, JS_GetException(main_ctx));
+                            }
+                        } else if (jsIsException(find_fn)) {
+                            JS_FreeValue(main_ctx, JS_GetException(main_ctx));
+                        }
+                        JS_FreeValue(main_ctx, find_fn);
                     }
                     const ws = JS_NewObject(main_ctx);
                     let cid_buf: [32]u8 = [0; 32];

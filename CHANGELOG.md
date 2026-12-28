@@ -2,6 +2,16 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3297–3299 (2026-12-28) — **🎉 `service-workers/service-worker/worker-interception.https.html` `12/16 -> 16/16 PASS`！`SW` 子测试破 `90.0%`！+ `local-url-inherit-controller` `1/9 -> 7/9` (+6！)**
+- `src/cdp/session_hooks.cp`：C 侧 `js_capsurf_worker_import_script` 对 SW 控制的 worker 解析 `__capsurf_sw_worker_fetch_sync` 返回的 JSON（支持 `JS_TAG_STRING`/`-6` rope）并在全局作用域执行；`SharedWorkerGlobalScope` 暴露 `g.Worker`；嵌套 worker 按自身 URL 匹配 SW controller；补齐 `navigator.serviceWorker`。
+- `src/js/impl/window_hit_pointer_impl.cp`：`data:` worker 不继承 SW 控制器；`blob:` SharedWorker 不覆写 `controller_wid`。
+- `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_container_get_controller` 对同源 `blob:` iframe 向上遍历父窗口继承控制器。
+- `src/eval/wpt_native_runner.cp`：`wptRecordParserResourceTimings` 跳过 `innerHTML +=` 遗留的 detached `<link>` 节点（`node.parent == NULL_NODE`）并对新节点校验 `pb_map`，`render-blocking-status-link.html` 一路推进至 `stylesheet-inline-imported`！
+- **`service-workers/service-worker/worker-interception.https.html`**：`12/16 -> 16/16 PASS`（自 `5/16` 累计 **+11**！）。
+- **`service-workers/service-worker/local-url-inherit-controller.https.html`**：`1/9 -> 7/9`（**+6**，仅余 2 条 `controller.scriptURL`！）。
+- 烟测全绿：`resource-timing/connection-reuse.html` (`6/6`)、`dedicated-worker-service-worker-interception.https.html` (`3/3`)。
+- `test/stats.db`：**`wpt-tier1` `1,883 / 1,939 (97.11%)`** | 子测试 **`9,028 / 9,156` (+10, `98.60%`!!)** | **`service-workers` `170 / 193 (675 / 748 = 90.24%!!)`** | 剩 **56** 文件（含 4 过期路径 = **52** 真实文件）！
+
 ### Phase 3295–3296 (2026-12-28) — **🎉 `activation-traverse-not-in-entries.html` `1/1 PASS` + `worker-interception.https.html` `6/16 -> 12/16` (+6！`wpt-tier1` `97.06%` / 子测试 `98.49%`！)**
 - `src/js/impl/web_apis_misc_impl.cp`：`qjs_capsurf_nav_sync_history` 跨源重置 push 也记录到 `__capsurf_joint_history` 并标记 `crossOriginReset`；`qjs_nav_traverse_joint_delta` 跨过 `crossOriginReset` 时走 iframe 自身 `history.go(delta)` 并标记 `__nav_traverse_non_contiguous`，确保 `activation.from = null` 与 `entries.length = 1`。
 - `src/js/impl/window_hit_pointer_impl.cp`：`whpWorkerStartMicrotask` 向 `__capsurf_sw_host_fetch` 传入发起文档窗口 `__capsurf_sw_client_id`（保留 `resultingClientId` 为 worker 自身 ID）；`whpWorkerSwFetchThen` 对 `responded && (error || status < 200 || status >= 300 || type in cors/opaque/opaqueredirect/error)` 派发 `error` 事件中止启动。

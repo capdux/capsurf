@@ -17093,6 +17093,12 @@ fn wptRecordParserBlockingLinkUrls(ctx: *JSContext, doc: *const Document, initia
 fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document, initial_node_count: usize) {
     const base_url = wptDocBaseUrl();
     const total = doc.nodeCount();
+    const g_rt_pb = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g_rt_pb);
+    const doc_rt_pb = JS_GetPropertyStr(ctx, g_rt_pb, "document");
+    defer JS_FreeValue(ctx, doc_rt_pb);
+    const pb_map_rt = if (doc_rt_pb.tag == JS_TAG_OBJECT) JS_GetPropertyStr(ctx, doc_rt_pb, "_capsurf_parser_blocking_links") else jsUndefined();
+    defer JS_FreeValue(ctx, pb_map_rt);
     let url_buf: [1024]u8 = undefined;
     let css_buf = OwnedBytes.init(std.heap.c_allocator);
     defer css_buf.deinit();
@@ -17102,6 +17108,7 @@ fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document, initial
         if (node.node_type != NodeType.Element) continue;
         const nid = @as(NodeId, @intCast(ni));
         if (std.ascii.eqlIgnoreCase(node.tag_name, "link")) {
+            if (node.parent == NULL_NODE) continue;
             if (doc.getAttribute(nid, "disabled") != null) continue;
             const rel_attr = doc.getAttribute(nid, "rel") ?? "";
             const init_type_opt = wptClassifyLinkRel(rel_attr);
@@ -17140,7 +17147,16 @@ fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document, initial
                     }
                 }
                 const is_stylesheet = wptLinkIsStylesheet(rel_attr);
-                let is_render_blocking = in_head && !is_media_print && (is_stylesheet || has_blocking_render);
+                let is_parser_ss = (ni < initial_node_count);
+                if (!is_parser_ss && is_stylesheet && pb_map_rt.tag == JS_TAG_OBJECT && target_url.len < 1024) {
+                    let pbk_buf: [1025]u8 = undefined;
+                    @memcpy(pbk_buf[0..target_url.len], target_url);
+                    pbk_buf[target_url.len] = 0;
+                    const pb_v = JS_GetPropertyStr(ctx, pb_map_rt, pbk_buf[0..target_url.len :0].ptr);
+                    if (jsToBool(ctx, pb_v)) is_parser_ss = true;
+                    JS_FreeValue(ctx, pb_v);
+                }
+                let is_render_blocking = in_head && !is_media_print && (has_blocking_render || (is_stylesheet && is_parser_ss));
                 if (!is_render_blocking && in_head && std.ascii.eqlIgnoreCase(std.mem.trim(u8, rel_attr, " \t\r\n"), "preload")) {
                     const as_attr = std.mem.trim(u8, doc.getAttribute(nid, "as") ?? "", " \t\r\n");
                     if (std.ascii.eqlIgnoreCase(as_attr, "script")) {

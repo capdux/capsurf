@@ -4033,22 +4033,24 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
     unsafe { * = JS_SetPropertyStr(ctx, wstate, "next_worker_cid", jsInt(wcid_num + 1)); }
     const wcid_s = std.fmt.allocPrint(alloc, "sw-worker-{d}", .{ wcid_num }) catch "sw-worker-1";
 
-    const ctrl_url_v = if (std.mem.eql(u8, proto_s, "blob:") || std.mem.eql(u8, proto_s, "data:")) base_v else href_v;
+    const ctrl_url_v = if (std.mem.eql(u8, proto_s, "blob:")) base_v else href_v;
     let ctrl_wid: i32 = 0;
-    const find_ctrl_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_find_controller_for_url") };
-    if (JS_IsFunction(ctx, find_ctrl_fn)) {
-        const cargs_w: [1]JSValue = [ ctrl_url_v ];
-        const cr_v = unsafe { JS_Call(ctx, find_ctrl_fn, global, 1, @ptrCast(&cargs_w[0])) };
-        if (jsIsException(cr_v)) {
+    if (!std.mem.eql(u8, proto_s, "data:")) {
+        const find_ctrl_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_find_controller_for_url") };
+        if (JS_IsFunction(ctx, find_ctrl_fn)) {
+            const cargs_w: [1]JSValue = [ ctrl_url_v ];
+            const cr_v = unsafe { JS_Call(ctx, find_ctrl_fn, global, 1, @ptrCast(&cargs_w[0])) };
+            if (jsIsException(cr_v)) {
+                whpClearExc(ctx);
+            } else {
+                * = JS_ToInt32(ctx, &ctrl_wid, cr_v);
+                JS_FreeValue(ctx, cr_v);
+            }
+        } else if (jsIsException(find_ctrl_fn)) {
             whpClearExc(ctx);
-        } else {
-            * = JS_ToInt32(ctx, &ctrl_wid, cr_v);
-            JS_FreeValue(ctx, cr_v);
         }
-    } else if (jsIsException(find_ctrl_fn)) {
-        whpClearExc(ctx);
+        JS_FreeValue(ctx, find_ctrl_fn);
     }
-    JS_FreeValue(ctx, find_ctrl_fn);
 
     const owner_w_for_ws = whpGetActiveOwnerWindow(ctx, global);
     const ws = JS_NewObject(ctx);
@@ -4374,22 +4376,26 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
                 * = JS_SetPropertyStr(ctx, ws, "client_id", jsNewString(ctx, cid_s));
                 * = JS_SetPropertyStr(ctx, ws, "url", JS_DupValue(ctx, hu_v));
             }
-            let ctrl_wid: i32 = 0;
-            const find_ctrl_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_find_controller_for_url") };
-            if (JS_IsFunction(ctx, find_ctrl_fn)) {
-                const cargs_sw: [1]JSValue = [ hu_v ];
-                const cr_v = unsafe { JS_Call(ctx, find_ctrl_fn, global, 1, @ptrCast(&cargs_sw[0])) };
-                if (jsIsException(cr_v)) {
+            if (std.mem.startsWith(u8, hu_s, "data:")) {
+                unsafe { * = JS_SetPropertyStr(ctx, ws, "controller_wid", jsInt(0)); }
+            } else if (!std.mem.startsWith(u8, hu_s, "blob:")) {
+                let ctrl_wid: i32 = 0;
+                const find_ctrl_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_find_controller_for_url") };
+                if (JS_IsFunction(ctx, find_ctrl_fn)) {
+                    const cargs_sw: [1]JSValue = [ hu_v ];
+                    const cr_v = unsafe { JS_Call(ctx, find_ctrl_fn, global, 1, @ptrCast(&cargs_sw[0])) };
+                    if (jsIsException(cr_v)) {
+                        whpClearExc(ctx);
+                    } else {
+                        * = JS_ToInt32(ctx, &ctrl_wid, cr_v);
+                        JS_FreeValue(ctx, cr_v);
+                    }
+                } else if (jsIsException(find_ctrl_fn)) {
                     whpClearExc(ctx);
-                } else {
-                    * = JS_ToInt32(ctx, &ctrl_wid, cr_v);
-                    JS_FreeValue(ctx, cr_v);
                 }
-            } else if (jsIsException(find_ctrl_fn)) {
-                whpClearExc(ctx);
+                JS_FreeValue(ctx, find_ctrl_fn);
+                unsafe { * = JS_SetPropertyStr(ctx, ws, "controller_wid", jsInt(ctrl_wid)); }
             }
-            JS_FreeValue(ctx, find_ctrl_fn);
-            unsafe { * = JS_SetPropertyStr(ctx, ws, "controller_wid", jsInt(ctrl_wid)); }
 
             JS_FreeValue(ctx, pk_v);
             JS_FreeValue(ctx, hu_v);

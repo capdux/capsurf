@@ -2379,7 +2379,8 @@ fn swIsOwnerWindowDetached(ctx: *JSContext, owner_win: JSValue): bool {
                     const hs = unsafe { h_ptr.?[0..h_len] };
                     is_srcdoc_url = std.mem.eql(u8, hs, "about:srcdoc") ||
                         std.mem.startsWith(u8, hs, "about:srcdoc?") ||
-                        std.mem.startsWith(u8, hs, "about:srcdoc#");
+                        std.mem.startsWith(u8, hs, "about:srcdoc#") ||
+                        std.mem.startsWith(u8, hs, "blob:");
                     JS_FreeCString(ctx, h_ptr);
                 }
                 if (is_srcdoc_url && owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) {

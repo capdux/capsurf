@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3297–3299 (2026-12-28) — **🎉 `worker-interception` `16/16 PASS`！`SW` 子测破 `90%` + `local-url-inherit` `7/9`**
+- `session_hooks.cp`：`js_capsurf_worker_import_script` 走 SW JSON 拦截；`SharedWorker` 暴露 `g.Worker`；嵌套 worker 按 URL 匹配 SW。
+- `window_hit_pointer_impl.cp` + `web_apis_misc_impl.cp`：`data:` 不继承 SW，`blob:` SharedWorker/iframe 继承 SW。
+- `wpt_native_runner.cp`：`wptRecordParserResourceTimings` 跳过 detached `<link>`。
+- **`wpt-tier1` `1,883 / 1,939 (97.11%)`** | 子测试 **`9,028 / 9,156 (98.60%)`** | 剩 **52** 真实文件！
+
 ### Phase 3295–3296 (2026-12-28) — **🎉 `activation-traverse-not-in-entries` `1/1 PASS` + `worker-interception` `12/16` (+6！)**
 - `web_apis_misc_impl.cp`：跨源重置记录 `crossOriginReset` joint history step，回退走 iframe 自身 `history.go(delta)` 并置 `activation.from = null`。
 - `window_hit_pointer_impl.cp`：worker SW fetch 传入发起窗口 `clientId`，校验 SW `Response.type`/`status` 对 `cors`/`opaque` 派发 `error`。
