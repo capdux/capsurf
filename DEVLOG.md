@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3275 (2026-12-28) — **🏆 `document-write-iframe.html` `3/3 PASS`！`CSP` 达 `96.73%`**
+- `index_doc_ext_impl.cp`：`qjs_de_doc_open` 递增 `frameElement._navSeq` 取消进行中的 iframe 导航，确保 `document.open()` 保留继承 CSP。
+- **`wpt-tier1` `1,874 / 1,939 (96.65%)`** | 子测试 **`8,964 / 9,159 (97.87%)`** | **`CSP` `237 / 245 (96.73%)`** | 剩 **65** 文件（**61** 真实文件）！
+
 ### Phase 3274 (2026-12-28) — **`document-write-iframe.html` `1/3 -> 2/3` (+1)**
 - `index_doc_ext_impl.cp`：`deIndirectEval` 导出子帧顶层 `function` 至 `__capsurf_doc_w`；`events_core_impl.cp`：`hydrateContentAttrHandler` 绑定 `ownerDocument.defaultView` 作用域。
 - **`wpt-tier1` `1,873 / 1,939 (96.60%)`** | 子测试 **`8,963 / 9,159 (97.86%)`**！

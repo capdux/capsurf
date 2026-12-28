@@ -2330,6 +2330,29 @@ fn deNotifyAndClearChildren(ctx: *JSContext, container: JSValue) {
 @c fn qjs_de_doc_open(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     if (!deRequireDocBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    {
+        let fe = JS_GetPropertyStr(ctx, this_val, "_iframeElement");
+        if (!deIsObj(fe)) {
+            JS_FreeValue(ctx, fe);
+            const dv_c = JS_GetPropertyStr(ctx, this_val, "defaultView");
+            if (deIsObj(dv_c)) {
+                fe = JS_GetPropertyStr(ctx, dv_c, "frameElement");
+            } else {
+                fe = jsUndefined();
+            }
+            JS_FreeValue(ctx, dv_c);
+        }
+        if (deIsObj(fe)) {
+            const ns_v = JS_GetPropertyStr(ctx, fe, "_navSeq");
+            let ns_i: i32 = 0;
+            if (!jsIsException(ns_v) && !jsIsUndefined(ns_v) && !jsIsNull(ns_v)) {
+                * = JS_ToInt32(ctx, &ns_i, ns_v);
+            }
+            if (jsIsException(ns_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, ns_v);
+            * = JS_SetPropertyStr(ctx, fe, "_navSeq", jsInt(ns_i + 1));
+        }
+        JS_FreeValue(ctx, fe);
+    }
     if (argc > 2) {
         const dv = JS_GetPropertyStr(ctx, this_val, "defaultView");
         defer JS_FreeValue(ctx, dv);

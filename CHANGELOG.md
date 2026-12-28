@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3275 (2026-12-28) — 🏆 **`content-security-policy/inheritance/document-write-iframe.html` `2/3 -> 3/3 PASS`！`CSP` 达 `237/245 (96.73%)`！**
+- `src/js/impl/index_doc_ext_impl.cp`：`qjs_de_doc_open` 在子帧 `iframe.contentWindow.document.open()` 调用时查找 `this_val._iframeElement`（回退 `this_val.defaultView.frameElement`）并递增 `fe._navSeq`，取消进行中的 transient `about:blank` / iframe 导航，保留继承 CSP。
+- **`content-security-policy/inheritance/document-write-iframe.html`**：`2/3 -> 3/3 PASS`！（+1，全部 3 子测通过）。
+- 烟测全绿：`trusted-types-navigation.html?26-30` (`5/5`)、`postMessage-wasm-module.html` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,874 / 1,939 (96.65%)`** | 子测试 **`8,964 / 9,159` (+1, `97.87%`)** | **`CSP` `237 / 245 (96.73%, 528/567 = 93.12%)`** | 剩 **65** 文件（含 4 过期路径 = **61** 真实文件）！
+
 ### Phase 3274 (2026-12-28) — **`content-security-policy/inheritance/document-write-iframe.html` `1/3 -> 2/3` (+1！子测 3 解除阻塞)**
 - `src/js/impl/index_doc_ext_impl.cp`：`deIndirectEval` 在子帧 `with(__capsurf_doc_w)` 执行后将顶层 `function <name>(` 导出至 `__capsurf_doc_w.<name>`。
 - `src/js/impl/events_core_impl.cp`：`hydrateContentAttrHandler` 对子帧节点在内联 `on*` 属性编译时绑定 `ownerDocument.defaultView` 作用域并维护 `__capsurf_active_window_stack`。
