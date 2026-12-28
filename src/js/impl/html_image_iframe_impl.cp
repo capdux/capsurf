@@ -4334,10 +4334,47 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\        win.caches = opaqueCaches;
             \\      }
             \\    } else if (!win.caches || win.caches === baseCaches) {
+            \\      var frameCaches = Object.create(baseCaches);
+            \\      frameCaches.open = function(cacheName) {
+            \\        return baseCaches.open(cacheName).then(function(cache) {
+            \\          if (!cache || cache.__capsurf_frame_wrapped) return cache;
+            \\          var _resReq = function(req) {
+            \\            if (typeof req === "string") {
+            \\              try {
+            \\                var _base = (win.location && win.location.href && win.location.href !== "about:blank") ? win.location.href : "";
+            \\                if (_base && typeof pageGlobal.URL === "function") return new pageGlobal.URL(req, _base).href;
+            \\              } catch (_eCu) {}
+            \\            }
+            \\            return req;
+            \\          };
+            \\          var origAdd = cache.add;
+            \\          var origPut = cache.put;
+            \\          var origMatch = cache.match;
+            \\          var wrappedCache = Object.create(cache);
+            \\          wrappedCache.__capsurf_frame_wrapped = true;
+            \\          wrappedCache.add = function(req) {
+            \\            var r = _resReq(req);
+            \\            var fFn = (typeof win.fetch === "function") ? win.fetch.bind(win) : null;
+            \\            if (fFn) {
+            \\              return fFn(r).then(function(resp) {
+            \\                return origPut.call(cache, r, resp);
+            \\              });
+            \\            }
+            \\            return origAdd.call(cache, r);
+            \\          };
+            \\          wrappedCache.put = function(req, resp) {
+            \\            return origPut.call(cache, _resReq(req), resp);
+            \\          };
+            \\          wrappedCache.match = function(req, opts) {
+            \\            return origMatch.call(cache, _resReq(req), opts);
+            \\          };
+            \\          return wrappedCache;
+            \\        });
+            \\      };
             \\      try {
-            \\        Object.defineProperty(win, "caches", { value: baseCaches, writable: true, enumerable: true, configurable: true });
+            \\        Object.defineProperty(win, "caches", { value: frameCaches, writable: true, enumerable: true, configurable: true });
             \\      } catch (_csDefOk) {
-            \\        win.caches = baseCaches;
+            \\        win.caches = frameCaches;
             \\      }
             \\    }
             \\  }

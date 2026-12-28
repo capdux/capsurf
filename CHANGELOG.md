@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3198 (2026-12-28) — 🏆 **`service-workers` 突破 `73.0%` (`141/193 = 73.06%`)！`fetch-event-within-sw.https.html` `2/2 PASS`！**
+- `src/js/impl/html_image_iframe_impl.cp`：为非沙盒 iframe 包装 `win.caches`（`open()` 返回的 `Cache` 对 `add`/`put`/`match` 按 `win.location.href` 解析相对路径并走 `win.fetch`），修复 `cache.add('sample.txt')` 解析到父目录的问题。
+- `src/js/impl/html_forms_core_impl.cp`：表单提交目标匹配补充 `doc.defaultView.name === ft_trimmed` 分支。
+- **`service-workers/service-worker/fetch-event-within-sw.https.html`**：`1/2 -> 2/2 PASS`！
+- `performance_impl.cp` 偏移改动导致 `resource-timing-fetch-variants` `3/5 -> 2/5`，已立即 `git checkout` 回退。
+- `test/stats.db`：`wpt-tier1` **`1,822 / 1,938 (94.01%)`**（**正式突破 `94.0%`！**）| 子测试 **`8,715 / 9,136` (+2, 95.39%)** | `service-workers` **`141 / 193 (73.06%, 570/748 = 76.20%)`**。
+
 ### Phase 3196–3197 (2026-12-28) — 🏆 **`clients-matchall-frozen.https.html` `1/1 PASS`！`promise_setup` 抢跑修复推动 `inheriting-csp-for-local-schemes` `0/10 -> 4/10`！**
 - `src/eval/wpt_native_runner.cp`：`promise_setup` 补置 `_firstPromiseTestStarted = true`，修复首个 `promise_test` 抢跑并覆写 `_setupPromise` 的通用缺陷。
 - `src/js/impl/history_location_impl.cp` + `src/js/impl/wtg/wtg_cache_popup.cp` + `src/js/impl/html_image_iframe_impl.cp`：`hlSwitchFocusedWindow` 新增 `record_sw_focus` 参数，避免 `window.open` 被动焦点误写 `__capsurf_sw_last_focused_win`。

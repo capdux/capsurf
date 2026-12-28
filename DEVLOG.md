@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3198 (2026-12-28) — **🏆 历史里程碑！`wpt-tier1` 正式突破 `94.0%` (`1,822/1,938 = 94.01%`)！SW 破 `73.0%`！**
+- `html_image_iframe_impl.cp`：非沙盒 iframe 包装 `win.caches`（`add`/`put`/`match` 按 `win.location.href` 解析并走 `win.fetch`），拿下 **`fetch-event-within-sw.https.html` `2/2 PASS`**！
+- **`wpt-tier1` `1,822 / 1,938 (94.01%)`** | 子测试 **`8,715 / 9,136 (95.39%)`** | **`service-workers` `141/193 (73.06%)`**。
+
 ### Phase 3196–3197 (2026-12-28) — **🏆 `clients-matchall-frozen` `1/1 PASS`！`promise_setup` 抢跑修复**
 - `wpt_native_runner.cp`：`promise_setup` 补置 `_firstPromiseTestStarted = true`（`inheriting-csp-for-local-schemes` `0/10 -> 4/10`）。
 - `history_location_impl.cp` + `wtg_cache_popup.cp` + `html_image_iframe_impl.cp` + `session_hooks.cp`：区分被动 popup 焦点与显式 `focus()` 并为 `_isTopLevelPopup` 标记 `frameType = 'top-level'`（`clients-matchall-frozen` **`1/1 PASS`**、`clients-matchall` **`1/1 PASS`**）。
