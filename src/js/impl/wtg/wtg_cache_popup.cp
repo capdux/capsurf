@@ -2924,17 +2924,33 @@ fn wtgPopupScheduleLoad(ctx: *JSContext, global: JSValue, popup_win: JSValue, po
             const csp_chk = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_check_js_url_csp") };
             defer JS_FreeValue(ctx, csp_chk);
             if (JS_IsFunction(ctx, csp_chk)) {
+                const caller_doc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+                defer JS_FreeValue(ctx, caller_doc);
                 const popup_doc = unsafe { JS_GetPropertyStr(ctx, popup_win, "document") };
                 defer JS_FreeValue(ctx, popup_doc);
-                const chk_args: [2]JSValue = [ popup_doc, resolved ];
-                const chk_res = unsafe { JS_Call(ctx, csp_chk, global, 2, @ptrCast(&chk_args[0])) };
-                if (jsIsException(chk_res)) {
-                    wtgClearExc(ctx);
-                    JS_FreeValue(ctx, chk_res);
-                } else {
-                    const chk_ok = jsToBool(ctx, chk_res);
-                    JS_FreeValue(ctx, chk_res);
-                    if (!chk_ok) return jsUndefined();
+                if (caller_doc.tag == JS_TAG_OBJECT && !jsIsNull(caller_doc)) {
+                    const c_args: [2]JSValue = [ caller_doc, resolved ];
+                    const c_res = unsafe { JS_Call(ctx, csp_chk, global, 2, @ptrCast(&c_args[0])) };
+                    if (jsIsException(c_res)) {
+                        wtgClearExc(ctx);
+                        JS_FreeValue(ctx, c_res);
+                    } else {
+                        const c_ok = jsToBool(ctx, c_res);
+                        JS_FreeValue(ctx, c_res);
+                        if (!c_ok) return jsUndefined();
+                    }
+                }
+                if (popup_doc.tag == JS_TAG_OBJECT && !jsIsNull(popup_doc)) {
+                    const chk_args: [2]JSValue = [ popup_doc, resolved ];
+                    const chk_res = unsafe { JS_Call(ctx, csp_chk, global, 2, @ptrCast(&chk_args[0])) };
+                    if (jsIsException(chk_res)) {
+                        wtgClearExc(ctx);
+                        JS_FreeValue(ctx, chk_res);
+                    } else {
+                        const chk_ok = jsToBool(ctx, chk_res);
+                        JS_FreeValue(ctx, chk_res);
+                        if (!chk_ok) return jsUndefined();
+                    }
                 }
             }
         }

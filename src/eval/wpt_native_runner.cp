@@ -15982,7 +15982,7 @@ fn wptUpgradeParserCustomElement(
         @as(usize, parent_nid) < doc.nodes.items.len &&
         doc.nodes.items[ni].parent == NULL_NODE;
 
-    if (construct_before_append) {
+    if (construct_before_append && !is_customized_builtin) {
         // HTML parser synchronous Construct(C) path (does NOT push _constructionStacks or set _upgradeTarget).
         // Perform a microtask checkpoint before constructing a custom element for a parser token.
         ctx.drainJobs();

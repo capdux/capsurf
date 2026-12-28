@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3216–3218 (2026-12-28) — 🏆 **+5 PASS 文件！`wpt-tier1` 突破 `1,840` (`1,840/1,939 = 94.89%`)，四目录齐破 `95%`！**
+- `src/cdp/session_hooks.cp`：新增 `__capsurf_sw_worker_fetch_sync` 并在 Worker `XMLHttpRequest.prototype._perform` 接入 SW 拦截（**`fetch-request-xhr-sync-on-worker.https.html` `0/1 -> 1/1 PASS`**）。
+- `src/js/impl/html_forms_core_impl.cp`：修复 `else if` 死分支，使 `target="frame"` 回落匹配 `doc.defaultView.name`（**`trusted-types-navigation.html?26-30` `4/5 -> 5/5 PASS`**，**`?31-35` `0/5 -> 5/5 PASS`**）。
+- `src/js/impl/html_image_iframe_impl.cp` + `src/js/impl/wtg/wtg_cache_popup.cp`：`javascript:` URL 导航优先校验 initiator/parent 文档 CSP（**`to-javascript-parent-initiated-check-csp-order.html` `0/7 -> 7/7 PASS`**）；`applyLoadedIframeHtmlImpl` 总是调用 `__capsurf_configure_iframe_tt_csp`（避免无 CSP 的 `blank.html` 泄露父 `factory.csp_state` / `created_policy_names`）并支持 `inheritCsp` 继承（**`inheriting-csp-for-local-schemes.html` `4/10 -> 6/10`**）。
+- `src/js/dom_binding.cp` + `src/js/impl/element_ext_impl.cp`：`js_element_get_node_type` 在 `ptr == null` 时抛 `TypeError("Illegal invocation")` 并在原型初始化处清理异常。
+- `src/eval/wpt_native_runner.cp`：customized built-in 元素跳过 autonomous 专用同步 `Construct(C)` 路径。
+- 免费收割：**`navigation-api/navigate-event/cross-origin-traversal-does-not-fire-navigate.html` `1/1 PASS`**。
+- `test/stats.db`：`wpt-tier1` **`1,840 / 1,939 (94.89%)`** | 子测试 **`8,779 / 9,138` (+17, 96.07%)** | `navigation-api` **`95.03%`** | `content-security-policy` **`95.51%`** | `trusted-types` **`95.31%`** | `custom-elements` **`95.03%`** | `service-workers` **`154/193 (79.79%)`**！
+
 ### Phase 3215 (2026-12-28) — **`custom-elements/upgrading.html` 跃升 `17/28 -> 21/28`（+4）！**
 - `src/js/impl/index_boot_impl.cp`：`qjs_ib_doc_create_element` 对非 `global.document` 且无 browsing context 的文档置 `skip_ce_lookup = true`，修复 `createHTMLDocument` 误升级。
 - `src/js/impl/html_element_impl.cp`：`upgradeCustomElementInternal` 将 `shadow_disabled` + `has_sr` 检查前移至 `JS_SetPrototype` 与 `upgraded_node_ids` 写入之前。

@@ -2197,7 +2197,8 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
             }
             JS_FreeValue(ctx, frames);
         }
-    } else if (fcIsObj(doc) && has_nav_iframe && (ft_trimmed.len == 0 || std.mem.eql(u8, ft_trimmed, "_self") || blk: {
+    }
+    if (!fcIsObj(target_iframe) && fcIsObj(doc) && has_nav_iframe && (ft_trimmed.len == 0 || std.mem.eql(u8, ft_trimmed, "_self") || blk: {
         const dv_chk = unsafe { JS_GetPropertyStr(ctx, doc, "defaultView") };
         defer JS_FreeValue(ctx, dv_chk);
         if (!fcIsObj(dv_chk)) break :blk false;

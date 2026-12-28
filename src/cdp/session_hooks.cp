@@ -4667,10 +4667,23 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var headersJson = '';\n" ++
     "    try { headersJson = Object.keys(selfXhr._headers).length > 0 ? g.__capsurf_safe_stringify(selfXhr._headers) : ''; } catch (e) {}\n" ++
     "    var rawResp = null;\n" ++
+    "    var swHandled = false;\n" ++
     "    var isHttp = /^https?:/i.test(selfXhr._url);\n" ++
-    "    if (isHttp && typeof g.__capsurf_http_request === 'function') {\n" ++
+    "    if (!_isServiceWorker && isHttp && typeof g.__capsurf_sw_worker_fetch_sync === 'function') {\n" ++
+    "      var swSyncRaw = g.__capsurf_sw_worker_fetch_sync(_workerId, selfXhr._url, selfXhr._method, headersJson || '{}');\n" ++
+    "      if (typeof swSyncRaw === 'string' && swSyncRaw.length > 0 && swSyncRaw.charAt(0) === '{') {\n" ++
+    "        try {\n" ++
+    "          var swSyncObj = JSON.parse(swSyncRaw);\n" ++
+    "          if (swSyncObj && swSyncObj.responded) {\n" ++
+    "            swHandled = true;\n" ++
+    "            rawResp = (swSyncObj.error !== undefined) ? null : swSyncRaw;\n" ++
+    "          }\n" ++
+    "        } catch (e) {}\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    if (!swHandled && isHttp && typeof g.__capsurf_http_request === 'function') {\n" ++
     "      rawResp = g.__capsurf_http_request(selfXhr._url, selfXhr._method, reqBody, contentType, headersJson);\n" ++
-    "    } else if (isHttp && typeof g.__capsurf_sync_xhr === 'function') {\n" ++
+    "    } else if (!swHandled && isHttp && typeof g.__capsurf_sync_xhr === 'function') {\n" ++
     "      rawResp = g.__capsurf_sync_xhr(selfXhr._url, selfXhr._method, reqBody, contentType, headersJson);\n" ++
     "    }\n" ++
     "    if (selfXhr._aborted) return;\n" ++
@@ -7698,6 +7711,59 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     return unsafe { js_capsurf_sw_host_fetch(creator_ctx, pg, 5, @ptrCast(&hargs[0])) };
 }
 
+@c fn js_capsurf_sw_worker_fetch_sync(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const sw_prom = unsafe { js_capsurf_sw_worker_fetch(ctx, this_val, argc, argv) };
+    if (jsIsException(sw_prom)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsNull();
+    }
+    if (sw_prom.tag != JS_TAG_OBJECT || jsIsNull(sw_prom)) {
+        JS_FreeValue(ctx, sw_prom);
+        return jsNull();
+    }
+    defer JS_FreeValue(ctx, sw_prom);
+
+    const creator_ctx = findCreatorCtxForWorker(ctx) orelse return jsNull();
+    const rt = JS_GetRuntime(creator_ctx);
+    let limit: i32 = 2000;
+    while (JS_PromiseState(creator_ctx, sw_prom) == 0 && limit > 0) : (limit -= 1) {
+        let pctx: (*JSContext)? = null;
+        const rc = JS_ExecutePendingJob(rt, &pctx);
+        if (rc < 0) {
+            if (pc := pctx) {
+                JS_FreeValue(pc, JS_GetException(pc));
+            }
+            break;
+        }
+        if (rc == 0) break;
+    }
+    if (JS_PromiseState(creator_ctx, sw_prom) != 1) return jsNull();
+
+    const res = JS_PromiseResult(creator_ctx, sw_prom);
+    defer JS_FreeValue(creator_ctx, res);
+    if (res.tag != JS_TAG_OBJECT || jsIsNull(res)) return jsNull();
+
+    const json_obj = getGlobalProp(creator_ctx, "JSON");
+    defer JS_FreeValue(creator_ctx, json_obj);
+    if (json_obj.tag != JS_TAG_OBJECT || jsIsNull(json_obj)) return jsNull();
+    const str_fn = unsafe { JS_GetPropertyStr(creator_ctx, json_obj, "stringify") };
+    defer JS_FreeValue(creator_ctx, str_fn);
+    if (!JS_IsFunction(creator_ctx, str_fn)) return jsNull();
+    let sargs: [1]JSValue = [res];
+    const json_v = unsafe { JS_Call(creator_ctx, str_fn, json_obj, 1, @ptrCast(&sargs[0])) };
+    if (jsIsException(json_v)) {
+        JS_FreeValue(creator_ctx, JS_GetException(creator_ctx));
+        return jsNull();
+    }
+    defer JS_FreeValue(creator_ctx, json_v);
+    if (json_v.tag != JS_TAG_STRING) return jsNull();
+    let jlen: usize = 0;
+    const jptr = JS_ToCStringLen2(creator_ctx, &jlen, json_v, 0);
+    if (jptr == null) return jsNull();
+    defer JS_FreeCString(creator_ctx, jptr);
+    return jsNewString(ctx, unsafe { jptr.?[0..jlen] });
+}
+
 @c fn js_capsurf_sw_host_fetch(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsNull();
@@ -8028,6 +8094,7 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     defineMethod(w_ctx, wg, "__capsurf_sw_clients_match_all", js_capsurf_sw_clients_match_all, 4);
     defineMethod(w_ctx, wg, "__capsurf_sw_clients_get", js_capsurf_sw_clients_get, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_worker_fetch", js_capsurf_sw_worker_fetch, 4);
+    defineMethod(w_ctx, wg, "__capsurf_sw_worker_fetch_sync", js_capsurf_sw_worker_fetch_sync, 4);
     defineMethod(w_ctx, wg, "__capsurf_sw_clients_claim", js_capsurf_sw_clients_claim, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_skip_waiting", js_capsurf_sw_skip_waiting, 2);
     defineMethod(w_ctx, wg, "__capsurf_sw_reg_update", js_capsurf_sw_reg_update, 2);

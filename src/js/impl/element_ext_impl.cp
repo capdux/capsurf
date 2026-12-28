@@ -9442,7 +9442,9 @@ fn extWrapMethodWithBrand(ctx: *JSContext, proto: JSValue, name: [*:0]const u8, 
     }
 
     const nt_v = JS_GetPropertyStr(ctx, proto, "nodeType");
-    if (jsIsUndefined(nt_v)) {
+    if (jsIsException(nt_v)) {
+        extClearExc(ctx);
+    } else if (jsIsUndefined(nt_v)) {
         * = JS_DefinePropertyValueStr(ctx, proto, "nodeType", jsInt(1), JS_PROP_CONFIGURABLE);
     }
     JS_FreeValue(ctx, nt_v);

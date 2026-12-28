@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3216–3218 (2026-12-28) — **🏆 +5 PASS！`wpt-tier1` 破 `1,840` (`94.89%`) & 子测试破 `96.0%` (`96.07%`)**
+- `session_hooks.cp`：Worker 同步 XHR 接入 `__capsurf_sw_worker_fetch_sync`（**`fetch-request-xhr-sync-on-worker.https.html` `1/1 PASS`**）。
+- `html_forms_core_impl.cp`：修复 `else if` 死分支支持 `window.name` 匹配（**`trusted-types-navigation.html?26-30` `5/5`、`?31-35` `5/5 PASS`**）。
+- `html_image_iframe_impl.cp` + `wtg_cache_popup.cp`：`javascript:` URL CSP 改为先校验 initiator 再校验 target（**`to-javascript-parent-initiated-check-csp-order.html` `7/7 PASS`**）；无条件调用 `__capsurf_configure_iframe_tt_csp` 隔离 `blank.html` TT 状态（`inheriting-csp-for-local-schemes.html` `4/10 -> 6/10`）。
+- 免费收割：`cross-origin-traversal-does-not-fire-navigate.html` **`1/1 PASS`**。
+- **`wpt-tier1` `1,840 / 1,939 (94.89%)`** | 子测试 **`8,779 / 9,138 (96.07%)`** | 剩 **99** 文件（含 4 过期路径）。
+
 ### Phase 3215 (2026-12-28) — **`custom-elements/upgrading.html` `17/28 -> 21/28` (+4)**
 - `index_boot_impl.cp`：`createHTMLDocument` 等无 browsing context 文档置 `skip_ce_lookup = true`；`html_element_impl.cp`：`shadow_disabled` 检查前移至 `JS_SetPrototype` 前。
 - **`wpt-tier1` `1,835 / 1,939 (94.64%)`** | 子测试 **`8,762 / 9,138 (95.89%)`** | **`custom-elements` `153/161 (4,274/4,308 = 99.21%)`**。

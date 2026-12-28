@@ -6626,11 +6626,10 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
 }
 
 @c fn js_element_get_node_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
     * = argc;
     * = argv;
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
-    if (ptr == null) return jsInt(1);
+    if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     if (@as(usize, el.node_id) >= el.dom_ctx.doc.nodes.items.len) return jsInt(1);
     const node = &el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)];
