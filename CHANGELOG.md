@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3142 (2026-12-28) — **SW 内联样式 `background-image`/`shape-outside` 触发 `__capsurf_sw_host_fetch`**
+- `src/js/impl/element_style_dir_impl.cp`：新增 `maybeTriggerSwCssImageFetch` 并接入 `qjs_inline_style_set_property` 与 `qjs_style_proxy_set`（无 SW 控制窗口零开销跳过；支持 `url(...)`/`image-set(...)`/`-webkit-image-set(...)`）。
+- **`service-workers/service-worker/fetch-request-css-images.https.html`**：全 4/4 子测从 `promise did not settle` 推进至全部收到 `FetchEvent`（3/3 核心 SW CSS 回归全绿）。
+
 ### Phase 3141 (2026-12-28) — 🏆 **SW `fetch-event-respond-with-body-loaded-in-chunk.https.html` `1/1 PASS`！`wpt-tier1` `1,783 / 1,936 (92.10%)`！**
 - `src/eval/wpt_native_runner.cp`：新增 `/fetch/api/resources/trickle.py` 路由（解析 `count`/`notype`，零堆拼接 `"TEST_TRICKLE\n"`）；`wptNativeWsEchoQuery` 匹配 `/echo` 路径返回 `""`（`websocket.https.html` 推进至 `open` 后等待 `close` 事件）。
 - **`service-workers/service-worker/fetch-event-respond-with-body-loaded-in-chunk.https.html`**：`0/1 -> 1/1 PASS`（409ms）！

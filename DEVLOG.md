@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3142 (2026-12-28) — **SW 内联 CSS 图片触发 `__capsurf_sw_host_fetch`**
+- `element_style_dir_impl.cp` 在 `qjs_inline_style_set_property` 与 `qjs_style_proxy_set` 为活跃 SW 窗口异步派发 `background-image`/`shape-outside` 图片请求，`fetch-request-css-images.https.html` 全 4/4 子测均已收到 `FetchEvent`。
+
 ### Phase 3141 (2026-12-28) — **🏆 `fetch-event-respond-with-body-loaded-in-chunk` `1/1 PASS`（`wpt-tier1` `92.10%`）**
 - `wpt_native_runner.cp` 补 `/fetch/api/resources/trickle.py` 与 `/echo` WebSocket 路由，收官 `fetch-event-respond-with-body-loaded-in-chunk.https.html`。
 - `service-workers` **`129 / 193 (66.84%)`** | `wpt-tier1` **`1,783 / 1,936 (92.10%)`** | 子测试 **`8,535 / 9,109 (93.70%)`**。

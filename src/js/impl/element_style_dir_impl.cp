@@ -421,6 +421,247 @@ fn maybeUpdateStyleAttrBaseUrlForVal(ctx: *JSContext, element: JSValue, val_str:
     }
 }
 
+fn sdIsAsciiWs(c: u8): bool {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0c';
+}
+
+fn sdSwCssImageOpts(prop_name: []const u8): ([]const u8)? {
+    if (std.mem.eql(u8, prop_name, "background-image") || std.mem.eql(u8, prop_name, "backgroundImage")) {
+        return "{\"mode\":\"no-cors\",\"credentials\":\"include\",\"destination\":\"image\"}";
+    }
+    if (std.mem.eql(u8, prop_name, "shape-outside") || std.mem.eql(u8, prop_name, "shapeOutside")) {
+        return "{\"mode\":\"cors\",\"credentials\":\"same-origin\",\"destination\":\"image\"}";
+    }
+    return null;
+}
+
+fn sdSwReadControllerWidFromObj(ctx: *JSContext, obj: JSValue): i32 {
+    if (obj.tag != JS_TAG_OBJECT || jsIsNull(obj)) return 0;
+
+    let sw_wid: i32 = 0;
+    const cwid_v = JS_GetPropertyStr(ctx, obj, "__capsurf_sw_controller_wid");
+    if (jsIsException(cwid_v)) {
+        sdClearExc(ctx);
+    } else {
+        defer JS_FreeValue(ctx, cwid_v);
+        if (!jsIsUndefined(cwid_v) && !jsIsNull(cwid_v)) {
+            let cwid_f: f64 = 0.0;
+            if (JS_ToFloat64(ctx, &cwid_f, cwid_v) == 0 && cwid_f > 0.0) {
+                sw_wid = @as(i32, @intFromFloat(cwid_f));
+            }
+        }
+    }
+    if (sw_wid > 0) return sw_wid;
+
+    const nav_v = JS_GetPropertyStr(ctx, obj, "navigator");
+    if (jsIsException(nav_v)) {
+        sdClearExc(ctx);
+        return 0;
+    }
+    defer JS_FreeValue(ctx, nav_v);
+    if (nav_v.tag != JS_TAG_OBJECT || jsIsNull(nav_v)) return 0;
+
+    const swc_v = JS_GetPropertyStr(ctx, nav_v, "serviceWorker");
+    if (jsIsException(swc_v)) {
+        sdClearExc(ctx);
+        return 0;
+    }
+    defer JS_FreeValue(ctx, swc_v);
+    if (swc_v.tag != JS_TAG_OBJECT || jsIsNull(swc_v)) return 0;
+
+    const ctrl_v = JS_GetPropertyStr(ctx, swc_v, "controller");
+    if (jsIsException(ctrl_v)) {
+        sdClearExc(ctx);
+        return 0;
+    }
+    defer JS_FreeValue(ctx, ctrl_v);
+    if (ctrl_v.tag != JS_TAG_OBJECT || jsIsNull(ctrl_v)) return 0;
+
+    const wid_v = JS_GetPropertyStr(ctx, ctrl_v, "_sw_worker_id");
+    if (jsIsException(wid_v)) {
+        sdClearExc(ctx);
+        return 0;
+    }
+    defer JS_FreeValue(ctx, wid_v);
+    if (!jsIsUndefined(wid_v) && !jsIsNull(wid_v)) {
+        let wid_f: f64 = 0.0;
+        if (JS_ToFloat64(ctx, &wid_f, wid_v) == 0 && wid_f > 0.0) {
+            sw_wid = @as(i32, @intFromFloat(wid_f));
+        }
+    }
+    return sw_wid;
+}
+
+fn sdResolveSwCssUrl(ctx: *JSContext, global: JSValue, raw_url: []const u8, base_url: JSValue): JSValue {
+    const raw_v = jsNewString(ctx, raw_url);
+    const url_ctor = JS_GetPropertyStr(ctx, global, "URL");
+    if (jsIsException(url_ctor)) {
+        sdClearExc(ctx);
+        return raw_v;
+    }
+    defer JS_FreeValue(ctx, url_ctor);
+    if (JS_IsFunction(ctx, url_ctor)) {
+        let has_base = false;
+        if (base_url.tag == JS_TAG_STRING && JS_ToBool(ctx, base_url) > 0) {
+            has_base = true;
+        }
+        let uargs: [2]JSValue = [raw_v, if (has_base) base_url else jsUndefined()];
+        const uargc: i32 = if (has_base) 2 else 1;
+        const uobj = JS_CallConstructor(ctx, url_ctor, uargc, &uargs);
+        if (jsIsException(uobj)) {
+            sdClearExc(ctx);
+        } else {
+            defer JS_FreeValue(ctx, uobj);
+            const href_v = JS_GetPropertyStr(ctx, uobj, "href");
+            if (jsIsException(href_v)) {
+                sdClearExc(ctx);
+            } else if (href_v.tag == JS_TAG_STRING && JS_ToBool(ctx, href_v) > 0) {
+                JS_FreeValue(ctx, raw_v);
+                return href_v;
+            } else {
+                JS_FreeValue(ctx, href_v);
+            }
+        }
+    }
+    return raw_v;
+}
+
+fn maybeTriggerSwCssImageFetch(ctx: *JSContext, element: JSValue, prop_name: []const u8, val_str: JSValue) {
+    const opts_json = sdSwCssImageOpts(prop_name) ?? return;
+    if (!isTruthyObj(element)) return;
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    let owner_win = jsUndefined();
+    let has_owner_win = false;
+    const owner_doc = JS_GetPropertyStr(ctx, element, "ownerDocument");
+    if (jsIsException(owner_doc)) {
+        sdClearExc(ctx);
+    } else {
+        if (isTruthyObj(owner_doc)) {
+            const ow = JS_GetPropertyStr(ctx, owner_doc, "defaultView");
+            if (jsIsException(ow)) {
+                sdClearExc(ctx);
+            } else {
+                owner_win = ow;
+                has_owner_win = isTruthyObj(owner_win);
+            }
+        }
+        JS_FreeValue(ctx, owner_doc);
+    }
+    defer JS_FreeValue(ctx, owner_win);
+
+    let sw_wid: i32 = 0;
+    if (has_owner_win) {
+        sw_wid = sdSwReadControllerWidFromObj(ctx, owner_win);
+    }
+    if (sw_wid <= 0) {
+        sw_wid = sdSwReadControllerWidFromObj(ctx, global);
+    }
+    if (sw_wid <= 0) return;
+
+    const sw_fn = JS_GetPropertyStr(ctx, global, "__capsurf_sw_host_fetch");
+    if (jsIsException(sw_fn)) {
+        sdClearExc(ctx);
+        return;
+    }
+    defer JS_FreeValue(ctx, sw_fn);
+    if (!JS_IsFunction(ctx, sw_fn)) return;
+
+    let vlen: usize = 0;
+    const vptr = JS_ToCStringLen2(ctx, &vlen, val_str, 0);
+    if (vptr == null) {
+        sdClearExc(ctx);
+        return;
+    }
+    defer JS_FreeCString(ctx, vptr);
+    const s = unsafe { vptr.?[0..vlen] };
+    if (!containsUrlCallCI(s)) return;
+
+    const base_url = getStyleBaseURL(ctx, element);
+    defer JS_FreeValue(ctx, base_url);
+
+    let cid_v = jsUndefined();
+    let has_cid = false;
+    if (has_owner_win) {
+        const wcid_v = JS_GetPropertyStr(ctx, owner_win, "__capsurf_sw_client_id");
+        if (jsIsException(wcid_v)) {
+            sdClearExc(ctx);
+        } else if (wcid_v.tag == JS_TAG_STRING && JS_ToBool(ctx, wcid_v) > 0) {
+            cid_v = wcid_v;
+            has_cid = true;
+        } else {
+            JS_FreeValue(ctx, wcid_v);
+        }
+    }
+    if (!has_cid) {
+        const gcid_v = JS_GetPropertyStr(ctx, global, "__capsurf_sw_client_id");
+        if (jsIsException(gcid_v)) {
+            sdClearExc(ctx);
+        } else if (gcid_v.tag == JS_TAG_STRING) {
+            cid_v = gcid_v;
+            has_cid = true;
+        } else {
+            JS_FreeValue(ctx, gcid_v);
+        }
+    }
+    if (!has_cid) {
+        cid_v = jsNewString(ctx, "");
+    }
+    defer JS_FreeValue(ctx, cid_v);
+
+    let i: usize = 0;
+    while (i + 4 <= s.len) {
+        if ((s[i] == 'u' || s[i] == 'U') &&
+            (s[i + 1] == 'r' || s[i + 1] == 'R') &&
+            (s[i + 2] == 'l' || s[i + 2] == 'L') &&
+            s[i + 3] == '(')
+        {
+            let j: usize = i + 4;
+            while (j < s.len && sdIsAsciiWs(s[j])) : (j += 1) {}
+            if (j >= s.len) break;
+
+            let quote: u8 = 0;
+            if (s[j] == '\'' || s[j] == '"') {
+                quote = s[j];
+                j += 1;
+            }
+            const start = j;
+            if (quote != 0) {
+                while (j < s.len && s[j] != quote) : (j += 1) {}
+            } else {
+                while (j < s.len && s[j] != ')') : (j += 1) {}
+            }
+            let end = j;
+            if (quote == 0) {
+                while (end > start && sdIsAsciiWs(s[end - 1])) : (end -= 1) {}
+            }
+            if (end > start) {
+                const raw_url = s[start..end];
+                const abs_url_v = sdResolveSwCssUrl(ctx, global, raw_url, base_url);
+                const method_v = jsNewString(ctx, "GET");
+                const hdrs_v = jsNewString(ctx, "{}");
+                const opts_v = jsNewString(ctx, opts_json);
+                let sw_args: [6]JSValue = [jsInt(sw_wid), abs_url_v, method_v, hdrs_v, cid_v, opts_v];
+                const sw_prom = JS_Call(ctx, sw_fn, global, 6, &sw_args);
+                JS_FreeValue(ctx, abs_url_v);
+                JS_FreeValue(ctx, method_v);
+                JS_FreeValue(ctx, hdrs_v);
+                JS_FreeValue(ctx, opts_v);
+                if (jsIsException(sw_prom)) {
+                    sdClearExc(ctx);
+                } else {
+                    JS_FreeValue(ctx, sw_prom);
+                }
+            }
+            i = if (j < s.len) j + 1 else s.len;
+        } else {
+            i += 1;
+        }
+    }
+}
+
 fn callGlobalHelper(ctx: *JSContext, name: [*:0]const u8, argc: i32, argv: [*]const JSValue!): JSValue {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -486,6 +727,16 @@ fn callGlobalHelper(ctx: *JSContext, name: [*:0]const u8, argc: i32, argv: [*]co
     defer JS_FreeValue(ctx, prio_str);
 
     maybeUpdateStyleAttrBaseUrlForVal(ctx, element, val_str);
+    {
+        let plen: usize = 0;
+        const pptr = JS_ToCStringLen2(ctx, &plen, p_str, 0);
+        if (pptr != null) {
+            maybeTriggerSwCssImageFetch(ctx, element, unsafe { pptr.?[0..plen] }, val_str);
+            JS_FreeCString(ctx, pptr);
+        } else {
+            sdClearExc(ctx);
+        }
+    }
 
     let args: [5]JSValue = [raw, p_str, val_str, prio_str, jsBool(false)];
     const res = callGlobalHelper(ctx, "__capsurf_style_set_prop", 5, &args);
@@ -798,6 +1049,7 @@ fn reflectHasProp(ctx: *JSContext, state: *ElementStyleDirState, target: JSValue
     defer JS_FreeValue(ctx, empty_prio);
 
     maybeUpdateStyleAttrBaseUrlForVal(ctx, element, val_str);
+    maybeTriggerSwCssImageFetch(ctx, element, p, val_str);
 
     let args: [5]JSValue = [raw, prop, val_str, empty_prio, jsBool(true)];
     const res = callGlobalHelper(ctx, "__capsurf_style_set_prop", 5, &args);
