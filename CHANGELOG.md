@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3139 (2026-12-28) — 🏆 **SW `fetch-request-css-cross-origin.https.html` `4/4 PASS`！`service-workers` 破 `66%` (`128/193`)！**
+- `src/js/impl/cssom_rules_impl.cp`：`sheetTryLoadViaServiceWorker` 在 `res.body` 非字符串时回退解码 `res.bodyBase64`（修复 opaque SW CSS 响应未重解析应用的缺陷）。
+- **`service-workers/service-worker/fetch-request-css-cross-origin.https.html`**：`3/4 -> 4/4 PASS`（317ms，累计 `2/4 -> 4/4`）！
+- 5/5 核心 SW 回归全绿（`fetch-request-css-base-url` **5/5**、`fetch-request-xhr-sync` **1/1**、`registration-schedule-job` **3/3**、`navigation-timing-sizes` **3/3**、`credentials` **1/1**）。
+- `test/stats.db`：`wpt-tier1` **`1,782 / 1,936 (92.05%)`** | 子测试 **`8,533 / 9,109` (+1, 93.68%)** | `service-workers` **128/193 (66.32%, 515/724 = 71.13%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3138 (2026-12-28) — 🎉 **`wpt-tier1` 正式突破 `92.0%` (`1,781 / 1,936`)！`fetch-request-xhr-sync.https.html` `1/1 PASS`！**
 - `src/js/impl/xhr_sse_impl.cp`：新增 `swReadControllerWidFromObj` 与 `handleSyncXhrViaServiceWorker`（参考 `cssom_rules_impl.cp` 同步 pump `__capsurf_sw_host_fetch`，支持 `bodyBase64`/`body`、响应头过滤、TAO 与 ResourceTiming），在 `qjs_xhr_send` 同步分支挂接拦截。
 - **`service-workers/service-worker/fetch-request-xhr-sync.https.html`**：`0/1 -> 1/1 PASS`（455ms）！

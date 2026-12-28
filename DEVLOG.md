@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3139 (2026-12-28) — **🏆 `fetch-request-css-cross-origin` `4/4 PASS`（SW 破 `66%`, `128/193`）**
+- `cssom_rules_impl.cp` `sheetTryLoadViaServiceWorker` 回退解码 `res.bodyBase64`，收官 **`fetch-request-css-cross-origin.https.html` `4/4 PASS`**。
+- `wpt-tier1` **`1,782 / 1,936 (92.05%)`** | 子测试 **`8,533 / 9,109 (93.68%)`**。
+
 ### Phase 3138 (2026-12-28) — **🎉 `wpt-tier1` 突破 `92.0%` (`1,781 / 1,936`)，`fetch-request-xhr-sync` `1/1 PASS`**
 - `xhr_sse_impl.cp` 新增 `handleSyncXhrViaServiceWorker` 同步拦截，`fetch-request-xhr-sync.https.html` **`0/1 -> 1/1 PASS`**，5/5 核心 SW/XHR 回归全绿。
 - `service-workers` **`127 / 193 (65.80%)`** | 子测试 **`514 / 724 (70.99%)`** | `wpt-tier1` 子测试 **`8,532 / 9,109 (93.67%)`**。

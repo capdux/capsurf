@@ -6596,6 +6596,46 @@ fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSS
                     sheetTriggerCssSubresourceFetches(ctx, g, body_s, css_base_url, css_ref_url);
                 }
             }
+        } else {
+            const b64_v = unsafe { JS_GetPropertyStr(ctx, res, "bodyBase64") };
+            if (jsIsException(b64_v)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else {
+                defer JS_FreeValue(ctx, b64_v);
+                if (b64_v.tag == JS_TAG_STRING) {
+                    if (b64_s := jsValToSliceAlloc(ctx, b64_v)) {
+                        defer freeSliceAlloc(b64_s);
+                        if (b64_s.len > 0) {
+                            const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64_s) catch 0;
+                            if (dec_len > 0) {
+                                let dec_buf: OwnedBytes = OwnedBytes.init(std.heap.c_allocator);
+                                defer dec_buf.deinit();
+                                dec_buf.reserve(dec_len) catch {};
+                                if (dec_buf.capacity() >= dec_len) {
+                                    dec_buf.len = dec_len;
+                                    dec_buf.items = dec_buf.buf[0..dec_len];
+                                    let dec_ok = true;
+                                    std.base64.standard.Decoder.decode(dec_buf.asMutSlice(), b64_s) catch {
+                                        dec_ok = false;
+                                    };
+                                    if (dec_ok) {
+                                        const dec_s = dec_buf.asSlice();
+                                        if (!is_opaque || dec_s.len > 0) {
+                                            sheetReparseText(ctx, sheet_val, data, dec_s);
+                                            let css_base_url: []const u8 = href_s;
+                                            if (fu := data.final_url) {
+                                                if (fu.len > 0) css_base_url = fu;
+                                            }
+                                            const css_ref_url: []const u8 = if (is_opaque) href_s else css_base_url;
+                                            sheetTriggerCssSubresourceFetches(ctx, g, dec_s, css_base_url, css_ref_url);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     return true;
