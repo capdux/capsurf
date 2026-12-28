@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3353 (2026-12-28) — **🎉🎉🏆 `custom-elements/` 非流式真实用例 100.0%！`enqueue-...` `8/8 PASS`！**
+- `html_innertext_slot_impl.cp`：`qjs_its_html_element_ctor` 查询 `g.__capsurf_ce_ctor_to_state.get(new_target)._ownerDocument` -> **`8/8 PASS`**（烟测 6/6 全绿）。
+- **`wpt-tier1` `1,903 / 1,939 (98.14%)`** | 子测 **`9,146 / 9,191 (99.51%)`** | 剩 **32** 真实文件！
+
 ### Phase 3347–3351 (2026-12-28) — **🎉🎉🏆 `custom-element-reaction-queue` `6/6 PASS` + `enqueue-...` `7/8`！`wpt-tier1` 子测突破 `99.50%`！**
 - `node_dom_core_impl.cp` + `node_core_impl.cp` + `html_element_impl.cp` + `index_doc_ext_impl.cp`：落地轻量 `[CEReactions]` 元素反应队列 `globalThis.__capsurf_ce_rq`（始终先入队后按空栈 `flushEl`），包裹 `appendChild`/`insertBefore`/`detachChildInternal`/`deAdoptSubtree`/`notify_attr_changed`。
 - 12/12 `custom-elements` 兄弟回归（303/303 子测）全绿；`wpt-tier1` **`1,902 / 1,939 (98.09%)`** | 子测 **`9,145 / 9,191 (99.50%)`** | 剩 **33** 真实文件！

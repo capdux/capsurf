@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3353 (2026-12-28) — **🎉🎉🏆 `custom-elements/` 非流式真实用例 100.0% 通关！`enqueue-...` `8/8 PASS`！`wpt-tier1` 达 `1,903 / 1,939 (98.14%)` / 子测 `99.51%`！**
+- `src/js/impl/html_innertext_slot_impl.cp`：`qjs_its_html_element_ctor` 查询 `g.__capsurf_ce_ctor_to_state.get(new_target)._ownerDocument` 作为新建自定义元素的 `ownerDocument`（不再硬编码 `g.document`）。
+- **🏆 `custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html`**：`7/8 -> 8/8 PASS`（自 `1/8` 累计 **+7，大满贯！**）。
+- 烟测全绿（6/6）：`custom-element-reaction-queue` (`6/6`)、`connected-callbacks` (`40/40`)、`disconnected-callbacks` (`40/40`)、`adopted-callback` (`71/71`)、`upgrading-enqueue-reactions` (`5/5`)、`customized-built-in-constructor-exceptions` (`5/5`)。
+- `test/stats.db`：**`wpt-tier1` `1,903 / 1,939 (98.14%)`** | 子测试 **`9,146 / 9,191` (+1, `99.51%`!!)** | 剩 **36** 文件（含 4 过期路径 = **32** 真实文件）！
+
 ### Phase 3347–3351 (2026-12-28) — **🎉🎉🏆 `custom-element-reaction-queue` `6/6 PASS` + `enqueue-...` `1/8 -> 7/8`！`wpt-tier1` 达 `1,902 / 1,939 (98.09%)` / 子测 `99.50%`！**
 - `src/js/impl/node_dom_core_impl.cp`：注入轻量 `[CEReactions]` 元素反应队列 `globalThis.__capsurf_ce_rq`（`push`/`pop`/`enqueue`/`enqueueAndFlushEl`），始终先入队后在空栈时 `flushEl`；`notifyConnectedCustomElementsHelper`（含跨 realm `else` 分支）、`notifyDisconnectedCustomElementsHelper`、`adoptSubtreeOnInsertHelper` 统一改走 `ndcEnqueueCeReaction`。
 - `src/js/impl/node_core_impl.cp`：`appendChild`、`insertBefore` 与 `detachChildInternal`（`!suppress_lifecycle && was_connected`）包裹 `push()` / `defer pop()`。

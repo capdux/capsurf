@@ -594,7 +594,36 @@ fn itsIsAlreadyConstructedSentinel(ctx: *JSContext, val: JSValue): bool {
                 const create_raw = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_createRawElement") };
                 defer JS_FreeValue(ctx, create_raw);
                 if (JS_IsFunction(ctx, create_raw)) {
-                    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+                    let doc = jsUndefined();
+                    const reg_map = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_ce_ctor_to_state") };
+                    if (itsIsObject(reg_map)) {
+                        const get_fn = unsafe { JS_GetPropertyStr(ctx, reg_map, "get") };
+                        if (JS_IsFunction(ctx, get_fn)) {
+                            let rg_args: [1]JSValue = [ new_target ];
+                            const reg_obj = unsafe { JS_Call(ctx, get_fn, reg_map, 1, @ptrCast(&rg_args[0])) };
+                            if (!jsIsException(reg_obj) && itsIsObject(reg_obj)) {
+                                const rdoc = unsafe { JS_GetPropertyStr(ctx, reg_obj, "_ownerDocument") };
+                                if (!jsIsException(rdoc) && itsIsObject(rdoc)) {
+                                    doc = rdoc;
+                                } else if (jsIsException(rdoc)) {
+                                    itsClearException(ctx);
+                                } else {
+                                    JS_FreeValue(ctx, rdoc);
+                                }
+                                JS_FreeValue(ctx, reg_obj);
+                            } else if (jsIsException(reg_obj)) {
+                                itsClearException(ctx);
+                            } else {
+                                JS_FreeValue(ctx, reg_obj);
+                            }
+                        }
+                        if (jsIsException(get_fn)) itsClearException(ctx) else JS_FreeValue(ctx, get_fn);
+                    }
+                    if (jsIsException(reg_map)) itsClearException(ctx) else JS_FreeValue(ctx, reg_map);
+                    if (!itsIsObject(doc)) {
+                        JS_FreeValue(ctx, doc);
+                        doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+                    }
                     defer JS_FreeValue(ctx, doc);
                     const name_v = unsafe { JS_GetPropertyStr(ctx, def, "name") };
                     defer JS_FreeValue(ctx, name_v);
