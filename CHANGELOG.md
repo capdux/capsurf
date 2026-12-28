@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3286 (2026-12-28) — **`wpt_native_runner.cp` 注入 `globalThis.__capsurf_doc_csp`，`policy-inherited-correctly-by-plznavigate.html` 消除 `assert_unreached`**
+- `src/eval/wpt_native_runner.cp`：与 CDP `session.cp` 对齐，向 `globalThis` 同步注入 `__capsurf_doc_csp`（`\n` 拼接的完整 CSP 策略）。
+- **`content-security-policy/generic/policy-inherited-correctly-by-plznavigate.html`**：`frame-src 'none'` 成功拦截 `../support/fail.html`，彻底消除 `assert_unreached`（`0/3 -> 0/2`）。
+- 烟测全绿：`document-write-iframe.html` (`3/3`)、`postMessage-wasm-module.html` (`1/1`)。
+
 ### Phase 3285 (2026-12-28) — **iframe 内联 `module` 脚本支持 `synth.type` 与透传 `__capsurf_active_mod_sw_wid` / `__capsurf_active_mod_client_id`**
 - `src/js/impl/html_image_iframe_impl.cp`：`__capsurf_executeIframeInlineScriptsImpl` 读取 `type` 时兼容无 `getAttribute` 的合成 `synth` script 对象（回退 `sc.type`）；调用 `modEvalFn` 前按 `session_hooks.cp` 同款逻辑设置并恢复 `globalThis.__capsurf_active_mod_sw_wid` / `__capsurf_active_mod_client_id`。
 - 烟测全绿：`static-router-fetch-event.https.html` (`2/2`)、`static-router-request-destination.https.html` (`1/2`)。

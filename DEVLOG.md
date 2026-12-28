@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3286 (2026-12-28) — **注入 `globalThis.__capsurf_doc_csp`，`frame-src 'none'` 拦截 `fail.html`**
+- `wpt_native_runner.cp`：同步设置 `globalThis.__capsurf_doc_csp`。
+- `policy-inherited-correctly-by-plznavigate.html` 消除 `assert_unreached`（`0/3 -> 0/2`）。
+
 ### Phase 3285 (2026-12-28) — **iframe 内联 `module` 兼容 `synth.type` 与 SW controller 透传**
 - `html_image_iframe_impl.cp`：兼容无 `getAttribute` 的合成 `synth.type`；调用 `modEvalFn` 前后保存恢复 `__capsurf_active_mod_sw_wid` / `__capsurf_active_mod_client_id`。
 

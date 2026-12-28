@@ -18991,6 +18991,7 @@ pub struct WptNativeRunner {
                 }
                 if (style_csp_buf.items.len > 0) {
                     * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_style_csp_policies", JS_NewStringLen(ctx.raw_ctx, style_csp_buf.items.ptr, style_csp_buf.items.len));
+                    * = JS_SetPropertyStr(ctx.raw_ctx, g_csp_rt, "__capsurf_doc_csp", JS_NewStringLen(ctx.raw_ctx, style_csp_buf.items.ptr, style_csp_buf.items.len));
                 }
             }
             if (!allow_eval_all) {
