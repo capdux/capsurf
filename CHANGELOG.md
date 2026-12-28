@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3171 (2026-12-28) — 🏆 **历史里程碑！`wpt-tier1` 正式突破 `93.0%` (`1,802/1,937 = 93.03%`)！**
+- `src/eval/wpt_native_runner.cp`：`wptHasCustomElementTagAfter` / `wptHasDefinedCustomElementAfter` / `wptUpgradeParserCustomElement` 补齐 `is="..."` customized built-in 元素检测与 `extendsTag` 校验（`customized-built-in-constructor-exceptions.html` 中 `<input>` 子测转绿，并暴露 `<form>` 假 PASS）。
+- 零重编复测收割：**`navigation-api/navigation-history-entry/entries-in-new-javascript-url-iframe.html` `1/1 PASS`（152ms）**！
+- 2/2 CE 兄弟回归全绿（`builtin-coverage` **444/444**、`pseudo-class-defined-customized-builtins` **16/16**）。
+- `test/stats.db`：`wpt-tier1` **`1,802 / 1,937 (93.03%)`** | 子测试 **`8,641 / 9,134` (+1, 94.60%)** | `navigation-api` **419/443 (94.58%)** | `custom-elements` **150/161 (93.17%)** | `service-workers` **139/193 (72.02%)** | `resource-timing` **71/77 (92.21%)** | `trusted-types` **198/213 (92.96%)**。
+
 ### Phase 3170 (2026-12-28) — **SW `<link rel="modulepreload">` 触发 `FetchEvent` + `importmap.integrity`！（`fetch-request-resources` `31/32`）**
 - `src/js/impl/node_dom_core_impl.cp`：`qjs_ndc_link_load_cb` 在 `is_modulepreload && !is_err` 且窗口受 SW 控制时，读取 `integrity`（回退 `__capsurf_importmap_integrity[timing_url]`）并发起 `fetch(timing_url, { mode: 'cors', credentials, _resourceType: 'script', integrity })`。
 - **`service-workers/service-worker/fetch-request-resources.https.html`**：`30/31 -> 31/32`（`modulepreload_integrity_test` 全绿！）。

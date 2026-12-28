@@ -15005,13 +15005,22 @@ fn wptHasActiveMutationObservers(ctx: *JsContext): bool {
     return has_mo;
 }
 
+fn wptNodeHasCustomElementName(n: auto): bool {
+    if (n.node_type != NodeType.Element || n.tag_name.len == 0 || n.tag_name.len > 256) return false;
+    if (std.mem.indexOfScalar(u8, n.tag_name, '-') != null) return true;
+    if (is_val := n.getAttribute("is")) {
+        return is_val.len > 0 && std.mem.indexOfScalar(u8, is_val, '-') != null;
+    }
+    return false;
+}
+
 fn wptHasCustomElementTagAfter(doc: *const Document, start_nid: usize, max_nid: usize): bool {
     const limit = @min(max_nid, doc.nodes.items.len);
     if (start_nid >= limit) return false;
     let si: usize = start_nid;
     while (si < limit) : (si += 1) {
         const n = &doc.nodes.items[si];
-        if (n.node_type == NodeType.Element && n.tag_name.len > 0 && n.tag_name.len <= 256 && std.mem.indexOfScalar(u8, n.tag_name, '-') != null) {
+        if (wptNodeHasCustomElementName(n)) {
             return true;
         }
     }
@@ -15025,7 +15034,7 @@ fn wptHasDefinedCustomElementAfter(ctx: *JsContext, doc: *const Document, start_
     let si: usize = start_nid;
     while (si < limit) : (si += 1) {
         const n = &doc.nodes.items[si];
-        if (n.node_type == NodeType.Element && n.tag_name.len > 0 && n.tag_name.len <= 256 && std.mem.indexOfScalar(u8, n.tag_name, '-') != null) {
+        if (wptNodeHasCustomElementName(n)) {
             any_hyphen = true;
             break;
         }
@@ -15044,13 +15053,20 @@ fn wptHasDefinedCustomElementAfter(ctx: *JsContext, doc: *const Document, start_
     while (ni < limit) : (ni += 1) {
         const n = &doc.nodes.items[ni];
         if (n.node_type != NodeType.Element) continue;
-        if (n.tag_name.len == 0 || n.tag_name.len > tag_buf.len) continue;
-        if (std.mem.indexOfScalar(u8, n.tag_name, '-') == null) continue;
-        let ti: usize = 0;
-        while (ti < n.tag_name.len) : (ti += 1) {
-            tag_buf[ti] = std.ascii.toLower(n.tag_name[ti]);
+        let cand_name = n.tag_name;
+        if (std.mem.indexOfScalar(u8, cand_name, '-') == null) {
+            if (is_val := n.getAttribute("is")) {
+                if (is_val.len > 0 && std.mem.indexOfScalar(u8, is_val, '-') != null) {
+                    cand_name = is_val;
+                } else continue;
+            } else continue;
         }
-        const lower_tag = tag_buf[0..n.tag_name.len];
+        if (cand_name.len == 0 || cand_name.len > tag_buf.len) continue;
+        let ti: usize = 0;
+        while (ti < cand_name.len) : (ti += 1) {
+            tag_buf[ti] = std.ascii.toLower(cand_name[ti]);
+        }
+        const lower_tag = tag_buf[0..cand_name.len];
         const tag_js = JS_NewStringLen(ctx.raw_ctx, lower_tag.ptr, lower_tag.len);
         defer ctx.freeValue(tag_js);
         let gargs: [1]JSValue = [tag_js];
@@ -15827,7 +15843,16 @@ fn wptUpgradeParserCustomElement(
     if (ni == 0 || ni >= doc.nodes.items.len) return false;
     const node = &doc.nodes.items[ni];
     if (node.node_type != NodeType.Element) return false;
-    if (std.mem.indexOfScalar(u8, node.tag_name, '-') == null) return false;
+    let is_customized_builtin = false;
+    let ce_lookup_name = node.tag_name;
+    if (std.mem.indexOfScalar(u8, node.tag_name, '-') == null) {
+        if (is_val := node.getAttribute("is")) {
+            if (is_val.len > 0 && std.mem.indexOfScalar(u8, is_val, '-') != null) {
+                ce_lookup_name = is_val;
+                is_customized_builtin = true;
+            } else return false;
+        } else return false;
+    }
     // Skip parser-time upgrade if this element or any ancestor has the customelementregistry attribute.
     let cur_nid: NodeId = nid;
     let used_parent_hint = false;
@@ -15847,12 +15872,12 @@ fn wptUpgradeParserCustomElement(
         }
     }
     let tag_buf: [256]u8 = undefined;
-    if (node.tag_name.len == 0 || node.tag_name.len > tag_buf.len) return false;
+    if (ce_lookup_name.len == 0 || ce_lookup_name.len > tag_buf.len) return false;
     let ti: usize = 0;
-    while (ti < node.tag_name.len) : (ti += 1) {
-        tag_buf[ti] = std.ascii.toLower(node.tag_name[ti]);
+    while (ti < ce_lookup_name.len) : (ti += 1) {
+        tag_buf[ti] = std.ascii.toLower(ce_lookup_name[ti]);
     }
-    const lower_tag = tag_buf[0..node.tag_name.len];
+    const lower_tag = tag_buf[0..ce_lookup_name.len];
 
     const g = ctx.getGlobal();
     defer ctx.freeValue(g);
@@ -15872,6 +15897,34 @@ fn wptUpgradeParserCustomElement(
         return false;
     }
     if (!JS_IsFunction(ctx.raw_ctx, ctor)) return false;
+    if (is_customized_builtin) {
+        const get_def = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "__capsurf_getCustomElementDefinition") };
+        defer ctx.freeValue(get_def);
+        let ext_ok = false;
+        if (JS_IsFunction(ctx.raw_ctx, get_def)) {
+            let dargs: [1]JSValue = [tag_js];
+            const def_v = unsafe { JS_Call(ctx.raw_ctx, get_def, g, 1, @ptrCast(&dargs[0])) };
+            if (!jsIsException(def_v) && def_v.tag == JS_TAG_OBJECT) {
+                const ext_v = unsafe { JS_GetPropertyStr(ctx.raw_ctx, def_v, "extendsTag") };
+                if (!jsIsException(ext_v) && ext_v.tag == JS_TAG_STRING) {
+                    let elen: usize = 0;
+                    const eptr = JS_ToCStringLen2(ctx.raw_ctx, &elen, ext_v, 0);
+                    if (eptr != null) {
+                        const es = unsafe { eptr.?[0..elen] };
+                        ext_ok = std.ascii.eqlIgnoreCase(es, node.tag_name);
+                        JS_FreeCString(ctx.raw_ctx, eptr);
+                    }
+                } else if (jsIsException(ext_v)) {
+                    ctx.freeValue(ctx.getException());
+                }
+                ctx.freeValue(ext_v);
+            } else if (jsIsException(def_v)) {
+                ctx.freeValue(ctx.getException());
+            }
+            ctx.freeValue(def_v);
+        }
+        if (!ext_ok) return false;
+    }
 
     const up_fn = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g, "upgradeCustomElement") };
     defer ctx.freeValue(up_fn);
