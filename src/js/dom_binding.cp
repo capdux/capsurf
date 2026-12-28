@@ -168,7 +168,10 @@ import {
     JS_NewError,
     JS_NewAtom,
     JS_FreeAtom,
+    drainPendingJobs,
 } from "./qjs_engine.cp";
+import { HtmlParser } from "../html/parser.cp";
+import { ParserHooks } from "../html/tree_builder.cp";
 
 @c {
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
@@ -7869,6 +7872,359 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
     return doc_val;
 }
 
+struct StreamingParseCtx {
+    ctx: *JSContext,
+    dom_ctx: *JsDomContext,
+    doc_val: JSValue,
+    win_val: JSValue,
+    opts_val: JSValue,
+    parser_scripts_blocked: bool,
+}
+
+fn wrapStreamingNode(sctx: *StreamingParseCtx, nid: NodeId): JSValue {
+    const el = createJsElement(sctx.ctx, sctx.dom_ctx, nid);
+    if (!jsIsException(el) && el.tag == JS_TAG_OBJECT) {
+        * = JS_SetPropertyStr(sctx.ctx, el, "_ownerDocument", JS_DupValue(sctx.ctx, sctx.doc_val));
+        * = JS_SetPropertyStr(sctx.ctx, el, "ownerDocument", JS_DupValue(sctx.ctx, sctx.doc_val));
+    }
+    return el;
+}
+
+fn streamingOnBeforeInsertElement(userdata: *void, doc: *Document, parent_id: NodeId, elem_id: NodeId) {
+    * = parent_id;
+    let sctx: *StreamingParseCtx = unsafe { @ptrCast(@alignCast(userdata)) };
+    const ctx = sctx.ctx;
+    if (@as(usize, elem_id) >= doc.nodes.items.len) return;
+    const nd = doc.nodes.items[@as(usize, elem_id)];
+    if (nd.node_type != .Element) return;
+    let ce_name: []const u8 = "";
+    if (std.mem.indexOfScalar(u8, nd.tag_name, '-') != null) {
+        ce_name = nd.tag_name;
+    } else if (is_val := doc.getAttribute(elem_id, "is")) {
+        if (std.mem.indexOfScalar(u8, is_val, '-') != null) {
+            ce_name = is_val;
+        }
+    }
+    if (ce_name.len == 0) return;
+
+    const cer = JS_GetPropertyStr(ctx, sctx.win_val, "customElements");
+    defer JS_FreeValue(ctx, cer);
+    if (cer.tag != JS_TAG_OBJECT) return;
+    const get_fn = JS_GetPropertyStr(ctx, cer, "get");
+    defer JS_FreeValue(ctx, get_fn);
+    if (!JS_IsFunction(ctx, get_fn)) return;
+    const name_js = jsNewString(ctx, ce_name);
+    defer JS_FreeValue(ctx, name_js);
+    let gargs: [1]JSValue = [name_js];
+    const ctor = JS_Call(ctx, get_fn, cer, 1, unsafe { @ptrCast(&gargs[0]) });
+    defer JS_FreeValue(ctx, ctor);
+    if (jsIsException(ctor)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    if (!JS_IsFunction(ctx, ctor)) return;
+
+    // HTML spec: perform a microtask checkpoint before invoking parser-created CE constructor.
+    drainPendingJobs(JS_GetRuntime(ctx));
+
+    const el = wrapStreamingNode(sctx, elem_id);
+    defer JS_FreeValue(ctx, el);
+    if (jsIsException(el) || el.tag != JS_TAG_OBJECT) return;
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const upg_fn = JS_GetPropertyStr(ctx, g, "upgradeCustomElement");
+    defer JS_FreeValue(ctx, upg_fn);
+    if (!JS_IsFunction(ctx, upg_fn)) return;
+
+    const upg_opts = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, upg_opts);
+    * = JS_SetPropertyStr(ctx, upg_opts, "registry", JS_DupValue(ctx, cer));
+    * = JS_SetPropertyStr(ctx, upg_opts, "tagName", jsNewString(ctx, nd.tag_name));
+    * = JS_SetPropertyStr(ctx, upg_opts, "ownerDocument", JS_DupValue(ctx, sctx.doc_val));
+    * = JS_SetPropertyStr(ctx, upg_opts, "hideAttributesInConstructor", jsTrue());
+    * = JS_SetPropertyStr(ctx, upg_opts, "fireConnectedCallback", jsFalse());
+    let uargs: [3]JSValue = [el, ctor, upg_opts];
+    const ur = JS_Call(ctx, upg_fn, g, 3, unsafe { @ptrCast(&uargs[0]) });
+    if (jsIsException(ur)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else {
+        JS_FreeValue(ctx, ur);
+    }
+}
+
+fn streamingOnNodeInserted(userdata: *void, doc: *Document, parent_id: NodeId, child_id: NodeId, prev_sib_id: NodeId) {
+    * = doc;
+    let sctx: *StreamingParseCtx = unsafe { @ptrCast(@alignCast(userdata)) };
+    const ctx = sctx.ctx;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+
+    const has_obs_fn = JS_GetPropertyStr(ctx, g, "__capsurf_hasActiveMutationObservers");
+    if (!JS_IsFunction(ctx, has_obs_fn)) {
+        JS_FreeValue(ctx, has_obs_fn);
+        return;
+    }
+    let dummy: [1]JSValue = [jsUndefined()];
+    const has_obs_r = JS_Call(ctx, has_obs_fn, g, 0, unsafe { @ptrCast(&dummy[0]) });
+    JS_FreeValue(ctx, has_obs_fn);
+    const active = if (jsIsException(has_obs_r)) false else jsToBool(ctx, has_obs_r);
+    if (jsIsException(has_obs_r)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, has_obs_r);
+    if (!active) return;
+
+    const create_mr = JS_GetPropertyStr(ctx, g, "__capsurf_createMutationRecord");
+    const set_field = JS_GetPropertyStr(ctx, g, "__capsurf_mrSetField");
+    const notify_mr = JS_GetPropertyStr(ctx, g, "__capsurf_notifyMutation");
+    defer JS_FreeValue(ctx, create_mr);
+    defer JS_FreeValue(ctx, set_field);
+    defer JS_FreeValue(ctx, notify_mr);
+    if (!JS_IsFunction(ctx, create_mr) || !JS_IsFunction(ctx, set_field) || !JS_IsFunction(ctx, notify_mr)) return;
+
+    const target = wrapStreamingNode(sctx, parent_id);
+    const added = wrapStreamingNode(sctx, child_id);
+    const prev = if (prev_sib_id != NULL_NODE) wrapStreamingNode(sctx, prev_sib_id) else jsNull();
+    defer JS_FreeValue(ctx, target);
+    defer JS_FreeValue(ctx, added);
+    defer JS_FreeValue(ctx, prev);
+
+    const type_s = jsNewString(ctx, "childList");
+    defer JS_FreeValue(ctx, type_s);
+    let cargs: [2]JSValue = [type_s, target];
+    const rec = JS_Call(ctx, create_mr, g, 2, unsafe { @ptrCast(&cargs[0]) });
+    if (jsIsException(rec)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    defer JS_FreeValue(ctx, rec);
+
+    const added_arr = JS_NewArray(ctx);
+    * = JS_SetPropertyUint32(ctx, added_arr, 0, JS_DupValue(ctx, added));
+    const k_added = jsNewString(ctx, "addedNodes");
+    let sf1: [3]JSValue = [rec, k_added, added_arr];
+    const r1 = JS_Call(ctx, set_field, g, 3, unsafe { @ptrCast(&sf1[0]) });
+    JS_FreeValue(ctx, k_added);
+    JS_FreeValue(ctx, added_arr);
+    if (jsIsException(r1)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, r1);
+
+    const k_prev = jsNewString(ctx, "previousSibling");
+    let sf2: [3]JSValue = [rec, k_prev, prev];
+    const r2 = JS_Call(ctx, set_field, g, 3, unsafe { @ptrCast(&sf2[0]) });
+    JS_FreeValue(ctx, k_prev);
+    if (jsIsException(r2)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, r2);
+
+    const k_next = jsNewString(ctx, "nextSibling");
+    let sf3: [3]JSValue = [rec, k_next, jsNull()];
+    const r3 = JS_Call(ctx, set_field, g, 3, unsafe { @ptrCast(&sf3[0]) });
+    JS_FreeValue(ctx, k_next);
+    if (jsIsException(r3)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, r3);
+
+    let nargs: [1]JSValue = [rec];
+    const nr = JS_Call(ctx, notify_mr, g, 1, unsafe { @ptrCast(&nargs[0]) });
+    if (jsIsException(nr)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, nr);
+}
+
+fn streamingOnScriptEnd(userdata: *void, doc: *Document, script_id: NodeId) {
+    let sctx: *StreamingParseCtx = unsafe { @ptrCast(@alignCast(userdata)) };
+    if (sctx.parser_scripts_blocked) return;
+    if (@as(usize, script_id) >= doc.nodes.items.len) return;
+
+    if (doc.getAttribute(script_id, "src") != null ||
+        doc.getAttribute(script_id, "defer") != null ||
+        doc.getAttribute(script_id, "async") != null)
+    {
+        sctx.parser_scripts_blocked = true;
+        return;
+    }
+    if (type_v := doc.getAttribute(script_id, "type")) {
+        const trimmed = std.mem.trim(u8, type_v, " \t\r\n");
+        if (trimmed.len > 0 &&
+            !std.ascii.eqlIgnoreCase(trimmed, "text/javascript") &&
+            !std.ascii.eqlIgnoreCase(trimmed, "application/javascript") &&
+            !std.ascii.eqlIgnoreCase(trimmed, "text/ecmascript") &&
+            !std.ascii.eqlIgnoreCase(trimmed, "application/ecmascript"))
+        {
+            sctx.parser_scripts_blocked = true;
+            return;
+        }
+    }
+
+    const ctx = sctx.ctx;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const exec_fn = JS_GetPropertyStr(ctx, g, "__capsurf_executeIframeInlineScripts");
+    defer JS_FreeValue(ctx, exec_fn);
+    if (!JS_IsFunction(ctx, exec_fn)) return;
+
+    const sc = wrapStreamingNode(sctx, script_id);
+    defer JS_FreeValue(ctx, sc);
+    if (jsIsException(sc) || sc.tag != JS_TAG_OBJECT) return;
+
+    const sc_arr = JS_NewArray(ctx);
+    * = JS_SetPropertyUint32(ctx, sc_arr, 0, JS_DupValue(ctx, sc));
+    const run_opts = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, run_opts, "scripts", sc_arr);
+    * = JS_SetPropertyStr(ctx, run_opts, "syncInline", jsTrue());
+    if (sctx.opts_val.tag == JS_TAG_OBJECT) {
+        const csp_h = JS_GetPropertyStr(ctx, sctx.opts_val, "cspHeader");
+        * = JS_SetPropertyStr(ctx, run_opts, "cspHeader", csp_h);
+        const csp_ro = JS_GetPropertyStr(ctx, sctx.opts_val, "cspRoHeader");
+        * = JS_SetPropertyStr(ctx, run_opts, "cspRoHeader", csp_ro);
+    }
+    defer JS_FreeValue(ctx, run_opts);
+
+    let eargs: [3]JSValue = [sctx.win_val, sctx.doc_val, run_opts];
+    const er = JS_Call(ctx, exec_fn, g, 3, unsafe { @ptrCast(&eargs[0]) });
+    if (jsIsException(er)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, er);
+    drainPendingJobs(JS_GetRuntime(ctx));
+    * = JS_SetPropertyStr(ctx, sc, "_capsurf_parser_executed", jsTrue());
+}
+
+@c fn js_capsurf_create_empty_html_doc(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const parent_opaque = JS_GetContextOpaque(ctx);
+    if (parent_opaque == null) return jsNull();
+    const parent_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(parent_opaque)) };
+
+    const alloc = std.heap.c_allocator;
+    let new_doc = unsafe { alloc.create(Document) } catch return jsNull();
+    new_doc.* = Document.init(alloc) catch {
+        unsafe { alloc.destroy(new_doc); }
+        return jsNull();
+    };
+    let new_ctx = unsafe { alloc.create(JsDomContext) } catch {
+        new_doc.deinit();
+        unsafe { alloc.destroy(new_doc); }
+        return jsNull();
+    };
+    new_ctx.* = JsDomContext {
+        doc: new_doc,
+        layout: null,
+        element_class_id: parent_ctx.element_class_id,
+        document_class_id: parent_ctx.document_class_id,
+        raw_ctx: ctx,
+    };
+
+    const doc_val = JS_NewObjectClass(ctx, parent_ctx.document_class_id);
+    * = JS_SetOpaque(doc_val, unsafe { @ptrCast(new_ctx) });
+    * = JS_SetPropertyStr(ctx, doc_val, "_nid", jsInt(0));
+    * = JS_SetPropertyStr(ctx, doc_val, "_isHtml", jsTrue());
+    * = JS_SetPropertyStr(ctx, doc_val, "_contentType", jsNewString(ctx, "text/html"));
+    * = JS_DefinePropertyValueStr(ctx, doc_val, "contentType", jsNewString(ctx, "text/html"), 7);
+    * = JS_DefinePropertyValueStr(ctx, doc_val, "characterSet", jsNewString(ctx, "UTF-8"), 7);
+    * = JS_DefinePropertyValueStr(ctx, doc_val, "charset", jsNewString(ctx, "UTF-8"), 7);
+    * = JS_DefinePropertyValueStr(ctx, doc_val, "inputEncoding", jsNewString(ctx, "UTF-8"), 7);
+    * = JS_DefinePropertyValueStr(ctx, doc_val, "location", jsNull(), 7);
+    * = JS_SetPropertyStr(ctx, doc_val, "_doctypeInfo", jsNull());
+
+    if (argc >= 1 && unsafe { argv[0] }.tag != JS_TAG_NULL && unsafe { argv[0] }.tag != JS_TAG_UNDEFINED) {
+        const url_str = jsToSlice(ctx, unsafe { argv[0] });
+        defer unsafe { std.heap.c_allocator.free(url_str); }
+        const eff_url = if (url_str.len > 0) url_str else "about:blank";
+        * = JS_DefinePropertyValueStr(ctx, doc_val, "URL", jsNewString(ctx, eff_url), 7);
+        * = JS_DefinePropertyValueStr(ctx, doc_val, "documentURI", jsNewString(ctx, eff_url), 7);
+        * = JS_DefinePropertyValueStr(ctx, doc_val, "baseURI", jsNewString(ctx, eff_url), 7);
+    } else {
+        * = JS_DefinePropertyValueStr(ctx, doc_val, "URL", jsNewString(ctx, "about:blank"), 7);
+        * = JS_DefinePropertyValueStr(ctx, doc_val, "documentURI", jsNewString(ctx, "about:blank"), 7);
+        * = JS_DefinePropertyValueStr(ctx, doc_val, "baseURI", jsNewString(ctx, "about:blank"), 7);
+    }
+    return doc_val;
+}
+
+@c fn js_capsurf_parse_html_streaming(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsUndefined();
+    const doc_val = unsafe { argv[0] };
+    const win_val = unsafe { argv[1] };
+    const html_val = unsafe { argv[2] };
+    const opts_val = if (argc >= 4) unsafe { argv[3] } else jsUndefined();
+
+    const parent_opaque = JS_GetContextOpaque(ctx);
+    if (parent_opaque == null) return jsUndefined();
+    const parent_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(parent_opaque)) };
+    const doc_opaque = JS_GetOpaque(doc_val, parent_ctx.document_class_id);
+    if (doc_opaque == null) return jsUndefined();
+    const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(doc_opaque)) };
+
+    const html_str = jsToSlice(ctx, html_val);
+    defer unsafe { std.heap.c_allocator.free(html_str); }
+
+    const owned_html = dom_ctx.doc.allocString(html_str) catch return jsUndefined();
+    let sctx = StreamingParseCtx{
+        ctx: ctx,
+        dom_ctx: dom_ctx,
+        doc_val: doc_val,
+        win_val: win_val,
+        opts_val: opts_val,
+        parser_scripts_blocked: false,
+    };
+    const hooks = ParserHooks{
+        userdata: unsafe { @ptrCast(&sctx) },
+        on_before_insert_element: streamingOnBeforeInsertElement,
+        on_node_inserted: streamingOnNodeInserted,
+        on_script_end: streamingOnScriptEnd,
+    };
+    HtmlParser.parseWithHooks(dom_ctx.doc, owned_html, &hooks) catch {};
+
+    const new_doc = dom_ctx.doc;
+    if (new_doc.root_element == NULL_NODE) {
+        const html_nid = new_doc.createElement("html") catch NULL_NODE;
+        if (html_nid != NULL_NODE) {
+            new_doc.appendChild(0, html_nid);
+            new_doc.root_element = html_nid;
+        }
+    }
+    if (new_doc.root_element != NULL_NODE) {
+        let has_head = false;
+        let has_body = false;
+        let cur = new_doc.nodes.items[new_doc.root_element].first_child;
+        while (cur != NULL_NODE) {
+            const nd = new_doc.nodes.items[cur];
+            if (nd.node_type == .Element) {
+                if (std.ascii.eqlIgnoreCase(nd.tag_name, "head")) has_head = true;
+                if (std.ascii.eqlIgnoreCase(nd.tag_name, "body") || std.ascii.eqlIgnoreCase(nd.tag_name, "frameset")) has_body = true;
+            }
+            cur = nd.next_sibling;
+        }
+        if (!has_head) {
+            const head_nid = new_doc.createElement("head") catch NULL_NODE;
+            if (head_nid != NULL_NODE) new_doc.appendChild(new_doc.root_element, head_nid);
+        }
+        if (!has_body) {
+            const body_nid = new_doc.createElement("body") catch NULL_NODE;
+            if (body_nid != NULL_NODE) new_doc.appendChild(new_doc.root_element, body_nid);
+        }
+    }
+    if (new_doc.has_doctype) {
+        const dt_info = JS_NewObject(ctx);
+        * = JS_SetPropertyStr(ctx, dt_info, "name", jsNewString(ctx, new_doc.doctype_name));
+        * = JS_SetPropertyStr(ctx, dt_info, "publicId", jsNewString(ctx, new_doc.doctype_public_id));
+        * = JS_SetPropertyStr(ctx, dt_info, "systemId", jsNewString(ctx, new_doc.doctype_system_id));
+        * = JS_SetPropertyStr(ctx, doc_val, "_doctypeInfo", dt_info);
+    }
+    if (new_doc.leading_comments.items.len > 0) {
+        const kids = JS_NewArray(ctx);
+        let idx: u32 = 0;
+        for (cid of new_doc.leading_comments.items) {
+            const c_val = createJsElement(ctx, dom_ctx, cid);
+            * = JS_SetPropertyStr(ctx, c_val, "ownerDocument", JS_DupValue(ctx, doc_val));
+            * = JS_SetPropertyStr(ctx, c_val, "parentNode", JS_DupValue(ctx, doc_val));
+            * = JS_SetPropertyUint32(ctx, kids, idx, c_val);
+            idx += 1;
+        }
+        if (new_doc.root_element != NULL_NODE) {
+            const r_val = createJsElement(ctx, dom_ctx, new_doc.root_element);
+            * = JS_SetPropertyStr(ctx, r_val, "ownerDocument", JS_DupValue(ctx, doc_val));
+            * = JS_SetPropertyStr(ctx, r_val, "parentNode", JS_DupValue(ctx, doc_val));
+            * = JS_SetPropertyUint32(ctx, kids, idx, r_val);
+            idx += 1;
+        }
+        * = JS_DefinePropertyValueStr(ctx, doc_val, "_children", kids, 3);
+    }
+    drainPendingJobs(JS_GetRuntime(ctx));
+    return jsUndefined();
+}
+
 @c fn js_capsurf_parse_html_doc(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsNull();
@@ -9325,6 +9681,8 @@ pub fn mountDom(
     defineMethod(raw_ctx, global_obj, "__capsurf_register_indexeddb_classes", js_capsurf_register_indexeddb_classes, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_custom_element_and_dialog", js_capsurf_register_custom_element_and_dialog, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_parse_html_doc", js_capsurf_parse_html_doc, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_create_empty_html_doc", js_capsurf_create_empty_html_doc, 1);
+    defineMethod(raw_ctx, global_obj, "__capsurf_parse_html_streaming", js_capsurf_parse_html_streaming, 4);
     defineMethod(raw_ctx, global_obj, "__capsurf_parse_html_fragment", js_capsurf_parse_html_fragment, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_event_subclasses", js_capsurf_register_event_subclasses, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_messaging_classes", js_capsurf_register_messaging_classes, 0);

@@ -5,7 +5,7 @@
 import { OwnedBytes, ManagedVec } from "cap:col";
 import { Document } from "../dom/dom.cp";
 import { Tokenizer } from "./tokenizer.cp";
-import { TreeBuilder } from "./tree_builder.cp";
+import { TreeBuilder, ParserHooks } from "./tree_builder.cp";
 import { Token, NextTokenizerState } from "./tokens.cp";
 import { HtmlTag } from "./tags.cp";
 
@@ -205,6 +205,10 @@ fn expandXhtmlInternalEntities(
 
 pub struct HtmlParser {
     static fn parse(doc: *Document, html: []const u8)! {
+        HtmlParser.parseWithHooks(doc, html, null)?;
+    }
+
+    static fn parseWithHooks(doc: *Document, html: []const u8, hooks: (*const ParserHooks)?)! {
         let expanded_buf = OwnedBytes.init(std.heap.c_allocator);
         defer expanded_buf.deinit();
         let effective_html = html;
@@ -219,6 +223,7 @@ pub struct HtmlParser {
         let tb = unsafe { std.heap.c_allocator.create(TreeBuilder) } catch return error.OutOfMemory;
         defer unsafe { std.heap.c_allocator.destroy(tb); }
         TreeBuilder.initInPlace(tb, doc);
+        tb.hooks = hooks;
         tb.is_xhtml = tok.is_xhtml;
 
         while (t := tok.next()) {

@@ -6251,6 +6251,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\  for (var i = 0; i < scripts.length; i++) {
             \\    (function (idx) {
             \\      var sc = scripts[idx];
+            \\      if (sc && sc._capsurf_parser_executed) return;
             \\      var rawType = String((sc.getAttribute ? sc.getAttribute("type") : sc.type) || "").trim().toLowerCase();
             \\      if (rawType === "importmap") {
             \\        var imCode = sc.textContent || "";
@@ -8281,9 +8282,17 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\          : ((reqMime === "text/plain")
             \\            ? ("<!doctype html><html><head></head><body><pre>" + String(html).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</pre></body></html>")
             \\            : html));
-            \\      newDoc = (typeof globalThis.__capsurf_internal_parse_from_string === "function")
-            \\        ? globalThis.__capsurf_internal_parse_from_string(parser, parseInput, parseType)
-            \\        : parser.parseFromString(parseInput, parseType);
+            \\      var _useStreamingSrcdoc = Boolean(
+            \\        opts && opts.isSrcdoc && parseType === "text/html" && allowScripts && !iframeEl._deferLoad &&
+            \\        !isPdfDoc && !isImageDoc && reqMime !== "text/plain" &&
+            \\        typeof globalThis.__capsurf_create_empty_html_doc === "function" &&
+            \\        typeof globalThis.__capsurf_parse_html_streaming === "function"
+            \\      );
+            \\      newDoc = _useStreamingSrcdoc
+            \\        ? globalThis.__capsurf_create_empty_html_doc("about:srcdoc")
+            \\        : ((typeof globalThis.__capsurf_internal_parse_from_string === "function")
+            \\          ? globalThis.__capsurf_internal_parse_from_string(parser, parseInput, parseType)
+            \\          : parser.parseFromString(parseInput, parseType));
             \\      if (newDoc) {
             \\        if (opts && opts.mimeType) {
             \\          try { Object.defineProperty(newDoc, "_contentType", { value: reqMime, configurable: true, writable: true }); } catch (e) { newDoc._contentType = reqMime; }
@@ -8761,6 +8770,44 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\    iframeEl._contentDocument = newDoc;
             \\    if (iframeEl._contentWindow && iframeEl._contentWindow.customElements) {
             \\      iframeEl._contentWindow.customElements._ownerDocument = newDoc;
+            \\    }
+            \\    if (_useStreamingSrcdoc) {
+            \\      try {
+            \\        globalThis.__capsurf_parse_html_streaming(newDoc, iframeEl._contentWindow, String(parseInput), opts);
+            \\      } catch (_eStrm) {}
+            \\      if (typeof globalThis.__capsurf_ensureParsedElementLayoutProps === "function") {
+            \\        try { globalThis.__capsurf_ensureParsedElementLayoutProps(newDoc); } catch (_eLp) {}
+            \\      }
+            \\      if (newDoc.documentElement) {
+            \\        if (!Array.isArray(newDoc._children) || newDoc._children.length === 0) {
+            \\          newDoc._children = [newDoc.documentElement];
+            \\        }
+            \\        if (!newDoc.documentElement.ownerDocument) newDoc.documentElement.ownerDocument = newDoc;
+            \\        if (!newDoc.documentElement._parentNode) newDoc.documentElement._parentNode = newDoc;
+            \\        var _ceStackS = [{ el: newDoc.documentElement, inheritedNull: false }];
+            \\        var _ceVisitedS = (typeof Set !== "undefined") ? new Set() : null;
+            \\        while (_ceStackS.length > 0) {
+            \\          var _ceItemS = _ceStackS.pop();
+            \\          var _ceElS = _ceItemS.el;
+            \\          if (!_ceElS || _ceElS.nodeType !== 1) continue;
+            \\          if (_ceVisitedS) {
+            \\            if (_ceVisitedS.has(_ceElS)) continue;
+            \\            _ceVisitedS.add(_ceElS);
+            \\          }
+            \\          var _ceHasOwnS = (typeof _ceElS.hasAttribute === "function" && _ceElS.hasAttribute("customelementregistry"));
+            \\          var _ceIsNullS = _ceItemS.inheritedNull || _ceHasOwnS;
+            \\          if (_ceIsNullS && !_ceElS._hasCustomElementRegistry) {
+            \\            try { Object.defineProperty(_ceElS, "_hasCustomElementRegistry", { value: true, configurable: true, writable: true }); } catch (_eCeS1) {}
+            \\            try { Object.defineProperty(_ceElS, "_customElementRegistry", { value: null, configurable: true, writable: true }); } catch (_eCeS2) {}
+            \\          }
+            \\          var _ceKidsS = _ceElS.children || _ceElS.childNodes || _ceElS._children;
+            \\          if (_ceKidsS && _ceKidsS.length) {
+            \\            for (var _ceKiS = _ceKidsS.length - 1; _ceKiS >= 0; _ceKiS--) {
+            \\              _ceStackS.push({ el: _ceKidsS[_ceKiS], inheritedNull: _ceIsNullS });
+            \\            }
+            \\          }
+            \\        }
+            \\      }
             \\    }
             \\    iframeEl._hasLoadedDocument = true;
             \\    try {

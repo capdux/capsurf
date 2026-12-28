@@ -41,8 +41,20 @@ pub struct FormattingEntry {
     token: TagToken = TagToken{},
 }
 
+pub const OnBeforeInsertElementFn = *const fn(userdata: *void, doc: *Document, parent_id: NodeId, elem_id: NodeId);
+pub const OnNodeInsertedFn = *const fn(userdata: *void, doc: *Document, parent_id: NodeId, child_id: NodeId, prev_sib_id: NodeId);
+pub const OnScriptEndFn = *const fn(userdata: *void, doc: *Document, script_id: NodeId);
+
+pub struct ParserHooks {
+    userdata: *void,
+    on_before_insert_element: (OnBeforeInsertElementFn)? = null,
+    on_node_inserted: (OnNodeInsertedFn)? = null,
+    on_script_end: (OnScriptEndFn)? = null,
+}
+
 pub struct TreeBuilder {
     doc: *Document,
+    hooks: (*const ParserHooks)? = null,
     mode: InsertionMode = InsertionMode.Initial,
     orig_mode: InsertionMode = InsertionMode.Initial,
     text_tokenizer_state: NextTokenizerState = NextTokenizerState.Data,
@@ -72,6 +84,7 @@ pub struct TreeBuilder {
 
     static fn initInPlace(tb: *TreeBuilder, doc: *Document) {
         tb.doc = doc;
+        tb.hooks = null;
         tb.mode = InsertionMode.Initial;
         tb.orig_mode = InsertionMode.Initial;
         tb.text_tokenizer_state = NextTokenizerState.Data;
@@ -705,6 +718,30 @@ pub struct TreeBuilder {
         return false;
     }
 
+    fn notifyBeforeInsertElement(*_, parent_id: NodeId, elem_id: NodeId) {
+        if (h := _.hooks) {
+            if (cb := h.on_before_insert_element) {
+                cb(h.userdata, _.doc, parent_id, elem_id);
+            }
+        }
+    }
+
+    fn notifyNodeInserted(*_, parent_id: NodeId, child_id: NodeId, prev_sib_id: NodeId) {
+        if (h := _.hooks) {
+            if (cb := h.on_node_inserted) {
+                cb(h.userdata, _.doc, parent_id, child_id, prev_sib_id);
+            }
+        }
+    }
+
+    fn notifyScriptEnd(*_, script_id: NodeId) {
+        if (h := _.hooks) {
+            if (cb := h.on_script_end) {
+                cb(h.userdata, _.doc, script_id);
+            }
+        }
+    }
+
     fn insertElement(*_, tag_tok: *const TagToken): NodeId {
         const in_svg_ctx = _.isInSvgContext();
         const is_svg = std.ascii.eqlIgnoreCase(tag_tok.name, "svg") || in_svg_ctx;
@@ -734,7 +771,10 @@ pub struct TreeBuilder {
         } else {
             const parent_id = _.currentAppropriatePlace();
             if (parent_id != NULL_NODE) {
+                _.notifyBeforeInsertElement(parent_id, nid);
+                const prev_sib = _.doc.nodes.items[@as(usize, parent_id)].last_child;
                 _.doc.appendChild(parent_id, nid);
+                _.notifyNodeInserted(parent_id, nid, prev_sib);
             }
         }
 
@@ -749,7 +789,9 @@ pub struct TreeBuilder {
 
         const parent_id = _.currentAppropriatePlace();
         if (parent_id != NULL_NODE) {
+            const prev_sib = _.doc.nodes.items[@as(usize, parent_id)].last_child;
             _.doc.appendChild(parent_id, nid);
+            _.notifyNodeInserted(parent_id, nid, prev_sib);
         }
         _.pushElement(nid);
         return nid;
@@ -779,7 +821,9 @@ pub struct TreeBuilder {
         } else {
             const parent_id = _.currentAppropriatePlace();
             if (parent_id != NULL_NODE) {
+                const prev_sib = _.doc.nodes.items[@as(usize, parent_id)].last_child;
                 _.doc.appendChild(parent_id, tid);
+                _.notifyNodeInserted(parent_id, tid, prev_sib);
             }
         }
     }
@@ -789,9 +833,15 @@ pub struct TreeBuilder {
         if (cid == NULL_NODE) return;
 
         if (_.open_elements_len > 0) {
-            _.doc.appendChild(_.currentNode(), cid);
+            const pid = _.currentNode();
+            const prev_sib = _.doc.nodes.items[@as(usize, pid)].last_child;
+            _.doc.appendChild(pid, cid);
+            _.notifyNodeInserted(pid, cid, prev_sib);
         } else if (_.doc.root_element != NULL_NODE) {
-            _.doc.appendChild(_.doc.root_element, cid);
+            const pid = _.doc.root_element;
+            const prev_sib = _.doc.nodes.items[@as(usize, pid)].last_child;
+            _.doc.appendChild(pid, cid);
+            _.notifyNodeInserted(pid, cid, prev_sib);
         } else {
             _.doc.leading_comments.append(_.doc.allocator, cid) catch {};
         }
@@ -2015,9 +2065,13 @@ pub struct TreeBuilder {
             .Tag => |*tag_tok| {
                 _.ignore_leading_lf = false;
                 if (tag_tok.kind == TagKind.End) {
-                    _.popElement();
+                    const was_script = (_.text_tokenizer_state == NextTokenizerState.ScriptData);
+                    const popped = _.popElement();
                     _.mode = _.orig_mode;
                     _.text_tokenizer_state = NextTokenizerState.Data;
+                    if (was_script && popped != NULL_NODE) {
+                        _.notifyScriptEnd(popped);
+                    }
                     return NextTokenizerState.Data;
                 }
             },
