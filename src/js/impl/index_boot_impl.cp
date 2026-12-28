@@ -4516,6 +4516,12 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
                     if (JS_IsFunction(ctx, up_ce)) {
                         const opts = JS_NewObject(ctx);
                         unsafe { * = JS_SetPropertyStr(ctx, opts, "tagName", JS_GetPropertyStr(ctx, def, "name")); }
+                        if (ibIsObj(this_val) && std.mem.indexOfScalar(u8, lower_tag, '-') != null) {
+                            unsafe {
+                                * = JS_SetPropertyStr(ctx, opts, "checkCreateElementInvariants", jsBool(true));
+                                * = JS_SetPropertyStr(ctx, opts, "ownerDocument", JS_DupValue(ctx, this_val));
+                            }
+                        }
                         let uc_args: [3]JSValue = [el, ce_ctor, opts];
                         const ur = JS_Call(ctx, up_ce, jsUndefined(), 3, &uc_args);
                         JS_FreeValue(ctx, ur);

@@ -3519,6 +3519,18 @@ fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const 
                 const res = fcCall0(ctx, cv, c);
                 if (!webidlToBoolean(ctx, res)) all_valid = false;
                 JS_FreeValue(ctx, res);
+            } else {
+                const fi = unsafe { JS_GetPropertyStr(ctx, c, "_capsurf_form_internals") };
+                if (fcIsObj(fi)) {
+                    const fcv = unsafe { JS_GetPropertyStr(ctx, fi, "checkValidity") };
+                    if (JS_IsFunction(ctx, fcv)) {
+                        const res = fcCall0(ctx, fcv, fi);
+                        if (!webidlToBoolean(ctx, res)) all_valid = false;
+                        JS_FreeValue(ctx, res);
+                    }
+                    JS_FreeValue(ctx, fcv);
+                }
+                JS_FreeValue(ctx, fi);
             }
             JS_FreeValue(ctx, cv);
         }

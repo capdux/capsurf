@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3160 (2026-12-28) — **🏆 `wpt-tier1` 子测试破 `94.0%`：`Document-createElement` `36/36 PASS` + `ElementInternals-validation` `10/14`**
+- `index_boot_impl.cp` 补传 `checkCreateElementInvariants`/`ownerDocument`，单点修复 20/20 条失败（`16/36 -> 36/36 PASS`）。
+- `html_element_impl.cp` + `html_forms_core_impl.cp` + `selector_impl.cp` 实现完整 10 位 `ValidityState` / `willValidate` / `setValidity` 校验 / `invalid` 事件（`5/14 -> 10/14`）。
+- `custom-elements` **`147 / 161 (91.30%, 98.24% subtests)`** | `wpt-tier1` **`1,794 / 1,936 (92.67%)`** | 子测试 **`8,605 / 9,132 (94.23%)`**。
+
 ### Phase 3156 (2026-12-28) — **SW `<script type="importmap">` `integrity` 打通（`fetch-request-resources` `30/31`）**
 - `wpt_native_runner.cp` + `html_image_iframe_impl.cp` 支持 iframe 内 `<script type="importmap">` 与 `integrity` 映射，`Module Script load` 转绿（`fetch-request-resources` `29/31 -> 30/31`）。
 - 同步合入 `_earlyClientMsgs` 与 `whpWorkerFallbackFetch` 回退链；`wpt-tier1` 子测试 **`8,580 / 9,132 (93.96%)`**。

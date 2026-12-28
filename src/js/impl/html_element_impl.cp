@@ -1107,6 +1107,179 @@ fn assertFormAssociated(ctx: *JSContext, data: *const ElementInternalsData, meth
     return jsUndefined();
 }
 
+const INTERNAL_VALIDITY_FLAGS: [10][]const u8 = [
+    "valueMissing",
+    "typeMismatch",
+    "patternMismatch",
+    "tooLong",
+    "tooShort",
+    "rangeUnderflow",
+    "rangeOverflow",
+    "stepMismatch",
+    "badInput",
+    "customError",
+];
+
+fn internalsHasAttr(ctx: *JSContext, el: JSValue, attr_name: [*:0]const u8): bool {
+    if (!isObjectOrFunction(el)) return false;
+    const ha = unsafe { JS_GetPropertyStr(ctx, el, "hasAttribute") };
+    defer JS_FreeValue(ctx, ha);
+    if (!JS_IsFunction(ctx, ha)) return false;
+    const k = jsNewString(ctx, std.mem.span(attr_name));
+    defer JS_FreeValue(ctx, k);
+    const rv = jsCall1(ctx, ha, el, k);
+    if (jsIsException(rv)) {
+        heClearExc(ctx);
+        return false;
+    }
+    const ok = JS_ToBool(ctx, rv) > 0;
+    JS_FreeValue(ctx, rv);
+    return ok;
+}
+
+fn internalsIsFirstLegendChild(ctx: *JSContext, fieldset: JSValue, node: JSValue): bool {
+    const alloc = std.heap.c_allocator;
+    let ch = unsafe { JS_GetPropertyStr(ctx, fieldset, "firstElementChild") };
+    while (isObjectOrFunction(ch)) {
+        if (local_s := getElementLocalLower(ctx, ch, alloc)) {
+            const is_leg = std.mem.eql(u8, local_s, "legend");
+            heFree(alloc, local_s);
+            if (is_leg) {
+                const matched = heIsSameObj(ch, node);
+                JS_FreeValue(ctx, ch);
+                return matched;
+            }
+        }
+        const nx = unsafe { JS_GetPropertyStr(ctx, ch, "nextElementSibling") };
+        JS_FreeValue(ctx, ch);
+        ch = nx;
+    }
+    JS_FreeValue(ctx, ch);
+    return false;
+}
+
+fn internalsComputeWillValidate(ctx: *JSContext, el: JSValue): bool {
+    if (!isObjectOrFunction(el)) return false;
+    if (internalsHasAttr(ctx, el, "disabled") || internalsHasAttr(ctx, el, "readonly")) return false;
+    const alloc = std.heap.c_allocator;
+    let prev = JS_DupValue(ctx, el);
+    let cur = unsafe { JS_GetPropertyStr(ctx, el, "parentNode") };
+    let depth: u32 = 0;
+    while (isObjectOrFunction(cur) && depth < 256) : (depth += 1) {
+        const nt = getPropIntOrNeg1(ctx, cur, "nodeType");
+        if (nt == 1) {
+            if (local_s := getElementLocalLower(ctx, cur, alloc)) {
+                const is_dl = std.mem.eql(u8, local_s, "datalist");
+                const is_fs = std.mem.eql(u8, local_s, "fieldset");
+                heFree(alloc, local_s);
+                if (is_dl) {
+                    JS_FreeValue(ctx, cur);
+                    JS_FreeValue(ctx, prev);
+                    return false;
+                }
+                if (is_fs && internalsHasAttr(ctx, cur, "disabled")) {
+                    if (!internalsIsFirstLegendChild(ctx, cur, prev)) {
+                        JS_FreeValue(ctx, cur);
+                        JS_FreeValue(ctx, prev);
+                        return false;
+                    }
+                }
+            }
+        }
+        const next = unsafe { JS_GetPropertyStr(ctx, cur, "parentNode") };
+        JS_FreeValue(ctx, prev);
+        prev = cur;
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    JS_FreeValue(ctx, prev);
+    return true;
+}
+
+fn internalsIsShadowIncludingDescendant(ctx: *JSContext, root: JSValue, candidate: JSValue): bool {
+    if (!isObjectOrFunction(root) || !isObjectOrFunction(candidate)) return false;
+    let cur = JS_DupValue(ctx, candidate);
+    let depth: u32 = 0;
+    while (isObjectOrFunction(cur) && depth < 256) : (depth += 1) {
+        if (heIsSameObj(cur, root)) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        let next = unsafe { JS_GetPropertyStr(ctx, cur, "parentNode") };
+        if (!isObjectOrFunction(next)) {
+            JS_FreeValue(ctx, next);
+            next = unsafe { JS_GetPropertyStr(ctx, cur, "host") };
+        }
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn internalsBuildNormalizedValidity(ctx: *JSContext, flags_obj: JSValue): JSValue {
+    const obj = JS_NewObject(ctx);
+    let any_invalid = false;
+    let fi: usize = 0;
+    while (fi < INTERNAL_VALIDITY_FLAGS.len) : (fi += 1) {
+        const key = INTERNAL_VALIDITY_FLAGS[fi];
+        let b = false;
+        if (isObjectOrFunction(flags_obj)) {
+            const fv = unsafe { JS_GetPropertyStr(ctx, flags_obj, @ptrCast(key.ptr)) };
+            if (jsIsException(fv)) {
+                heClearExc(ctx);
+            } else {
+                b = JS_ToBool(ctx, fv) > 0;
+                JS_FreeValue(ctx, fv);
+            }
+        }
+        if (b) any_invalid = true;
+        unsafe { * = JS_DefinePropertyValueStr(ctx, obj, @ptrCast(key.ptr), jsBool(b), JS_PROP_C_W_E); }
+    }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, obj, "valid", jsBool(!any_invalid), JS_PROP_C_W_E); }
+    return obj;
+}
+
+fn internalsIsValid(ctx: *JSContext, data: *const ElementInternalsData): bool {
+    if (jsIsUndefined(data.validity_flags) || jsIsNull(data.validity_flags)) return true;
+    const vv = unsafe { JS_GetPropertyStr(ctx, data.validity_flags, "valid") };
+    if (jsIsException(vv)) {
+        heClearExc(ctx);
+        return true;
+    }
+    defer JS_FreeValue(ctx, vv);
+    if (jsIsUndefined(vv)) return true;
+    return JS_ToBool(ctx, vv) > 0;
+}
+
+fn internalsDispatchInvalidEvent(ctx: *JSContext, el: JSValue) {
+    if (!isObjectOrFunction(el)) return;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ev_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Event") };
+    defer JS_FreeValue(ctx, ev_ctor);
+    const de_fn = unsafe { JS_GetPropertyStr(ctx, el, "dispatchEvent") };
+    defer JS_FreeValue(ctx, de_fn);
+    if (!JS_IsFunction(ctx, ev_ctor) || !JS_IsFunction(ctx, de_fn)) return;
+    const ev_type = jsNewString(ctx, "invalid");
+    const ev_init = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, ev_init, "bubbles", jsBool(false));
+        * = JS_SetPropertyStr(ctx, ev_init, "cancelable", jsBool(true));
+    }
+    let eargs: [2]JSValue = [ev_type, ev_init];
+    const ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&eargs[0])) };
+    JS_FreeValue(ctx, ev_type);
+    JS_FreeValue(ctx, ev_init);
+    if (jsIsException(ev)) {
+        heClearExc(ctx);
+        return;
+    }
+    const dr = jsCall1(ctx, de_fn, el, ev);
+    if (jsIsException(dr)) heClearExc(ctx) else JS_FreeValue(ctx, dr);
+    JS_FreeValue(ctx, ev);
+}
+
 @c fn qjs_element_internals_set_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_element_internals_class_id);
     if (ptr == null) return jsException();
@@ -1114,24 +1287,50 @@ fn assertFormAssociated(ctx: *JSContext, data: *const ElementInternalsData, meth
     if (!assertFormAssociated(ctx, data, "setValidity")) return jsException();
     const flags = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const message = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    const anchor = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
+    const norm_flags = internalsBuildNormalizedValidity(ctx, flags);
+    const valid_v = unsafe { JS_GetPropertyStr(ctx, norm_flags, "valid") };
+    const is_valid = JS_ToBool(ctx, valid_v) > 0;
+    JS_FreeValue(ctx, valid_v);
+    let has_msg = false;
+    let msg_val = jsNewString(ctx, "");
+    if (!jsIsUndefined(message) && !jsIsNull(message)) {
+        JS_FreeValue(ctx, msg_val);
+        msg_val = jsToStringValue(ctx, message);
+        let mlen: usize = 0;
+        const mptr = JS_ToCStringLen2(ctx, &mlen, msg_val, 0);
+        if (mptr != null) {
+            has_msg = mlen > 0;
+            JS_FreeCString(ctx, mptr);
+        }
+    }
+    if (!is_valid && !has_msg) {
+        JS_FreeValue(ctx, msg_val);
+        JS_FreeValue(ctx, norm_flags);
+        return webidlThrowTypeError(ctx, "Failed to execute 'setValidity' on 'ElementInternals': The second argument should not be empty if one or more flags in the first argument are true.");
+    }
+    if (!jsIsUndefined(anchor) && !jsIsNull(anchor)) {
+        if (!isObjectOrFunction(anchor) || getPropIntOrNeg1(ctx, anchor, "nodeType") != 1) {
+            JS_FreeValue(ctx, msg_val);
+            JS_FreeValue(ctx, norm_flags);
+            return webidlThrowTypeError(ctx, "Failed to execute 'setValidity' on 'ElementInternals': Failed to read the 'anchor' argument: parameter 3 is not of type 'HTMLElement'.");
+        }
+        if (!internalsIsShadowIncludingDescendant(ctx, data.element, anchor)) {
+            JS_FreeValue(ctx, msg_val);
+            JS_FreeValue(ctx, norm_flags);
+            return webidlThrowDOMException(ctx, "Failed to execute 'setValidity' on 'ElementInternals': The anchor element must be a shadow-including inclusive descendant of the target element.", "NotFoundError");
+        }
+    }
     JS_FreeValue(ctx, data.validity_flags);
     JS_FreeValue(ctx, data.validation_message);
-    if (JS_ToBool(ctx, flags) > 0) {
-        data.validity_flags = JS_DupValue(ctx, flags);
-    } else {
-        data.validity_flags = JS_NewObject(ctx);
-    }
-    if (JS_ToBool(ctx, message) > 0) {
-        data.validation_message = jsToStringValue(ctx, message);
-    } else {
+    data.validity_flags = norm_flags;
+    if (is_valid) {
+        JS_FreeValue(ctx, msg_val);
         data.validation_message = jsNewString(ctx, "");
+    } else {
+        data.validation_message = msg_val;
     }
     return jsUndefined();
-}
-
-fn internalsHasValidationMessage(ctx: *JSContext, data: *const ElementInternalsData): bool {
-    if (jsIsUndefined(data.validation_message) || jsIsNull(data.validation_message)) return false;
-    return JS_ToBool(ctx, data.validation_message) > 0;
 }
 
 @c fn qjs_element_internals_check_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1141,7 +1340,11 @@ fn internalsHasValidationMessage(ctx: *JSContext, data: *const ElementInternalsD
     if (ptr == null) return jsException();
     const data = unsafe { @as(*ElementInternalsData, @ptrCast(ptr.?)) };
     if (!assertFormAssociated(ctx, data, "checkValidity")) return jsException();
-    return jsBool(!internalsHasValidationMessage(ctx, data));
+    if (!internalsComputeWillValidate(ctx, data.element) || internalsIsValid(ctx, data)) {
+        return jsBool(true);
+    }
+    internalsDispatchInvalidEvent(ctx, data.element);
+    return jsBool(false);
 }
 
 @c fn qjs_element_internals_report_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1151,7 +1354,11 @@ fn internalsHasValidationMessage(ctx: *JSContext, data: *const ElementInternalsD
     if (ptr == null) return jsException();
     const data = unsafe { @as(*ElementInternalsData, @ptrCast(ptr.?)) };
     if (!assertFormAssociated(ctx, data, "reportValidity")) return jsException();
-    return jsBool(!internalsHasValidationMessage(ctx, data));
+    if (!internalsComputeWillValidate(ctx, data.element) || internalsIsValid(ctx, data)) {
+        return jsBool(true);
+    }
+    internalsDispatchInvalidEvent(ctx, data.element);
+    return jsBool(false);
 }
 
 @c fn qjs_element_internals_get_form(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1244,7 +1451,7 @@ fn internalsHasValidationMessage(ctx: *JSContext, data: *const ElementInternalsD
     if (ptr == null) return jsException();
     const data = unsafe { @as(*ElementInternalsData, @ptrCast(ptr.?)) };
     if (!assertFormAssociated(ctx, data, "willValidate")) return jsException();
-    return jsBool(true);
+    return jsBool(internalsComputeWillValidate(ctx, data.element));
 }
 
 @c fn qjs_element_internals_get_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1254,12 +1461,7 @@ fn internalsHasValidationMessage(ctx: *JSContext, data: *const ElementInternalsD
     if (ptr == null) return jsException();
     const data = unsafe { @as(*ElementInternalsData, @ptrCast(ptr.?)) };
     if (!assertFormAssociated(ctx, data, "validity")) return jsException();
-    if (!jsIsUndefined(data.validity_flags) && !jsIsNull(data.validity_flags)) {
-        return JS_DupValue(ctx, data.validity_flags);
-    }
-    const obj = JS_NewObject(ctx);
-    unsafe { * = JS_DefinePropertyValueStr(ctx, obj, "valid", jsBool(true), JS_PROP_C_W_E); }
-    return obj;
+    return internalsBuildNormalizedValidity(ctx, data.validity_flags);
 }
 
 @c fn qjs_element_internals_get_validation_message(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3410,6 +3612,9 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, registry_val: JSVa
     const internals = createElementInternalsInstance(ctx, this_val, form_assoc);
     if (jsIsException(internals)) return internals;
     jsCollSet(ctx, global_state.internals_map, this_val, internals);
+    if (form_assoc) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "_capsurf_form_internals", JS_DupValue(ctx, internals), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+    }
     return internals;
 }
 

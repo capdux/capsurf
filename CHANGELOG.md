@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3160 (2026-12-28) — 🏆 **`wpt-tier1` 子测试突破 `94.0%` (`8,605/9,132 = 94.23%`)！`custom-elements` 破 `91%` / 子测破 `98%`！**
+- `src/js/impl/index_boot_impl.cp`：`document.createElement` 升级路径补传 `checkCreateElementInvariants: true` 与 `ownerDocument: this_val` -> **`custom-elements/Document-createElement.html` `16/36 -> 36/36 PASS` (+20 子测！)**。
+- `src/js/impl/html_element_impl.cp`、`src/js/impl/html_forms_core_impl.cp`、`src/js/impl/selector_impl.cp`：实现规范化 10 位 `ValidityState`、`willValidate`（`disabled`/`readonly`/`datalist`/`fieldset disabled` + 首 `<legend>` 例外）、`setValidity` `message`/`anchor` 校验、`checkValidity`/`reportValidity` 派发 `invalid` 事件及 `_capsurf_form_internals` 查询桥 -> **`custom-elements/form-associated/ElementInternals-validation.html` `5/14 -> 10/14` (+5 子测！)**。
+- `src/js/impl/html_image_iframe_impl.cp`、`src/js/impl/wtg/wtg_test_driver_b.cp`、`src/cdp/session_hooks.cp`：补齐并包装子窗口 `test_driver_internal.freeze(targetWin)`，`_winInfo` 对 `lifecycleState === 'frozen'` 置 `focused = false`（`clients-matchall-frozen` 推进至最后一条 `focused` 断言）。
+- 3/3 CE 兄弟回归全绿（`builtin-coverage` **444/444**、`pseudo-class-defined` **24/24**、`pseudo-class-defined-customized-builtins` **16/16**）。
+- `test/stats.db`：`wpt-tier1` **`1,794 / 1,936 (92.67%)`** | 子测试 **`8,605 / 9,132` (+25, 94.23%)** | `custom-elements` **147/161 (91.30%, 4,232/4,308 = 98.24%)** | `service-workers` **137/193 (70.98%)**。
+
 ### Phase 3156 (2026-12-28) — **SW `<script type="importmap">` `integrity` 全链路打通！`fetch-request-resources.https.html` `29/31 -> 30/31`！**
 - `src/eval/wpt_native_runner.cp`：`wptProcessImportMap` 解析并存储 `obj.integrity` 至 `globalThis.__capsurf_importmap_integrity`；`<script>` fetch 按 `type="module"` 设 `mode: 'cors'` / `credentials: 'same-origin'` 并回退读 `sc.integrity` 与 `importmap.integrity`。
 - `src/js/impl/html_image_iframe_impl.cp`：`iiExecuteIframeInlineScripts` 支持执行 iframe 内 `<script type="importmap">`，`fetchExternalScript` 同步补齐 `scIsMod` 与 `importmap.integrity`。

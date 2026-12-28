@@ -6118,12 +6118,14 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "    var url = _entryUrl(entry);\n" ++
     "    var vis = 'visible';\n" ++
     "    var focused = false;\n" ++
+    "    var lcState = (w && w.__capsurf_lifecycle_state) || 'active';\n" ++
     "    try {\n" ++
     "      if (w.document && w.document.visibilityState) vis = String(w.document.visibilityState);\n" ++
-    "      if (g.__capsurf_sw_last_focused_win) focused = (g.__capsurf_sw_last_focused_win === w);\n" ++
-    "      else if (entry.frameType === 'top-level' && w.document && typeof w.document.hasFocus === 'function') focused = Boolean(w.document.hasFocus());\n" ++
+    "      if (lcState === 'frozen') focused = false;\n" ++
+    "      else if (g.__capsurf_sw_last_focused_win) focused = (g.__capsurf_sw_last_focused_win === w);\n" ++
+    "      else if (w === g && w.document && typeof w.document.hasFocus === 'function') focused = Boolean(w.document.hasFocus());\n" ++
     "    } catch (e) {}\n" ++
-    "    return { id: String(w.__capsurf_sw_client_id || ''), url: url, frameType: entry.frameType, type: 'window', visibilityState: vis, focused: focused, lifecycleState: (w && w.__capsurf_lifecycle_state) || 'active' };\n" ++
+    "    return { id: String(w.__capsurf_sw_client_id || ''), url: url, frameType: entry.frameType, type: 'window', visibilityState: vis, focused: focused, lifecycleState: lcState };\n" ++
     "  }\n" ++
     "  function _swOrigin(wid, swScope) {\n" ++
     "    if (swScope) return _originOf(swScope);\n" ++

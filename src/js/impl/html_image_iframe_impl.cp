@@ -4344,7 +4344,7 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\      set: function(v) {
             \\        _tdi = v;
             \\        if (v && typeof v === "object") {
-            \\          var hooks = ["send_keys", "click", "action_sequence", "bless", "get_computed_label", "get_computed_role", "set_permission", "set_test_context"];
+            \\          var hooks = ["send_keys", "click", "action_sequence", "bless", "get_computed_label", "get_computed_role", "set_permission", "set_test_context", "freeze"];
             \\          var anyHook = false;
             \\          for (var hi = 0; hi < hooks.length; hi++) {
             \\            var hk = hooks[hi];
@@ -4355,6 +4355,13 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\                  v.bless = function(intent, action, context) {
             \\                    var targetWin = (context && typeof context === "object") ? context : win;
             \\                    return blessFn(intent, action, targetWin);
+            \\                  };
+            \\                })(fn);
+            \\              } else if (hk === "freeze") {
+            \\                (function(freezeFn) {
+            \\                  v.freeze = function(context) {
+            \\                    var targetWin = (context && typeof context === "object") ? context : win;
+            \\                    return freezeFn(targetWin);
             \\                  };
             \\                })(fn);
             \\              } else {
