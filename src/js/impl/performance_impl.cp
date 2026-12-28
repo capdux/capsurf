@@ -1126,6 +1126,21 @@ pub fn recordResourceTimingForWindowWithContentType(
     next_hop_protocol: []const u8,
     content_type: []const u8,
 ) {
+    recordResourceTimingForWindowWithContentTypeAndSwCrossOrigin(ctx, owner_win, name, initiator_type, start_mono_ns, tao_allowed, body_size, next_hop_protocol, content_type, false);
+}
+
+pub fn recordResourceTimingForWindowWithContentTypeAndSwCrossOrigin(
+    ctx: *JSContext,
+    owner_win: JSValue,
+    name: []const u8,
+    initiator_type: []const u8,
+    start_mono_ns: u64,
+    tao_allowed: bool,
+    body_size: usize,
+    next_hop_protocol: []const u8,
+    content_type: []const u8,
+    sw_cross_origin: bool,
+) {
     if (name.len == 0) return;
     let pdata_opt: (*PerfData)? = null;
     if (owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) {
@@ -1140,7 +1155,7 @@ pub fn recordResourceTimingForWindowWithContentType(
         }
     }
     const pdata = pdata_opt ?? getGlobalPerfData(ctx) ?? return;
-    recordResourceTimingIntoPerfWithOwner(ctx, pdata, owner_win, name, initiator_type, false, start_mono_ns, body_size, tao_allowed, next_hop_protocol, content_type);
+    recordResourceTimingIntoPerfWithOwnerAndSwCrossOrigin(ctx, pdata, owner_win, name, initiator_type, false, start_mono_ns, body_size, tao_allowed, next_hop_protocol, content_type, sw_cross_origin);
 }
 
 fn minimizeResourceContentType(raw_ct: []const u8, out_buf: []u8): []const u8 {
@@ -1371,6 +1386,23 @@ fn recordResourceTimingIntoPerfWithOwner(
     next_hop_protocol: []const u8,
     content_type: []const u8,
 ) {
+    recordResourceTimingIntoPerfWithOwnerAndSwCrossOrigin(ctx, pdata, owner_win, name, initiator_type, render_blocking, start_mono_ns, body_size, tao_allowed, next_hop_protocol, content_type, false);
+}
+
+fn recordResourceTimingIntoPerfWithOwnerAndSwCrossOrigin(
+    ctx: *JSContext,
+    pdata: *PerfData,
+    owner_win: JSValue,
+    name: []const u8,
+    initiator_type: []const u8,
+    render_blocking: bool,
+    start_mono_ns: u64,
+    body_size: usize,
+    tao_allowed: bool,
+    next_hop_protocol: []const u8,
+    content_type: []const u8,
+    sw_cross_origin: bool,
+) {
     const data = allocPerfEntryData() ?? return;
     const obj = JS_NewObjectClass(ctx, g_perf_resource_class_id);
     if (jsIsException(obj)) {
@@ -1399,7 +1431,19 @@ fn recordResourceTimingIntoPerfWithOwner(
     data.start_time = start_ms;
     data.duration = dur_ms;
     data.fetch_start = start_ms;
-    if (same_origin || tao_allowed) {
+    if (sw_cross_origin && !tao_allowed) {
+        data.domain_lookup_start = start_ms;
+        data.domain_lookup_end = start_ms;
+        data.connect_start = start_ms;
+        data.connect_end = start_ms;
+        data.secure_connection_start = start_ms;
+        data.response_start = start_ms;
+        data.transfer_size = 300.0;
+        data.redirect_start = 0.0;
+        data.redirect_end = 0.0;
+        data.encoded_body_size = 0.0;
+        data.decoded_body_size = 0.0;
+    } else if (same_origin || tao_allowed) {
         if (next_hop_protocol.len > 0) {
             data.next_hop_protocol = dupeBytesC(next_hop_protocol);
         }

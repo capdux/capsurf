@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3278 (2026-12-28) — **`embed-and-object` `6/8` (+1) + `RT cross-origin` `1/2` (+1)**
+- `html_image_iframe_impl.cp`：`window[0]` Proxy 回退 `fe._contentWindow`，`OBJECT` 全绿。
+- `fetch_core_impl.cp` + `performance_impl.cp`：新增 `sw_cross_origin` 标志与 SW 跨源 TAO 失败规范计时，`cors` 子测 PASS。
+- **`wpt-tier1` `1,874 / 1,939 (96.65%)`** | 子测试 **`8,969 / 9,159 (97.93%)`**！
+
 ### Phase 3276–3277 (2026-12-28) — **`upgrading.html` `21/28 -> 24/28` (+3！`CE` 子测达 `99.28%`)**
 - `html_image_iframe_impl.cp` + `realm_proto_impl.cp` + `index_doc_ext_impl.cp`：补齐 `registerProto` 并前置 `deSetOwnerDoc`，消除 iframe `HTMLElement.prototype` 二次包裹。
 - `session_hooks.cp` + `fetch_core_impl.cp`：`opaqueredirect` 透传 `_capsurf_redir_headers` 与 SW `_workerReferrerPolicy` 懒加载。

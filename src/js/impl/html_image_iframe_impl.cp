@@ -7422,7 +7422,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\                return a.idx - b.idx;
             \\              });
             \\              var fe = arr[idx].el;
-            \\              return fe ? fe.contentWindow : undefined;
+            \\              return fe ? (fe.contentWindow || fe._contentWindow || undefined) : undefined;
             \\            }
             \\            return undefined;
             \\          }

@@ -50,7 +50,7 @@ import {
     responseGetClassId,
     rrRequestHasBodyStream,
 } from "./request_response_impl.cp";
-import { perfMonotonicNs, recordResourceTiming, recordResourceTimingTao, recordResourceTimingForWindow, recordResourceTimingForWindowFull, recordResourceTimingForWindowWithContentType } from "./performance_impl.cp";
+import { perfMonotonicNs, recordResourceTiming, recordResourceTimingTao, recordResourceTimingForWindow, recordResourceTimingForWindowFull, recordResourceTimingForWindowWithContentType, recordResourceTimingForWindowWithContentTypeAndSwCrossOrigin } from "./performance_impl.cp";
 import { privateNetworkRefusal } from "../../net/private_network.cp";
 import {
     JSRuntime,
@@ -171,6 +171,7 @@ pub struct FetchAsyncState {
     tao_allowed: bool,
     body_size: usize,
     is_sw_response: bool,
+    sw_cross_origin: bool,
     start_mono_ns: u64,
     sw_wid: i32,
     sw_host_ctx: (*JSContext)?,
@@ -1503,6 +1504,7 @@ fn fcIsTimingAllowOriginAllowed(doc_origin: []const u8, tao_hdr: []const u8): bo
     const start_lo_v = unsafe { func_data[8] };
     const start_hi_v = unsafe { func_data[9] };
     const tao_allowed = (magic & 1) != 0;
+    const sw_cross_origin = (magic & 2) != 0;
 
     let url_len: usize = 0;
     const url_p = JS_ToCStringLen2(ctx, &url_len, url_v, 0);
@@ -1536,7 +1538,7 @@ fn fcIsTimingAllowOriginAllowed(doc_origin: []const u8, tao_hdr: []const u8): bo
     const start_hi: u32 = @bitCast(@as(i32, @intFromFloat(start_hi_f)));
     const start_ns: u64 = (@as(u64, start_hi) << 32) | @as(u64, start_lo);
 
-    recordResourceTimingForWindowWithContentType(ctx, owner_win, url_s, init_s, start_ns, tao_allowed, bsize, proto_s, ct_s);
+    recordResourceTimingForWindowWithContentTypeAndSwCrossOrigin(ctx, owner_win, url_s, init_s, start_ns, tao_allowed, bsize, proto_s, ct_s, sw_cross_origin);
     let rargs: [1]JSValue = [resp];
     const r = JS_Call(ctx, resolve_fn, jsUndefined(), 1, unsafe { @ptrCast(&rargs[0]) });
     if (jsIsException(r)) {
@@ -1592,7 +1594,7 @@ fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
                         jsInt(@as(i32, @bitCast(@as(u32, @truncate(st.start_mono_ns))))),
                         jsInt(@as(i32, @bitCast(@as(u32, @truncate(st.start_mono_ns >> 32))))),
                     ];
-                    const magic_flags: i32 = if (st.tao_allowed) 1 else 0;
+                    const magic_flags: i32 = (if (st.tao_allowed) @as(i32, 1) else @as(i32, 0)) | (if (st.sw_cross_origin) @as(i32, 2) else @as(i32, 0));
                     const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_fc_deferred_rt_resolve, "onDeferredRtResolve", 1, magic_flags, 10, @ptrCast(&fdata[0])) };
                     JS_FreeValue(ctx, fdata[1]);
                     JS_FreeValue(ctx, fdata[2]);
@@ -1618,7 +1620,7 @@ fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
         } else {
             if (jsIsException(prom_ctor)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, prom_ctor);
         }
-        recordResourceTimingForWindowWithContentType(ctx, st.sw_ctrl_win, st.url, init_type, st.start_mono_ns, st.tao_allowed, st.body_size, next_hop_proto, st.response_content_type);
+        recordResourceTimingForWindowWithContentTypeAndSwCrossOrigin(ctx, st.sw_ctrl_win, st.url, init_type, st.start_mono_ns, st.tao_allowed, st.body_size, next_hop_proto, st.response_content_type, st.sw_cross_origin);
     } else if (std.mem.eql(u8, st.initiator_type, "iframe") || std.mem.eql(u8, st.initiator_type, "document")) {
         if (st.url.len > 0 && !std.ascii.startsWithIgnoreCase(st.url, "about:") && !std.ascii.startsWithIgnoreCase(st.url, "data:")) {
             recordResourceTimingForWindowFull(ctx, st.sw_ctrl_win, st.url, "iframe", st.start_mono_ns, st.tao_allowed, st.body_size, next_hop_proto);
@@ -2808,6 +2810,9 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                                 if (jsIsException(redir_hdrs_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, redir_hdrs_v);
                             }
                         }
+                        if (final_is_cross || std.mem.eql(u8, eff_res_type, "opaque")) {
+                            st.sw_cross_origin = true;
+                        }
                         st.is_sw_response = true;
                         fcResolveFetchState(ctx, st, built);
                         return jsUndefined();
@@ -3213,6 +3218,7 @@ fn fcExecuteHttpFetch(
         tao_allowed: false,
         body_size: 0,
         is_sw_response: false,
+        sw_cross_origin: false,
         start_mono_ns: perfMonotonicNs(),
         sw_wid: sw_wid,
         sw_host_ctx: if (sw_wid > 0) ctx else null,

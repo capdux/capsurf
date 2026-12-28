@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3278 (2026-12-28) — **`embed-and-object` `5/8 -> 6/8` (+1，`OBJECT` 全绿！) + `resource-timing-cross-origin` `0/2 -> 1/2` (+1，`cors` PASS！)**
+- `src/js/impl/html_image_iframe_impl.cp`：`contentWindow` Proxy 数值索引 `window[0]` 回退读取 `fe._contentWindow`，打通 `OBJECT` 二次导航。
+- `src/js/impl/fetch_core_impl.cp` + `src/js/impl/performance_impl.cp`：新增 `sw_cross_origin` 标志并在 `recordResourceTimingIntoPerfWithOwnerAndSwCrossOrigin` 对 SW 跨源 TAO 失败场景写入规范值（`domainLookup`/`connect`/`secureConnection`/`responseStart = start_ms`、`transferSize = 300`）。
+- **`service-workers/service-worker/embed-and-object-are-not-intercepted.https.html`**：`5/8 -> 6/8`（+1，仅余 `EMBED` post-load nav）。
+- **`service-workers/service-worker/resource-timing-cross-origin.https.html`**：`0/2 -> 1/2`（+1，`cors` PASS，仅余 `no-cors`）。
+- 烟测全绿：`resource-timing/connection-reuse.html` (`6/6`)、`multipart-image.https.html` (`6/6`)。
+- `test/stats.db`：**`wpt-tier1` `1,874 / 1,939 (96.65%)`** | 子测试 **`8,969 / 9,159` (+2, `97.93%`)**！
+
 ### Phase 3276–3277 (2026-12-28) — **`custom-elements/upgrading.html` `21/28 -> 24/28` (+3！全部 3 条 iframe 测试通过) + `opaqueredirect` 内部头基础**
 - `src/js/impl/html_image_iframe_impl.cp` + `src/js/impl/realm_proto_impl.cp`：`FrameElement`/`FrameHTMLElement`/`FrameHTMLParagraphElement` 补调 `win.__capsurf_realm_protos.registerProto(...)`，消除 `webidlBindReceiverRealmProto` 对 iframe 原型二次包裹；`processNavRes` 支持从 `_capsurf_redir_headers` 读取 `location`/`referrer-policy`。
 - `src/js/impl/index_doc_ext_impl.cp`：`qjs_de_html_doc_create_element` 中将 `deSetOwnerDoc(el, this_val)` 移至 `deCallUpgradeElement` 之前。
