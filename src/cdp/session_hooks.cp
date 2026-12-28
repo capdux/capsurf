@@ -5969,6 +5969,9 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "  };\n" ++
     "  function _entryUrl(entry) {\n" ++
     "    var w = entry.win;\n" ++
+    "    if (w && typeof w === 'object' && typeof w.__capsurf_sw_creation_url === 'string' && w.__capsurf_sw_creation_url) {\n" ++
+    "      return w.__capsurf_sw_creation_url;\n" ++
+    "    }\n" ++
     "    var frameEl = entry.frameEl || null;\n" ++
     "    var parentUrl = entry.parentUrl || ((g.location && g.location.href) ? String(g.location.href) : '');\n" ++
     "    var docUrl = '';\n" ++

@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3140 (2026-12-28) — **SW `clients-matchall-client-types` `0/2 -> 1/2`（固化 `__capsurf_sw_creation_url`）！**
+- `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_container_get_controller` 在 `__capsurf_sw_doc_url` 未命中时补查 `__capsurf_sw_creation_url`（修复 `history.pushState` 后 `.controller` 变 `null`）。
+- `src/cdp/session_hooks.cp`：`_entryUrl` 优先返回 `w.__capsurf_sw_creation_url`。
+- **`service-workers/service-worker/clients-matchall-client-types.https.html`**：`0/2 -> 1/2`（**+1** 子测，window client 类型已全通）！
+- 4/4 核心 SW 回归全绿（`clients-matchall-order` **4/7**、`fetch-request-css-cross-origin` **4/4**、`fetch-request-xhr-sync` **1/1**、`registration-schedule-job` **3/3**）。
+- `test/stats.db`：`wpt-tier1` **`1,782 / 1,936 (92.05%)`** | 子测试 **`8,534 / 9,109` (+1, 93.69%)** | `service-workers` **128/193 (66.32%, 516/724 = 71.27%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3139 (2026-12-28) — 🏆 **SW `fetch-request-css-cross-origin.https.html` `4/4 PASS`！`service-workers` 破 `66%` (`128/193`)！**
 - `src/js/impl/cssom_rules_impl.cp`：`sheetTryLoadViaServiceWorker` 在 `res.body` 非字符串时回退解码 `res.bodyBase64`（修复 opaque SW CSS 响应未重解析应用的缺陷）。
 - **`service-workers/service-worker/fetch-request-css-cross-origin.https.html`**：`3/4 -> 4/4 PASS`（317ms，累计 `2/4 -> 4/4`）！

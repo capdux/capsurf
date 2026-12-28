@@ -2304,6 +2304,14 @@ fn swIsOwnerWindowDetached(ctx: *JSContext, owner_win: JSValue): bool {
                         if (jsIsException(doc_url_v)) swClearExc(ctx) else JS_FreeValue(ctx, doc_url_v);
                     }
                 }
+                if (jsIsUndefined(win_href_v)) {
+                    const creation_url_v = unsafe { JS_GetPropertyStr(ctx, owner_win, "__capsurf_sw_creation_url") };
+                    if (!jsIsException(creation_url_v) && creation_url_v.tag == JS_TAG_STRING && jsToBool(ctx, creation_url_v)) {
+                        win_href_v = creation_url_v;
+                    } else {
+                        if (jsIsException(creation_url_v)) swClearExc(ctx) else JS_FreeValue(ctx, creation_url_v);
+                    }
+                }
             }
             if (jsIsUndefined(win_href_v)) {
                 win_href_v = swGetActiveBaseHref(ctx, this_val, g);
