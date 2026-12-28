@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3242 (2026-12-28) — **Dedicated Worker 原生注册 Trusted Types！`wpt-tier1` 子测试突破 `8,900` (`8,902 / 9,158`)！**
+- `src/cdp/session_hooks.cp`：`js_capsurf_worker_spawn` 调用 `registerTrustedTypesClasses(w_ctx, JS_GetRuntime(w_ctx), wg)` 并在 `worker_csp_s.len > 0` 时调用 `ttConfigureCspFromHeader(w_ctx, worker_csp_s)`。
+- **`trusted-types/trusted-types-reporting-check-report-DedicatedWorker-create-policy.html`**：`0/5 -> 2/5`（+2）。
+- **`trusted-types/trusted-types-reporting-check-report-DedicatedWorker-sink-mismatch.html`**：`0/3 -> 2/6`（+2）。
+- 烟测全绿：`inside-dedicated-worker.html` (`3/3`)、`claim-worker-fetch.https.html` (`6/6`)。
+- `test/stats.db`：**`wpt-tier1` `1,858 / 1,939 (95.82%)`** | 子测试 **`8,902 / 9,158` (+4, `97.20%`)**！
+
 ### Phase 3241 (2026-12-28) — 🏆 **`static-router-cross-origin-navigation.https.html` `0/1 -> 1/1 PASS`！ES Module Dedicated Worker 打通！**
 - `src/js/impl/wtg/wtg_cache_popup.cp` + `src/js/impl/html_image_iframe_impl.cp`：`wtgCacheOrigin` 改为优先读取 `__capsurf_active_window_stack` 顶层窗口 `location.origin`；`frameCaches` 用 `_withFrameWin` 包裹 `open`/`match`/`has`/`delete`/`keys` 及 `wrappedCache` 全方法，修复跨源 iframe 写入 Cache Storage 时的 origin key 错配。
 - `src/js/impl/window_hit_pointer_impl.cp`：`whpWorkerCtorFn` 支持 `new Worker(url, { type: "module" })` 并持久化 `ws.is_module`，`whpStartNativeWorker` 透传第 12 参数 `is_mod_v` 至 `__capsurf_worker_spawn`。

@@ -6,6 +6,7 @@ import { JsDomContext } from "../js/dom_binding.cp";
 import { registerCryptoClasses } from "../js/impl/crypto_impl.cp";
 import { registerIndexedDBClasses } from "../js/impl/idb_impl.cp";
 import { registerStreamsCoreClasses } from "../js/impl/streams_core_impl.cp";
+import { registerTrustedTypesClasses, ttConfigureCspFromHeader } from "../js/impl/trusted_types_impl.cp";
 import { registerUrlPatternClass } from "../js/native_webapis.cp";
 import { recordResourceTimingForWindowFull } from "../js/impl/performance_impl.cp";
 import { installWebAssemblyFallback, wasmModuleCloneId, wasmModuleFromCloneId } from "../js/impl/window_tail_globals_impl.cp";
@@ -8333,6 +8334,7 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     installWebAssemblyFallback(w_ctx, wg);
     installCacheAndStorage(w_ctx, wg);
     registerUrlPatternClass(w_ctx, wg);
+    registerTrustedTypesClasses(w_ctx, JS_GetRuntime(w_ctx), wg);
     defineMethod(w_ctx, wg, "__capsurf_wasm_mod_encode", js_capsurf_wasm_mod_encode, 1);
     defineMethod(w_ctx, wg, "__capsurf_wasm_mod_decode", js_capsurf_wasm_mod_decode, 1);
     JS_FreeValue(w_ctx, wg);
@@ -8390,6 +8392,9 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     }
 
     const init_fn = getGlobalProp(w_ctx, "__capsurf_worker_init");
+    if (worker_csp_s.len > 0) {
+        ttConfigureCspFromHeader(w_ctx, worker_csp_s);
+    }
     if (JS_IsFunction(w_ctx, init_fn)) {
         let init_args: [13]JSValue = [
             jsInt(wid),

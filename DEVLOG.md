@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3242 (2026-12-28) — **Dedicated Worker 注册 Trusted Types！`wpt-tier1` 子测试破 `8,900`**
+- `session_hooks.cp`：`js_capsurf_worker_spawn` 注册 `registerTrustedTypesClasses` 并应用 `ttConfigureCspFromHeader`（`DedicatedWorker-create-policy` `0/5 -> 2/5`、`DedicatedWorker-sink-mismatch` `0/3 -> 2/6`）。
+- **`wpt-tier1` `1,858 / 1,939 (95.82%)`** | 子测试 **`8,902 / 9,158 (97.20%)`**。
+
 ### Phase 3241 (2026-12-28) — **🏆 `static-router-cross-origin-navigation` `1/1 PASS`！ES Module Dedicated Worker 打通**
 - `wtg_cache_popup.cp` + `html_image_iframe_impl.cp`：`wtgCacheOrigin` 读取 `__capsurf_active_window_stack` 顶层窗口 origin，`frameCaches` 用 `_withFrameWin` 包裹全方法修复跨源 iframe Cache Storage origin key 错配。
 - `window_hit_pointer_impl.cp`：放开 `new Worker(url, { type: "module" })` 并透传 `is_module` 至 `__capsurf_worker_spawn`（`dedicated-worker-service-worker-interception` `0/3 -> 1/3`）。
