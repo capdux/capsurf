@@ -4363,6 +4363,13 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      }\n" ++
     "    }\n" ++
     "    var rawResp = null;\n" ++
+    "    if (isHttp && _workerCsp && !(init && init._redirected) && typeof _checkWorkerConnectCsp === 'function') {\n" ++
+    "      var _cViol = _checkWorkerConnectCsp(absUrl, absUrl);\n" ++
+    "      if (_cViol) {\n" ++
+    "        _emitWorkerCspViolation(_cViol);\n" ++
+    "        return Promise.reject(new TypeError('Failed to fetch: blocked by Content Security Policy'));\n" ++
+    "      }\n" ++
+    "    }\n" ++
     "    if (isHttp && typeof g.__capsurf_http_request === 'function') {\n" ++
     "      if (!reqHeaders['referer']) {\n" ++
     "        var refUrl = (resource && typeof resource === 'object' && resource.referrer && resource.referrer !== 'about:client') ? String(resource.referrer) : (_fetchInitiatorUrl || _scriptUrl || '');\n" ++
@@ -4450,9 +4457,17 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "          return Promise.reject(new TypeError('Failed to fetch: redirect URL contains credentials in cors mode'));\n" ++
     "        }\n" ++
     "        var nextUrl = parsedNext.href;\n" ++
+    "        var _origReqUrl = (init && init._cspOriginalUrl) ? String(init._cspOriginalUrl) : absUrl;\n" ++
+    "        if (_workerCsp && typeof _checkWorkerConnectCsp === 'function') {\n" ++
+    "          var _rViol = _checkWorkerConnectCsp(nextUrl, _origReqUrl);\n" ++
+    "          if (_rViol) {\n" ++
+    "            _emitWorkerCspViolation(_rViol);\n" ++
+    "            return Promise.reject(new TypeError('Failed to fetch: blocked by Content Security Policy'));\n" ++
+    "          }\n" ++
+    "        }\n" ++
     "        var upperMethod = String(method || 'GET').toUpperCase();\n" ++
     "        var nextMethod = (st === 303 || ((st === 301 || st === 302) && upperMethod === 'POST')) ? 'GET' : method;\n" ++
-    "        var nextInit = Object.assign({}, init || {}, { method: nextMethod, mode: reqMode, redirect: redirectMode, _redirected: true, _redirectCount: redirCount + 1 });\n" ++
+    "        var nextInit = Object.assign({}, init || {}, { method: nextMethod, mode: reqMode, redirect: redirectMode, _redirected: true, _redirectCount: redirCount + 1, _cspOriginalUrl: _origReqUrl });\n" ++
     "        if (nextMethod === 'GET' && upperMethod !== 'GET') {\n" ++
     "          delete nextInit.body;\n" ++
     "        }\n" ++
@@ -4845,7 +4860,48 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  g.SharedWorkerGlobalScope = SharedWorkerGlobalScope;\n" ++
     "  g.ServiceWorkerGlobalScope = ServiceWorkerGlobalScope;\n" ++
     "  g.self = g;\n" ++
-    "  g.__capsurf_worker_init = function(wid, url, wname, ua, creatorOrigin, timeOrigin, bcPartKey, isShared, isServiceWorker, swScope, scriptSrc, isModule) {\n" ++
+    "  var _workerCsp = '';\n" ++
+    "  function _checkWorkerConnectCsp(targetUrl, blockedUri) {\n" ++
+    "    if (!_workerCsp) return null;\n" ++
+    "    var targetOrigin = '';\n" ++
+    "    try { targetOrigin = new URL(targetUrl, g.location.href).origin; } catch (e) {}\n" ++
+    "    var dirs = _workerCsp.split(/[;,]/);\n" ++
+    "    var want = ['connect-src', 'default-src'];\n" ++
+    "    var matched = null, matchedName = '';\n" ++
+    "    for (var wi = 0; wi < want.length; wi++) {\n" ++
+    "      for (var di = 0; di < dirs.length; di++) {\n" ++
+    "        var part = dirs[di].trim();\n" ++
+    "        if (!part) continue;\n" ++
+    "        var sp = part.search(/\\s/);\n" ++
+    "        var dname = (sp === -1 ? part : part.slice(0, sp)).toLowerCase();\n" ++
+    "        if (dname === want[wi]) { matched = sp === -1 ? '' : part.slice(sp + 1).trim(); matchedName = dname; break; }\n" ++
+    "      }\n" ++
+    "      if (matched !== null) break;\n" ++
+    "    }\n" ++
+    "    if (matched === null) return null;\n" ++
+    "    var tokens = matched ? matched.split(/\\s+/) : [];\n" ++
+    "    var allowed = false;\n" ++
+    "    for (var ti = 0; ti < tokens.length; ti++) {\n" ++
+    "      var tok = tokens[ti];\n" ++
+    "      var ltok = tok.toLowerCase();\n" ++
+    "      if (ltok === \"'none'\") { allowed = false; break; }\n" ++
+    "      if (tok === '*' || (ltok === \"'self'\" && targetOrigin && targetOrigin === ((g.location && g.location.origin && g.location.origin !== 'null') ? g.location.origin : _creatorOrigin)) || (targetUrl.indexOf(tok) === 0)) { allowed = true; break; }\n" ++
+    "    }\n" ++
+    "    if (allowed) return null;\n" ++
+    "    return { violatedDirective: matchedName, effectiveDirective: 'connect-src', originalPolicy: _workerCsp, blockedURI: blockedUri || targetUrl };\n" ++
+    "  }\n" ++
+    "  function _emitWorkerCspViolation(viol) {\n" ++
+    "    var spv = new g.Event('securitypolicyviolation');\n" ++
+    "    spv.blockedURI = viol.blockedURI;\n" ++
+    "    spv.violatedDirective = viol.violatedDirective;\n" ++
+    "    spv.effectiveDirective = viol.effectiveDirective;\n" ++
+    "    spv.originalPolicy = viol.originalPolicy;\n" ++
+    "    spv.disposition = 'enforce';\n" ++
+    "    spv.documentURI = g.location.href;\n" ++
+    "    dispatchOnScope('securitypolicyviolation', spv);\n" ++
+    "  }\n" ++
+    "  g.__capsurf_worker_init = function(wid, url, wname, ua, creatorOrigin, timeOrigin, bcPartKey, isShared, isServiceWorker, swScope, scriptSrc, isModule, workerCsp) {\n" ++
+    "    _workerCsp = (typeof workerCsp === 'string' && workerCsp) ? workerCsp : '';\n" ++
     "    _workerId = wid; _scriptUrl = url; _scriptSrc = (typeof scriptSrc === 'string') ? scriptSrc : ''; _creatorOrigin = creatorOrigin || 'null';\n" ++
     "    _bcPartKey = bcPartKey || _creatorOrigin;\n" ++
     "    _isShared = Boolean(isShared);\n" ++
@@ -4893,7 +4949,6 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    g.location = Object.freeze({ href: loc.href, origin: _workerOrigin, protocol: loc.protocol, host: loc.host, hostname: loc.hostname, port: loc.port, pathname: loc.pathname, search: loc.search, hash: loc.hash, toString: function(){ return loc.href; } });\n" ++
     "    g.navigator = Object.freeze({ userAgent: ua || '', language: 'en-US', languages: Object.freeze(['en-US']), platform: 'Linux x86_64', onLine: true, hardwareConcurrency: 1 });\n" ++
     "    if (!_isShared && !_isServiceWorker) {\n" ++
-    "      var _workerCsp = '';\n" ++
     "      try {\n" ++
     "        var _pipeRaw = loc.searchParams ? (loc.searchParams.get('pipe') || '') : '';\n" ++
     "        if (_pipeRaw) {\n" ++
@@ -8151,6 +8206,11 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
         is_module = (is_mod_i != 0);
     }
 
+    let worker_csp_len: usize = 0;
+    const worker_csp_ptr = if (argc >= 13) JS_ToCStringLen2(ctx, &worker_csp_len, unsafe { argv[12] }, 0) else null;
+    defer if (worker_csp_ptr != null) JS_FreeCString(ctx, worker_csp_ptr);
+    const worker_csp_s = if (worker_csp_ptr != null) unsafe { worker_csp_ptr.?[0..worker_csp_len] } else "";
+
     let slot_idx: usize = MAX_WORKER_SLOTS;
     let i: usize = 0;
     while (i < MAX_WORKER_SLOTS) : (i += 1) {
@@ -8291,7 +8351,7 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
 
     const init_fn = getGlobalProp(w_ctx, "__capsurf_worker_init");
     if (JS_IsFunction(w_ctx, init_fn)) {
-        let init_args: [12]JSValue = [
+        let init_args: [13]JSValue = [
             jsInt(wid),
             jsNewString(w_ctx, url_s),
             jsNewString(w_ctx, name_s),
@@ -8304,13 +8364,14 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
             jsNewString(w_ctx, sw_scope_s),
             jsNewString(w_ctx, src_s),
             if (is_module) jsTrue() else jsFalse(),
+            jsNewString(w_ctx, worker_csp_s),
         ];
         const wg2 = JS_GetGlobalObject(w_ctx);
-        const ir = JS_Call(w_ctx, init_fn, wg2, 12, &init_args);
+        const ir = JS_Call(w_ctx, init_fn, wg2, 13, &init_args);
         JS_FreeValue(w_ctx, ir);
         JS_FreeValue(w_ctx, wg2);
         let k: usize = 0;
-        while (k < 12) : (k += 1) JS_FreeValue(w_ctx, init_args[k]);
+        while (k < 13) : (k += 1) JS_FreeValue(w_ctx, init_args[k]);
     }
     JS_FreeValue(w_ctx, init_fn);
 

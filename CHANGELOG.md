@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3235 (2026-12-28) — 🏆 **`inside-dedicated-worker.html` `1/3 -> 3/3 PASS`！`content-security-policy` 达 `95.92%`！**
+- `src/js/impl/window_hit_pointer_impl.cp`：`whpWorkerFallbackFetch` 读取 worker 响应头 `Content-Security-Policy` 存入 `ws.worker_csp`（纯 `JSON.parse` 无 `JS_Eval`），`whpStartNativeWorker` 透传第 13 参数至 `__capsurf_worker_spawn`。
+- `src/cdp/session_hooks.cp`：`_workerCsp` 提升至 `WORKER_BOOTSTRAP_JS` 顶层作用域，新增 `_checkWorkerConnectCsp` / `_emitWorkerCspViolation`，并在 `g.fetch` 预检及重定向分支强制校验 `connect-src`/`default-src`（重定向违规时 `blockedURI` 报告初始 URL）。
+- **`content-security-policy/securitypolicyviolation/inside-dedicated-worker.html`**：`1/3 -> 3/3 PASS`！
+- 烟测零回归：`claim-worker-fetch` (`6/6`)、`nested-blob-url-workers` (`3/3`)。
+- `test/stats.db`：**`wpt-tier1` `1,856 / 1,939 (95.72%)`** | 子测试 **`8,893 / 9,150` (+2, `97.19%`)** | **`content-security-policy` `235 / 245 (95.92%)`**！
+
 ### Phase 3233–3234 (2026-12-28) — 🏆 **7 连全绿历史级大满贯！`wpt-tier1` 飙升至 `1,855 / 1,939 (95.67%)`！**
 - `src/cdp/session_hooks.cp`：`WORKER_BOOTSTRAP_JS` 新增 `_workerBlobRegistry`、`URL.createObjectURL` / `URL.revokeObjectURL`，并支持嵌套 `new Worker(blobUrl)` 直接解码本地/宿主 blob 源码，一举双杀 **`claim-worker-fetch.https.html` `3/6 -> 6/6 PASS`** 与 **`nested-blob-url-workers.https.html` `0/3 -> 3/3 PASS`**！
 - `src/js/impl/performance_impl.cp`：`redirect=https://` 同步设置 `secure_connection_start = start_ms`，拿下 **`resource_connection_reuse_mixed_content_redirect.html` `7/8 -> 8/8 PASS`**（**`resource-timing` 突破 `96.1%`，子测试 `252/254 = 99.21%`！**）。

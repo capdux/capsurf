@@ -2962,8 +2962,18 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     JS_FreeValue(ctx, now_fn);
     JS_FreeValue(ctx, date_ctor);
 
-    const sargs: [9]JSValue = [ id_v, href_v, wname_v, src_val, ua_v, orig_v, now_v, bc_part_key_v, is_shared_v ];
-    let status_v = unsafe { JS_Call(ctx, spawn_fn, global, 9, @ptrCast(&sargs[0])) };
+    const worker_csp_raw = unsafe { JS_GetPropertyStr(ctx, ws, "worker_csp") };
+    const worker_csp_v = if (!jsIsException(worker_csp_raw) && worker_csp_raw.tag == JS_TAG_STRING) worker_csp_raw else blk: {
+        if (jsIsException(worker_csp_raw)) whpClearExc(ctx) else JS_FreeValue(ctx, worker_csp_raw);
+        break :blk jsNewString(ctx, "");
+    };
+    const zero_sw_v = jsInt(0);
+    const empty_scope_v = jsNewString(ctx, "");
+    const zero_mod_v = jsInt(0);
+    const sargs: [13]JSValue = [ id_v, href_v, wname_v, src_val, ua_v, orig_v, now_v, bc_part_key_v, is_shared_v, zero_sw_v, empty_scope_v, zero_mod_v, worker_csp_v ];
+    let status_v = unsafe { JS_Call(ctx, spawn_fn, global, 13, @ptrCast(&sargs[0])) };
+    JS_FreeValue(ctx, empty_scope_v);
+    JS_FreeValue(ctx, worker_csp_v);
 
     let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
@@ -3256,6 +3266,90 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
                     got_src = true;
                 }
             }
+        }
+        // Fetch worker script response headers to propagate HTTP Content-Security-Policy (e.g. connect-src 'self').
+        {
+            const hr_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_http_request") };
+            if (JS_IsFunction(ctx, hr_fn)) {
+                const get_s = jsNewString(ctx, "GET");
+                const empty_b = jsNewString(ctx, "");
+                const empty_ct = jsNewString(ctx, "");
+                const empty_h = jsNewString(ctx, "{}");
+                let hargs: [5]JSValue = [ href_v, get_s, empty_b, empty_ct, empty_h ];
+                const hres = unsafe { JS_Call(ctx, hr_fn, global, 5, @ptrCast(&hargs[0])) };
+                JS_FreeValue(ctx, get_s);
+                JS_FreeValue(ctx, empty_b);
+                JS_FreeValue(ctx, empty_ct);
+                JS_FreeValue(ctx, empty_h);
+                if (!jsIsException(hres) && hres.tag == JS_TAG_STRING) {
+                    const json_obj = unsafe { JS_GetPropertyStr(ctx, global, "JSON") };
+                    if (json_obj.tag == JS_TAG_OBJECT && !jsIsNull(json_obj)) {
+                        const parse_fn = unsafe { JS_GetPropertyStr(ctx, json_obj, "parse") };
+                        if (JS_IsFunction(ctx, parse_fn)) {
+                            let pargs: [1]JSValue = [ hres ];
+                            const meta_v = unsafe { JS_Call(ctx, parse_fn, json_obj, 1, @ptrCast(&pargs[0])) };
+                            if (!jsIsException(meta_v) && meta_v.tag == JS_TAG_OBJECT && !jsIsNull(meta_v)) {
+                                const hdrs_v = unsafe { JS_GetPropertyStr(ctx, meta_v, "headers") };
+                                if (!jsIsException(hdrs_v) && hdrs_v.tag == JS_TAG_OBJECT && !jsIsNull(hdrs_v)) {
+                                    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Object") };
+                                    const keys_fn = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "keys") };
+                                    if (JS_IsFunction(ctx, keys_fn)) {
+                                        let kargs: [1]JSValue = [ hdrs_v ];
+                                        const karr = unsafe { JS_Call(ctx, keys_fn, obj_ctor, 1, @ptrCast(&kargs[0])) };
+                                        if (!jsIsException(karr) && karr.tag == JS_TAG_OBJECT) {
+                                            const lv = unsafe { JS_GetPropertyStr(ctx, karr, "length") };
+                                            let klen: i32 = 0;
+                                            * = JS_ToInt32(ctx, &klen, lv);
+                                            JS_FreeValue(ctx, lv);
+                                            let ki: i32 = 0;
+                                            while (ki < klen) : (ki += 1) {
+                                                const kv = unsafe { JS_GetPropertyUint32(ctx, karr, @intCast(ki)) };
+                                                if (kv.tag == JS_TAG_STRING) {
+                                                    let kslen: usize = 0;
+                                                    const ksptr = JS_ToCStringLen2(ctx, &kslen, kv, 0);
+                                                    if (ksptr != null) {
+                                                        const ks = unsafe { ksptr.?[0..kslen] };
+                                                        const is_csp = std.ascii.eqlIgnoreCase(ks, "content-security-policy");
+                                                        JS_FreeCString(ctx, ksptr);
+                                                        if (is_csp) {
+                                                            const cv = JS_GetProperty(ctx, hdrs_v, JS_ValueToAtom(ctx, kv));
+                                                            if (!jsIsException(cv) && cv.tag == JS_TAG_STRING) {
+                                                                * = unsafe { JS_SetPropertyStr(ctx, ws, "worker_csp", cv) };
+                                                            } else if (jsIsException(cv)) {
+                                                                whpClearExc(ctx);
+                                                            } else {
+                                                                JS_FreeValue(ctx, cv);
+                                                            }
+                                                            JS_FreeValue(ctx, kv);
+                                                            break;
+                                                        }
+                                                    }
+                                                }
+                                                JS_FreeValue(ctx, kv);
+                                            }
+                                            JS_FreeValue(ctx, karr);
+                                        } else if (jsIsException(karr)) {
+                                            whpClearExc(ctx);
+                                        } else {
+                                            JS_FreeValue(ctx, karr);
+                                        }
+                                    }
+                                    JS_FreeValue(ctx, keys_fn);
+                                    JS_FreeValue(ctx, obj_ctor);
+                                }
+                                if (jsIsException(hdrs_v)) whpClearExc(ctx) else JS_FreeValue(ctx, hdrs_v);
+                            }
+                            if (jsIsException(meta_v)) whpClearExc(ctx) else JS_FreeValue(ctx, meta_v);
+                        }
+                        JS_FreeValue(ctx, parse_fn);
+                    }
+                    JS_FreeValue(ctx, json_obj);
+                }
+                if (jsIsException(hres)) whpClearExc(ctx) else JS_FreeValue(ctx, hres);
+            } else if (jsIsException(hr_fn)) {
+                whpClearExc(ctx);
+            }
+            JS_FreeValue(ctx, hr_fn);
         }
         if (!got_src) {
             whpFinishWorker(ctx, wstate, ws);

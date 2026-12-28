@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3235 (2026-12-28) — **🏆 `inside-dedicated-worker` `3/3 PASS`！`CSP` 达 `235/245 (95.92%)`**
+- `window_hit_pointer_impl.cp` + `session_hooks.cp`：透传 worker HTTP `Content-Security-Policy` 并在 worker `g.fetch` 预检及重定向分支强制校验 `connect-src`/`default-src`（`blockedURI` 报告初始 URL）。
+- **`wpt-tier1` `1,856 / 1,939 (95.72%)`** | 子测试 **`8,893 / 9,150 (97.19%)`** | 剩 **83** 文件（含 4 过期路径 = **79** 真实文件）！
+
 ### Phase 3233–3234 (2026-12-28) — **🏆 7 连全绿大满贯！`wpt-tier1` `1,855 / 1,939 (95.67%)`！**
 - `session_hooks.cp`：worker 补 `URL.createObjectURL`/`revokeObjectURL` 与 blob 源码解码（**`claim-worker-fetch` `6/6 PASS`**、**`nested-blob-url-workers` `3/3 PASS`**）。
 - `performance_impl.cp`：`redirect=https://` 置 `secure_connection_start`（**`resource_connection_reuse_mixed_content_redirect` `8/8 PASS`**）。
