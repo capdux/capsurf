@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3292 (2026-12-28) — **🏆 `static-router-request-destination` `2/2 PASS`！`wpt-tier1` 破 `1,880` (`96.96%`)**
+- `session_hooks.cp`：`js_capsurf_worker_spawn` 求值前清理共享 `JSRuntime` 残留异常。
+- **`wpt-tier1` `1,880 / 1,939 (96.96%)`** | 子测试 **`9,009 / 9,156 (98.39%)`** | 剩 **55** 真实文件！
+
 ### Phase 3291 (2026-12-28) — **🎉 `prefetch-generate-directives` `26/26 PASS`！`CSP` `97.14%`（仅余 1 真实文件！）**
 - `src/net/csp.cp`：`CspPolicy.directives` 从 `[8]` 扩至 `[24]`。
 - **`wpt-tier1` `1,879 / 1,939 (96.91%)`** | 子测试 **`9,008 / 9,156 (98.38%)`** | 剩 **56** 真实文件！

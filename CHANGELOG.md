@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3292 (2026-12-28) — **🏆 `service-workers/service-worker/static-router-request-destination.https.html` `1/2 -> 2/2 PASS`！`wpt-tier1` 破 `1,880` (`96.96%`)！**
+- `src/cdp/session_hooks.cp`：`js_capsurf_worker_spawn` 在执行 worker 脚本/模块前清理共享 `JSRuntime` 上残留的旧异常（`JS_FreeValue(w_ctx, JS_GetException(w_ctx))`），根治主上下文 `portFlush` 异常窜入 `w_ctx` 导致 `static-router-sw.js` 提前中止问题。
+- **`service-workers/service-worker/static-router-request-destination.https.html`**：`1/2 -> 2/2 PASS`（自 `0/2` 累计 **+2**！）。
+- 烟测全绿：`static-router-fetch-event.https.html` (`2/2`)、`embed-and-object-are-not-intercepted.https.html` (`8/8`)、`redirected-response.https.html` (`26/26`)。
+- `test/stats.db`：**`wpt-tier1` `1,880 / 1,939 (96.96%)`** | 子测试 **`9,009 / 9,156` (+1, `98.39%`!!)** | 剩 **59** 文件（含 4 过期路径 = **55** 真实文件）！
+
 ### Phase 3291 (2026-12-28) — **🎉 `content-security-policy/resource-hints/prefetch-generate-directives.html` `25/26 -> 26/26 PASS`！`CSP` 达 `238/245 (97.14%)`！**
 - `src/net/csp.cp`：`CspPolicy.directives` 容量从 `[8]` 扩展至 `[24]`（修复超过 8 条指令时 `default-src 'none'` 被截断）。
 - **`content-security-policy/resource-hints/prefetch-generate-directives.html`**：`25/26 -> 26/26 PASS`（自 `0/26` 累计 **+26**！仅余 1 个真实 `CSP` 文件：`policy-inherited-correctly-by-plznavigate.html`）。

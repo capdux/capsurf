@@ -8598,6 +8598,9 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     if (fn_len > 0) @memcpy(fn_buf[0..fn_len], url_s[0..fn_len]);
     fn_buf[fn_len] = 0;
 
+    // Clear any stale exception left on the shared JSRuntime by the main context
+    // before evaluating the worker script so it cannot abort worker initialization.
+    JS_FreeValue(w_ctx, JS_GetException(w_ctx));
     let eval_res = jsUndefined();
     if (is_module) {
         const compiled = JS_Eval(w_ctx, src_z.ptr, src_s.len, &fn_buf, 33);
