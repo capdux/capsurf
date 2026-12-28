@@ -7613,7 +7613,11 @@ fn deliverWorkerPayload(wid: i32, pay_s: []const u8, include_ua: bool, src_cid: 
                     let dargs: [3]JSValue = [jsNewString(w_ctx, pay_s), ua_arg, jsNewString(w_ctx, src_cid)];
                     const wg = JS_GetGlobalObject(w_ctx);
                     const dr = JS_Call(w_ctx, deliv_fn, wg, 3, &dargs);
-                    JS_FreeValue(w_ctx, dr);
+                    if (jsIsException(dr)) {
+                        JS_FreeValue(w_ctx, JS_GetException(w_ctx));
+                    } else {
+                        JS_FreeValue(w_ctx, dr);
+                    }
                     JS_FreeValue(w_ctx, wg);
                     JS_FreeValue(w_ctx, dargs[0]);
                     JS_FreeValue(w_ctx, dargs[1]);

@@ -1905,6 +1905,95 @@ fn swGetOrCreateRealmReg(ctx: *JSContext, g: JSValue, owner_win: JSValue, doc_ge
     return csResolveValue(ctx, jsUndefined());
 }
 
+@c fn qjs_sw_container_get_registrations(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const out_arr = JS_NewArray(ctx);
+    if (this_val.tag == JS_TAG_OBJECT && !jsIsNull(this_val)) {
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const owner_win = swGetOwnerWindow(ctx, this_val, g);
+        defer JS_FreeValue(ctx, owner_win);
+        const store = swGetBackingContainer(ctx, this_val);
+        defer JS_FreeValue(ctx, store);
+        let key_buf: [512]u8 = [0; 512];
+        const storage_key = computeWindowStorageKey(ctx, owner_win, key_buf[0..]);
+        const doc_gen = swGetGenProp(ctx, owner_win, "_swDocLoadGen");
+        const regs = unsafe { JS_GetPropertyStr(ctx, store, "_sw_regs") };
+        if (!jsIsException(regs) && regs.tag == JS_TAG_OBJECT && !jsIsNull(regs)) {
+            defer JS_FreeValue(ctx, regs);
+            const obj_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Object") };
+            defer JS_FreeValue(ctx, obj_ctor);
+            if (!jsIsException(obj_ctor) && obj_ctor.tag == JS_TAG_OBJECT && !jsIsNull(obj_ctor)) {
+                const keys_fn = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "keys") };
+                defer JS_FreeValue(ctx, keys_fn);
+                if (!jsIsException(keys_fn) && JS_IsFunction(ctx, keys_fn)) {
+                    let kargs: [1]JSValue = [regs];
+                    const keys_arr = unsafe { JS_Call(ctx, keys_fn, obj_ctor, 1, @ptrCast(&kargs[0])) };
+                    if (!jsIsException(keys_arr) && keys_arr.tag == JS_TAG_OBJECT && !jsIsNull(keys_arr)) {
+                        defer JS_FreeValue(ctx, keys_arr);
+                        const len_v = unsafe { JS_GetPropertyStr(ctx, keys_arr, "length") };
+                        let arr_len: i32 = 0;
+                        if (!jsIsException(len_v)) {
+                            * = JS_ToInt32(ctx, &arr_len, len_v);
+                            JS_FreeValue(ctx, len_v);
+                        } else {
+                            swClearExc(ctx);
+                        }
+                        let out_idx: u32 = 0;
+                        let idx: u32 = 0;
+                        while (@as(i32, @intCast(idx)) < arr_len) : (idx += 1) {
+                            const k_v = JS_GetPropertyUint32(ctx, keys_arr, idx);
+                            if (jsIsException(k_v)) {
+                                swClearExc(ctx);
+                                continue;
+                            }
+                            let k_len: usize = 0;
+                            const k_ptr = wmToStringSlice(ctx, k_v, &k_len);
+                            if (k_ptr != null) {
+                                const k_s = unsafe { k_ptr.?[0..k_len] };
+                                const matches_sk = k_s.len > storage_key.len &&
+                                    std.mem.startsWith(u8, k_s, storage_key) &&
+                                    k_s[storage_key.len] == '|';
+                                JS_FreeCString(ctx, k_ptr);
+                                if (matches_sk) {
+                                    const atom = JS_ValueToAtom(ctx, k_v);
+                                    const cand = JS_GetProperty(ctx, regs, atom);
+                                    JS_FreeAtom(ctx, atom);
+                                    if (!jsIsException(cand) && cand.tag == JS_TAG_OBJECT && !jsIsNull(cand)) {
+                                        const unreg_v = unsafe { JS_GetPropertyStr(ctx, cand, "_sw_unregistered") };
+                                        const is_unreg = !jsIsException(unreg_v) && jsToBool(ctx, unreg_v);
+                                        if (jsIsException(unreg_v)) swClearExc(ctx) else JS_FreeValue(ctx, unreg_v);
+                                        if (!is_unreg) {
+                                            const realm_reg = swGetOrCreateRealmReg(ctx, g, owner_win, doc_gen, cand);
+                                            * = JS_SetPropertyUint32(ctx, out_arr, out_idx, realm_reg);
+                                            out_idx += 1;
+                                        }
+                                    }
+                                    if (jsIsException(cand)) swClearExc(ctx) else JS_FreeValue(ctx, cand);
+                                }
+                            }
+                            JS_FreeValue(ctx, k_v);
+                        }
+                    } else if (jsIsException(keys_arr)) {
+                        swClearExc(ctx);
+                    } else {
+                        JS_FreeValue(ctx, keys_arr);
+                    }
+                } else if (jsIsException(keys_fn)) {
+                    swClearExc(ctx);
+                }
+            } else if (jsIsException(obj_ctor)) {
+                swClearExc(ctx);
+            }
+        } else {
+            if (jsIsException(regs)) swClearExc(ctx) else JS_FreeValue(ctx, regs);
+        }
+    }
+    const p = csResolveValue(ctx, out_arr);
+    JS_FreeValue(ctx, out_arr);
+    return p;
+}
+
 @c fn qjs_sw_container_get_ready(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) {
@@ -10431,6 +10520,7 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     webidlDefineGetterSetter(ctx, swc_proto, "oncontrollerchange", qjs_sw_container_get_oncontrollerchange, qjs_sw_container_set_oncontrollerchange);
     webidlDefineGetterSetter(ctx, swc_proto, "onmessage", qjs_sw_container_get_onmessage, qjs_sw_container_set_onmessage);
     webidlDefineMethod(ctx, swc_proto, "getRegistration", qjs_sw_container_get_registration, 0);
+    webidlDefineMethod(ctx, swc_proto, "getRegistrations", qjs_sw_container_get_registrations, 0);
     webidlDefineMethod(ctx, swc_proto, "register", qjs_sw_container_register, 1);
     webidlDefineToStringTag(ctx, swc_proto, "ServiceWorkerContainer");
     JS_SetClassProto(ctx, g_sw_container_class_id, JS_DupValue(ctx, swc_proto));

@@ -2346,17 +2346,22 @@ fn whpEncodeForWorker(ctx: *JSContext, global: JSValue, value: JSValue, transfer
     }
     if (seen_ports.items.len > 0) {
         const env = JS_NewObject(ctx);
+        defer JS_FreeValue(ctx, env);
         const ports_arr = JS_NewArray(ctx);
         let pi: usize = 0;
         while (pi < port_ids.items.len) : (pi += 1) {
             * = JS_SetPropertyUint32(ctx, ports_arr, @as(u32, @intCast(pi)), jsInt(@as(i32, @intCast(port_ids.items[pi]))));
         }
+        const d_json = unsafe { JS_JSONStringify(ctx, encoded, jsUndefined(), jsUndefined()) };
+        if (jsIsException(d_json)) {
+            JS_FreeValue(ctx, ports_arr);
+            return d_json;
+        }
         unsafe {
             * = JS_SetPropertyStr(ctx, env, "__t", jsNewString(ctx, "capsurf_env"));
-            * = JS_SetPropertyStr(ctx, env, "d", JS_DupValue(ctx, encoded));
+            * = JS_SetPropertyStr(ctx, env, "d", d_json);
             * = JS_SetPropertyStr(ctx, env, "ports", ports_arr);
         }
-        defer JS_FreeValue(ctx, env);
         return JS_JSONStringify(ctx, env, jsUndefined(), jsUndefined());
     }
 

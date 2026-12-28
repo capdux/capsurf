@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3114 (2026-12-28) — **SW `getRegistrations()` 落地（`0/6 -> 5/6`）与 `capsurf_env.d` 双重编码对齐**
+- 修复 `whpEncodeForWorker` 携带 `MessagePort` 时的 `capsurf_env.d` 序列化协议偏差，并在 `deliverWorkerPayload` 补齐异常清理。
+- 新增 `ServiceWorkerContainer.prototype.getRegistrations()`，避开 `_sw_regs` 中 bare `<storage_key>` 别名重复及 `_sw_unregistered` 残留。
+- `wpt-tier1` 子测试 **`7,894 -> 7,899` (+5)**，`service-workers` 子测试 **`452 -> 457`**，7/7 核心 SW 回归全绿。
+
 ### Phase 3113 (2026-12-28) — **`SW invalid-blobtype.https.html` `1/1 PASS`，`wpt-tier1` `1,766 / 1,936 (91.22%)`**
 - `qjs_fetch_sw_on_resolve` 清除字符串 body 被二次构造注入的默认 `content-type: text/plain;charset=UTF-8`，`service-workers` 跃升至 **`119 / 193 (61.66%)`**。
 

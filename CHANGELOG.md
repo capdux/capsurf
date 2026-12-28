@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3114 (2026-12-28) — **SW `getRegistrations()` 落地（`0/6 -> 5/6`）+ `capsurf_env.d` 二次 JSON 编码修复！`wpt-tier1` 子测试 `+5`（`7,899 / 9,108`）**
+- `src/js/impl/window_hit_pointer_impl.cp`：`whpEncodeForWorker` 对携带转移端口的 `capsurf_env.d` 执行 `JS_JSONStringify` 二次编码，对齐消费端 `JSON.parse` 协议（修复 `postMessage('str', [port])` 的 `SyntaxError`）。
+- `src/cdp/session_hooks.cp`：`deliverWorkerPayload` 在 `JS_Call` 返回异常时显式释放并清除挂起异常。
+- `src/js/impl/web_apis_misc_impl.cp`：新增 `ServiceWorkerContainer.prototype.getRegistrations()`（仅遍历 `<storage_key>|<scope>` 键并过滤 `_sw_unregistered`，避免 bare `<storage_key>` 别名重复计数）。
+- **`service-workers/service-worker/getregistrations.https.html`**：`0/6 -> 5/6`（仅剩第 4 项cleanup时序待查）。
+- 7/7 核心 SW 回归全绿（`getregistration` **6/6**、`invalid-blobtype` **1/1**、`claim-shared-worker-fetch` **1/1**、`referer` **1/1**、`postmessage` **5/5**、`update-not-allowed` **3/3**、`fetch-request-css-base-url` **5/5**）。
+- `test/stats.db`：`wpt-tier1` **`1,766 / 1,936 (91.22%)`** | 子测试 **`7,899 / 9,108` (86.73%)** | `service-workers` **119 / 193 (61.66%, 457/724)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3113 (2026-12-28) — 🏆 **`SW invalid-blobtype.https.html` `0/1 -> 1/1 PASS`！`service-workers` `119 / 193 (61.66%)`！`wpt-tier1` `1,766 / 1,936 (91.22%)`！**
 - `src/js/impl/fetch_core_impl.cp`：`qjs_fetch_sw_on_resolve` 在原始 SW 响应头不含 `content-type` 时移除 `qjs_response_ctor` 对字符串 body 自动补上的 `content-type: text/plain;charset=UTF-8`（保留 body 与其余全部响应头）。
 - **`service-workers/service-worker/invalid-blobtype.https.html`**：`0/1 -> 1/1 PASS`！
