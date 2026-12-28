@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3202 (2026-12-28) — **恢复 `clients-matchall-order` (`1/7 -> 4/7`, +3) 且保持 `clients-matchall-frozen` `1/1 PASS`**
+- `src/js/impl/history_location_impl.cp`：`hlSwitchFocusedWindow` 不再用 `record_sw_focus` 门控 DOM `focus` 事件派发。
+- `src/js/impl/html_image_iframe_impl.cp`：非弹窗 `contentWindow.focus()`（`L7642`）恢复传递 `record_sw_focus = true`，仅弹窗初始化（`L7680`）与 `wtgResetFocusedWindow` 传 `false`。
+- **`service-workers/service-worker/clients-matchall-order.https.html`**：`1/7 -> 4/7`（+3）；**`clients-matchall-frozen.https.html`**：`1/1 PASS`（零回归）。
+- `test/stats.db`：`wpt-tier1` **`1,826 / 1,938 (94.22%)`** | 子测试 **`8,738 / 9,136` (+3, 95.64%)** | `service-workers` **`145 / 193 (75.13%, 593/748 = 79.28%)`**。
+
 ### Phase 3200–3201 (2026-12-28) — 🏆 **历史里程碑！`service-workers` 正式突破 `75.0%` (`145/193 = 75.13%`)！`respond-with-body-accessed-response` `20/20` + `fetch-mixed-content-to-inscope` `1/1`！**
 - `src/cdp/session_hooks.cp`：Worker/SW `g.fetch` 补齐与主线程对齐的 Mixed Content 拦截；`_resp` 重构为 `_makeResp()` 工厂函数并补齐 `clone()`（含独立 `bodyUsed` 与惰性 `ReadableStream`）。
 - `src/js/impl/html_image_iframe_impl.cp`：`javascript:` URL 返回字符串前守卫 `iframeEl._navSeq === seq`；`src/js/impl/trusted_types_impl.cp`：补齐 `defer url_buf.deinit()`。

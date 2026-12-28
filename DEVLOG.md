@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3202 (2026-12-28) — **恢复 `clients-matchall-order` (`1/7 -> 4/7`)，`clients-matchall-frozen` `1/1 PASS`**
+- `history_location_impl.cp` 无条件派发 `focus` 事件；`html_image_iframe_impl.cp:7642` 非弹窗 `contentWindow.focus()` 恢复 `record_sw_focus = true`（弹窗初始化 `L7680` 保持 `false`）。
+- **`wpt-tier1` `1,826 / 1,938 (94.22%)`** | 子测试 **`8,738 / 9,136 (95.64%)`** | **`service-workers` `145/193 (593/748 = 79.28%)`**。
+
 ### Phase 3200–3201 (2026-12-28) — **🏆 SW 突破 `75.0%` (`145/193 = 75.13%`)！`respond-with-body` `20/20` + `mixed-content-inscope` `1/1`**
 - `session_hooks.cp`：Worker/SW `g.fetch` 补齐 Mixed Content 拦截；`_resp` 抽为 `_makeResp()` 并补齐 `clone()`。
 - `html_image_iframe_impl.cp` + `trusted_types_impl.cp`：`evalRes` 增加 `iframeEl._navSeq === seq` 守卫并补 `defer url_buf.deinit()`。

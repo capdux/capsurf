@@ -2586,9 +2586,7 @@ fn hlSwitchFocusedWindow(ctx: *JSContext, global: JSValue, target: JSValue, reco
         }
         hlDispatchWindowFocusEvent(ctx, global, prev, "blur");
     }
-    if (record_sw_focus) {
-        hlDispatchWindowFocusEvent(ctx, global, target, "focus");
-    }
+    hlDispatchWindowFocusEvent(ctx, global, target, "focus");
 }
 
 @c fn qjs_switch_focused_window(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

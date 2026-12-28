@@ -7639,10 +7639,10 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        try { oDoc._activeElement = iframeEl; } catch (_) {}
             \\      }
             \\      if (typeof g.__capsurf_switchFocusedWindow === "function") {
-            \\        g.__capsurf_switchFocusedWindow(contentWindow, false);
+            \\        g.__capsurf_switchFocusedWindow(contentWindow, true);
             \\      } else {
             \\        g.__capsurf_focused_window = contentWindow;
-            \\        g.__capsurf_sw_last_focused_win = null;
+            \\        g.__capsurf_sw_last_focused_win = contentWindow;
             \\      }
             \\      return;
             \\    }
