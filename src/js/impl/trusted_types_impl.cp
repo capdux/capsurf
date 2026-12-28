@@ -714,7 +714,30 @@ fn ttDispatchViolation(
                     const st_slice = unsafe { st_cstr.?[0..st_len] };
                     const loc = ttParseStackLoc(st_slice);
                     if (loc.found) {
-                        const raw_src = if (eval_source_url.len > 0) eval_source_url else loc.file;
+                        let raw_src = if (eval_source_url.len > 0) eval_source_url else loc.file;
+                        let abs_buf: [2048]u8 = [0; 2048];
+                        if (raw_src.len > 0 && raw_src[0] != '<' && std.mem.indexOfScalar(u8, raw_src, ':') == null && doc_uri.tag == JS_TAG_STRING) {
+                            let du_len: usize = 0;
+                            const du_ptr = unsafe { JS_ToCStringLen2(ctx, &du_len, doc_uri, 0) };
+                            if (du_ptr != null) {
+                                const du = unsafe { du_ptr.?[0..du_len] };
+                                if (sch_pos := std.mem.indexOf(u8, du, "://")) {
+                                    let orig_end = du.len;
+                                    if (sl_pos := std.mem.indexOfScalar(u8, du[sch_pos + 3 ..], '/')) {
+                                        orig_end = sch_pos + 3 + sl_pos;
+                                    }
+                                    const need_slash: usize = if (raw_src[0] == '/') 0 else 1;
+                                    const total = orig_end + need_slash + raw_src.len;
+                                    if (total < abs_buf.len) {
+                                        @memcpy(abs_buf[0..orig_end], du[0..orig_end]);
+                                        if (need_slash == 1) abs_buf[orig_end] = '/';
+                                        @memcpy(abs_buf[orig_end + need_slash .. total], raw_src);
+                                        raw_src = abs_buf[0..total];
+                                    }
+                                }
+                                unsafe { JS_FreeCString(ctx, du_ptr); }
+                            }
+                        }
                         const norm_src = ttNormalizeSourceFile(raw_src, &norm_buf);
                         * = unsafe { JS_SetPropertyStr(ctx, init_obj, "sourceFile", jsNewString(ctx, norm_src)) };
                         * = unsafe { JS_SetPropertyStr(ctx, init_obj, "lineNumber", jsInt(loc.line)) };

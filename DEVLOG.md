@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3162 (2026-12-28) — **🏆 `trusted-types-source-file-path` `3/3 PASS` + `ElementInternals-validation` `13/14`**
+- `node_dom_core_impl.cp` 移除外部 `<script src>` 响应体误拦 + `trusted_types_impl.cp` 归一化相对 `sourceFile` 为绝对 URL，收官 `trusted-types-source-file-path.html`（3/3）。
+- `html_element_impl.cp` + `html_forms_core_impl.cp` + `selector_impl.cp` 保持 live `ValidityState`、校验 XHTML `anchor`、优先读 `_capsurf_form_internals`（`ElementInternals-validation` `10/14 -> 13/14`）。
+- `wpt-tier1` **`1,796 / 1,937 (92.72%)`** | 子测试 **`8,616 / 9,133 (94.34%)`**。
+
 ### Phase 3161 (2026-12-28) — **🏆 `throw-on-dynamic-markup-insertion-counter-reactions` `11/11 PASS`（CE `148/161 = 91.93%`）**
 - `html_element_impl.cp` 保持 `_throwOnDynamicMarkupInsertionDepth` 覆盖 `attributeChangedCallback` 并补齐 `disabledFeatures: ['shadow']` 升级校验；`index_doc_ext_impl.cp` + `node_core_impl.cp` 修复无 browsing context 文档误回退全局 `customElements`。
 - `wpt-tier1` **`1,795 / 1,937 (92.67%)`** | 子测试 **`8,610 / 9,133 (94.27%)`**。

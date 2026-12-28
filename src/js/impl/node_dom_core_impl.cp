@@ -1397,30 +1397,9 @@ fn ndcScriptTextSink(ctx: *JSContext, node: JSValue): []const u8 {
         * = ndcEvalCodeInSubframe(ctx, g, doc_dv, doc, code_val);
     } else {
         const alloc = std.heap.c_allocator;
-        const tt_trusted_v = JS_GetPropertyStr(ctx, node, "_capsurf_tt_script_trusted_text");
-        let tt_is_trusted = false;
-        if (!jsIsNull(tt_trusted_v) && !jsIsUndefined(tt_trusted_v)) {
-            if (ts_cur := jsValToAllocSlice(ctx, code_val, alloc)) {
-                defer unsafe { alloc.free(ts_cur); }
-                if (ts_exp := jsValToAllocSlice(ctx, tt_trusted_v, alloc)) {
-                    defer unsafe { alloc.free(ts_exp); }
-                    tt_is_trusted = std.mem.eql(u8, ts_cur, ts_exp);
-                }
-            }
-        }
-        JS_FreeValue(ctx, tt_trusted_v);
-        let tt_checked_code = JS_DupValue(ctx, code_val);
-        let tt_blocked = false;
-        if (!tt_is_trusted) {
-            const req_r = ttRequireScript(ctx, code_val, ndcScriptTextSink(ctx, node));
-            if (jsIsException(req_r)) {
-                clearExc(ctx);
-                tt_blocked = true;
-            } else {
-                JS_FreeValue(ctx, tt_checked_code);
-                tt_checked_code = req_r;
-            }
-        }
+        // External <script src="..."> response bodies are already gated by TrustedScriptURL on src.
+        const tt_checked_code = JS_DupValue(ctx, code_val);
+        const tt_blocked = false;
         defer JS_FreeValue(ctx, tt_checked_code);
         if (!tt_blocked) {
         if (code_str := jsValToAllocSlice(ctx, tt_checked_code, alloc)) {

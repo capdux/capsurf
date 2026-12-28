@@ -2133,20 +2133,24 @@ fn getElementValidityState(ctx: *JSContext, el: JSValue, alloc: std.mem.Allocato
 
     const is_control = std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "select") ||
         std.mem.eql(u8, tag, "textarea") || std.mem.eql(u8, tag, "button") || std.mem.eql(u8, tag, "output");
-    let wv_val = jsGetProp(ctx, el, "willValidate");
-    let val_obj = jsGetProp(ctx, el, "validity");
-    let valid_prop = jsGetProp(ctx, val_obj, "valid");
-    if (!is_control && (wv_val.tag != JS_TAG_BOOL || val_obj.tag != JS_TAG_OBJECT || valid_prop.tag != JS_TAG_BOOL)) {
+    let wv_val = jsUndefined();
+    let val_obj = jsUndefined();
+    let valid_prop = jsUndefined();
+    let has_fi = false;
+    if (!is_control) {
         const fi = jsGetProp(ctx, el, "_capsurf_form_internals");
         if (fi.tag == JS_TAG_OBJECT) {
-            JS_FreeValue(ctx, wv_val);
-            JS_FreeValue(ctx, val_obj);
-            JS_FreeValue(ctx, valid_prop);
             wv_val = jsGetProp(ctx, fi, "willValidate");
             val_obj = jsGetProp(ctx, fi, "validity");
             valid_prop = jsGetProp(ctx, val_obj, "valid");
+            has_fi = true;
         }
         JS_FreeValue(ctx, fi);
+    }
+    if (!has_fi) {
+        wv_val = jsGetProp(ctx, el, "willValidate");
+        val_obj = jsGetProp(ctx, el, "validity");
+        valid_prop = jsGetProp(ctx, val_obj, "valid");
     }
     defer JS_FreeValue(ctx, wv_val);
     defer JS_FreeValue(ctx, val_obj);

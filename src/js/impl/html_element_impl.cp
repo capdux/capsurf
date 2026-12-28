@@ -1310,7 +1310,21 @@ fn internalsDispatchInvalidEvent(ctx: *JSContext, el: JSValue) {
         return webidlThrowTypeError(ctx, "Failed to execute 'setValidity' on 'ElementInternals': The second argument should not be empty if one or more flags in the first argument are true.");
     }
     if (!jsIsUndefined(anchor) && !jsIsNull(anchor)) {
-        if (!isObjectOrFunction(anchor) || getPropIntOrNeg1(ctx, anchor, "nodeType") != 1) {
+        let is_html_el = isObjectOrFunction(anchor) && getPropIntOrNeg1(ctx, anchor, "nodeType") == 1;
+        if (is_html_el) {
+            const ns_v = unsafe { JS_GetPropertyStr(ctx, anchor, "namespaceURI") };
+            defer JS_FreeValue(ctx, ns_v);
+            if (!jsIsUndefined(ns_v) && !jsIsNull(ns_v)) {
+                let nslen: usize = 0;
+                const nsptr = JS_ToCStringLen2(ctx, &nslen, ns_v, 0);
+                if (nsptr != null) {
+                    const nss = unsafe { nsptr.?[0..nslen] };
+                    is_html_el = std.mem.eql(u8, nss, "http://www.w3.org/1999/xhtml");
+                    JS_FreeCString(ctx, nsptr);
+                }
+            }
+        }
+        if (!is_html_el) {
             JS_FreeValue(ctx, msg_val);
             JS_FreeValue(ctx, norm_flags);
             return webidlThrowTypeError(ctx, "Failed to execute 'setValidity' on 'ElementInternals': Failed to read the 'anchor' argument: parameter 3 is not of type 'HTMLElement'.");
@@ -1321,9 +1335,22 @@ fn internalsDispatchInvalidEvent(ctx: *JSContext, el: JSValue) {
             return webidlThrowDOMException(ctx, "Failed to execute 'setValidity' on 'ElementInternals': The anchor element must be a shadow-including inclusive descendant of the target element.", "NotFoundError");
         }
     }
-    JS_FreeValue(ctx, data.validity_flags);
+    if (isObjectOrFunction(data.validity_flags)) {
+        // Update cached ValidityState object in-place so saved `const v = internals.validity` stays live.
+        let ui: usize = 0;
+        while (ui < INTERNAL_VALIDITY_FLAGS.len) : (ui += 1) {
+            const key = INTERNAL_VALIDITY_FLAGS[ui];
+            const nv = unsafe { JS_GetPropertyStr(ctx, norm_flags, @ptrCast(key.ptr)) };
+            unsafe { * = JS_DefinePropertyValueStr(ctx, data.validity_flags, @ptrCast(key.ptr), nv, JS_PROP_C_W_E); }
+        }
+        const nvv = unsafe { JS_GetPropertyStr(ctx, norm_flags, "valid") };
+        unsafe { * = JS_DefinePropertyValueStr(ctx, data.validity_flags, "valid", nvv, JS_PROP_C_W_E); }
+        JS_FreeValue(ctx, norm_flags);
+    } else {
+        JS_FreeValue(ctx, data.validity_flags);
+        data.validity_flags = norm_flags;
+    }
     JS_FreeValue(ctx, data.validation_message);
-    data.validity_flags = norm_flags;
     if (is_valid) {
         JS_FreeValue(ctx, msg_val);
         data.validation_message = jsNewString(ctx, "");
@@ -1459,9 +1486,13 @@ fn internalsDispatchInvalidEvent(ctx: *JSContext, el: JSValue) {
     * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_element_internals_class_id);
     if (ptr == null) return jsException();
-    const data = unsafe { @as(*ElementInternalsData, @ptrCast(ptr.?)) };
+    let data = unsafe { @as(*ElementInternalsData, @ptrCast(ptr.?)) };
     if (!assertFormAssociated(ctx, data, "validity")) return jsException();
-    return internalsBuildNormalizedValidity(ctx, data.validity_flags);
+    if (!isObjectOrFunction(data.validity_flags)) {
+        JS_FreeValue(ctx, data.validity_flags);
+        data.validity_flags = internalsBuildNormalizedValidity(ctx, jsUndefined());
+    }
+    return JS_DupValue(ctx, data.validity_flags);
 }
 
 @c fn qjs_element_internals_get_validation_message(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

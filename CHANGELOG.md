@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3162 (2026-12-28) — 🏆 **`trusted-types-source-file-path.html` `3/3 PASS`！`ElementInternals-validation` `13/14`！`wpt-tier1` `1,796/1,937 (92.72%)`！**
+- `src/js/impl/node_dom_core_impl.cp`：`qjs_ndc_fetch_code_cb` 移除外部 `<script src>` 响应体上多余的 `ttRequireScript` 检查（`src` 属性本身已走 `TrustedScriptURL` 校验）。
+- `src/js/impl/trusted_types_impl.cp`：`ttDispatchViolation` 对无 scheme 相对路径 `sourceFile` 拼接 `doc_uri` origin。
+- **`trusted-types/trusted-types-source-file-path.html`**：`0/3 -> 3/3 PASS`（105ms）！
+- `src/js/impl/html_element_impl.cp`、`src/js/impl/html_forms_core_impl.cp`、`src/js/impl/selector_impl.cp`：`ValidityState` 原地更新保持 live、`anchor` 校验 XHTML 命名空间、`qjs_form_check_validity` 与 `getElementValidityState` 优先读 `_capsurf_form_internals` -> **`ElementInternals-validation.html` `10/14 -> 13/14` (+3 子测，距满贯仅差 1 条！)**。
+- 3/3 兄弟回归全绿（`HTMLElement-generic` **72/72**、`Document-createElement` **36/36**、`throw-on-dynamic-markup-insertion-counter-reactions` **11/11**）。
+- `test/stats.db`：`wpt-tier1` **`1,796 / 1,937 (92.72%)`** | 子测试 **`8,616 / 9,133` (+6, 94.34%)** | `trusted-types` **198/213 (92.96%)** | `custom-elements` **148/161 (91.93%, 4,240/4,308 = 98.42%)**。
+
 ### Phase 3161 (2026-12-28) — 🏆 **`custom-elements/throw-on-dynamic-markup-insertion-counter-reactions.html` `11/11 PASS`！CE `148/161 (91.93%)`！**
 - `src/js/impl/html_element_impl.cp`：`upgradeCustomElementInternal` 调用构造函数前校验 `def.disabledFeatures` 中的 `"shadow"`（已有 `_shadowRoot` 时置 `failed` 并抛 `NotSupportedError`）；保留 `_throwOnDynamicMarkupInsertionDepth` 至初始 `attributeChangedCallback` 执行完毕。
 - `src/js/impl/index_doc_ext_impl.cp` & `src/js/impl/node_core_impl.cp`：无 browsing context 文档（`defaultView == null` 且非 `global.document`）不再错误回退全局 `customElements`。
