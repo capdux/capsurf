@@ -1645,13 +1645,17 @@ fn rrChainThen(ctx: *JSContext, prom: JSValue, on_ok: JSValue): JSValue {
 
 @c fn rr_signal_abort_listener_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val; * = argc; * = argv; * = magic;
-    const base_sig = unsafe { func_data[0] };
+    const ac_or_sig = unsafe { func_data[0] };
     const src_sig = unsafe { func_data[1] };
-    const abort_fn = unsafe { JS_GetPropertyStr(ctx, base_sig, "_abort") };
+    let abort_fn = unsafe { JS_GetPropertyStr(ctx, ac_or_sig, "abort") };
+    if (!JS_IsFunction(ctx, abort_fn)) {
+        JS_FreeValue(ctx, abort_fn);
+        abort_fn = unsafe { JS_GetPropertyStr(ctx, ac_or_sig, "_abort") };
+    }
     if (JS_IsFunction(ctx, abort_fn)) {
         const reason = unsafe { JS_GetPropertyStr(ctx, src_sig, "reason") };
         let args: [1]JSValue = [reason];
-        const r = JS_Call(ctx, abort_fn, base_sig, 1, unsafe { @ptrCast(&args[0]) });
+        const r = JS_Call(ctx, abort_fn, ac_or_sig, 1, unsafe { @ptrCast(&args[0]) });
         JS_FreeValue(ctx, r);
         JS_FreeValue(ctx, reason);
     }
@@ -2370,6 +2374,7 @@ fn rrChainThen(ctx: *JSContext, prom: JSValue, on_ok: JSValue): JSValue {
     }
 
     let base_sig = JS_NewObject(ctx);
+    let base_ac = jsUndefined();
     const ac_ctor = unsafe { JS_GetPropertyStr(ctx, global, "AbortController") };
     if (JS_IsFunction(ctx, ac_ctor)) {
         let empty_args: [0]JSValue = [];
@@ -2377,18 +2382,25 @@ fn rrChainThen(ctx: *JSContext, prom: JSValue, on_ok: JSValue): JSValue {
         if (!jsIsException(ac)) {
             JS_FreeValue(ctx, base_sig);
             base_sig = unsafe { JS_GetPropertyStr(ctx, ac, "signal") };
+            base_ac = ac;
+        } else {
+            JS_FreeValue(ctx, ac);
         }
-        JS_FreeValue(ctx, ac);
     }
     JS_FreeValue(ctx, ac_ctor);
 
     if (!jsIsNull(src_sig)) {
+        const abort_target = if (base_ac.tag == JS_TAG_OBJECT) base_ac else base_sig;
         if (rrIsSignalAborted(ctx, src_sig)) {
-            const abort_fn = unsafe { JS_GetPropertyStr(ctx, base_sig, "_abort") };
+            let abort_fn = unsafe { JS_GetPropertyStr(ctx, abort_target, "abort") };
+            if (!JS_IsFunction(ctx, abort_fn)) {
+                JS_FreeValue(ctx, abort_fn);
+                abort_fn = unsafe { JS_GetPropertyStr(ctx, base_sig, "_abort") };
+            }
             if (JS_IsFunction(ctx, abort_fn)) {
                 const reason = unsafe { JS_GetPropertyStr(ctx, src_sig, "reason") };
                 let aargs: [1]JSValue = [reason];
-                const r = JS_Call(ctx, abort_fn, base_sig, 1, unsafe { @ptrCast(&aargs[0]) });
+                const r = JS_Call(ctx, abort_fn, abort_target, 1, unsafe { @ptrCast(&aargs[0]) });
                 JS_FreeValue(ctx, r);
                 JS_FreeValue(ctx, reason);
             }
@@ -2404,7 +2416,7 @@ fn rrChainThen(ctx: *JSContext, prom: JSValue, on_ok: JSValue): JSValue {
             } else {
                 const add_el = unsafe { JS_GetPropertyStr(ctx, src_sig, "addEventListener") };
                 if (JS_IsFunction(ctx, add_el)) {
-                    let cb_data: [2]JSValue = [base_sig, src_sig];
+                    let cb_data: [2]JSValue = [abort_target, src_sig];
                     const lcb = unsafe { JS_NewCFunctionData2(ctx, rr_signal_abort_listener_cb, "onabort", 0, 0, 2, @ptrCast(&cb_data[0])) };
                     const ev_name = jsNewString(ctx, "abort");
                     let eargs: [2]JSValue = [ev_name, lcb];
@@ -2419,6 +2431,7 @@ fn rrChainThen(ctx: *JSContext, prom: JSValue, on_ok: JSValue): JSValue {
         }
         JS_FreeValue(ctx, src_sig);
     }
+    JS_FreeValue(ctx, base_ac);
 
     // Tee pending stream now that validation succeeded
     if (!jsIsNull(pending_tee)) {
