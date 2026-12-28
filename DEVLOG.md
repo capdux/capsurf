@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3104 (2026-12-28) — **`skip-waiting*` 5/5 满分，`wpt-tier1` `1,761 / 1,936 (90.96%)`（距 `91.0%` 仅差 1 文件！）**
+- `_skip_waiting_pending_wid` 彻底收官 **`skip-waiting.https.html` `1/1 PASS`**（5/5 全绿）；`sheetLoadOpaqueLink` 补齐 302 跟随循环将 **`fetch-request-css-base-url.https.html`** 推至 **`4/5`**。
+
 ### Phase 3101 (2026-12-28) — **`skip-waiting*` 4/5 满贯，`wpt-tier1` `1,760 / 1,936 (90.91%)`**
 - `__capsurf_sw_host_skip_waiting` 先收集受控窗口 `ctrlWins` 再更新 `found.reg.active = nextSw`，收官 `skip-waiting-using-registration.https.html` **`2/2 PASS`** 与 `skip-waiting-installed.https.html` **`1/1 PASS`**，距 `wpt-tier1` **91.0%** 仅差 **2 个文件**。
 

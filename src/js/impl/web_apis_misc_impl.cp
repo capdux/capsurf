@@ -878,10 +878,20 @@ fn swNotifyWorkerUpdateFoundOnce(ctx: *JSContext, reg: JSValue, sw: JSValue) {
     } else if (magic == 1) {
         if (!swStrPropEquals(ctx, sw, "state", "installing")) return jsUndefined();
         if (swWaitForHostInstalled(ctx, reg, sw, store, storage_key_v)) return jsUndefined();
+        const old_waiting = unsafe { JS_GetPropertyStr(ctx, reg, "waiting") };
         unsafe {
             * = JS_SetPropertyStr(ctx, sw, "state", jsNewString(ctx, "installed"));
             * = JS_SetPropertyStr(ctx, reg, "installing", jsNull());
             * = JS_SetPropertyStr(ctx, reg, "waiting", JS_DupValue(ctx, sw));
+        }
+        if (jsIsException(old_waiting)) {
+            swClearExc(ctx);
+        } else {
+            if (old_waiting.tag == JS_TAG_OBJECT && !jsIsNull(old_waiting) && old_waiting.u.uint64 != sw.u.uint64 && !swStrPropEquals(ctx, old_waiting, "state", "redundant")) {
+                unsafe { * = JS_SetPropertyStr(ctx, old_waiting, "state", jsNewString(ctx, "redundant")); }
+                * = cwDispatchEvent(ctx, old_waiting, "statechange", false);
+            }
+            JS_FreeValue(ctx, old_waiting);
         }
         * = cwDispatchEvent(ctx, sw, "statechange", false);
         swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 2);
@@ -895,8 +905,13 @@ fn swNotifyWorkerUpdateFoundOnce(ctx: *JSContext, reg: JSValue, sw: JSValue) {
             skip_pending = jsToBool(ctx, skip_v);
             JS_FreeValue(ctx, skip_v);
         }
-        if (skip_pending) {
-            unsafe { * = JS_SetPropertyStr(ctx, reg, "_skip_waiting_pending", jsBool(false)); }
+        const sw_wid = swGetGenProp(ctx, sw, "_sw_worker_id");
+        const skip_pending_wid = swGetGenProp(ctx, reg, "_skip_waiting_pending_wid");
+        if (skip_pending && (skip_pending_wid <= 0 || skip_pending_wid == sw_wid)) {
+            unsafe {
+                * = JS_SetPropertyStr(ctx, reg, "_skip_waiting_pending", jsBool(false));
+                * = JS_SetPropertyStr(ctx, reg, "_skip_waiting_pending_wid", jsInt(0));
+            }
             if (swTryHostSkipWaiting(ctx, reg, sw)) {
                 if (swGetGenProp(ctx, reg, "_sw_activated_gen") < 0) {
                     const act_gen = swBumpGen(ctx);
@@ -985,7 +1000,13 @@ fn swTryHostSkipWaiting(ctx: *JSContext, reg: JSValue, sw: JSValue): bool {
     defer JS_FreeCString(ctx, ptr);
     const res_s = unsafe { ptr.?[0..len] };
     if (std.mem.eql(u8, res_s, "PENDING")) {
-        unsafe { * = JS_SetPropertyStr(ctx, reg, "_skip_waiting_pending", jsBool(false)); }
+        const pending_wid = swGetGenProp(ctx, reg, "_skip_waiting_pending_wid");
+        if (pending_wid <= 0 || pending_wid == wid) {
+            unsafe {
+                * = JS_SetPropertyStr(ctx, reg, "_skip_waiting_pending", jsBool(false));
+                * = JS_SetPropertyStr(ctx, reg, "_skip_waiting_pending_wid", jsInt(0));
+            }
+        }
         return false;
     }
     return std.mem.eql(u8, res_s, "OK");

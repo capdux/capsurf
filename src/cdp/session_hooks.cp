@@ -6036,9 +6036,11 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        }\n" ++
     "      }\n" ++
     "    }\n" ++
-    "    if (!found || !found.reg || !found.reg.waiting) {\n" ++
+    "    var waitingMatches = Boolean(found && found.reg && found.reg.waiting && (!wid || !found.reg.waiting._sw_worker_id || Number(found.reg.waiting._sw_worker_id) === Number(wid)));\n" ++
+    "    if (!found || !found.reg || !found.reg.waiting || !waitingMatches) {\n" ++
     "      if (found && found.reg && (found.reg.installing || (wid && Number(found.reg._sw_worker_id || 0) === Number(wid)))) {\n" ++
     "        found.reg._skip_waiting_pending = true;\n" ++
+    "        found.reg._skip_waiting_pending_wid = Number(wid) || 0;\n" ++
     "        return 'PENDING';\n" ++
     "      }\n" ++
     "      return 'NO_WAITING';\n" ++

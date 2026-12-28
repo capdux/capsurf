@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3104 (2026-12-28) — 🏆 **`skip-waiting*` 5/5 大满贯（100%）！`service-workers` `114 / 193 (59.07%)`！`wpt-tier1` `1,761 / 1,936 (90.96%)`（距 `91.0%` 仅差 1 文件）！**
+- `src/cdp/session_hooks.cp` / `src/js/impl/web_apis_misc_impl.cp`：将 `_skip_waiting_pending` 绑定到发起者 `_sw_worker_id`（`_skip_waiting_pending_wid`），修复 `url2` 误偷 `url3` pending 标记；`magic == 1` 覆写 `reg.waiting` 前将旧 `waiting` 置为 `"redundant"` 并派发 `statechange`。
+- `src/js/impl/cssom_rules_impl.cp`：新增 `sheetLoadOpaqueLink` 跟随有限次数 `301/302/303/307/308` 重定向，放行跨域无 `crossorigin` 样式表子资源抓取（`fetch-request-css-base-url.https.html` **`3/5 -> 4/5`**）。
+- **`service-workers/service-worker/skip-waiting.https.html`**：`0/1 -> 1/1 PASS`！
+- 4/4 `skip-waiting*` 回归全绿（`skip-waiting-installed` **1/1**、`skip-waiting-using-registration` **2/2**、`skip-waiting-without-using-registration` **2/2**、`skip-waiting-without-client` **2/2**）。
+- `test/stats.db`：`wpt-tier1` **`1,761 / 1,936 (90.96%)`** | 子测试 **`7,889 / 9,108` (86.62%)** | `service-workers` **114 / 193 (59.07%, 447/724)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3101 (2026-12-28) — 🏆 **`skip-waiting*` 4/5 满贯！`wpt-tier1` 达 `1,760 / 1,936 (90.91%)`（距 `91.0%` 仅差 2 文件）！**
 - `src/cdp/session_hooks.cp`：`g.__capsurf_sw_host_skip_waiting` 在修改 `found.reg.active = nextSw` 之前先收集受控窗口 `ctrlWins`（修复 `navSw.controller` 提前返回新 `wid` 导致漏派 `controllerchange`）；`regObj.active` 包装为 `ServiceWorker` 实例并传 `source: regObj.active`；`handleInsertedLink` 对 `opaqueredirect`/`opaque` 样式表放宽 `!res.ok` 截断并固定 `cssRefUrl`。
 - **`service-workers/service-worker/skip-waiting-using-registration.https.html`**：`0/1 -> 2/2 PASS`！
