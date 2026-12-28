@@ -6185,71 +6185,158 @@ fn sheetTriggerCssSubresourceFetches(ctx: *JSContext, g: JSValue, css_text: []co
     }
 }
 
-fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetData, href_s: []const u8): bool {
-    const g = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, g);
-    let sw_wid: i32 = 0;
+fn swReadControllerWidFromObj(ctx: *JSContext, obj: JSValue): i32 {
+    if (obj.tag != JS_TAG_OBJECT || jsIsNull(obj)) return 0;
 
-    // 1. Check current document/window controller first:
-    //    __capsurf_sw_controller_wid -> navigator.serviceWorker.controller._sw_worker_id
-    const cwid_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_controller_wid") };
-    if (!jsIsException(cwid_v) && !jsIsUndefined(cwid_v) && !jsIsNull(cwid_v)) {
-        let cwid_f: f64 = 0.0;
-        if (JS_ToFloat64(ctx, &cwid_f, cwid_v) == 0 && cwid_f > 0.0) {
-            sw_wid = @as(i32, @intFromFloat(cwid_f));
-        }
-    }
+    let sw_wid: i32 = 0;
+    const cwid_v = unsafe { JS_GetPropertyStr(ctx, obj, "__capsurf_sw_controller_wid") };
     if (jsIsException(cwid_v)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
     } else {
+        if (!jsIsUndefined(cwid_v) && !jsIsNull(cwid_v)) {
+            let cwid_f: f64 = 0.0;
+            if (JS_ToFloat64(ctx, &cwid_f, cwid_v) == 0 && cwid_f > 0.0) {
+                sw_wid = @as(i32, @intFromFloat(cwid_f));
+            }
+        }
         JS_FreeValue(ctx, cwid_v);
     }
+    if (sw_wid > 0) return sw_wid;
 
-    if (sw_wid <= 0) {
-        const nav_v = unsafe { JS_GetPropertyStr(ctx, g, "navigator") };
-        if (!jsIsException(nav_v) && nav_v.tag == JS_TAG_OBJECT && !jsIsNull(nav_v)) {
+    const nav_v = unsafe { JS_GetPropertyStr(ctx, obj, "navigator") };
+    if (jsIsException(nav_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else {
+        if (nav_v.tag == JS_TAG_OBJECT && !jsIsNull(nav_v)) {
             const swc_v = unsafe { JS_GetPropertyStr(ctx, nav_v, "serviceWorker") };
-            if (!jsIsException(swc_v) && swc_v.tag == JS_TAG_OBJECT && !jsIsNull(swc_v)) {
-                const ctrl_v = unsafe { JS_GetPropertyStr(ctx, swc_v, "controller") };
-                if (!jsIsException(ctrl_v) && ctrl_v.tag == JS_TAG_OBJECT && !jsIsNull(ctrl_v)) {
-                    const wid_v = unsafe { JS_GetPropertyStr(ctx, ctrl_v, "_sw_worker_id") };
-                    if (!jsIsException(wid_v) && !jsIsUndefined(wid_v) && !jsIsNull(wid_v)) {
-                        let wid_f: f64 = 0.0;
-                        if (JS_ToFloat64(ctx, &wid_f, wid_v) == 0 && wid_f > 0.0) {
-                            sw_wid = @as(i32, @intFromFloat(wid_f));
-                        }
-                    }
-                    if (jsIsException(wid_v)) {
-                        JS_FreeValue(ctx, JS_GetException(ctx));
-                    } else {
-                        JS_FreeValue(ctx, wid_v);
-                    }
-                }
-                if (jsIsException(ctrl_v)) {
-                    JS_FreeValue(ctx, JS_GetException(ctx));
-                } else {
-                    JS_FreeValue(ctx, ctrl_v);
-                }
-            }
             if (jsIsException(swc_v)) {
                 JS_FreeValue(ctx, JS_GetException(ctx));
             } else {
+                if (swc_v.tag == JS_TAG_OBJECT && !jsIsNull(swc_v)) {
+                    const ctrl_v = unsafe { JS_GetPropertyStr(ctx, swc_v, "controller") };
+                    if (jsIsException(ctrl_v)) {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    } else {
+                        if (ctrl_v.tag == JS_TAG_OBJECT && !jsIsNull(ctrl_v)) {
+                            const wid_v = unsafe { JS_GetPropertyStr(ctx, ctrl_v, "_sw_worker_id") };
+                            if (jsIsException(wid_v)) {
+                                JS_FreeValue(ctx, JS_GetException(ctx));
+                            } else {
+                                if (!jsIsUndefined(wid_v) && !jsIsNull(wid_v)) {
+                                    let wid_f: f64 = 0.0;
+                                    if (JS_ToFloat64(ctx, &wid_f, wid_v) == 0 && wid_f > 0.0) {
+                                        sw_wid = @as(i32, @intFromFloat(wid_f));
+                                    }
+                                }
+                                JS_FreeValue(ctx, wid_v);
+                            }
+                        }
+                        JS_FreeValue(ctx, ctrl_v);
+                    }
+                }
                 JS_FreeValue(ctx, swc_v);
             }
         }
-        if (jsIsException(nav_v)) {
+        JS_FreeValue(ctx, nav_v);
+    }
+    return sw_wid;
+}
+
+fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetData, href_s: []const u8): bool {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+
+    // Resolve owning document/window (e.g. iframe stylesheet) so SW lookup matches the document realm.
+    let owner_doc = jsUndefined();
+    let owner_win = jsUndefined();
+    let has_owner_doc = false;
+    let has_owner_win = false;
+    if (data.owner_node.tag == JS_TAG_OBJECT && !jsIsNull(data.owner_node)) {
+        const od_v = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "ownerDocument") };
+        if (jsIsException(od_v)) {
             JS_FreeValue(ctx, JS_GetException(ctx));
         } else {
-            JS_FreeValue(ctx, nav_v);
+            owner_doc = od_v;
+            if (owner_doc.tag == JS_TAG_OBJECT && !jsIsNull(owner_doc)) {
+                has_owner_doc = true;
+                const ow_v = unsafe { JS_GetPropertyStr(ctx, owner_doc, "defaultView") };
+                if (jsIsException(ow_v)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else {
+                    owner_win = ow_v;
+                    if (owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) {
+                        has_owner_win = true;
+                    }
+                }
+            }
         }
     }
+    defer JS_FreeValue(ctx, owner_doc);
+    defer JS_FreeValue(ctx, owner_win);
 
-    // 2. Fallback to URL-scope controller lookup if no active document controller was found.
+    // 1. Check owning window controller first, then fall back to global window:
+    //    __capsurf_sw_controller_wid -> navigator.serviceWorker.controller._sw_worker_id
+    let sw_wid: i32 = 0;
+    if (has_owner_win) {
+        sw_wid = swReadControllerWidFromObj(ctx, owner_win);
+    }
+    if (sw_wid <= 0) {
+        sw_wid = swReadControllerWidFromObj(ctx, g);
+    }
+
+    // 2. Fallback to URL-scope controller lookup using the document URL when available.
     if (sw_wid <= 0) {
         const find_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_find_controller_for_url") };
         defer JS_FreeValue(ctx, find_fn);
         if (JS_IsFunction(ctx, find_fn)) {
-            let fargs: [1]JSValue = [jsNewString(ctx, href_s)];
+            let lookup_url_v = jsUndefined();
+            let has_lookup_url = false;
+            if (has_owner_doc) {
+                const u_v = unsafe { JS_GetPropertyStr(ctx, owner_doc, "URL") };
+                if (jsIsException(u_v)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else {
+                    if (u_v.tag == JS_TAG_STRING) {
+                        if (u_s := jsValToSliceAlloc(ctx, u_v)) {
+                            if (u_s.len > 0) {
+                                lookup_url_v = jsNewString(ctx, u_s);
+                                has_lookup_url = true;
+                            }
+                            freeSliceAlloc(u_s);
+                        }
+                    }
+                    JS_FreeValue(ctx, u_v);
+                }
+            }
+            if (!has_lookup_url && has_owner_win) {
+                const loc_v = unsafe { JS_GetPropertyStr(ctx, owner_win, "location") };
+                if (jsIsException(loc_v)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                } else {
+                    if (loc_v.tag == JS_TAG_OBJECT && !jsIsNull(loc_v)) {
+                        const lh_v = unsafe { JS_GetPropertyStr(ctx, loc_v, "href") };
+                        if (jsIsException(lh_v)) {
+                            JS_FreeValue(ctx, JS_GetException(ctx));
+                        } else {
+                            if (lh_v.tag == JS_TAG_STRING) {
+                                if (lh_s := jsValToSliceAlloc(ctx, lh_v)) {
+                                    if (lh_s.len > 0) {
+                                        lookup_url_v = jsNewString(ctx, lh_s);
+                                        has_lookup_url = true;
+                                    }
+                                    freeSliceAlloc(lh_s);
+                                }
+                            }
+                            JS_FreeValue(ctx, lh_v);
+                        }
+                    }
+                    JS_FreeValue(ctx, loc_v);
+                }
+            }
+            if (!has_lookup_url) {
+                lookup_url_v = jsNewString(ctx, href_s);
+            }
+            let fargs: [1]JSValue = [lookup_url_v];
             const wid_v = unsafe { JS_Call(ctx, find_fn, g, 1, @ptrCast(&fargs[0])) };
             JS_FreeValue(ctx, fargs[0]);
             if (jsIsException(wid_v)) {
@@ -6302,10 +6389,37 @@ fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSS
         JS_FreeValue(ctx, ga_fn);
     }
 
-    let cid_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_client_id") };
-    if (jsIsException(cid_v) || cid_v.tag != JS_TAG_STRING) {
-        if (jsIsException(cid_v)) JS_FreeValue(ctx, JS_GetException(ctx));
-        JS_FreeValue(ctx, cid_v);
+    let cid_v = jsUndefined();
+    let has_cid = false;
+    if (has_owner_win) {
+        const wcid_v = unsafe { JS_GetPropertyStr(ctx, owner_win, "__capsurf_sw_client_id") };
+        if (jsIsException(wcid_v)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            if (wcid_v.tag == JS_TAG_STRING) {
+                if (wcid_s := jsValToSliceAlloc(ctx, wcid_v)) {
+                    if (wcid_s.len > 0) {
+                        cid_v = jsNewString(ctx, wcid_s);
+                        has_cid = true;
+                    }
+                    freeSliceAlloc(wcid_s);
+                }
+            }
+            JS_FreeValue(ctx, wcid_v);
+        }
+    }
+    if (!has_cid) {
+        const gcid_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_client_id") };
+        if (jsIsException(gcid_v)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else if (gcid_v.tag == JS_TAG_STRING) {
+            cid_v = gcid_v;
+            has_cid = true;
+        } else {
+            JS_FreeValue(ctx, gcid_v);
+        }
+    }
+    if (!has_cid) {
         cid_v = jsNewString(ctx, "");
     }
     const mode_json: []const u8 = if (!has_co)

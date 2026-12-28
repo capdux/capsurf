@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3137 (2026-12-28) — 🏆 **SW `registration-schedule-job` `3/3 PASS` + `fetch-request-css-cross-origin` `3/4`！`service-workers` 破 `65%` (`126/193`)！距 `wpt-tier1` `92.0%` 仅差 1 文件！**
+- `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_container_register` 解析并校验 `updateViaCache`/`type`、纳入 `same_active` 复用等价性判定并写入 `reg`/`sw`（含 `qjs_sw_deferred_register_cb` 与 `swGetOrCreateRealmReg`）；透传 `is_module` 给 `__capsurf_worker_spawn`。
+- `src/cdp/session_hooks.cp`：`js_capsurf_worker_spawn` / `__capsurf_worker_init` 透传 `_isModule`；`g.importScripts` 对 module worker 抛 `TypeError`。
+- `src/js/impl/cssom_rules_impl.cp`：新增 `swReadControllerWidFromObj`，`sheetTryLoadViaServiceWorker` 优先从 `ownerDocument.defaultView` 读取 SW controller 并以 `ownerDocument.URL` 回退查控。
+- **`service-workers/service-worker/registration-schedule-job.https.html`**：`1/3 -> 3/3 PASS`（461ms）！
+- **`service-workers/service-worker/fetch-request-css-cross-origin.https.html`**：`2/4 -> 3/4`（272ms，仅剩 1 条 MIME 断言）！
+- 6/6 核心 SW 回归全绿（`fetch-request-css-base-url` **5/5**、`navigation-timing-sizes` **3/3**、`credentials` **1/1**、`postmessage` **5/5**、`getregistrations` **6/6**、`detached-context` **4/4**）。
+- `test/stats.db`：`wpt-tier1` **`1,780 / 1,936 (91.94%)`** | 子测试 **`8,531 / 9,109` (+3, 93.65%)** | `service-workers` **126/193 (65.28%, 513/724 = 70.86%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3136 (2026-12-28) — 🏆 **`cache-storage/credentials.https.html` `1/1 PASS` + `CacheStorageEntry.url` 堆化（TLS 瘦身 `213KB -> 86KB`）！**
 - `src/js/impl/xhr_sse_impl.cp`、`src/js/impl/request_response_impl.cp`、`src/js/impl/fetch_core_impl.cp`：XHR 内部传递 `_allowUrlCredentials: true`，在保持 JS `new Request(urlWithCreds)` / `fetch(urlWithCreds)` 按规范抛 `TypeError` 的同时放行 XHR userinfo URL。
 - `src/cdp/session_hooks.cp`：`CacheStorageEntry.url_buf: [2048]u8` 改为堆分配 `url: []u8`（无限 URL 长度且每线程 TLS 降至 ~86KB）；`src/eval/wpt_native_runner.cp`：`wptMakeHttpMetaJsonRaw` `url_esc_buf` 放宽至 `8192B`。

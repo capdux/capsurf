@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3137 (2026-12-28) — **🏆 `registration-schedule-job` `3/3 PASS` + `css-cross-origin` `3/4`（SW 破 `65%`！）**
+- `web_apis_misc_impl.cp` + `session_hooks.cp` 补齐 `updateViaCache`/`type: 'module'` 注册持久化与等价性判定；`cssom_rules_impl.cp` 优先读 iframe `ownerDocument.defaultView` 的 SW controller。
+- `wpt-tier1` **`1,780 / 1,936 (91.94%)`**（距 **`92.0%`** 仅差 **1** 个文件！），子测试 **`8,531 / 9,109 (93.65%)`**。
+
 ### Phase 3136 (2026-12-28) — **🏆 `cache-storage/credentials.https.html` `1/1 PASS` + TLS 瘦身 (`213KB -> 86KB`)**
 - `xhr_sse_impl.cp` + `request_response_impl.cp` + `fetch_core_impl.cp` 通过内部 `_allowUrlCredentials` 放行 XHR userinfo URL；`session_hooks.cp` 将 `CacheStorageEntry.url` 堆化消除 2048B 截断并大幅缩减每线程 TLS。
 - `wpt-tier1` **`1,779 / 1,936 (91.89%)`**（距 **`92.0%`** 仅差 **2** 个文件！），子测试 **`8,528 / 9,109 (93.62%)`**。

@@ -3253,7 +3253,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.colorSpace = 'srgb';\n" ++
     "  }\n" ++
     "  g.ImageData = ImageData;\n" ++
-    "  var _workerId = 0, _scriptUrl = '', _scriptSrc = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _isServiceWorker = false, _swScope = '', _swState = 'installing', _skipWaitingRequested = false, _swEvalDone = false, _swActivatePromise = null, _sharedPort = null;\n" ++
+    "  var _workerId = 0, _scriptUrl = '', _scriptSrc = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _isServiceWorker = false, _isModule = false, _swScope = '', _swState = 'installing', _skipWaitingRequested = false, _swEvalDone = false, _swActivatePromise = null, _sharedPort = null;\n" ++
     "  var _listeners = new Map(), _handlers = new Map();\n" ++
     "  var _timers = [], _nextTimerId = 1;\n" ++
     "  var _startHr = g.__capsurf_hr_now(), _timeOrigin = Date.now();\n" ++
@@ -3632,6 +3632,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    Promise.resolve().then(function() { g.__capsurf_worker_emit(_workerId, 'worker.closed', '{}'); });\n" ++
     "  };\n" ++
     "  g.importScripts = function() {\n" ++
+    "    if (_isModule) throw new TypeError(\"Module scripts don't support importScripts().\");\n" ++
     "    if (arguments.length === 0) return;\n" ++
     "    var base = (g.location && g.location.href) ? g.location.href : (_scriptUrl || '');\n" ++
     "    for (var i = 0; i < arguments.length; i++) {\n" ++
@@ -4690,11 +4691,12 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  g.SharedWorkerGlobalScope = SharedWorkerGlobalScope;\n" ++
     "  g.ServiceWorkerGlobalScope = ServiceWorkerGlobalScope;\n" ++
     "  g.self = g;\n" ++
-    "  g.__capsurf_worker_init = function(wid, url, wname, ua, creatorOrigin, timeOrigin, bcPartKey, isShared, isServiceWorker, swScope, scriptSrc) {\n" ++
+    "  g.__capsurf_worker_init = function(wid, url, wname, ua, creatorOrigin, timeOrigin, bcPartKey, isShared, isServiceWorker, swScope, scriptSrc, isModule) {\n" ++
     "    _workerId = wid; _scriptUrl = url; _scriptSrc = (typeof scriptSrc === 'string') ? scriptSrc : ''; _creatorOrigin = creatorOrigin || 'null';\n" ++
     "    _bcPartKey = bcPartKey || _creatorOrigin;\n" ++
     "    _isShared = Boolean(isShared);\n" ++
     "    _isServiceWorker = Boolean(isServiceWorker);\n" ++
+    "    _isModule = Boolean(isModule);\n" ++
     "    _swScope = swScope ? String(swScope) : '';\n" ++
     "    var _globalScopeCtor = _isServiceWorker ? ServiceWorkerGlobalScope : (_isShared ? SharedWorkerGlobalScope : DedicatedWorkerGlobalScope);\n" ++
     "    try { _origObjSetProto.call(Object, g, _globalScopeCtor.prototype); } catch (e) {}\n" ++
@@ -7474,6 +7476,13 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     defer if (sw_scope_ptr != null) JS_FreeCString(ctx, sw_scope_ptr);
     const sw_scope_s = if (sw_scope_ptr != null) unsafe { sw_scope_ptr.?[0..sw_scope_len] } else "";
 
+    let is_module: bool = false;
+    if (argc >= 12) {
+        let is_mod_i: i32 = 0;
+        * = JS_ToInt32(ctx, &is_mod_i, unsafe { argv[11] });
+        is_module = (is_mod_i != 0);
+    }
+
     let slot_idx: usize = MAX_WORKER_SLOTS;
     let i: usize = 0;
     while (i < MAX_WORKER_SLOTS) : (i += 1) {
@@ -7607,7 +7616,7 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
 
     const init_fn = getGlobalProp(w_ctx, "__capsurf_worker_init");
     if (JS_IsFunction(w_ctx, init_fn)) {
-        let init_args: [11]JSValue = [
+        let init_args: [12]JSValue = [
             jsInt(wid),
             jsNewString(w_ctx, url_s),
             jsNewString(w_ctx, name_s),
@@ -7619,13 +7628,14 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
             if (is_service_worker) jsTrue() else jsFalse(),
             jsNewString(w_ctx, sw_scope_s),
             jsNewString(w_ctx, src_s),
+            if (is_module) jsTrue() else jsFalse(),
         ];
         const wg2 = JS_GetGlobalObject(w_ctx);
-        const ir = JS_Call(w_ctx, init_fn, wg2, 11, &init_args);
+        const ir = JS_Call(w_ctx, init_fn, wg2, 12, &init_args);
         JS_FreeValue(w_ctx, ir);
         JS_FreeValue(w_ctx, wg2);
         let k: usize = 0;
-        while (k < 11) : (k += 1) JS_FreeValue(w_ctx, init_args[k]);
+        while (k < 12) : (k += 1) JS_FreeValue(w_ctx, init_args[k]);
     }
     JS_FreeValue(w_ctx, init_fn);
 

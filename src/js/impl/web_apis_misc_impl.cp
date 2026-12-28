@@ -1811,9 +1811,9 @@ fn swGetOrCreateRealmReg(ctx: *JSContext, g: JSValue, owner_win: JSValue, doc_ge
     }
     JS_FreeValue(ctx, et_ctor);
 
-    const props = [ "scope", "_sw_worker_id", "_sw_unregistered", "_sw_storage_key", "_sw_reg_key", "_sw_container" ];
+    const props = [ "scope", "updateViaCache", "_sw_type", "_sw_worker_id", "_sw_unregistered", "_sw_storage_key", "_sw_reg_key", "_sw_container" ];
     let pi: usize = 0;
-    while (pi < 6) : (pi += 1) {
+    while (pi < props.len) : (pi += 1) {
         const pname = props[pi];
         const pv = unsafe { JS_GetPropertyStr(ctx, base_reg, pname.ptr) };
         if (!jsIsException(pv) && !jsIsUndefined(pv)) {
@@ -2709,13 +2709,82 @@ fn swFetchServiceWorkerAllowedHeader(ctx: *JSContext, g: JSValue, abs_url_v: JSV
     }
 
     let scope_raw = jsUndefined();
+    let update_via_cache_raw = jsUndefined();
+    let type_raw = jsUndefined();
     if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT && !jsIsNull(unsafe { argv[1] })) {
         scope_raw = unsafe { JS_GetPropertyStr(ctx, argv[1], "scope") };
         if (jsIsException(scope_raw)) {
             swClearExc(ctx);
             scope_raw = jsUndefined();
         }
+        update_via_cache_raw = unsafe { JS_GetPropertyStr(ctx, argv[1], "updateViaCache") };
+        if (jsIsException(update_via_cache_raw)) {
+            JS_FreeValue(ctx, scope_raw);
+            return swRejectCurrentException(ctx);
+        }
+        type_raw = unsafe { JS_GetPropertyStr(ctx, argv[1], "type") };
+        if (jsIsException(type_raw)) {
+            JS_FreeValue(ctx, scope_raw);
+            JS_FreeValue(ctx, update_via_cache_raw);
+            return swRejectCurrentException(ctx);
+        }
     }
+    let update_via_cache_v = jsNewString(ctx, "imports");
+    if (!jsIsUndefined(update_via_cache_raw)) {
+        let uvc_len: usize = 0;
+        const uvc_ptr = JS_ToCStringLen2(ctx, &uvc_len, update_via_cache_raw, 0);
+        if (uvc_ptr == null) {
+            JS_FreeValue(ctx, scope_raw);
+            JS_FreeValue(ctx, update_via_cache_raw);
+            JS_FreeValue(ctx, type_raw);
+            JS_FreeValue(ctx, update_via_cache_v);
+            return swRejectCurrentException(ctx);
+        }
+        const uvc_s = unsafe { uvc_ptr.?[0..uvc_len] };
+        const valid_uvc = std.mem.eql(u8, uvc_s, "imports") || std.mem.eql(u8, uvc_s, "all") || std.mem.eql(u8, uvc_s, "none");
+        if (!valid_uvc) {
+            JS_FreeCString(ctx, uvc_ptr);
+            JS_FreeValue(ctx, scope_raw);
+            JS_FreeValue(ctx, update_via_cache_raw);
+            JS_FreeValue(ctx, type_raw);
+            JS_FreeValue(ctx, update_via_cache_v);
+            return csRejectTypeError(ctx, "Failed to register a ServiceWorker: Failed to read the 'updateViaCache' property from 'RegistrationOptions': The provided value is not a valid enum value of type ServiceWorkerUpdateViaCache.");
+        }
+        JS_FreeValue(ctx, update_via_cache_v);
+        update_via_cache_v = jsNewString(ctx, uvc_s);
+        JS_FreeCString(ctx, uvc_ptr);
+    }
+    JS_FreeValue(ctx, update_via_cache_raw);
+    defer JS_FreeValue(ctx, update_via_cache_v);
+
+    let worker_type_v = jsNewString(ctx, "classic");
+    let is_module = false;
+    if (!jsIsUndefined(type_raw)) {
+        let wt_len: usize = 0;
+        const wt_ptr = JS_ToCStringLen2(ctx, &wt_len, type_raw, 0);
+        if (wt_ptr == null) {
+            JS_FreeValue(ctx, scope_raw);
+            JS_FreeValue(ctx, type_raw);
+            JS_FreeValue(ctx, worker_type_v);
+            return swRejectCurrentException(ctx);
+        }
+        const wt_s = unsafe { wt_ptr.?[0..wt_len] };
+        const is_classic = std.mem.eql(u8, wt_s, "classic");
+        const is_mod = std.mem.eql(u8, wt_s, "module");
+        if (!is_classic && !is_mod) {
+            JS_FreeCString(ctx, wt_ptr);
+            JS_FreeValue(ctx, scope_raw);
+            JS_FreeValue(ctx, type_raw);
+            JS_FreeValue(ctx, worker_type_v);
+            return csRejectTypeError(ctx, "Failed to register a ServiceWorker: Failed to read the 'type' property from 'RegistrationOptions': The provided value is not a valid enum value of type WorkerType.");
+        }
+        is_module = is_mod;
+        JS_FreeValue(ctx, worker_type_v);
+        worker_type_v = jsNewString(ctx, wt_s);
+        JS_FreeCString(ctx, wt_ptr);
+    }
+    JS_FreeValue(ctx, type_raw);
+    defer JS_FreeValue(ctx, worker_type_v);
     let scope_v = jsUndefined();
     if (!jsIsUndefined(scope_raw)) {
         scope_v = swResolveUrlAbs(ctx, g, scope_raw, base_href);
@@ -2906,8 +2975,47 @@ fn swFetchServiceWorkerAllowedHeader(ctx: *JSContext, g: JSValue, abs_url_v: JSV
                     if (!jsIsException(ex_act) && ex_act.tag == JS_TAG_OBJECT && !jsIsNull(ex_act)) {
                         const ex_url = unsafe { JS_GetPropertyStr(ctx, ex_act, "scriptURL") };
                         if (!jsIsException(ex_url)) {
-                            same_active = swStrPropEquals(ctx, ex_act, "state", "activated") && swSameStringVal(ctx, ex_url, abs_url_v);
+                            const url_state_match = swStrPropEquals(ctx, ex_act, "state", "activated") && swSameStringVal(ctx, ex_url, abs_url_v);
                             JS_FreeValue(ctx, ex_url);
+                            if (url_state_match) {
+                                let uvc_match = true;
+                                const ex_uvc = unsafe { JS_GetPropertyStr(ctx, ex_reg, "updateViaCache") };
+                                if (!jsIsException(ex_uvc)) {
+                                    if (ex_uvc.tag == JS_TAG_STRING) {
+                                        uvc_match = swSameStringVal(ctx, ex_uvc, update_via_cache_v);
+                                    } else {
+                                        const def_uvc = jsNewString(ctx, "imports");
+                                        uvc_match = swSameStringVal(ctx, def_uvc, update_via_cache_v);
+                                        JS_FreeValue(ctx, def_uvc);
+                                    }
+                                    JS_FreeValue(ctx, ex_uvc);
+                                } else {
+                                    swClearExc(ctx);
+                                }
+                                let type_match = true;
+                                let ex_type = unsafe { JS_GetPropertyStr(ctx, ex_act, "_sw_type") };
+                                if (jsIsException(ex_type)) {
+                                    swClearExc(ctx);
+                                    ex_type = jsUndefined();
+                                }
+                                if (ex_type.tag != JS_TAG_STRING) {
+                                    JS_FreeValue(ctx, ex_type);
+                                    ex_type = unsafe { JS_GetPropertyStr(ctx, ex_reg, "_sw_type") };
+                                    if (jsIsException(ex_type)) {
+                                        swClearExc(ctx);
+                                        ex_type = jsUndefined();
+                                    }
+                                }
+                                if (ex_type.tag == JS_TAG_STRING) {
+                                    type_match = swSameStringVal(ctx, ex_type, worker_type_v);
+                                } else {
+                                    const def_type = jsNewString(ctx, "classic");
+                                    type_match = swSameStringVal(ctx, def_type, worker_type_v);
+                                    JS_FreeValue(ctx, def_type);
+                                }
+                                JS_FreeValue(ctx, ex_type);
+                                same_active = uvc_match && type_match;
+                            }
                         } else {
                             swClearExc(ctx);
                         }
@@ -2954,7 +3062,7 @@ fn swFetchServiceWorkerAllowedHeader(ctx: *JSContext, g: JSValue, abs_url_v: JSV
             const now_ms: f64 = @floatFromInt(getHostMilliTimestamp());
             const empty_name = jsNewString(ctx, "");
             defer JS_FreeValue(ctx, empty_name);
-            let sargs: [11]JSValue = [
+            let sargs: [12]JSValue = [
                 jsInt(wid),
                 abs_url_v,
                 empty_name,
@@ -2966,8 +3074,9 @@ fn swFetchServiceWorkerAllowedHeader(ctx: *JSContext, g: JSValue, abs_url_v: JSV
                 jsInt(0),
                 jsInt(1),
                 scope_v,
+                jsInt(if (is_module) 1 else 0),
             ];
-            const st_v = unsafe { JS_Call(ctx, spawn_fn, g, 11, @ptrCast(&sargs[0])) };
+            const st_v = unsafe { JS_Call(ctx, spawn_fn, g, 12, @ptrCast(&sargs[0])) };
             if (jsIsException(st_v)) {
                 swClearExc(ctx);
             } else {
@@ -3027,8 +3136,12 @@ fn swFetchServiceWorkerAllowedHeader(ctx: *JSContext, g: JSValue, abs_url_v: JSV
         * = JS_SetPropertyStr(ctx, sw, "scriptURL", JS_DupValue(ctx, abs_url_v));
         * = JS_SetPropertyStr(ctx, sw, "state", jsNewString(ctx, "installing"));
         * = JS_SetPropertyStr(ctx, sw, "_sw_worker_id", jsInt(spawned_wid));
+        * = JS_SetPropertyStr(ctx, sw, "_sw_type", JS_DupValue(ctx, worker_type_v));
+        * = JS_SetPropertyStr(ctx, sw, "_sw_update_via_cache", JS_DupValue(ctx, update_via_cache_v));
         if (!defer_install) {
             * = JS_SetPropertyStr(ctx, reg, "installing", JS_DupValue(ctx, sw));
+            * = JS_SetPropertyStr(ctx, reg, "updateViaCache", JS_DupValue(ctx, update_via_cache_v));
+            * = JS_SetPropertyStr(ctx, reg, "_sw_type", JS_DupValue(ctx, worker_type_v));
             if (spawned_wid != 0 || !reusing) {
                 * = JS_SetPropertyStr(ctx, reg, "_sw_worker_id", jsInt(spawned_wid));
             }
@@ -3208,6 +3321,26 @@ fn swFetchServiceWorkerAllowedHeader(ctx: *JSContext, g: JSValue, abs_url_v: JSV
     const sw_wid = swGetGenProp(ctx, sw, "_sw_worker_id");
     unsafe {
         * = JS_SetPropertyStr(ctx, reg, "installing", JS_DupValue(ctx, sw));
+        const sw_uvc = JS_GetPropertyStr(ctx, sw, "_sw_update_via_cache");
+        if (!jsIsException(sw_uvc)) {
+            if (sw_uvc.tag == JS_TAG_STRING) {
+                * = JS_SetPropertyStr(ctx, reg, "updateViaCache", sw_uvc);
+            } else {
+                JS_FreeValue(ctx, sw_uvc);
+            }
+        } else {
+            swClearExc(ctx);
+        }
+        const sw_tp = JS_GetPropertyStr(ctx, sw, "_sw_type");
+        if (!jsIsException(sw_tp)) {
+            if (sw_tp.tag == JS_TAG_STRING) {
+                * = JS_SetPropertyStr(ctx, reg, "_sw_type", sw_tp);
+            } else {
+                JS_FreeValue(ctx, sw_tp);
+            }
+        } else {
+            swClearExc(ctx);
+        }
         if (sw_wid != 0) {
             * = JS_SetPropertyStr(ctx, reg, "_sw_worker_id", jsInt(sw_wid));
         }
