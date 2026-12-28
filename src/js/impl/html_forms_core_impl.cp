@@ -2532,6 +2532,14 @@ fn performFormSubmission(ctx: *JSContext, form: JSValue, submitter: JSValue) {
 
 fn submitForm(ctx: *JSContext, form: JSValue, submitter: JSValue) {
     if (!fcIsObj(form) || !fcGetPropBool(ctx, form, "isConnected")) return;
+    const no_val = fcHasAttr(ctx, form, "novalidate") || (fcIsObj(submitter) && fcHasAttr(ctx, submitter, "formnovalidate"));
+    if (!no_val) {
+        let dummy_argv: [1]JSValue = [jsUndefined()];
+        const cv_res = qjs_form_check_validity(ctx, form, 0, unsafe { @ptrCast(&dummy_argv[0]) });
+        const cv_ok = webidlToBoolean(ctx, cv_res);
+        JS_FreeValue(ctx, cv_res);
+        if (!cv_ok) return;
+    }
 
     let eff_method: []u8 = "";
     let has_eff_alloc = false;

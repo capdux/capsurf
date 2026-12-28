@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3163 (2026-12-28) — **🏆 `ElementInternals-validation` `14/14 PASS`（CE `149/161 = 92.55%`, `wpt-tier1` `1,797/1,937 = 92.77%`）**
+- `html_forms_core_impl.cp` `submitForm` 在派发 `submit` 前执行约束校验（尊重 `novalidate`/`formnovalidate`），收官 `ElementInternals-validation.html`（累计 `5/14 -> 14/14 PASS`）。
+- `wpt-tier1` 距 **`1,800` PASS** 仅差 **3** 文件！
+
 ### Phase 3162 (2026-12-28) — **🏆 `trusted-types-source-file-path` `3/3 PASS` + `ElementInternals-validation` `13/14`**
 - `node_dom_core_impl.cp` 移除外部 `<script src>` 响应体误拦 + `trusted_types_impl.cp` 归一化相对 `sourceFile` 为绝对 URL，收官 `trusted-types-source-file-path.html`（3/3）。
 - `html_element_impl.cp` + `html_forms_core_impl.cp` + `selector_impl.cp` 保持 live `ValidityState`、校验 XHTML `anchor`、优先读 `_capsurf_form_internals`（`ElementInternals-validation` `10/14 -> 13/14`）。

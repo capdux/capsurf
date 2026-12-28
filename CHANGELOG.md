@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3163 (2026-12-28) — 🏆 **`custom-elements/form-associated/ElementInternals-validation.html` `14/14 PASS`！CE 仅剩 12 文件！`wpt-tier1` 距 `1,800` 仅差 3 文件！**
+- `src/js/impl/html_forms_core_impl.cp`：`submitForm` 在派发 `submit` 事件前执行约束校验（尊重 `novalidate` / `formnovalidate`），无效时触发 `invalid` 并中止提交。
+- **`custom-elements/form-associated/ElementInternals-validation.html`**：`13/14 -> 14/14 PASS`（182ms，累计 **+9 子测！**）！
+- 1/1 CE 兄弟回归全绿（`builtin-coverage` **444/444**）。
+- `test/stats.db`：`wpt-tier1` **`1,797 / 1,937 (92.77%)`** | 子测试 **`8,617 / 9,133` (+1, 94.35%)** | `custom-elements` **149/161 (92.55%, 4,241/4,308 = 98.44%)** | `trusted-types` **198/213 (92.96%)** | `service-workers` **137/193 (70.98%)**。
+
 ### Phase 3162 (2026-12-28) — 🏆 **`trusted-types-source-file-path.html` `3/3 PASS`！`ElementInternals-validation` `13/14`！`wpt-tier1` `1,796/1,937 (92.72%)`！**
 - `src/js/impl/node_dom_core_impl.cp`：`qjs_ndc_fetch_code_cb` 移除外部 `<script src>` 响应体上多余的 `ttRequireScript` 检查（`src` 属性本身已走 `TrustedScriptURL` 校验）。
 - `src/js/impl/trusted_types_impl.cp`：`ttDispatchViolation` 对无 scheme 相对路径 `sourceFile` 拼接 `doc_uri` origin。
