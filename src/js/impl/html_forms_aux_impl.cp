@@ -69,6 +69,10 @@ import {
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
 
+@c {
+    fn JS_CallConstructor2(ctx: *JSContext, func_obj: JSValue, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue;
+}
+
 let g_forms_aux_state_class_id: u32 = 0;
 
 struct FormsAuxState {
@@ -230,11 +234,26 @@ fn faCallGlobal1(ctx: *JSContext, name: [*:0]const u8, arg0: JSValue): JSValue {
 // HTMLFieldSetElement & HTMLLegendElement
 // ============================================================================
 
-@c fn qjs_empty_html_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
+@c fn qjs_empty_html_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    return JS_DupValue(ctx, this_val);
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Illegal constructor");
+    }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const html_el = unsafe { JS_GetPropertyStr(ctx, g, "HTMLElement") };
+    defer JS_FreeValue(ctx, html_el);
+    if (JS_IsFunction(ctx, html_el)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const res = unsafe { JS_CallConstructor2(ctx, html_el, new_target, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(res)) return res;
+        if (!jsIsUndefined(res) && !jsIsNull(res) && faIsObj(res)) {
+            return res;
+        }
+        JS_FreeValue(ctx, res);
+    }
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 fn faRequireLocalBrand(ctx: *JSContext, this_val: JSValue, expected_local: []const u8): bool {

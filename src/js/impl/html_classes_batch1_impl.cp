@@ -80,6 +80,10 @@ import {
     htmlReflectSetUInt,
 } from "./html_reflect_impl.cp";
 
+@c {
+    fn JS_CallConstructor2(ctx: *JSContext, func_obj: JSValue, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue;
+}
+
 pub let g_batch1_realm_state_class_id: u32 = 0;
 pub let g_html_table_element_class_id: u32 = 0;
 pub let g_html_table_section_element_class_id: u32 = 0;
@@ -2026,7 +2030,6 @@ fn walkLabelsRecursive(ctx: *JSContext, node: JSValue, control: JSValue, out: JS
 // ============================================================================
 
 @c fn qjs_html_batch1_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = new_target;
     * = argc;
     * = argv;
     const g = JS_GetGlobalObject(ctx);
@@ -2034,7 +2037,8 @@ fn walkLabelsRecursive(ctx: *JSContext, node: JSValue, control: JSValue, out: JS
     const html_el = unsafe { JS_GetPropertyStr(ctx, g, "HTMLElement") };
     defer JS_FreeValue(ctx, html_el);
     if (JS_IsFunction(ctx, html_el)) {
-        const res = jsCall0(ctx, html_el, jsUndefined());
+        let dummy: [1]JSValue = [jsUndefined()];
+        const res = unsafe { JS_CallConstructor2(ctx, html_el, new_target, 0, @ptrCast(&dummy[0])) };
         if (jsIsException(res)) return res;
         if (!jsIsUndefined(res) && !jsIsNull(res) && JS_ToBool(ctx, res) > 0) {
             return res;

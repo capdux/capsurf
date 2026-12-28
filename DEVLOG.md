@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3120 (2026-12-28) — **`builtin-coverage.html` `440 / 444`（距满分仅 4 项），`custom-elements` 子测破 `96%`**
+- 5 个 HTML 构造器文件统一改用 `JS_CallConstructor2` 委托 `HTMLElement`，精准修复 `9x must be called with new`、`6x` 裸对象构造与 `3x Function()` 返回缺陷，`builtin-coverage.html` 推至 **`440/444`**。
+- `wpt-tier1` 子测试 **`8,418 / 9,108 (92.42%)`**，`custom-elements` 子测试 **`4,137 / 4,307 (96.05%)`**。
+
 ### Phase 3119 (2026-12-28) — **🏆 `valid-custom-element-names.html` `2,371 / 2,371 PASS`（满分收官）**
 - `index_boot_impl.cp` `ibIsValidCustomElementName` 对齐 PR #7991 + `element_core_impl.cp` `qjs_element_attach_shadow` 在 HTML NS 下保留含 `:` 名称，收官 **`valid-custom-element-names.html` `2,371/2,371 PASS`**；`wpt_native_runner.cp` 对齐 `wptNativeCheckJsUrlTt` 与 `HTMLAnchorElement.prototype.click` 的 `"Location href"` 契约。
 - `wpt-tier1` 推进至 **`1,772 / 1,936 (91.53%)`**，子测试 **`8,400 / 9,108 (92.23%)`**。

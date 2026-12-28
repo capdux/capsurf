@@ -87,6 +87,7 @@ import {
     fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
     fn JS_GetPrototype(ctx: *JSContext, val: JSValue): JSValue;
+    fn JS_CallConstructor2(ctx: *JSContext, func_obj: JSValue, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue;
 }
 
 const HTML_NS: []const u8 = "http://www.w3.org/1999/xhtml";
@@ -2818,14 +2819,20 @@ fn fcGetLabelsForControl(ctx: *JSContext, this_val: JSValue): JSValue {
     if (jsIsUndefined(new_target)) {
         return webidlThrowTypeError(ctx, "Illegal constructor");
     }
-    const obj = JS_NewObjectClass(ctx, g_html_form_element_class_id);
-    if (jsIsException(obj)) return obj;
-    const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
-    if (fcIsObj(nt_proto)) {
-        * = JS_SetPrototype(ctx, obj, nt_proto);
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const html_el = unsafe { JS_GetPropertyStr(ctx, g, "HTMLElement") };
+    defer JS_FreeValue(ctx, html_el);
+    if (JS_IsFunction(ctx, html_el)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const res = unsafe { JS_CallConstructor2(ctx, html_el, new_target, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(res)) return res;
+        if (!jsIsUndefined(res) && !jsIsNull(res) && JS_ToBool(ctx, res) > 0) {
+            return res;
+        }
+        JS_FreeValue(ctx, res);
     }
-    JS_FreeValue(ctx, nt_proto);
-    return obj;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 @c fn qjs_form_elements_getter_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {

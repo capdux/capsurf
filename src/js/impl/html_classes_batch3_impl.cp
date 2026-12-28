@@ -84,6 +84,10 @@ import {
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
 import { createEmptyTimeRanges, createMediaError } from "./web_apis_misc_impl.cp";
+
+@c {
+    fn JS_CallConstructor2(ctx: *JSContext, func_obj: JSValue, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue;
+}
 import {
     htmlReflectGetStr,
     htmlReflectSetStr,
@@ -4276,7 +4280,6 @@ fn initTemplateContentJS(ctx: *JSContext, template: JSValue): JSValue {
 // ============================================================================
 
 @c fn qjs_html_batch3_elem_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = new_target;
     * = argc;
     * = argv;
     const g = JS_GetGlobalObject(ctx);
@@ -4284,7 +4287,8 @@ fn initTemplateContentJS(ctx: *JSContext, template: JSValue): JSValue {
     const html_el = unsafe { JS_GetPropertyStr(ctx, g, "HTMLElement") };
     defer JS_FreeValue(ctx, html_el);
     if (JS_IsFunction(ctx, html_el)) {
-        const res = jsCall0(ctx, html_el, jsUndefined());
+        let dummy: [1]JSValue = [jsUndefined()];
+        const res = unsafe { JS_CallConstructor2(ctx, html_el, new_target, 0, @ptrCast(&dummy[0])) };
         if (jsIsException(res)) return res;
         if (!jsIsUndefined(res) && !jsIsNull(res) && JS_ToBool(ctx, res) > 0) {
             return res;
@@ -4297,14 +4301,21 @@ fn initTemplateContentJS(ctx: *JSContext, template: JSValue): JSValue {
 @c fn qjs_html_batch3_noop_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (jsIsUndefined(new_target)) return jsUndefined();
-    const obj = JS_NewObject(ctx);
-    const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
-    if (isObjectOrFunction(proto)) {
-        * = JS_SetPrototype(ctx, obj, proto);
+    if (jsIsUndefined(new_target)) return webidlThrowTypeError(ctx, "Illegal constructor");
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const html_el = unsafe { JS_GetPropertyStr(ctx, g, "HTMLElement") };
+    defer JS_FreeValue(ctx, html_el);
+    if (JS_IsFunction(ctx, html_el)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const res = unsafe { JS_CallConstructor2(ctx, html_el, new_target, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(res)) return res;
+        if (!jsIsUndefined(res) && !jsIsNull(res) && JS_ToBool(ctx, res) > 0) {
+            return res;
+        }
+        JS_FreeValue(ctx, res);
     }
-    JS_FreeValue(ctx, proto);
-    return obj;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 @c fn qjs_html_batch3_illegal_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

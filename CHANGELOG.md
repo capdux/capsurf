@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3120 (2026-12-28) — **CE `builtin-coverage.html` 再收 `+18`（`422 -> 440 / 444`，距满分仅剩 4 项！）**
+- `src/js/impl/html_classes_batch1_impl.cp`、`src/js/impl/html_input_impl.cp`、`src/js/impl/html_classes_batch3_impl.cp`：`qjs_html_batch1_ctor`、`qjs_html_input_ctor`、`qjs_html_batch3_elem_ctor` 改用 `JS_CallConstructor2` 透传 `new_target`（修复 **9x** `must be called with new`）。
+- `src/js/impl/html_classes_batch3_impl.cp`、`src/js/impl/html_forms_core_impl.cp`：`qjs_html_batch3_noop_ctor`、`qjs_html_form_ctor` 改为委托 `HTMLElement`（修复 `embed`/`picture`/`source`/`track`/`form`/`datalist` 等构造器）。
+- `src/js/impl/html_forms_aux_impl.cp`：`qjs_empty_html_ctor` 改为委托 `HTMLElement`（修复 `fieldset`/`label`/`legend` 返回 `Function` 的缺陷）。
+- **`custom-elements/builtin-coverage.html`**：`422/444 -> 440/444`（347ms，**+18** 子测试，仅剩 `optgroup`/`select`/`textarea`/`dialog` 4 项）！
+- 回归全绿：`valid-custom-element-names` **2,371/2,371 PASS**、`reactions/Document` **12/12 PASS**。
+- `test/stats.db`：`wpt-tier1` **`1,772 / 1,936 (91.53%)`** | 子测试 **`8,418 / 9,108` (+18, 92.42%)** | `custom-elements` **142/161 (88.20%, 4,137/4,307 = 96.05%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3119 (2026-12-28) — 🏆 **`valid-custom-element-names.html` `2,371 / 2,371 PASS`（满分收官）！**
 - `src/js/impl/index_boot_impl.cp`：`ibIsValidCustomElementName` 同步至 WHATWG HTML PR #7991 规则（修复 `document.createElement` / HTML 解析器创建 `'a-\x01'` 等合法自定义元素名）。
 - `src/js/impl/element_core_impl.cp`：`qjs_element_attach_shadow` 在 HTML 命名空间下不再按 `:` 截断 `local_lower`（修复 `'a-:'` / `'a:-element'` 的 `attachShadow`）。
