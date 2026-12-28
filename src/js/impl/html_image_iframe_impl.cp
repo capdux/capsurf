@@ -5021,7 +5021,14 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\  var roPolicies = [];
             \\  if (opts && opts.cspRoHeader) roPolicies.push(String(opts.cspRoHeader));
             \\  if (win) {
-            \\    if (opts && opts.cspHeader) win._cspHdr = String(opts.cspHeader);
+            \\    var _feCsp = (win._frameElement && typeof win._frameElement.getAttribute === "function") ? String(win._frameElement.getAttribute("csp") || "").trim() : "";
+            \\    if (!_feCsp && win.frameElement && typeof win.frameElement.getAttribute === "function") _feCsp = String(win.frameElement.getAttribute("csp") || "").trim();
+            \\    if ((opts && opts.cspHeader) || _feCsp) {
+            \\      var _cspJoined = [];
+            \\      if (opts && opts.cspHeader) _cspJoined.push(String(opts.cspHeader));
+            \\      if (_feCsp) _cspJoined.push(_feCsp);
+            \\      win._cspHdr = _cspJoined.join("; ");
+            \\    }
             \\    if (opts && opts.cspRoHeader) win._cspRoHdr = String(opts.cspRoHeader);
             \\  }
             \\  var metaRefresh = null;

@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3178 (2026-12-28) — **CSP `iframe.csp` 导航快照（`change-csp-attribute-and-history-navigation` `0/2 -> 1/2`）**
+- `src/js/impl/html_image_iframe_impl.cp`：在 iframe 脚本/导航初始化时将 `iframe.csp` 属性快照合并写入 `win._cspHdr`。
+- **`content-security-policy/embedded-enforcement/change-csp-attribute-and-history-navigation.html`**：`0/2 -> 1/2`（`network scheme` 子测 **PASS**，`local scheme` 仅差 `history.back()` 恢复旧 `iframe.csp` 快照）。
+- `test/stats.db`：`wpt-tier1` **`1,807 / 1,938 (93.24%)`** | 子测试 **`8,654 / 9,136` (+1, 94.72%)** | `content-security-policy` **227/245 (92.65%, 501/567 = 88.36%)**。
+
 ### Phase 3177 (2026-12-28) — 🏆 **CSP 三连满贯！`inheritance/window.html` `4/4` + `image-document-applies-csp.html` `1/1` + `to-javascript-parent-initiated-parent-csp.html` `7/7`！**
 - `src/js/impl/html_image_iframe_impl.cp`：`__capsurf_apply_iframe_html` 新增光栅图片 `isImageDoc` 合成 HTML 文档分支；`__capsurf_fetchImageLoad` 对 `img-src`/`default-src` `'none'` 执行拦截（支持 `about:blank` 弹窗继承 `opener.__capsurf_doc_csp`）。
 - `src/js/impl/html_innertext_slot_impl.cp`：`qjs_its_html_ev_get` 使用 Safe CP `OwnedBytes` 为跨 realm 内联事件绑定 `owner_win`/`owner_doc` 并压入/弹出 `__capsurf_active_window_stack`。
