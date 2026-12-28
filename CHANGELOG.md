@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3236–3237 (2026-12-28) — **SW Static Router 规则持久化与 `javascript:` URL 窗口作用域隔离加固**
+- `src/cdp/session_hooks.cp`：`InstallEvent.prototype.addRoutes` 持久化 `_swStaticRoutes` 并在 `__capsurf_sw_dispatch_fetch` 增加 `cache`/`network` 路由匹配（烟测 `fetch-event-within-sw` `2/2` 零回归）。
+- `src/js/impl/history_location_impl.cp`：新增 `hlEvalJsUrlInTarget`，`hlScheduleJsUrl` 捕获 `__capsurf_active_window_stack` 顶层窗口并在 `with (w)` 中执行 `javascript:` URL（烟测 `trusted-types-navigation` `?21-25`/`?26-30`/`?31-35` 全部 `5/5` 零回归）。
+- `test/stats.db`：`wpt-tier1` **`1,856 / 1,939 (95.72%)`** | 子测试 **`8,893 / 9,150 (97.19%)`**！
+
 ### Phase 3235 (2026-12-28) — 🏆 **`inside-dedicated-worker.html` `1/3 -> 3/3 PASS`！`content-security-policy` 达 `95.92%`！**
 - `src/js/impl/window_hit_pointer_impl.cp`：`whpWorkerFallbackFetch` 读取 worker 响应头 `Content-Security-Policy` 存入 `ws.worker_csp`（纯 `JSON.parse` 无 `JS_Eval`），`whpStartNativeWorker` 透传第 13 参数至 `__capsurf_worker_spawn`。
 - `src/cdp/session_hooks.cp`：`_workerCsp` 提升至 `WORKER_BOOTSTRAP_JS` 顶层作用域，新增 `_checkWorkerConnectCsp` / `_emitWorkerCspViolation`，并在 `g.fetch` 预检及重定向分支强制校验 `connect-src`/`default-src`（重定向违规时 `blockedURI` 报告初始 URL）。

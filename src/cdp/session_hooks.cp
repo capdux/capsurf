@@ -3225,6 +3225,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  }\n" ++
     "  InstallEvent.prototype = Object.create(ExtendableEvent.prototype);\n" ++
     "  InstallEvent.prototype.constructor = InstallEvent;\n" ++
+    "  var _swStaticRoutes = [];\n" ++
     "  InstallEvent.prototype.addRoutes = function(rules) {\n" ++
     "    if (_isServiceWorker && _swState !== 'installing') {\n" ++
     "      return Promise.reject(new DOMException(\"Failed to execute 'addRoutes' on 'InstallEvent': The event is not in the 'installing' state.\", 'InvalidStateError'));\n" ++
@@ -3238,6 +3239,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (!r || typeof r !== 'object' || typeof r.condition !== 'object' || r.condition === null || r.source === undefined) {\n" ++
     "        return Promise.reject(new TypeError(\"Failed to execute 'addRoutes' on 'InstallEvent': invalid route rule.\"));\n" ++
     "      }\n" ++
+    "      _swStaticRoutes.push(r);\n" ++
     "    }\n" ++
     "    return Promise.resolve();\n" ++
     "  };\n" ++
@@ -6090,6 +6092,42 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      _trusted: true\n" ++
     "    });\n" ++
     "    var _fs = _nowAbs();\n" ++
+    "    if (_swStaticRoutes.length > 0 && req) {\n" ++
+    "      var _matchRouteCond = function(cond) {\n" ++
+    "        if (!cond || typeof cond !== 'object') return false;\n" ++
+    "        if (cond.not) return !_matchRouteCond(cond.not);\n" ++
+    "        if (cond.requestMethod && String(cond.requestMethod).toUpperCase() !== String(req.method || 'GET').toUpperCase()) return false;\n" ++
+    "        if (cond.requestMode && String(cond.requestMode) !== String(req.mode || '')) return false;\n" ++
+    "        if (cond.requestDestination !== undefined && String(cond.requestDestination) !== String(req.destination || '')) return false;\n" ++
+    "        if (cond.urlPattern !== undefined && cond.urlPattern !== null) {\n" ++
+    "          try {\n" ++
+    "            var _up = cond.urlPattern;\n" ++
+    "            if (typeof _up.test === 'function') { if (!_up.test(req.url)) return false; }\n" ++
+    "            else if (typeof g.URLPattern === 'function') { if (!(new g.URLPattern(_up, req.url)).test(req.url)) return false; }\n" ++
+    "          } catch (_eUp) { return false; }\n" ++
+    "        }\n" ++
+    "        return true;\n" ++
+    "      };\n" ++
+    "      for (var _sri = 0; _sri < _swStaticRoutes.length; _sri++) {\n" ++
+    "        var _sr = _swStaticRoutes[_sri];\n" ++
+    "        if (_matchRouteCond(_sr.condition)) {\n" ++
+    "          var _src = _sr.source;\n" ++
+    "          var _isCacheSrc = (_src === 'cache') || (_src && typeof _src === 'object' && typeof _src.cacheName === 'string');\n" ++
+    "          if (_isCacheSrc && g.caches) {\n" ++
+    "            var _cp = (typeof _src === 'object' && _src.cacheName) ? g.caches.open(_src.cacheName).then(function(c) { return c.match(req); }) : g.caches.match(req);\n" ++
+    "            return Promise.resolve(_cp).then(function(cachedResp) {\n" ++
+    "              if (cachedResp) return { responded: true, response: cachedResp, workerStart: _ws, fetchStart: _fs };\n" ++
+    "              if (typeof g.fetch === 'function') return g.fetch(req.url, { method: req.method || 'GET', redirect: req.redirect || 'manual' }).then(function(nr) { return { responded: true, response: nr, workerStart: _ws, fetchStart: _fs }; });\n" ++
+    "              return { responded: false, response: null, workerStart: _ws, fetchStart: _fs };\n" ++
+    "            });\n" ++
+    "          }\n" ++
+    "          if (_src === 'network' && typeof g.fetch === 'function') {\n" ++
+    "            return g.fetch(req.url, { method: req.method || 'GET', redirect: req.redirect || 'manual' }).then(function(nr) { return { responded: true, response: nr, workerStart: _ws, fetchStart: _fs }; });\n" ++
+    "          }\n" ++
+    "          break;\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
     "    dispatchOnScope('fetch', fe);\n" ++
     "    Promise.resolve().then(function() { fe._dispatchDone = true; });\n" ++
     "    if (!fe._respondWithCalled || !fe._responsePromise) {\n" ++

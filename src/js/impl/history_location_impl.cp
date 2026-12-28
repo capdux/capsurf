@@ -762,6 +762,36 @@ pub fn hlScrollToFragment(ctx: *JSContext, global: JSValue, full_url: []const u8
     return false;
 }
 
+fn hlEvalJsUrlInTarget(ctx: *JSContext, global: JSValue, target_win: JSValue, code_val: JSValue) {
+    if (target_win.tag == JS_TAG_OBJECT && !jsIsNull(target_win) && target_win.u.uint64 != global.u.uint64) {
+        const runner_js =
+            "(function(w, code) {\n" ++
+            "  var s = globalThis.__capsurf_active_window_stack;\n" ++
+            "  var pushed = false;\n" ++
+            "  if (Array.isArray(s)) { s.push(w); pushed = true; }\n" ++
+            "  try { with (w) { eval(code); } } finally { if (pushed) s.pop(); }\n" ++
+            "})";
+        const runner_fn = JS_Eval(ctx, runner_js, runner_js.len, "<javascript-url-win>", 0);
+        if (JS_IsFunction(ctx, runner_fn)) {
+            let rargs: [2]JSValue = [target_win, code_val];
+            const ev_res = JS_Call(ctx, runner_fn, target_win, 2, unsafe { @ptrCast(&rargs[0]) });
+            * = hlClearException(ctx, ev_res);
+            if (!jsIsException(ev_res)) JS_FreeValue(ctx, ev_res);
+            JS_FreeValue(ctx, runner_fn);
+            return;
+        }
+        * = hlClearException(ctx, runner_fn);
+        if (!jsIsException(runner_fn)) JS_FreeValue(ctx, runner_fn);
+    }
+    let len: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &len, code_val, 0);
+    if (cstr == null) return;
+    defer JS_FreeCString(ctx, cstr);
+    const ev_res = JS_Eval(ctx, cstr, len, "<javascript-url>", 0);
+    * = hlClearException(ctx, ev_res);
+    if (!jsIsException(ev_res)) JS_FreeValue(ctx, ev_res);
+}
+
 @c fn qjs_hl_async_jsurl_cb(
     ctx: *JSContext,
     this_val: JSValue,
@@ -774,37 +804,48 @@ pub fn hlScrollToFragment(ctx: *JSContext, global: JSValue, full_url: []const u8
     * = argc;
     * = argv;
     * = magic;
-    let len: usize = 0;
-    const cstr = JS_ToCStringLen2(ctx, &len, unsafe { func_data[0] }, 0);
-    if (cstr == null) return jsUndefined();
-    defer JS_FreeCString(ctx, cstr);
-    const ev_res = JS_Eval(ctx, cstr, len, "<javascript-url>", 0);
-    * = hlClearException(ctx, ev_res);
-    if (!jsIsException(ev_res)) JS_FreeValue(ctx, ev_res);
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    hlEvalJsUrlInTarget(ctx, global, unsafe { func_data[1] }, unsafe { func_data[0] });
     return jsUndefined();
 }
 
 fn hlScheduleJsUrl(ctx: *JSContext, global: JSValue, code: []const u8) {
+    let target_win = jsUndefined();
+    const stk = hlGetPropStr(ctx, global, "__capsurf_active_window_stack");
+    if (stk.tag == JS_TAG_OBJECT && !jsIsNull(stk)) {
+        const lv = hlGetPropStr(ctx, stk, "length");
+        let slen: i32 = 0;
+        * = JS_ToInt32(ctx, &slen, lv);
+        JS_FreeValue(ctx, lv);
+        if (slen > 0) {
+            const top_w = unsafe { JS_GetPropertyUint32(ctx, stk, @intCast(slen - 1)) };
+            if (top_w.tag == JS_TAG_OBJECT && !jsIsNull(top_w) && top_w.u.uint64 != global.u.uint64) {
+                target_win = top_w;
+            } else {
+                JS_FreeValue(ctx, top_w);
+            }
+        }
+    }
+    JS_FreeValue(ctx, stk);
+
+    const code_val = jsNewString(ctx, code);
     const st_fn = hlGetPropStr(ctx, global, "setTimeout");
     defer JS_FreeValue(ctx, st_fn);
     if (JS_IsFunction(ctx, st_fn)) {
-        let fdata: [1]JSValue = [jsNewString(ctx, code)];
-        const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_hl_async_jsurl_cb, "jsUrlTask", 0, 0, 1, @ptrCast(&fdata[0])) };
-        JS_FreeValue(ctx, fdata[0]);
+        let fdata: [2]JSValue = [code_val, target_win];
+        const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_hl_async_jsurl_cb, "jsUrlTask", 0, 0, 2, @ptrCast(&fdata[0])) };
+        JS_FreeValue(ctx, code_val);
+        JS_FreeValue(ctx, target_win);
         let st_args: [2]JSValue = [cb, jsInt(0)];
         const res = hlClearException(ctx, JS_Call(ctx, st_fn, global, 2, unsafe { @ptrCast(&st_args[0]) }));
         JS_FreeValue(ctx, res);
         JS_FreeValue(ctx, cb);
         return;
     }
-    const alloc = std.heap.c_allocator;
-    let code_z = OwnedBytes.init(alloc);
-    defer code_z.deinit();
-    code_z.appendSlice(code) catch return;
-    code_z.appendByte(0) catch return;
-    const ev_res = JS_Eval(ctx, code_z.items.ptr, code.len, "<javascript-url>", 0);
-    * = hlClearException(ctx, ev_res);
-    if (!jsIsException(ev_res)) JS_FreeValue(ctx, ev_res);
+    hlEvalJsUrlInTarget(ctx, global, target_win, code_val);
+    JS_FreeValue(ctx, code_val);
+    JS_FreeValue(ctx, target_win);
 }
 
 fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSValue, is_replace: bool): JSValue {

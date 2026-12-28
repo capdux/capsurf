@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3236–3237 (2026-12-28) — **SW Static Router 规则持久化与 `javascript:` URL 窗口作用域隔离**
+- `session_hooks.cp`：`addRoutes` 持久化 `_swStaticRoutes` 并匹配 `cache`/`network` 路由；`history_location_impl.cp`：新增 `hlEvalJsUrlInTarget`。
+- 烟测全绿：`fetch-event-within-sw` `2/2`、`trusted-types-navigation` `?21-25`/`?26-30`/`?31-35` 全 `5/5`。
+- **`wpt-tier1` `1,856 / 1,939 (95.72%)`** | 子测试 **`8,893 / 9,150 (97.19%)`**。
+
 ### Phase 3235 (2026-12-28) — **🏆 `inside-dedicated-worker` `3/3 PASS`！`CSP` 达 `235/245 (95.92%)`**
 - `window_hit_pointer_impl.cp` + `session_hooks.cp`：透传 worker HTTP `Content-Security-Policy` 并在 worker `g.fetch` 预检及重定向分支强制校验 `connect-src`/`default-src`（`blockedURI` 报告初始 URL）。
 - **`wpt-tier1` `1,856 / 1,939 (95.72%)`** | 子测试 **`8,893 / 9,150 (97.19%)`** | 剩 **83** 文件（含 4 过期路径 = **79** 真实文件）！
