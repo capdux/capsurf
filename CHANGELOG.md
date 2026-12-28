@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3205–3206 (2026-12-28) — **`srcdoc-iframe.https.html` 跃升 `2/5 -> 4/5`（+2）+ `FetchEvent.preloadResponse` 接线**
+- `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_container_get_controller` 对 `about:srcdoc` 向上遍历 `parent`（跳过 `_opaqueSandbox`）继承 controller 并保留 `owner_win` 包装。
+- `src/js/impl/html_image_iframe_impl.cp`：`iiApplyLoadedIframeHtml` 的 `embedderBase` 优先读取 `iframeEl.ownerDocument.baseURI`。
+- `src/cdp/session_hooks.cp`：`g.__capsurf_sw_dispatch_fetch` 在 `req.mode === 'navigate'` 且启用 navigationPreload 时发起带 `Service-Worker-Navigation-Preload` 头的预加载 fetch 并传入 `FetchEvent.preloadResponse`。
+- **`service-workers/service-worker/srcdoc-iframe.https.html`**：`2/5 -> 4/5`（`HasController`、`fetchResource`、`getRegistration` 全绿，仅剩 `controller.postMessage`）。
+- `test/stats.db`：`wpt-tier1` **`1,829 / 1,939 (94.33%)`** | 子测试 **`8,748 / 9,138` (+2, 95.73%)** | `service-workers` **`147 / 193 (76.17%, 601/748 = 80.35%)`**。
+
 ### Phase 3204 (2026-12-28) — **修复 `sandbox="allow-scripts" srcdoc` 跨源 `frameElement` `SecurityError`（`srcdoc-iframe` `0/5 -> 2/5` + `broken-chunked-encoding` `2/2 PASS`）**
 - `src/js/impl/html_image_iframe_impl.cp`：`iiExecuteIframeInlineScripts`（`L5098`/`L5150`）读取 `csp`/`mrFrame` 时优先使用 `doc._iframeElement` 并为 `win.frameElement` 访问包裹 `try/catch`，根除 opaque `srcdoc` iframe 同步抛 `SecurityError` 吞掉 `fireLoad` 的问题。
 - **`service-workers/service-worker/srcdoc-iframe.https.html`**：`0/5 -> 2/5`（+2，解除全部卡死）！

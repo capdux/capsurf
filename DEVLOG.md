@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3205–3206 (2026-12-28) — **`srcdoc-iframe` `2/5 -> 4/5` + `FetchEvent.preloadResponse` 接线**
+- `web_apis_misc_impl.cp`：`qjs_sw_container_get_controller` 对 `about:srcdoc` 沿 `parent` 继承 controller；`html_image_iframe_impl.cp`：`embedderBase` 优先 `iframeEl.ownerDocument.baseURI`。
+- `session_hooks.cp`：接线 `FetchEvent.preloadResponse`。
+- **`wpt-tier1` `1,829 / 1,939 (94.33%)`** | 子测试 **`8,748 / 9,138 (95.73%)`** | **`service-workers` `147/193 (601/748 = 80.35%)`**。
+
 ### Phase 3204 (2026-12-28) — **🏆 SW 子测试破 `80.0%`！`srcdoc-iframe` `0/5 -> 2/5` + `broken-chunked-encoding` `2/2 PASS`**
 - `html_image_iframe_impl.cp`：`iiExecuteIframeInlineScripts` 优先 `doc._iframeElement` 并 `try/catch win.frameElement`，消除 `sandbox="allow-scripts" srcdoc` 同步 `SecurityError`。
 - **`wpt-tier1` `1,829 / 1,939 (94.33%)`** | 子测试 **`8,746 / 9,138 (95.71%)`** | **`service-workers` `147/193 (599/748 = 80.08%)`**。

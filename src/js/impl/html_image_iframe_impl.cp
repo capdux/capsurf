@@ -7979,9 +7979,14 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\            }
             \\          }
             \\        }
-            \\        var embedderBase = (typeof document !== "undefined" && document.baseURI)
-            \\          ? document.baseURI
-            \\          : (globalThis.location ? globalThis.location.href : "about:blank");
+            \\        var ownerDoc = (iframeEl && iframeEl.ownerDocument) ? iframeEl.ownerDocument : null;
+            \\        var embedderBase = (ownerDoc && ownerDoc.baseURI && ownerDoc.baseURI !== "about:blank")
+            \\          ? ownerDoc.baseURI
+            \\          : ((ownerDoc && ownerDoc.URL && ownerDoc.URL !== "about:blank")
+            \\            ? ownerDoc.URL
+            \\            : ((typeof document !== "undefined" && document.baseURI)
+            \\              ? document.baseURI
+            \\              : (globalThis.location ? globalThis.location.href : "about:blank")));
             \\        var effectiveBase = opts.isSrcdoc ? embedderBase : resolvedUrl;
             \\        var effectiveDocUrl = opts.isSrcdoc ? "about:srcdoc" : resolvedUrl;
             \\        try { Object.defineProperty(newDoc, "_url", { value: effectiveDocUrl, configurable: true, writable: true }); } catch (_) { newDoc._url = effectiveDocUrl; }

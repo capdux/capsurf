@@ -2370,6 +2370,87 @@ fn swIsOwnerWindowDetached(ctx: *JSContext, owner_win: JSValue): bool {
             if (jsIsUndefined(win_href_v)) {
                 win_href_v = swGetActiveBaseHref(ctx, this_val, g);
             }
+            // For about:srcdoc iframes, walk up parent windows to inherit controller (skipping opaque sandboxes).
+            {
+                let h_len: usize = 0;
+                const h_ptr = wmToStringSlice(ctx, win_href_v, &h_len);
+                let is_srcdoc_url = false;
+                if (h_ptr != null) {
+                    const hs = unsafe { h_ptr.?[0..h_len] };
+                    is_srcdoc_url = std.mem.eql(u8, hs, "about:srcdoc") ||
+                        std.mem.startsWith(u8, hs, "about:srcdoc?") ||
+                        std.mem.startsWith(u8, hs, "about:srcdoc#");
+                    JS_FreeCString(ctx, h_ptr);
+                }
+                if (is_srcdoc_url && owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) {
+                    let cur_w = JS_DupValue(ctx, owner_win);
+                    let depth: i32 = 0;
+                    while (depth < 16) : (depth += 1) {
+                        const osb_v = unsafe { JS_GetPropertyStr(ctx, cur_w, "_opaqueSandbox") };
+                        const is_osb = if (jsIsException(osb_v)) blk: { swClearExc(ctx); break :blk false; } else blk: { const b = jsToBool(ctx, osb_v); JS_FreeValue(ctx, osb_v); break :blk b; };
+                        if (is_osb) {
+                            JS_FreeValue(ctx, cur_w);
+                            JS_FreeValue(ctx, win_href_v);
+                            return jsNull();
+                        }
+                        const par_v = unsafe { JS_GetPropertyStr(ctx, cur_w, "parent") };
+                        if (jsIsException(par_v) || par_v.tag != JS_TAG_OBJECT || jsIsNull(par_v) || par_v.u.uint64 == cur_w.u.uint64) {
+                            if (jsIsException(par_v)) swClearExc(ctx) else JS_FreeValue(ctx, par_v);
+                            break;
+                        }
+                        JS_FreeValue(ctx, cur_w);
+                        cur_w = par_v;
+                        const p_claimed = unsafe { JS_GetPropertyStr(ctx, cur_w, "__capsurf_sw_claimed_controller") };
+                        if (!jsIsException(p_claimed) && p_claimed.tag == JS_TAG_OBJECT && !jsIsNull(p_claimed)) {
+                            if (!swStrPropEquals(ctx, p_claimed, "state", "redundant")) {
+                                const wrapped = swGetOrCreateRealmWorker(ctx, g, owner_win, doc_gen, p_claimed);
+                                JS_FreeValue(ctx, p_claimed);
+                                JS_FreeValue(ctx, cur_w);
+                                JS_FreeValue(ctx, win_href_v);
+                                return wrapped;
+                            }
+                            JS_FreeValue(ctx, p_claimed);
+                        } else {
+                            if (jsIsException(p_claimed)) swClearExc(ctx) else JS_FreeValue(ctx, p_claimed);
+                        }
+                        let cand_v = unsafe { JS_GetPropertyStr(ctx, cur_w, "__capsurf_sw_doc_url") };
+                        if (jsIsException(cand_v) || cand_v.tag != JS_TAG_STRING || !jsToBool(ctx, cand_v)) {
+                            if (jsIsException(cand_v)) swClearExc(ctx) else JS_FreeValue(ctx, cand_v);
+                            cand_v = unsafe { JS_GetPropertyStr(ctx, cur_w, "__capsurf_sw_creation_url") };
+                        }
+                        if (jsIsException(cand_v) || cand_v.tag != JS_TAG_STRING || !jsToBool(ctx, cand_v)) {
+                            if (jsIsException(cand_v)) swClearExc(ctx) else JS_FreeValue(ctx, cand_v);
+                            const p_loc = unsafe { JS_GetPropertyStr(ctx, cur_w, "location") };
+                            if (!jsIsException(p_loc) && p_loc.tag == JS_TAG_OBJECT && !jsIsNull(p_loc)) {
+                                cand_v = unsafe { JS_GetPropertyStr(ctx, p_loc, "href") };
+                            } else {
+                                cand_v = jsUndefined();
+                            }
+                            if (jsIsException(p_loc)) swClearExc(ctx) else JS_FreeValue(ctx, p_loc);
+                        }
+                        if (!jsIsException(cand_v) && cand_v.tag == JS_TAG_STRING) {
+                            let clen: usize = 0;
+                            const cptr = wmToStringSlice(ctx, cand_v, &clen);
+                            if (cptr != null) {
+                                const cs = unsafe { cptr.?[0..clen] };
+                                const still_sd = std.mem.eql(u8, cs, "about:srcdoc") ||
+                                    std.mem.startsWith(u8, cs, "about:srcdoc?") ||
+                                    std.mem.startsWith(u8, cs, "about:srcdoc#");
+                                JS_FreeCString(ctx, cptr);
+                                if (!still_sd && clen > 0) {
+                                    JS_FreeValue(ctx, win_href_v);
+                                    win_href_v = cand_v;
+                                    break;
+                                }
+                            }
+                            JS_FreeValue(ctx, cand_v);
+                        } else {
+                            if (jsIsException(cand_v)) swClearExc(ctx) else JS_FreeValue(ctx, cand_v);
+                        }
+                    }
+                    JS_FreeValue(ctx, cur_w);
+                }
+            }
             defer JS_FreeValue(ctx, win_href_v);
             let wh_len: usize = 0;
             const wh_ptr = wmToStringSlice(ctx, win_href_v, &wh_len);

@@ -5848,11 +5848,35 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (isReloadNav) { try { req.isReloadNavigation = true; } catch (e) {} }\n" ++
     "      if (isHistoryNav) { try { req.isHistoryNavigation = true; } catch (e) {} }\n" ++
     "    }\n" ++
+    "    var _preloadResp = undefined;\n" ++
+    "    if (req && req.mode === 'navigate' && typeof g.__capsurf_sw_np_get_state === 'function' && typeof g.fetch === 'function') {\n" ++
+    "      try {\n" ++
+    "        var _npKey = String((g.registration && g.registration.scope) ? g.registration.scope : (_swScope || (g.location && g.location.href) || ''));\n" ++
+    "        var _npRaw = g.__capsurf_sw_np_get_state(_npKey);\n" ++
+    "        if (_npRaw && typeof _npRaw === 'string') {\n" ++
+    "          var _npSt = JSON.parse(_npRaw);\n" ++
+    "          if (_npSt && _npSt.enabled) {\n" ++
+    "            var _npHdrs = {};\n" ++
+    "            if (req.headers && typeof req.headers.forEach === 'function') {\n" ++
+    "              req.headers.forEach(function(v, k) { _npHdrs[String(k)] = String(v); });\n" ++
+    "            }\n" ++
+    "            _npHdrs['Service-Worker-Navigation-Preload'] = (typeof _npSt.headerValue === 'string') ? _npSt.headerValue : 'true';\n" ++
+    "            _preloadResp = g.fetch(req.url, {\n" ++
+    "              method: req.method || 'GET',\n" ++
+    "              headers: _npHdrs,\n" ++
+    "              credentials: 'include',\n" ++
+    "              redirect: 'manual'\n" ++
+    "            });\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      } catch (_eNpPre) {}\n" ++
+    "    }\n" ++
     "    var fe = new FetchEvent('fetch', {\n" ++
     "      request: req,\n" ++
     "      cancelable: true,\n" ++
     "      clientId: clientId,\n" ++
     "      resultingClientId: resultingClientId,\n" ++
+    "      preloadResponse: _preloadResp,\n" ++
     "      _trusted: true\n" ++
     "    });\n" ++
     "    var _fs = _nowAbs();\n" ++
