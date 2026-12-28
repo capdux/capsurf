@@ -2572,7 +2572,7 @@ fn swUrlHasMatchingOrigin(url_s: []const u8, creator_origin: []const u8): bool {
     }
 
     const reusing = reuse_reg.tag == JS_TAG_OBJECT && !jsIsNull(reuse_reg);
-    if (!reusing && src_v.tag != JS_TAG_STRING) {
+    if (src_v.tag != JS_TAG_STRING) {
         return csRejectTypeError(ctx, "Failed to register a ServiceWorker: A bad HTTP response code (404) was received when fetching the script.");
     }
     const reg = if (reusing) JS_DupValue(ctx, reuse_reg) else JS_NewObjectClass(ctx, g_sw_reg_class_id);
@@ -2594,13 +2594,28 @@ fn swUrlHasMatchingOrigin(url_s: []const u8, creator_origin: []const u8): bool {
     }
     JS_FreeValue(ctx, et_ctor);
 
+    let defer_install = false;
+    if (reusing) {
+        const ex_inst = unsafe { JS_GetPropertyStr(ctx, reg, "installing") };
+        if (jsIsException(ex_inst)) {
+            swClearExc(ctx);
+        } else {
+            if (ex_inst.tag == JS_TAG_OBJECT && !jsIsNull(ex_inst) && swStrPropEquals(ctx, ex_inst, "state", "installing")) {
+                defer_install = true;
+            }
+            JS_FreeValue(ctx, ex_inst);
+        }
+    }
+
     unsafe {
         * = JS_SetPropertyStr(ctx, sw, "scriptURL", JS_DupValue(ctx, abs_url_v));
         * = JS_SetPropertyStr(ctx, sw, "state", jsNewString(ctx, "installing"));
         * = JS_SetPropertyStr(ctx, sw, "_sw_worker_id", jsInt(spawned_wid));
-        * = JS_SetPropertyStr(ctx, reg, "installing", JS_DupValue(ctx, sw));
-        if (spawned_wid != 0 || !reusing) {
-            * = JS_SetPropertyStr(ctx, reg, "_sw_worker_id", jsInt(spawned_wid));
+        if (!defer_install) {
+            * = JS_SetPropertyStr(ctx, reg, "installing", JS_DupValue(ctx, sw));
+            if (spawned_wid != 0 || !reusing) {
+                * = JS_SetPropertyStr(ctx, reg, "_sw_worker_id", jsInt(spawned_wid));
+            }
         }
         if (!reusing) {
             * = JS_SetPropertyStr(ctx, reg, "scope", JS_DupValue(ctx, scope_v));
@@ -2622,6 +2637,46 @@ fn swUrlHasMatchingOrigin(url_s: []const u8, creator_origin: []const u8): bool {
             * = JS_SetPropertyStr(ctx, sw, "_ownerWin", JS_DupValue(ctx, owner_win));
             * = JS_SetPropertyStr(ctx, sw, "_sw_doc_gen", jsInt(reg_doc_gen));
         }
+    }
+
+    if (defer_install) {
+        let rf: [2]JSValue = [jsUndefined(), jsUndefined()];
+        const p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf[0])) };
+        if (jsIsException(p)) {
+            JS_FreeValue(ctx, sw);
+            JS_FreeValue(ctx, reg);
+            return p;
+        }
+        const g_d = JS_GetGlobalObject(ctx);
+        let fd_d: [6]JSValue = [reg, sw, store, storage_key_v, reg_key_v, rf[0]];
+        const cb_d = unsafe { JS_NewCFunctionData2(ctx, qjs_sw_deferred_register_cb, "swDeferredRegister", 0, 0, 6, @ptrCast(&fd_d[0])) };
+        JS_FreeValue(ctx, rf[0]);
+        JS_FreeValue(ctx, rf[1]);
+        if (!jsIsException(cb_d)) {
+            const set_to = unsafe { JS_GetPropertyStr(ctx, g_d, "setTimeout") };
+            if (!jsIsException(set_to) && JS_IsFunction(ctx, set_to)) {
+                let targs: [2]JSValue = [cb_d, jsInt(0)];
+                const tr = unsafe { JS_Call(ctx, set_to, g_d, 2, @ptrCast(&targs[0])) };
+                if (jsIsException(tr)) swClearExc(ctx) else JS_FreeValue(ctx, tr);
+                JS_FreeValue(ctx, set_to);
+            } else {
+                if (jsIsException(set_to)) swClearExc(ctx) else JS_FreeValue(ctx, set_to);
+                const qmt = unsafe { JS_GetPropertyStr(ctx, g_d, "queueMicrotask") };
+                if (!jsIsException(qmt) && JS_IsFunction(ctx, qmt)) {
+                    let qargs: [1]JSValue = [cb_d];
+                    const qr = unsafe { JS_Call(ctx, qmt, jsUndefined(), 1, @ptrCast(&qargs[0])) };
+                    if (jsIsException(qr)) swClearExc(ctx) else JS_FreeValue(ctx, qr);
+                }
+                if (jsIsException(qmt)) swClearExc(ctx) else JS_FreeValue(ctx, qmt);
+            }
+            JS_FreeValue(ctx, cb_d);
+        } else {
+            swClearExc(ctx);
+        }
+        JS_FreeValue(ctx, g_d);
+        JS_FreeValue(ctx, sw);
+        JS_FreeValue(ctx, reg);
+        return p;
     }
 
     // Store registration per StorageKey|scope; advance lifecycle asynchronously via setTimeout(..., 0)
@@ -2693,6 +2748,75 @@ fn swUrlHasMatchingOrigin(url_s: []const u8, creator_origin: []const u8): bool {
     const prom = csResolveValue(ctx, reg);
     JS_FreeValue(ctx, reg);
     return prom;
+}
+
+@c fn qjs_sw_deferred_register_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    const reg = unsafe { func_data[0] };
+    const sw = unsafe { func_data[1] };
+    const store = unsafe { func_data[2] };
+    const storage_key_v = unsafe { func_data[3] };
+    const reg_key_v = unsafe { func_data[4] };
+    const resolve_fn = unsafe { func_data[5] };
+
+    if (reg.tag != JS_TAG_OBJECT || jsIsNull(reg) || sw.tag != JS_TAG_OBJECT || jsIsNull(sw)) {
+        return jsUndefined();
+    }
+
+    let is_unreg = false;
+    const unreg_v = unsafe { JS_GetPropertyStr(ctx, reg, "_sw_unregistered") };
+    if (jsIsException(unreg_v)) {
+        swClearExc(ctx);
+    } else {
+        is_unreg = jsToBool(ctx, unreg_v);
+        JS_FreeValue(ctx, unreg_v);
+    }
+    if (is_unreg) {
+        let rargs: [1]JSValue = [reg];
+        const rr = unsafe { JS_Call(ctx, resolve_fn, jsUndefined(), 1, @ptrCast(&rargs[0])) };
+        if (jsIsException(rr)) swClearExc(ctx) else JS_FreeValue(ctx, rr);
+        return jsUndefined();
+    }
+
+    const prev_inst = unsafe { JS_GetPropertyStr(ctx, reg, "installing") };
+    if (jsIsException(prev_inst)) {
+        swClearExc(ctx);
+    } else {
+        if (prev_inst.tag == JS_TAG_OBJECT && !jsIsNull(prev_inst) && prev_inst.u.uint64 != sw.u.uint64 && swStrPropEquals(ctx, prev_inst, "state", "installing")) {
+            unsafe { * = JS_SetPropertyStr(ctx, prev_inst, "state", jsNewString(ctx, "redundant")); }
+            * = cwDispatchEvent(ctx, prev_inst, "statechange", false);
+        }
+        JS_FreeValue(ctx, prev_inst);
+    }
+
+    const sw_wid = swGetGenProp(ctx, sw, "_sw_worker_id");
+    unsafe {
+        * = JS_SetPropertyStr(ctx, reg, "installing", JS_DupValue(ctx, sw));
+        if (sw_wid != 0) {
+            * = JS_SetPropertyStr(ctx, reg, "_sw_worker_id", jsInt(sw_wid));
+        }
+    }
+
+    if (store.tag == JS_TAG_OBJECT && !jsIsNull(store)) {
+        const regs = swEnsureSubMap(ctx, store, "_sw_regs");
+        const reg_atom = JS_ValueToAtom(ctx, reg_key_v);
+        * = JS_SetProperty(ctx, regs, reg_atom, JS_DupValue(ctx, reg));
+        JS_FreeAtom(ctx, reg_atom);
+        if (!swSameStringVal(ctx, reg_key_v, storage_key_v)) {
+            const sk_atom = JS_ValueToAtom(ctx, storage_key_v);
+            * = JS_SetProperty(ctx, regs, sk_atom, JS_DupValue(ctx, reg));
+            JS_FreeAtom(ctx, sk_atom);
+        }
+        JS_FreeValue(ctx, regs);
+    }
+
+    swNotifyWorkerUpdateFoundOnce(ctx, reg, sw);
+    swScheduleStateAdvance(ctx, reg, sw, store, storage_key_v, 0);
+
+    let rargs: [1]JSValue = [reg];
+    const rr = unsafe { JS_Call(ctx, resolve_fn, jsUndefined(), 1, @ptrCast(&rargs[0])) };
+    if (jsIsException(rr)) swClearExc(ctx) else JS_FreeValue(ctx, rr);
+    return jsUndefined();
 }
 
 @c fn qjs_sw_pending_unreg_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {

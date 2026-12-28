@@ -6,6 +6,7 @@ import { JsDomContext } from "../js/dom_binding.cp";
 import { registerCryptoClasses } from "../js/impl/crypto_impl.cp";
 import { registerIndexedDBClasses } from "../js/impl/idb_impl.cp";
 import { registerStreamsCoreClasses } from "../js/impl/streams_core_impl.cp";
+import { recordResourceTimingForWindowFull } from "../js/impl/performance_impl.cp";
 import { installWebAssemblyFallback, wasmModuleCloneId, wasmModuleFromCloneId } from "../js/impl/window_tail_globals_impl.cp";
 import { installCacheAndStorage } from "../js/impl/wtg/wtg_cache_popup.cp";
 import { encodeBlobToPayloadJS } from "../js/impl/blob_file_impl.cp";
@@ -1748,10 +1749,38 @@ fn ensureCacheEntriesInit() {
     return if (deleted) JS_NewStringLen(ctx, "1", 1) else jsNull();
 }
 
+@c fn js_capsurf_record_resource_timing(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsUndefined();
+    const owner_win = unsafe { argv[0] };
+    let u_len: usize = 0;
+    const u_ptr = JS_ToCStringLen2(ctx, &u_len, unsafe { argv[1] }, 0);
+    if (u_ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, u_ptr);
+    const url = unsafe { u_ptr.?[0..u_len] };
+
+    let t_len: usize = 0;
+    const t_ptr = JS_ToCStringLen2(ctx, &t_len, unsafe { argv[2] }, 0);
+    if (t_ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, t_ptr);
+    const init_type = unsafe { t_ptr.?[0..t_len] };
+
+    let body_size: usize = 0;
+    if (argc >= 4) {
+        let sz_i: i32 = 0;
+        if (JS_ToInt32(ctx, &sz_i, unsafe { argv[3] }) == 0 && sz_i > 0) {
+            body_size = @as(usize, @intCast(sz_i));
+        }
+    }
+    recordResourceTimingForWindowFull(ctx, owner_win, url, init_type, 0, false, body_size, "");
+    return jsUndefined();
+}
+
 pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     const global_obj = JS_GetGlobalObject(raw_ctx);
     defer JS_FreeValue(raw_ctx, global_obj);
     defineMethod(raw_ctx, global_obj, "__capsurf_fixture_fetch", js_capsurf_fixture_fetch, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_record_resource_timing", js_capsurf_record_resource_timing, 4);
     defineMethod(raw_ctx, global_obj, "__capsurf_wpt_stash_put", js_capsurf_wpt_stash_put, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_wpt_stash_take", js_capsurf_wpt_stash_take, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_wba_headers", js_capsurf_wba_headers, 1);
@@ -9145,7 +9174,16 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    if (insertedExtCount >= INSERTED_SCRIPT_CAP) { if (typeof console !== 'undefined' && console.warn) console.warn('[ks-inserted-script] budget: skipping ' + rawSrc); return; }\n" ++
     "    insertedExtCount += 1;\n" ++
     "    if (!isModule && rawSrc.indexOf('data:') === 0) { var decoded = decodeDataScriptUrl(rawSrc); Promise.resolve().then(function() { if (typeof g.__capsurf_script_gate === 'function') { if (docCsp.length > 0) { var cspOk = g.__capsurf_script_gate('external_csp', docOrigin, docCsp, rawSrc, nonceAttr, '', '0'); if (cspOk === null || cspOk === undefined) { dispatchCspViolation(node, rawSrc, 'script-src-elem', 'script-src-elem', docCsp, ''); fireScriptEvent(node, 'error'); return; } } if (integrityAttr.length > 0) { var sriOk = g.__capsurf_script_gate('sri', docOrigin, '', decoded, '', integrityAttr, '1'); if (sriOk === null || sriOk === undefined) { fireScriptEvent(node, 'error'); return; } } } evalClassicCode(node, decoded, false); fireScriptEvent(node, 'load'); }); return; }\n" ++
-    "    var absUrl = (rawSrc.indexOf('data:') === 0) ? rawSrc : resolveUrlAbs(rawSrc);\n" ++
+    "    var docBase = '';\n" ++
+    "    try {\n" ++
+    "      var oDoc = node.ownerDocument;\n" ++
+    "      if (oDoc) {\n" ++
+    "        if (oDoc.baseURI && oDoc.baseURI !== 'about:blank') docBase = String(oDoc.baseURI);\n" ++
+    "        else if (oDoc.defaultView && oDoc.defaultView.location && oDoc.defaultView.location.href && oDoc.defaultView.location.href !== 'about:blank') docBase = String(oDoc.defaultView.location.href);\n" ++
+    "        else if (oDoc.URL && oDoc.URL !== 'about:blank') docBase = String(oDoc.URL);\n" ++
+    "      }\n" ++
+    "    } catch (e) {}\n" ++
+    "    var absUrl = (rawSrc.indexOf('data:') === 0) ? rawSrc : resolveUrlAbs(rawSrc, docBase || undefined);\n" ++
     "    if (isModule) {\n" ++
     "      if (docCsp.length > 0 && typeof g.__capsurf_script_gate === 'function') {\n" ++
     "        var gatedMod = g.__capsurf_script_gate('external', docOrigin, docCsp, absUrl, nonceAttr, integrityAttr, '0');\n" ++
@@ -9242,7 +9280,12 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "        var code = g.__capsurf_http_get(absUrl);\n" ++
     "        if (code === undefined) { return; }\n" ++
     "        if (code === null) { fireScriptEvent(node, 'error'); return; }\n" ++
-    "        evalClassicCode(node, String(code), false);\n" ++
+    "        var codeStr = String(code);\n" ++
+    "        if (typeof g.__capsurf_record_resource_timing === 'function') {\n" ++
+    "          var ownerWin = (node.ownerDocument && node.ownerDocument.defaultView) ? node.ownerDocument.defaultView : g;\n" ++
+    "          try { g.__capsurf_record_resource_timing(ownerWin, absUrl, 'script', codeStr.length); } catch (e) {}\n" ++
+    "        }\n" ++
+    "        evalClassicCode(node, codeStr, false);\n" ++
     "        fireScriptEvent(node, 'load');\n" ++
     "      });\n" ++
     "      return;\n" ++

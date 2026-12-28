@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3088 (2026-12-28) — 🏆 **SW 双满贯（`6/6` 子测试）！`service-workers` `108 / 193 (55.96%)`！`wpt-tier1` 达 `1,754 / 1,936 (90.60%)`！**
+- `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_container_register` 移除 `!reusing &&` 使脚本 404 始终 reject 且不覆写已有 registration；前序 `reg.installing` 仍为 `"installing"` 时通过 `qjs_sw_deferred_register_cb` 异步延后替换，修复并发/挂起 `install` 的同 scope 注册。
+- `src/cdp/session_hooks.cp`：导出 `__capsurf_record_resource_timing`，并在 `handleInsertedScript` 中基于 `node.ownerDocument.baseURI` 解析相对路径且记录 classic 外部 `<script>` Resource Timing。
+- `src/eval/wpt_native_runner.cp`：在 `runHtmlTestWithRoot` 解析后为缺少 `<body>`/`<frameset>` 的 HTML 文档补建隐式 `<body>`（待继续核查 `runWptFile` 路径覆盖 `getregistration` 与 `skip-waiting-without-using-registration`）。
+- **`service-workers/service-worker/register-same-scope-different-script-url.https.html`**：`3/5 -> 5/5 PASS`！
+- **`service-workers/service-worker/register-wait-forever-in-install-worker.https.html`**：`0/1 -> 1/1 PASS`！
+- 3/3 回归全绿（`resource_dedicated_worker` **1/1**、`post-message-worker` **1/1**、`unregister.https.html` **4/4**）。
+- `test/stats.db`：`wpt-tier1` **`1,754 / 1,936 (90.60%)`** | 子测试 **`7,872 / 9,091` (86.59%)** | `service-workers` **108 / 193 (55.96%, 431/707)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3084 (2026-12-28) — 🏆 **5/5 大满贯（`31/31` 子测试）！`CSP` 破 `91.0%` (`224/245`)！`wpt-tier1` 达 `1,752 / 1,936 (90.50%)`！**
 - `src/js/impl/events_core_impl.cp`：在 `qjs_capsurf_sync_content_event_handler_attr`（`setAttribute` 同步编译入口）与 `isWindowBodyHandlerProp` 分支补齐 `checkScriptAttrCspAllowed` 门禁。
 - **`content-security-policy/securitypolicyviolation/script-sample.html`**：`5/6 -> 6/6 PASS`！

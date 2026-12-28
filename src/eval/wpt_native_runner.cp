@@ -17369,6 +17369,32 @@ pub struct WptNativeRunner {
         const xml_mime = wptXmlMimeFromPath(name);
         if (xml_mime.len > 0) {
             doc.in_quirks_mode = false;
+        } else if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < doc.nodes.items.len) {
+            // HTML5 EOF: ensure text/html documents without an explicit <body>/<frameset>
+            // (e.g. "<!DOCTYPE html><script>...</script>") have an implicit <body> element
+            // before scripts execute, without affecting XML/SVG/XHTML or dynamic body removal.
+            const root_id = doc.root_element;
+            const root_node = &doc.nodes.items[@as(usize, root_id)];
+            const root_is_html = root_node.node_type == NodeType.Element &&
+                std.ascii.eqlIgnoreCase(root_node.tag_name, "html") &&
+                (root_node.namespace.len == 0 || std.mem.eql(u8, root_node.namespace, "http://www.w3.org/1999/xhtml"));
+            if (root_is_html) {
+                let has_body_or_frameset = false;
+                let ch = root_node.first_child;
+                while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+                    const cn = &doc.nodes.items[@as(usize, ch)];
+                    if (cn.node_type == NodeType.Element &&
+                        (std.ascii.eqlIgnoreCase(cn.tag_name, "body") || std.ascii.eqlIgnoreCase(cn.tag_name, "frameset"))) {
+                        has_body_or_frameset = true;
+                        break;
+                    }
+                    ch = cn.next_sibling;
+                }
+                if (!has_body_or_frameset) {
+                    const body_id = doc.createElement("body")?;
+                    doc.appendChild(root_id, body_id);
+                }
+            }
         }
 
         // Initialize document base URL and CSP policies before initial CSS collection/layout

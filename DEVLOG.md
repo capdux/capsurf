@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3088 (2026-12-28) — **`service-workers` `108 / 193 (55.96%)`，`wpt-tier1` `1,754 / 1,936 (90.60%)`**
+- `qjs_sw_container_register` 修复 `reusing` 吞 404 并通过 `qjs_sw_deferred_register_cb` 串行化同 scope `installing` 注册，一次双杀 `register-same-scope-different-script-url` **`5/5`** 与 `register-wait-forever-in-install-worker` **`1/1`**。
+
 ### Phase 3084 (2026-12-28) — **`CSP` 突破 `91.0%`（`224/245`），`wpt-tier1` `1,752 / 1,936 (90.50%)`**
 - `qjs_capsurf_sync_content_event_handler_attr` 与 `isWindowBodyHandlerProp` 补齐 `checkScriptAttrCspAllowed` 门禁，一次双杀 `script-sample.html` **`6/6`** 与 `script-sample-no-opt-in.html` **`4/4`**。
 
