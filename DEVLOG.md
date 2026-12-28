@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3168 (2026-12-28) — **🏆 历史里程碑：`wpt-tier1` 破 `1,800` PASS！`navigation-timing-extended` `1/1 PASS`（SW `139/193 = 72.02%`）**
+- `session_hooks.cp` + `fetch_core_impl.cp` + `html_image_iframe_impl.cp` + `performance_impl.cp` 全链路透传真实 SW `workerStart`/`fetchStart`，彻底替代硬编码 `0.5ms`。
+- **`wpt-tier1` `1,800 / 1,937 (92.93%)`** | 子测试 **`8,636 / 9,133 (94.56%)`** | **`service-workers` 破 `72.0%`！**
+
 ### Phase 3166 (2026-12-28) — **🏆 `client-navigate.https.html` 一次 `10/10 PASS`（SW `138/193 = 71.50%`, `wpt-tier1` `1,799/1,937`）**
 - `session_hooks.cp` 实现 `WindowClient.prototype.navigate(url)` + `js_capsurf_sw_client_navigate` + `g.__capsurf_sw_host_client_navigate`（含跨源/重定向返回 `null` 与 `SecurityError` 隔离）。
 - **`service-workers` 子测破 `75.5%` (`564/747`)**，**`wpt-tier1` 距 `1,800` PASS 仅差 `1` 文件！**

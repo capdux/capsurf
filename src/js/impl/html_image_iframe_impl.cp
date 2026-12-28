@@ -9523,11 +9523,11 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\            } else {
             \\              for (var bi3 = 0; bi3 < bytes.length; bi3++) txt += String.fromCharCode(bytes[bi3]);
             \\            }
-            \\            return { html: txt, charset: charset || null, mimeType: headerMime, referrerPolicy: rp, activeReferrerPolicy: navActiveRefPolicy || null, cspHeader: cspHdr, cspRoHeader: cspRoHdr, finalUrl: finalResUrl };
+            \\            return { html: txt, charset: charset || null, mimeType: headerMime, referrerPolicy: rp, activeReferrerPolicy: navActiveRefPolicy || null, cspHeader: cspHdr, cspRoHeader: cspRoHdr, finalUrl: finalResUrl, swWorkerStart: (res && res._swWorkerStart) || 0, swFetchStart: (res && res._swFetchStart) || 0 };
             \\          });
             \\        }
             \\        return res.text().then(function (txt) {
-            \\          return { html: txt, charset: headerCharset, mimeType: headerMime, referrerPolicy: rp, activeReferrerPolicy: navActiveRefPolicy || null, cspHeader: cspHdr, cspRoHeader: cspRoHdr, finalUrl: finalResUrl };
+            \\          return { html: txt, charset: headerCharset, mimeType: headerMime, referrerPolicy: rp, activeReferrerPolicy: navActiveRefPolicy || null, cspHeader: cspHdr, cspRoHeader: cspRoHdr, finalUrl: finalResUrl, swWorkerStart: (res && res._swWorkerStart) || 0, swFetchStart: (res && res._swFetchStart) || 0 };
             \\        });
             \\      };
             \\      loadPromise = nativeFetch(resolvedUrl, fetchInit).then(function (res) {
@@ -9831,6 +9831,8 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      if (iframeEl._contentWindow) {
             \\        if (result && result.cspHeader) iframeEl._contentWindow._cspHdr = String(result.cspHeader);
             \\        if (result && result.cspRoHeader) iframeEl._contentWindow._cspRoHdr = String(result.cspRoHeader);
+            \\        if (result && result.swWorkerStart > 0) iframeEl._contentWindow.__capsurf_sw_nav_worker_start = Number(result.swWorkerStart);
+            \\        if (result && result.swFetchStart > 0) iframeEl._contentWindow.__capsurf_sw_nav_fetch_start = Number(result.swFetchStart);
             \\      }
             \\      if (result && result.cspHeader) {
             \\        var cspMatch = String(result.cspHeader).match(/(?:^|;)\s*sandbox(?:\s+([^;]*))?(?:;|$)/i);

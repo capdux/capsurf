@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3168 (2026-12-28) — 🏆 **历史里程碑！`wpt-tier1` 正式突破 `1,800` PASS 文件！`service-workers` 破 `72.0%`！**
+- `src/cdp/session_hooks.cp`、`src/js/impl/fetch_core_impl.cp`、`src/js/impl/html_image_iframe_impl.cp`、`src/js/impl/performance_impl.cp`：在 `_swActivatePromise` 等待前后采集真实 `workerStart`/`fetchStart` 绝对时间戳并一路透传至 `NavigationTiming`，满足 `workerStart < activateWorkerEnd < fetchStart < handleFetchEvent`。
+- **`service-workers/service-worker/navigation-timing-extended.https.html`**：`0/1 -> 1/1 PASS`（639ms）！
+- 2/2 SW 兄弟回归全绿（`navigation-timing-sizes` **3/3**、`performance-timeline` **4/4**）。
+- `test/stats.db`：`wpt-tier1` **`1,800 / 1,937 (92.93%)`** | 子测试 **`8,636 / 9,133` (+1, 94.56%)** | `service-workers` **139/193 (72.02%, 565/747 = 75.64%)** | `custom-elements` **150/161 (93.17%, 98.72% subtests)** | `trusted-types` **198/213 (92.96%)**。
+
 ### Phase 3166 (2026-12-28) — 🏆 **SW `client-navigate.https.html` 一次 `10/10 PASS`！`wpt-tier1` 达 `1,799/1,937`（距 `1,800` 仅差 1 文件）！**
 - `src/cdp/session_hooks.cp`：实现 `WindowClient.prototype.navigate(url)` 全链路（`js_capsurf_sw_client_navigate` + `g.__capsurf_sw_host_client_navigate` + Worker `c.navigate`），支持同源 `WindowClient` 导航、跨源/重定向返回 `null` 并触发 `SecurityError`、非法 URL 与 mixed-content 拒绝 `TypeError`。
 - **`service-workers/service-worker/client-navigate.https.html`**：`4/10 -> 10/10 PASS`（887ms，+6 子测！）！

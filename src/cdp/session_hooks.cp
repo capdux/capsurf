@@ -5735,10 +5735,12 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      return { referrer: String(refStr), policy: p };\n" ++
     "    }\n" ++
     "  }\n" ++
-    "  g.__capsurf_sw_dispatch_fetch = function(reqObj) {\n" ++
+    "  g.__capsurf_sw_dispatch_fetch = function(reqObj, _wsAbs) {\n" ++
     "    if (!_isServiceWorker || _closing) return Promise.resolve({ responded: false, response: null });\n" ++
+    "    var _nowAbs = function() { return (g.performance && typeof g.performance.now === 'function') ? (g.performance.now() + (g.performance.timeOrigin || 0)) : Date.now(); };\n" ++
+    "    var _ws = (typeof _wsAbs === 'number' && _wsAbs > 0) ? _wsAbs : _nowAbs();\n" ++
     "    if (_swState === 'activating' && _swActivatePromise) {\n" ++
-    "      return _swActivatePromise.then(function() { return g.__capsurf_sw_dispatch_fetch(reqObj); });\n" ++
+    "      return _swActivatePromise.then(function() { return g.__capsurf_sw_dispatch_fetch(reqObj, _ws); });\n" ++
     "    }\n" ++
     "    var req = (reqObj && typeof reqObj === 'object') ? reqObj : { url: String(reqObj || ''), method: 'GET', headers: {} };\n" ++
     "    var clientId = (req && req.clientId !== undefined) ? String(req.clientId) : '';\n" ++
@@ -5772,39 +5774,42 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      resultingClientId: resultingClientId,\n" ++
     "      _trusted: true\n" ++
     "    });\n" ++
+    "    var _fs = _nowAbs();\n" ++
     "    dispatchOnScope('fetch', fe);\n" ++
     "    Promise.resolve().then(function() { fe._dispatchDone = true; });\n" ++
     "    if (!fe._respondWithCalled || !fe._responsePromise) {\n" ++
     "      if (fe.defaultPrevented) {\n" ++
     "        if (typeof fe._rejectHandled === 'function') fe._rejectHandled(new TypeError('FetchEvent defaultPrevented'));\n" ++
-    "        return Promise.resolve({ responded: true, error: 'FetchEvent defaultPrevented' });\n" ++
+    "        return Promise.resolve({ responded: true, error: 'FetchEvent defaultPrevented', workerStart: _ws, fetchStart: _fs });\n" ++
     "      }\n" ++
     "      if (typeof fe._resolveHandled === 'function') fe._resolveHandled(undefined);\n" ++
-    "      return Promise.resolve({ responded: false, response: null });\n" ++
+    "      return Promise.resolve({ responded: false, response: null, workerStart: _ws, fetchStart: _fs });\n" ++
     "    }\n" ++
     "    return fe._responsePromise.then(function(resp) {\n" ++
     "      var isRespObj = Boolean(resp && typeof resp === 'object' && ((typeof g.Response === 'function' && (resp instanceof g.Response)) || (typeof resp.status === 'number' && typeof resp.text === 'function' && (('bodyUsed' in resp) || typeof resp.type === 'string' || typeof resp.headers === 'object'))));\n" ++
     "      if (!isRespObj) {\n" ++
     "        if (typeof fe._rejectHandled === 'function') fe._rejectHandled(new TypeError('Response expected'));\n" ++
-    "        return { responded: true, error: 'TypeError: Response expected' };\n" ++
+    "        return { responded: true, error: 'TypeError: Response expected', workerStart: _ws, fetchStart: _fs };\n" ++
     "      }\n" ++
     "      if (resp.bodyUsed === true) {\n" ++
     "        if (typeof fe._rejectHandled === 'function') fe._rejectHandled(new TypeError('Response body is already used'));\n" ++
-    "        return { responded: true, error: 'TypeError: Response body is already used' };\n" ++
+    "        return { responded: true, error: 'TypeError: Response body is already used', workerStart: _ws, fetchStart: _fs };\n" ++
     "      }\n" ++
     "      if (typeof fe._resolveHandled === 'function') fe._resolveHandled(undefined);\n" ++
-    "      return { responded: true, response: resp };\n" ++
+    "      return { responded: true, response: resp, workerStart: _ws, fetchStart: _fs };\n" ++
     "    }, function(err) {\n" ++
     "      if (typeof fe._rejectHandled === 'function') fe._rejectHandled(err);\n" ++
-    "      return { responded: true, error: String(err && err.message ? err.message : err) };\n" ++
+    "      return { responded: true, error: String(err && err.message ? err.message : err), workerStart: _ws, fetchStart: _fs };\n" ++
     "    });\n" ++
     "  };\n" ++
     "  g.__capsurf_sw_dispatch_fetch_flat = function(reqObj) {\n" ++
     "    return g.__capsurf_sw_dispatch_fetch(reqObj).then(function(res) {\n" ++
-    "      if (!res || !res.responded) return { responded: false };\n" ++
-    "      if (res.error !== undefined) return { responded: true, error: String(res.error) };\n" ++
+    "      var _swWs = (res && typeof res.workerStart === 'number') ? res.workerStart : 0;\n" ++
+    "      var _swFs = (res && typeof res.fetchStart === 'number') ? res.fetchStart : 0;\n" ++
+    "      if (!res || !res.responded) return { responded: false, swWorkerStart: _swWs, swFetchStart: _swFs };\n" ++
+    "      if (res.error !== undefined) return { responded: true, error: String(res.error), swWorkerStart: _swWs, swFetchStart: _swFs };\n" ++
     "      var resp = res.response;\n" ++
-    "      if (!resp || typeof resp !== 'object') return { responded: false };\n" ++
+    "      if (!resp || typeof resp !== 'object') return { responded: false, swWorkerStart: _swWs, swFetchStart: _swFs };\n" ++
     "      var st = (resp.status !== undefined) ? Number(resp.status) : 200;\n" ++
     "      var stxt = (resp.statusText !== undefined) ? String(resp.statusText) : '';\n" ++
     "      var rurl = (resp.url !== undefined && resp.url !== null) ? String(resp.url) : '';\n" ++
@@ -5854,13 +5859,13 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      }\n" ++
     "      if (typeof resp.text === 'function') {\n" ++
     "        return resp.text().then(function(txt) {\n" ++
-    "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: String(txt) };\n" ++
+    "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: String(txt), swWorkerStart: _swWs, swFetchStart: _swFs };\n" ++
     "        }, function(err) {\n" ++
-    "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: '', bodyError: String(err && err.message ? err.message : err) };\n" ++
+    "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: '', bodyError: String(err && err.message ? err.message : err), swWorkerStart: _swWs, swFetchStart: _swFs };\n" ++
     "        });\n" ++
     "      }\n" ++
     "      var b = (resp._body === undefined || resp._body === null) ? '' : String(resp._body);\n" ++
-    "      return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: b };\n" ++
+    "      return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: b, swWorkerStart: _swWs, swFetchStart: _swFs };\n" ++
     "    });\n" ++
     "  };\n" ++
     "  g.__capsurf_sw_lifecycle = function(waitForActive) {\n" ++

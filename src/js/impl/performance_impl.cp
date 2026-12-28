@@ -1456,6 +1456,40 @@ fn syncNavTimingWorkerStart(ctx: *JSContext, this_val: JSValue, d: *PerfEntryDat
             JS_FreeValue(ctx, nav);
         }
     }
+    let sw_ws_abs: f64 = 0.0;
+    let sw_fs_abs: f64 = 0.0;
+    let win_time_origin: f64 = 0.0;
+    if (win.tag == JS_TAG_OBJECT && !jsIsNull(win)) {
+        const ws_v = unsafe { JS_GetPropertyStr(ctx, win, "__capsurf_sw_nav_worker_start") };
+        if (jsIsException(ws_v)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            * = JS_ToFloat64(ctx, &sw_ws_abs, ws_v);
+            JS_FreeValue(ctx, ws_v);
+        }
+        const fs_v = unsafe { JS_GetPropertyStr(ctx, win, "__capsurf_sw_nav_fetch_start") };
+        if (jsIsException(fs_v)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            * = JS_ToFloat64(ctx, &sw_fs_abs, fs_v);
+            JS_FreeValue(ctx, fs_v);
+        }
+        const perf_v = unsafe { JS_GetPropertyStr(ctx, win, "performance") };
+        if (jsIsException(perf_v)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else if (perf_v.tag == JS_TAG_OBJECT && !jsIsNull(perf_v)) {
+            const to_v = unsafe { JS_GetPropertyStr(ctx, perf_v, "timeOrigin") };
+            if (jsIsException(to_v)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else {
+                * = JS_ToFloat64(ctx, &win_time_origin, to_v);
+                JS_FreeValue(ctx, to_v);
+            }
+            JS_FreeValue(ctx, perf_v);
+        } else {
+            JS_FreeValue(ctx, perf_v);
+        }
+    }
     JS_FreeValue(ctx, win);
 
     if (!has_ctrl && d.name.len > 0) {
@@ -1484,6 +1518,14 @@ fn syncNavTimingWorkerStart(ctx: *JSContext, this_val: JSValue, d: *PerfEntryDat
     }
 
     if (has_ctrl && d.worker_start <= 0.0) {
+        if (sw_ws_abs > 0.0 && win_time_origin > 0.0) {
+            d.worker_start = if (sw_ws_abs > win_time_origin) (sw_ws_abs - win_time_origin) else 0.0;
+            if (sw_fs_abs > 0.0) {
+                const fs_rel = if (sw_fs_abs > win_time_origin) (sw_fs_abs - win_time_origin) else 0.0;
+                d.fetch_start = if (fs_rel >= d.worker_start) fs_rel else d.worker_start;
+            }
+            return;
+        }
         let ws: f64 = 0.5;
         if (d.fetch_start > d.start_time) {
             if (d.fetch_start < ws) {

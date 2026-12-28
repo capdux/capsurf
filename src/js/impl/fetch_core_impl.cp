@@ -2667,6 +2667,18 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                             }
                         }
                         JS_FreeValue(ctx, body_err_v);
+                        const sw_ws_v = unsafe { JS_GetPropertyStr(ctx, res, "swWorkerStart") };
+                        if (!jsIsException(sw_ws_v) && !jsIsUndefined(sw_ws_v) && !jsIsNull(sw_ws_v)) {
+                            * = unsafe { JS_DefinePropertyValueStr(ctx, built, "_swWorkerStart", sw_ws_v, JS_PROP_C_W_E) };
+                        } else {
+                            if (jsIsException(sw_ws_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, sw_ws_v);
+                        }
+                        const sw_fs_v = unsafe { JS_GetPropertyStr(ctx, res, "swFetchStart") };
+                        if (!jsIsException(sw_fs_v) && !jsIsUndefined(sw_fs_v) && !jsIsNull(sw_fs_v)) {
+                            * = unsafe { JS_DefinePropertyValueStr(ctx, built, "_swFetchStart", sw_fs_v, JS_PROP_C_W_E) };
+                        } else {
+                            if (jsIsException(sw_fs_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, sw_fs_v);
+                        }
                         st.is_sw_response = true;
                         fcResolveFetchState(ctx, st, built);
                         return jsUndefined();
