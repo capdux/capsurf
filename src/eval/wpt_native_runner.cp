@@ -2526,6 +2526,19 @@ const WPT_SHIM_P4: []const u8 =
     "    root.__capsurf_test_driver_set_permission = function(permission_params) {\n" ++
     "      return Promise.resolve();\n" ++
     "    };\n" ++
+    "    root.__capsurf_test_driver_freeze = function(context) {\n" ++
+    "      var win = (context && typeof context === 'object') ? context : (root.window || root);\n" ++
+    "      try {\n" ++
+    "        win.__capsurf_lifecycle_state = 'frozen';\n" ++
+    "      } catch (_eFrz) {}\n" ++
+    "      try {\n" ++
+    "        var doc = win.document;\n" ++
+    "        if (doc && typeof doc.dispatchEvent === 'function' && typeof win.Event === 'function') {\n" ++
+    "          doc.dispatchEvent(new win.Event('freeze'));\n" ++
+    "        }\n" ++
+    "      } catch (_eFrzEv) {}\n" ++
+    "      return Promise.resolve();\n" ++
+    "    };\n" ++
     "    var _tdInternal = (root.test_driver_internal && typeof root.test_driver_internal === 'object') ? root.test_driver_internal : {};\n" ++
     "    _tdInternal.in_automation = true;\n" ++
     "    _tdInternal.send_keys = root.__capsurf_test_driver_send_keys;\n" ++
@@ -2535,6 +2548,7 @@ const WPT_SHIM_P4: []const u8 =
     "    _tdInternal.get_computed_role = root.__capsurf_test_driver_get_computed_role;\n" ++
     "    _tdInternal.set_permission = root.__capsurf_test_driver_set_permission;\n" ++
     "    _tdInternal.set_test_context = root.__capsurf_test_driver_set_test_context;\n" ++
+    "    _tdInternal.freeze = root.__capsurf_test_driver_freeze;\n" ++
     "    root.__capsurf_test_driver_action_sequence = function(actions) {\n" ++
     "      if (!Array.isArray(actions)) return Promise.resolve();\n" ++
     "      root.__capsurf_grant_user_activation(root);\n" ++
@@ -3291,6 +3305,7 @@ const WPT_SHIM_P5: []const u8 =
     "            _tdInternal.set_permission = root.__capsurf_test_driver_set_permission;\n" ++
     "            _tdInternal.set_test_context = root.__capsurf_test_driver_set_test_context;\n" ++
     "            _tdInternal.action_sequence = root.__capsurf_test_driver_action_sequence;\n" ++
+    "            _tdInternal.freeze = root.__capsurf_test_driver_freeze;\n" ++
     "          }\n" ++
     "        }\n" ++
     "      });\n" ++

@@ -2,6 +2,18 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3124 (2026-12-28) — 🚀 **SW 大簇突破！`redirected-response` `2 -> 13/26` + `clients-matchall-order` 聚焦序全通（`2 -> 4/7`）！**
+- `src/cdp/session_hooks.cp`：新增并 3 处注册 `js_capsurf_cache_keys`（遍历原生 `g_cache_entries` 返回 URL 数组）；`_winInfo`/worker 客户端读取动态 `__capsurf_lifecycle_state`；`js_capsurf_worker_post` 支持可选第 4 参数 `srcClientId`。
+- `src/js/impl/wtg/wtg_cache_popup.cp`：`wtgCacheKeys` 优先调用 `globalThis.__capsurf_cache_keys(origin, name)` 构造 `Request` 数组（补齐 `wtgCacheUrlMatches` 过滤）。
+- `src/js/impl/node_dom_core_impl.cp`：`qjs_ndc_fetch_res_cb` 的 `is_opaque` 分支优先读取 `res._capsurf_opaque_body`。
+- `src/js/impl/history_location_impl.cp`：`hlSwitchFocusedWindow` 维护单调递增 `__capsurf_sw_focus_seq_counter` 并沿祖先窗口向上传播 `__capsurf_sw_focus_seq`。
+- `src/eval/wpt_native_runner.cp`：补齐 `test_driver_internal.freeze`。
+- `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_post_message` 透传 `_ownerWin.__capsurf_sw_client_id`。
+- **`service-workers/service-worker/redirected-response.https.html`**：`2/26 -> 13/26`（**+11** 子测）！
+- **`service-workers/service-worker/clients-matchall-order.https.html`**：`2/7 -> 4/7`（**+2** 子测，所有 focused 排序断言全部转绿）！
+- 5/5 核心 SW 回归全绿（`Service-Worker-Allowed-header` **8/8**、`registration-scope` **10/10**、`postmessage` **5/5**、`update-not-allowed` **3/3**、`getregistration` **6/6**）。
+- `test/stats.db`：`wpt-tier1` **`1,774 / 1,936 (91.63%)`** | 子测试 **`8,497 / 9,109` (+13, 93.28%)** | `service-workers` **121/193 (62.69%, 480/724)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3123 (2026-12-28) — 🎉 **`wpt-tier1` 子测试突破 `93.0%` (`8,484 / 9,109 = 93.14%`)！CE 跨 registry 反查打通，4 文件齐升 `+14` 子测！**
 - `src/js/impl/html_element_impl.cp`：新增 `getCerStateExact`、`getOrCreateCtorToRegMap`（`g.__capsurf_ce_ctor_to_state`）、`getCeStateByCtor`、`getCeStateFromOwnerDoc`、`restoreDynamicMarkupInsertionDepth`；打通 `qjs_cer_define`、`qjs_helper_get_ce_by_ctor`、`upgradeCustomElementInternal`、`qjs_helper_notify_attr_changed` 的 iframe `frameCER` 跨 registry 反查。
 - `src/js/impl/html_innertext_slot_impl.cp`：`qjs_its_html_element_ctor` 对 `new_target.prototype` 异常原样重抛、非对象回退至 `HTMLElement.prototype`。

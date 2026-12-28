@@ -1,7 +1,7 @@
 // src/cdp/session_hooks.cp
 // Page-level JS runtime hooks, native fixture/bake bridge, and inserted-script engine for CdpPageSession.
 
-import { JSRuntime, JSContext, JSModuleDef, JSValue, JS_Eval, JS_EvalFunction, JS_GetRuntime, JS_ExecutePendingJob, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JS_GetUint8Array, JS_NewStringLen, JS_GetGlobalObject, JS_NewObject, JS_ParseJSON, JS_FreeValue, JS_DupValue, JS_GetContextOpaque, JS_SetPropertyStr, JS_GetPropertyStr, JS_GetImportMeta, JS_IsPromise, JS_PromiseState, JS_PromiseResult, JS_NewContext, JS_FreeContext, JS_Call, JS_ToInt32, JS_ToFloat64, JS_IsFunction, JS_TAG_BOOL, JS_TAG_OBJECT, JS_TAG_STRING, jsNull, jsUndefined, jsTrue, jsFalse, jsInt, jsFloat, jsNewString, jsIsException, jsIsNull, jsIsUndefined, defineMethod } from "../js/qjs_engine.cp";
+import { JSRuntime, JSContext, JSModuleDef, JSValue, JS_Eval, JS_EvalFunction, JS_GetRuntime, JS_ExecutePendingJob, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JS_GetUint8Array, JS_NewStringLen, JS_GetGlobalObject, JS_NewObject, JS_NewArray, JS_ParseJSON, JS_FreeValue, JS_DupValue, JS_GetContextOpaque, JS_SetPropertyStr, JS_SetPropertyUint32, JS_GetPropertyStr, JS_GetImportMeta, JS_IsPromise, JS_PromiseState, JS_PromiseResult, JS_NewContext, JS_FreeContext, JS_Call, JS_ToInt32, JS_ToFloat64, JS_IsFunction, JS_TAG_BOOL, JS_TAG_OBJECT, JS_TAG_STRING, jsNull, jsUndefined, jsTrue, jsFalse, jsInt, jsFloat, jsNewString, jsIsException, jsIsNull, jsIsUndefined, defineMethod } from "../js/qjs_engine.cp";
 import { JsDomContext } from "../js/dom_binding.cp";
 import { registerCryptoClasses } from "../js/impl/crypto_impl.cp";
 import { registerIndexedDBClasses } from "../js/impl/idb_impl.cp";
@@ -1648,6 +1648,35 @@ fn ensureCacheEntriesInit() {
     return jsUndefined();
 }
 
+@c fn js_capsurf_cache_keys(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const out = JS_NewArray(ctx);
+    if (argc < 2) return out;
+    let o_len: usize = 0;
+    const o_ptr = JS_ToCStringLen2(ctx, &o_len, unsafe { argv[0] }, 0);
+    if (o_ptr == null) return out;
+    defer JS_FreeCString(ctx, o_ptr);
+    const origin = unsafe { o_ptr.?[0..o_len] };
+
+    let c_len: usize = 0;
+    const c_ptr = JS_ToCStringLen2(ctx, &c_len, unsafe { argv[1] }, 0);
+    if (c_ptr == null) return out;
+    defer JS_FreeCString(ctx, c_ptr);
+    const cname = unsafe { c_ptr.?[0..c_len] };
+
+    let out_idx: u32 = 0;
+    for (slot of g_cache_entries) {
+        if (!slot.active) continue;
+        if (std.mem.eql(u8, slot.origin_buf[0..slot.origin_len], origin) &&
+            std.mem.eql(u8, slot.cache_buf[0..slot.cache_len], cname))
+        {
+            * = JS_SetPropertyUint32(ctx, out, out_idx, jsNewString(ctx, slot.url_buf[0..slot.url_len]));
+            out_idx += 1;
+        }
+    }
+    return out;
+}
+
 @c fn js_capsurf_cache_match(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 3) return jsNull();
@@ -1808,6 +1837,7 @@ pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_cache_put", js_capsurf_cache_put, 4);
     defineMethod(raw_ctx, global_obj, "__capsurf_cache_match", js_capsurf_cache_match, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_cache_has", js_capsurf_cache_has, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_cache_keys", js_capsurf_cache_keys, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_cache_delete", js_capsurf_cache_delete, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_open", js_capsurf_bc_open, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_post", js_capsurf_bc_post, 2);
@@ -1830,6 +1860,7 @@ pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_cache_put", js_capsurf_cache_put, 4);
     defineMethod(raw_ctx, global_obj, "__capsurf_cache_match", js_capsurf_cache_match, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_cache_has", js_capsurf_cache_has, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_cache_keys", js_capsurf_cache_keys, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_cache_delete", js_capsurf_cache_delete, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_wpt_stash_put", js_capsurf_wpt_stash_put, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_wpt_stash_take", js_capsurf_wpt_stash_take, 1);
@@ -5891,7 +5922,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      if (g.__capsurf_sw_last_focused_win) focused = (g.__capsurf_sw_last_focused_win === w);\n" ++
     "      else if (w.document && typeof w.document.hasFocus === 'function') focused = Boolean(w.document.hasFocus());\n" ++
     "    } catch (e) {}\n" ++
-    "    return { id: String(w.__capsurf_sw_client_id || ''), url: url, frameType: entry.frameType, type: 'window', visibilityState: vis, focused: focused, lifecycleState: 'active' };\n" ++
+    "    return { id: String(w.__capsurf_sw_client_id || ''), url: url, frameType: entry.frameType, type: 'window', visibilityState: vis, focused: focused, lifecycleState: (w && w.__capsurf_lifecycle_state) || 'active' };\n" ++
     "  }\n" ++
     "  function _swOrigin(wid, swScope) {\n" ++
     "    if (swScope) return _originOf(swScope);\n" ++
@@ -5944,7 +5975,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "            if (swCtrlWid !== wid) continue;\n" ++
     "          }\n" ++
     "          var swCid = String(swEntry.client_id || ('sw-shared-' + (swEntry.id || si)));\n" ++
-    "          out.push({ id: swCid, url: swUrl, frameType: 'none', type: 'sharedworker', lifecycleState: 'active' });\n" ++
+    "          out.push({ id: swCid, url: swUrl, frameType: 'none', type: 'sharedworker', lifecycleState: (swEntry && swEntry.__capsurf_lifecycle_state) || (swEntry && swEntry.lifecycleState) || 'active' });\n" ++
     "        }\n" ++
     "      }\n" ++
     "    }\n" ++
@@ -5963,7 +5994,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "            if (wCtrlWid !== wid) continue;\n" ++
     "          }\n" ++
     "          var wCid = String(wEntry.client_id || ('sw-worker-' + (wEntry.id || wi)));\n" ++
-    "          out.push({ id: wCid, url: wUrl, frameType: 'none', type: 'worker', lifecycleState: 'active' });\n" ++
+    "          out.push({ id: wCid, url: wUrl, frameType: 'none', type: 'worker', lifecycleState: (wEntry && wEntry.__capsurf_lifecycle_state) || (wEntry && wEntry.lifecycleState) || 'active' });\n" ++
     "        }\n" ++
     "      }\n" ++
     "    }\n" ++
@@ -6014,7 +6045,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        if (swCid !== clientId) continue;\n" ++
     "        var swUrl = String(swEntry.url || swEntry.href || '');\n" ++
     "        if (swOrig !== 'null' && _originOf(swUrl) !== swOrig) return '';\n" ++
-    "        return JSON.stringify({ id: swCid, url: swUrl, frameType: 'none', type: 'sharedworker', lifecycleState: 'active' });\n" ++
+    "        return JSON.stringify({ id: swCid, url: swUrl, frameType: 'none', type: 'sharedworker', lifecycleState: (swEntry && swEntry.__capsurf_lifecycle_state) || (swEntry && swEntry.lifecycleState) || 'active' });\n" ++
     "      }\n" ++
     "    }\n" ++
     "    var wMap = g.__capsurf_worker_state && g.__capsurf_worker_state.live_workers;\n" ++
@@ -6028,7 +6059,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        var wUrl = String(wEntry.url || wEntry.href || '');\n" ++
     "        var wOrig = (wUrl.indexOf('blob:') === 0 && wEntry.origin) ? String(wEntry.origin) : _originOf(wUrl);\n" ++
     "        if (swOrig !== 'null' && wOrig !== swOrig) return '';\n" ++
-    "        return JSON.stringify({ id: wCid, url: wUrl, frameType: 'none', type: 'worker', lifecycleState: 'active' });\n" ++
+    "        return JSON.stringify({ id: wCid, url: wUrl, frameType: 'none', type: 'worker', lifecycleState: (wEntry && wEntry.__capsurf_lifecycle_state) || (wEntry && wEntry.lifecycleState) || 'active' });\n" ++
     "      }\n" ++
     "    }\n" ++
     "    return '';\n" ++
@@ -7307,6 +7338,7 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     defineMethod(w_ctx, wg, "__capsurf_cache_put", js_capsurf_cache_put, 4);
     defineMethod(w_ctx, wg, "__capsurf_cache_match", js_capsurf_cache_match, 3);
     defineMethod(w_ctx, wg, "__capsurf_cache_has", js_capsurf_cache_has, 2);
+    defineMethod(w_ctx, wg, "__capsurf_cache_keys", js_capsurf_cache_keys, 2);
     defineMethod(w_ctx, wg, "__capsurf_cache_delete", js_capsurf_cache_delete, 3);
     defineMethod(w_ctx, wg, "__capsurf_should_intercept_fetch", js_capsurf_should_intercept_fetch, 2);
     defineMethod(w_ctx, wg, "__capsurf_fetch_pause", js_capsurf_fetch_pause, 5);
@@ -7741,7 +7773,23 @@ fn resolveSwSourceClientId(ctx: *JSContext, buf: *[64]u8): []const u8 {
     defer if (has_owned_json) JS_FreeValue(ctx, owned_json);
 
     let src_cid_buf: [64]u8 = [0; 64];
-    const src_cid = resolveSwSourceClientId(ctx, &src_cid_buf);
+    let src_cid: []const u8 = "";
+    if (argc >= 4) {
+        const arg_cid = unsafe { argv[3] };
+        if (arg_cid.tag == JS_TAG_STRING) {
+            let aclen: usize = 0;
+            const acptr = JS_ToCStringLen2(ctx, &aclen, arg_cid, 0);
+            if (acptr != null && aclen > 0) {
+                const copy_len = @min(aclen, src_cid_buf.len);
+                std.mem.copyForwards(u8, src_cid_buf[0..copy_len], unsafe { acptr.?[0..copy_len] });
+                src_cid = src_cid_buf[0..copy_len];
+            }
+            if (acptr != null) JS_FreeCString(ctx, acptr);
+        }
+    }
+    if (src_cid.len == 0) {
+        src_cid = resolveSwSourceClientId(ctx, &src_cid_buf);
+    }
 
     if (fallback_undef) {
         deliverWorkerPayload(wid, "{\"__t\":\"undef\"}", include_ua, src_cid);

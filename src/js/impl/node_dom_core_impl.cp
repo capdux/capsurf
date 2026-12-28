@@ -1032,6 +1032,15 @@ fn nodeHasAttr(ctx: *JSContext, node: JSValue, attr_name: []const u8): bool {
         return JS_Throw(ctx, eobj);
     }
     if (is_opaque) {
+        const obody = JS_GetPropertyStr(ctx, res, "_capsurf_opaque_body");
+        if (!jsIsException(obody)) {
+            if (obody.tag == JS_TAG_STRING && jsToBool(ctx, obody)) {
+                return obody;
+            }
+            JS_FreeValue(ctx, obody);
+        } else {
+            clearExc(ctx);
+        }
         const src_v = unsafe { func_data[0] };
         if (jsToBool(ctx, src_v)) {
             const g = JS_GetGlobalObject(ctx);

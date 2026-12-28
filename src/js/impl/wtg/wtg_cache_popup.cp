@@ -757,9 +757,26 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
     return unsafe { JS_Call(ctx, then_fn, prom, 1, @ptrCast(&t_args[0])) };
 }
 
+fn wtgCacheUrlMatches(ctx: *JSContext, u_val: JSValue, filter_url: JSValue, has_req: bool): bool {
+    if (!has_req) return true;
+    let u_len: usize = 0;
+    const u_ptr = JS_ToCStringLen2(ctx, &u_len, u_val, 0);
+    if (u_ptr == null) {
+        wtgClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, u_ptr);
+    let f_len: usize = 0;
+    const f_ptr = JS_ToCStringLen2(ctx, &f_len, filter_url, 0);
+    if (f_ptr == null) {
+        wtgClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeCString(ctx, f_ptr);
+    return std.mem.eql(u8, unsafe { u_ptr.?[0..u_len] }, unsafe { f_ptr.?[0..f_len] });
+}
+
 @c fn wtgCacheKeys(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = argc;
-    * = argv;
     * = magic;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -769,47 +786,85 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
     const name = unsafe { JS_GetPropertyStr(ctx, this_val, "_name") };
     defer JS_FreeValue(ctx, name);
 
+    const has_req = argc > 0 && !jsIsUndefined(unsafe { argv[0] }) && !jsIsNull(unsafe { argv[0] });
+    let filter_url = jsUndefined();
+    if (has_req) {
+        filter_url = wtgCacheResolveUrl(ctx, global, wtgGetArg(argc, argv, 0));
+        if (jsIsException(filter_url)) return filter_url;
+    }
+    defer JS_FreeValue(ctx, filter_url);
+
     const reqs = JS_NewArray(ctx);
     defer JS_FreeValue(ctx, reqs);
 
-    const c_atom = wtgCacheKeyAtom(ctx, origin, name);
-    defer JS_FreeAtom(ctx, c_atom);
-    const bucket = JS_GetProperty(ctx, mem_caches, c_atom);
-    defer JS_FreeValue(ctx, bucket);
-    if (wtgIsObj(bucket)) {
-        const req_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Request") };
-        defer JS_FreeValue(ctx, req_ctor);
-        if (JS_IsFunction(ctx, req_ctor)) {
+    let k_arr = jsUndefined();
+    let used_native = false;
+    const gt = unsafe { JS_GetPropertyStr(ctx, global, "globalThis") };
+    defer JS_FreeValue(ctx, gt);
+    const native_keys = if (wtgIsObj(gt)) unsafe { JS_GetPropertyStr(ctx, gt, "__capsurf_cache_keys") } else jsUndefined();
+    defer JS_FreeValue(ctx, native_keys);
+    if (JS_IsFunction(ctx, native_keys)) {
+        used_native = true;
+        const n_args: [2]JSValue = [ origin, name ];
+        const r = unsafe { JS_Call(ctx, native_keys, gt, 2, @ptrCast(&n_args[0])) };
+        if (!jsIsException(r)) {
+            if (JS_IsArray(r)) {
+                k_arr = r;
+            } else {
+                JS_FreeValue(ctx, r);
+            }
+        } else {
+            wtgClearExc(ctx);
+        }
+    }
+    if (!used_native) {
+        const c_atom = wtgCacheKeyAtom(ctx, origin, name);
+        defer JS_FreeAtom(ctx, c_atom);
+        const bucket = JS_GetProperty(ctx, mem_caches, c_atom);
+        defer JS_FreeValue(ctx, bucket);
+        if (wtgIsObj(bucket)) {
             const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Object") };
             defer JS_FreeValue(ctx, obj_ctor);
             const keys_fn = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "keys") };
             defer JS_FreeValue(ctx, keys_fn);
             if (JS_IsFunction(ctx, keys_fn)) {
                 const k_args: [1]JSValue = [ bucket ];
-                const k_arr = unsafe { JS_Call(ctx, keys_fn, obj_ctor, 1, @ptrCast(&k_args[0])) };
-                if (!jsIsException(k_arr)) {
-                    const len_v = unsafe { JS_GetPropertyStr(ctx, k_arr, "length") };
-                    let n: i32 = 0;
-                    * = JS_ToInt32(ctx, &n, len_v);
-                    JS_FreeValue(ctx, len_v);
-                    let i: i32 = 0;
-                    let out_idx: u32 = 0;
-                    while (i < n) : (i += 1) {
-                        const u_val = JS_GetPropertyUint32(ctx, k_arr, @intCast(i));
-                        const r_args: [1]JSValue = [ u_val ];
-                        const r_obj = unsafe { JS_CallConstructor(ctx, req_ctor, 1, @ptrCast(&r_args[0])) };
-                        JS_FreeValue(ctx, u_val);
-                        if (!jsIsException(r_obj)) {
-                            * = JS_SetPropertyUint32(ctx, reqs, out_idx, r_obj);
-                            out_idx += 1;
-                        } else {
-                            wtgClearExc(ctx);
-                        }
-                    }
+                const r = unsafe { JS_Call(ctx, keys_fn, obj_ctor, 1, @ptrCast(&k_args[0])) };
+                if (!jsIsException(r)) {
+                    k_arr = r;
                 } else {
                     wtgClearExc(ctx);
                 }
-                JS_FreeValue(ctx, k_arr);
+            }
+        }
+    }
+    defer JS_FreeValue(ctx, k_arr);
+
+    if (JS_IsArray(k_arr)) {
+        const req_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Request") };
+        defer JS_FreeValue(ctx, req_ctor);
+        if (JS_IsFunction(ctx, req_ctor)) {
+            const len_v = unsafe { JS_GetPropertyStr(ctx, k_arr, "length") };
+            let n: i32 = 0;
+            * = JS_ToInt32(ctx, &n, len_v);
+            JS_FreeValue(ctx, len_v);
+            let i: i32 = 0;
+            let out_idx: u32 = 0;
+            while (i < n) : (i += 1) {
+                const u_val = JS_GetPropertyUint32(ctx, k_arr, @intCast(i));
+                if (!wtgCacheUrlMatches(ctx, u_val, filter_url, has_req)) {
+                    JS_FreeValue(ctx, u_val);
+                    continue;
+                }
+                const r_args: [1]JSValue = [ u_val ];
+                const r_obj = unsafe { JS_CallConstructor(ctx, req_ctor, 1, @ptrCast(&r_args[0])) };
+                JS_FreeValue(ctx, u_val);
+                if (!jsIsException(r_obj)) {
+                    * = JS_SetPropertyUint32(ctx, reqs, out_idx, r_obj);
+                    out_idx += 1;
+                } else {
+                    wtgClearExc(ctx);
+                }
             }
         }
     }

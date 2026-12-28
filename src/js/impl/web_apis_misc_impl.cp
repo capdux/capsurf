@@ -1196,13 +1196,26 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
     if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const ow_pm = unsafe { JS_GetPropertyStr(ctx, this_val, "_ownerWin") };
     let pm_detached = false;
+    let src_cid_v = jsUndefined();
     if (!jsIsException(ow_pm) && ow_pm.tag == JS_TAG_OBJECT && !jsIsNull(ow_pm)) {
         pm_detached = swIsOwnerWindowDetached(ctx, ow_pm);
+        if (!pm_detached) {
+            const cid_prop = unsafe { JS_GetPropertyStr(ctx, ow_pm, "__capsurf_sw_client_id") };
+            if (!jsIsException(cid_prop) && cid_prop.tag == JS_TAG_STRING) {
+                src_cid_v = cid_prop;
+            } else if (jsIsException(cid_prop)) {
+                swClearExc(ctx);
+            } else {
+                JS_FreeValue(ctx, cid_prop);
+            }
+        }
     }
     if (jsIsException(ow_pm)) swClearExc(ctx) else JS_FreeValue(ctx, ow_pm);
     if (pm_detached) {
+        JS_FreeValue(ctx, src_cid_v);
         return webidlThrowDOMException(ctx, "Failed to execute 'postMessage' on 'ServiceWorker': Cannot postMessage in a detached window.", "InvalidStateError");
     }
+    defer JS_FreeValue(ctx, src_cid_v);
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to execute 'postMessage' on 'ServiceWorker': 1 argument required, but only 0 present.");
     }
@@ -1240,9 +1253,15 @@ fn swScheduleStateAdvance(ctx: *JSContext, reg: JSValue, sw: JSValue, store: JSV
 
         const post_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_worker_post") };
         if (!jsIsException(post_fn) && JS_IsFunction(ctx, post_fn)) {
-            let pargs: [3]JSValue = [jsInt(wid), encoded, jsBool(false)];
-            const pr = unsafe { JS_Call(ctx, post_fn, g, 3, @ptrCast(&pargs[0])) };
-            if (jsIsException(pr)) swClearExc(ctx) else JS_FreeValue(ctx, pr);
+            if (src_cid_v.tag == JS_TAG_STRING) {
+                let pargs: [4]JSValue = [jsInt(wid), encoded, jsBool(false), src_cid_v];
+                const pr = unsafe { JS_Call(ctx, post_fn, g, 4, @ptrCast(&pargs[0])) };
+                if (jsIsException(pr)) swClearExc(ctx) else JS_FreeValue(ctx, pr);
+            } else {
+                let pargs: [3]JSValue = [jsInt(wid), encoded, jsBool(false)];
+                const pr = unsafe { JS_Call(ctx, post_fn, g, 3, @ptrCast(&pargs[0])) };
+                if (jsIsException(pr)) swClearExc(ctx) else JS_FreeValue(ctx, pr);
+            }
         }
         if (jsIsException(post_fn)) swClearExc(ctx) else JS_FreeValue(ctx, post_fn);
     }

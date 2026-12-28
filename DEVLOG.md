@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3124 (2026-12-28) — **SW 大簇突破：`redirected-response` `13/26 (+11)` + `clients-matchall-order` 聚焦序全通 (`4/7`)**
+- `session_hooks.cp` + `wtg/wtg_cache_popup.cp` 补齐 `__capsurf_cache_keys` 跨上下文通道；`history_location_impl.cp` 维护单调聚焦序号并向祖先传播；`wpt_native_runner.cp` 补 `test_driver_internal.freeze`；`web_apis_misc_impl.cp` 透传发送方 `client_id`；`node_dom_core_impl.cp` 读 `_capsurf_opaque_body`。
+- `service-workers` 子测试 **`467 -> 480 / 724`**，`wpt-tier1` 子测试 **`8,497 / 9,109 (93.28%)`**。
+
 ### Phase 3123 (2026-12-28) — **🎉 `wpt-tier1` 子测试突破 `93.0%` (`8,484 / 9,109`)，CE 跨 registry 反查打通**
 - `html_element_impl.cp` + `html_innertext_slot_impl.cp` 打通 `g.__capsurf_ce_ctor_to_state` 跨 `frameCER` 反查，4 文件同步提分：`throw-on-dynamic-markup-insertion-counter-reactions` **`0 -> 6/11`**、`upgrading` **`12 -> 17/28`**、`newtarget` **`0 -> 2/10`**、`enqueue-custom-element-callback-reactions-inside-another-callback` **`0 -> 1/8`**。
 - `custom-elements` 子测试 **`4,203 / 4,308 (97.56%)`**，仅剩 105 子测。

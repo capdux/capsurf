@@ -2392,6 +2392,85 @@ fn hlSwitchFocusedWindow(ctx: *JSContext, global: JSValue, target: JSValue) {
     }
     defer JS_FreeValue(ctx, prev);
 
+    // Maintain monotonic SW focus sequence on global and sync target + ancestor windows.
+    {
+        let sw_seq: i32 = 0;
+        const sw_seq_v = hlGetPropStr(ctx, global, "__capsurf_sw_focus_seq_counter");
+        if (jsIsException(sw_seq_v)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            if (!jsIsUndefined(sw_seq_v) && !jsIsNull(sw_seq_v)) {
+                if (unsafe { JS_ToInt32(ctx, &sw_seq, sw_seq_v) } < 0) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                    sw_seq = 0;
+                }
+            }
+            JS_FreeValue(ctx, sw_seq_v);
+        }
+        sw_seq = sw_seq +% 1;
+        unsafe {
+            * = JS_SetPropertyStr(ctx, global, "__capsurf_sw_focus_seq_counter", jsInt(sw_seq));
+            * = JS_SetPropertyStr(ctx, global, "__capsurf_sw_last_focused_win", JS_DupValue(ctx, target));
+        }
+        let cur_sw_win = JS_DupValue(ctx, target);
+        let sw_depth: usize = 0;
+        while (cur_sw_win.tag == JS_TAG_OBJECT && !jsIsNull(cur_sw_win) && sw_depth < 16) : (sw_depth += 1) {
+            unsafe {
+                * = JS_SetPropertyStr(ctx, cur_sw_win, "__capsurf_sw_focus_seq", jsInt(sw_seq));
+            }
+            let next_sw_win = hlGetPropStr(ctx, cur_sw_win, "parent");
+            if (jsIsException(next_sw_win)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                next_sw_win = jsNull();
+            }
+            if (next_sw_win.tag != JS_TAG_OBJECT || jsIsNull(next_sw_win) ||
+                (next_sw_win.tag == cur_sw_win.tag && next_sw_win.u.uint64 == cur_sw_win.u.uint64)) {
+                JS_FreeValue(ctx, next_sw_win);
+                let fe = hlGetPropStr(ctx, cur_sw_win, "_frameElement");
+                if (jsIsException(fe)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                    fe = jsNull();
+                }
+                if (fe.tag != JS_TAG_OBJECT || jsIsNull(fe)) {
+                    JS_FreeValue(ctx, fe);
+                    fe = hlGetPropStr(ctx, cur_sw_win, "frameElement");
+                    if (jsIsException(fe)) {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                        fe = jsNull();
+                    }
+                }
+                if (fe.tag == JS_TAG_OBJECT && !jsIsNull(fe)) {
+                    const pdoc = hlGetPropStr(ctx, fe, "ownerDocument");
+                    if (jsIsException(pdoc)) {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                        next_sw_win = jsNull();
+                    } else if (pdoc.tag == JS_TAG_OBJECT && !jsIsNull(pdoc)) {
+                        next_sw_win = hlGetPropStr(ctx, pdoc, "defaultView");
+                        if (jsIsException(next_sw_win)) {
+                            JS_FreeValue(ctx, JS_GetException(ctx));
+                            next_sw_win = jsNull();
+                        }
+                        JS_FreeValue(ctx, pdoc);
+                    } else {
+                        JS_FreeValue(ctx, pdoc);
+                        next_sw_win = jsNull();
+                    }
+                } else {
+                    next_sw_win = jsNull();
+                }
+                JS_FreeValue(ctx, fe);
+            }
+            if (next_sw_win.tag != JS_TAG_OBJECT || jsIsNull(next_sw_win) ||
+                (next_sw_win.tag == cur_sw_win.tag && next_sw_win.u.uint64 == cur_sw_win.u.uint64)) {
+                JS_FreeValue(ctx, next_sw_win);
+                break;
+            }
+            JS_FreeValue(ctx, cur_sw_win);
+            cur_sw_win = next_sw_win;
+        }
+        JS_FreeValue(ctx, cur_sw_win);
+    }
+
     if (prev.tag == target.tag && prev.u.uint64 == target.u.uint64) {
         if (!had_prev) {
             unsafe {
