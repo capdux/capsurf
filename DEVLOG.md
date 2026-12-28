@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3304–3306 (2026-12-28) — **🎉🎉 `static-router-*` 7/7 (43/43) 100% 大满贯！`wpt-tier1` `97.37%` / 子测 `98.96%`！**
+- `session_hooks.cp`：`_fbResp` 支持 `no-cors` 跨域返回 `opaque` -> `static-router-subresource` `18/18 PASS`！
+- `web_apis_misc_impl.cp`：新增 `navDispatchPageSwapEvent`。
+- `wpt_native_runner.cp` + `html_image_iframe_impl.cp`：新增 `/reporting/resources/report.py` stash mock 与 `frame-src 'none'` 同步 `csp-report` POST -> `policy-inherited-correctly-by-plznavigate` `1/2`。
+- **`wpt-tier1` `1,888 / 1,939 (97.37%)`** | 子测试 **`9,061 / 9,156 (98.96%)`** | 剩 **47** 真实文件！
+
 ### Phase 3302–3303 (2026-12-28) — **🎉🎉 `static-router-*` +3 PASS / +29 子测！真实剩文件破 `50` (`48`)！**
 - `session_hooks.cp`：补齐 `InstallEvent.prototype.addRoutes` 4 类校验、`_matchRouteCond` `cond.or` / `URLPattern` `baseURL`、透传 `mode: req.mode`。
 - `invalid-rules` `8/8`、`no-fetch-handler` `3/3`、`main-resource` `9/9`、`subresource` `17/18`！

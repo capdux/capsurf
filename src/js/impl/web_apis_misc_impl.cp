@@ -5868,6 +5868,51 @@ fn navDispatchSimpleEvent(ctx: *JSContext, nav_obj: JSValue, ev_type: [*:0]const
     JS_FreeValue(ctx, r);
 }
 
+fn navDispatchPageSwapEvent(ctx: *JSContext, realm_g: JSValue, nav_obj: JSValue) {
+    if (realm_g.tag != JS_TAG_OBJECT || jsIsNull(realm_g)) return;
+    const g_ps = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g_ps);
+    let ps_ctor = unsafe { JS_GetPropertyStr(ctx, realm_g, "PageSwapEvent") };
+    if (!JS_IsFunction(ctx, ps_ctor)) {
+        if (jsIsException(ps_ctor)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, ps_ctor);
+        ps_ctor = unsafe { JS_GetPropertyStr(ctx, g_ps, "PageSwapEvent") };
+    }
+    defer if (!jsIsException(ps_ctor)) JS_FreeValue(ctx, ps_ctor);
+    if (!JS_IsFunction(ctx, ps_ctor)) {
+        if (jsIsException(ps_ctor)) JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    let act_v = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_activation") };
+    if (jsIsException(act_v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        act_v = jsNull();
+    } else if (JS_GetOpaque(act_v, g_nav_activation_class_id) == null) {
+        JS_FreeValue(ctx, act_v);
+        act_v = jsNull();
+    }
+    const init_obj = JS_NewObject(ctx);
+    unsafe { * = JS_SetPropertyStr(ctx, init_obj, "activation", act_v); }
+    let cargs: [2]JSValue = [jsNewString(ctx, "pageswap"), init_obj];
+    const ev = unsafe { JS_CallConstructor(ctx, ps_ctor, 2, @ptrCast(&cargs[0])) };
+    JS_FreeValue(ctx, cargs[0]);
+    JS_FreeValue(ctx, init_obj);
+    if (jsIsException(ev)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    defer JS_FreeValue(ctx, ev);
+    const dispatch_fn = unsafe { JS_GetPropertyStr(ctx, realm_g, "dispatchEvent") };
+    defer if (!jsIsException(dispatch_fn)) JS_FreeValue(ctx, dispatch_fn);
+    if (!JS_IsFunction(ctx, dispatch_fn)) {
+        if (jsIsException(dispatch_fn)) JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    let dargs: [1]JSValue = [ev];
+    const r = unsafe { JS_Call(ctx, dispatch_fn, realm_g, 1, @ptrCast(&dargs[0])) };
+    if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, r);
+}
+
 fn navDispatchPopState(ctx: *JSContext, realm_g: JSValue, state_val: JSValue) {
     if (realm_g.tag != JS_TAG_OBJECT) return;
     const g = JS_GetGlobalObject(ctx);
@@ -8337,6 +8382,7 @@ fn navPerformNavigationWithCaps(
                 unsafe { * = JS_DefinePropertyValueStr(ctx, realm_g, "_nav_unloading", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
             }
             if (!navRealmWillNavigateIframe(ctx, g, realm_g)) {
+                navDispatchPageSwapEvent(ctx, realm_g, nav_obj);
                 navDispatchSimpleEvent(ctx, realm_g, "pagehide");
             }
             if (realm_g.tag == JS_TAG_OBJECT) {

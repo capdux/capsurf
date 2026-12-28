@@ -4747,6 +4747,18 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var hasBody = (body !== null && body !== undefined);\n" ++
     "    var txt = hasBody ? String(body) : '';\n" ++
     "    _recordWorkerResourceEntry(absUrl, 'fetch', _fetchStart, g.performance.now(), _fetchInitiatorUrl);\n" ++
+    "    var _fbMode = (init && init.mode) ? String(init.mode) : ((resource && typeof resource === 'object' && resource.mode) ? String(resource.mode) : 'cors');\n" ++
+    "    if (_fbMode === 'no-cors' && !sameOrig) {\n" ++
+    "      return Promise.resolve({\n" ++
+    "        ok: false, status: 0, statusText: '', url: '', redirected: false, type: 'opaque', bodyUsed: false,\n" ++
+    "        headers: (typeof g.Headers === 'function') ? new g.Headers() : { get: function() { return null; }, has: function() { return false; }, forEach: function() {} },\n" ++
+    "        text: function() { return Promise.resolve(''); },\n" ++
+    "        json: function() { return Promise.reject(new TypeError('Cannot parse opaque response as JSON')); },\n" ++
+    "        arrayBuffer: function() { return Promise.resolve(new ArrayBuffer(0)); },\n" ++
+    "        blob: function() { return Promise.resolve(typeof Blob !== 'undefined' ? new Blob([]) : { size: 0, type: '', text: function() { return Promise.resolve(''); } }); },\n" ++
+    "        clone: function() { return Object.assign({}, this); }\n" ++
+    "      });\n" ++
+    "    }\n" ++
     "    var _fbResp = {\n" ++
     "      ok: hasBody, status: hasBody ? 200 : 404, statusText: hasBody ? 'OK' : 'Not Found', url: absUrl, type: sameOrig ? 'basic' : 'cors',\n" ++
     "      bodyUsed: false,\n" ++

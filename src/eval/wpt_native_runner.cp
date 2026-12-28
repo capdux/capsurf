@@ -7424,6 +7424,21 @@ fn wptLoadCspFromHeaders(
     }
     wptAppendPipeCspHeaders(allocator, rel_path, out_pool);
     if (out_pool.items.len == 0) return;
+    if (std.mem.indexOf(u8, out_pool.items, "{{$id") != null) {
+        g_wpt_uuid_seq += 1;
+        let uuid_buf: [64]u8 = undefined;
+        const uuid_s = std.fmt.bufPrint(&uuid_buf, "00000000-0000-4000-8000-{d:0>12}", .{g_wpt_uuid_seq}) catch "";
+        if (uuid_s.len > 0) {
+            if (rep1 := std.mem.replaceOwned(u8, allocator, out_pool.items, "{{$id:uuid()}}", uuid_s) catch null) {
+                defer unsafe { allocator.free(rep1); }
+                if (rep2 := std.mem.replaceOwned(u8, allocator, rep1, "{{$id}}", uuid_s) catch null) {
+                    defer unsafe { allocator.free(rep2); }
+                    out_pool.clearRetainingCapacity();
+                    out_pool.appendSlice(rep2) catch return;
+                }
+            }
+        }
+    }
 
     let it = std.mem.splitScalar(u8, out_pool.items, '\n');
     while (line_raw := it.next()) {
@@ -12746,6 +12761,51 @@ fn wptDispatchRawHttpRequest(
         const taken = wptStashTakeStr(alloc, id_key);
         defer if (t := taken) unsafe { alloc.free(t); }
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\"", taken ?? "");
+    }
+
+    // /reporting/resources/report.py
+    if (std.mem.endsWith(u8, path_no_q, "/reporting/resources/report.py")) {
+        const op_opt = wptQueryParamAlloc(alloc, query, "op");
+        defer if (op := op_opt) unsafe { alloc.free(op); }
+        const id_opt = wptQueryParamAlloc(alloc, query, "reportID");
+        defer if (id := id_opt) unsafe { alloc.free(id); }
+        const op_s = op_opt ?? "";
+        const rid_s = id_opt ?? "";
+        let rkey_buf = OwnedBytes.init(alloc);
+        defer rkey_buf.deinit();
+        rkey_buf.appendSlice("csp_report:") catch {};
+        rkey_buf.appendSlice(rid_s) catch {};
+        if (std.ascii.eqlIgnoreCase(op_s, "put")) {
+            let arr_buf = OwnedBytes.init(alloc);
+            defer arr_buf.deinit();
+            const existing = wptStashTakeStr(alloc, rkey_buf.items);
+            defer if (ex := existing) unsafe { alloc.free(ex); }
+            const body_trim = std.mem.trim(u8, req_body_s, " \t\r\n");
+            if (ex := existing) {
+                if (ex.len >= 2 && ex[0] == '[' && ex[ex.len - 1] == ']') {
+                    arr_buf.appendSlice(ex[0 .. ex.len - 1]) catch {};
+                    if (ex.len > 2 && body_trim.len > 0) arr_buf.appendByte(',') catch {};
+                    if (body_trim.len > 0) arr_buf.appendSlice(body_trim) catch {};
+                    arr_buf.appendByte(']') catch {};
+                } else {
+                    arr_buf.appendByte('[') catch {};
+                    if (body_trim.len > 0) arr_buf.appendSlice(body_trim) catch {};
+                    arr_buf.appendByte(']') catch {};
+                }
+            } else {
+                arr_buf.appendByte('[') catch {};
+                if (body_trim.len > 0) arr_buf.appendSlice(body_trim) catch {};
+                arr_buf.appendByte(']') catch {};
+            }
+            wptStashSetStr(alloc, rkey_buf.items, arr_buf.items);
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"application/json\",\"access-control-allow-origin\":\"*\"", "{}");
+        }
+        if (std.ascii.eqlIgnoreCase(op_s, "retrieve_report")) {
+            const existing = wptStashTakeStr(alloc, rkey_buf.items);
+            defer if (ex := existing) unsafe { alloc.free(ex); }
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"application/json\",\"access-control-allow-origin\":\"*\"", existing ?? "[]");
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"application/json\",\"access-control-allow-origin\":\"*\"", "[]");
     }
 
     // /service-workers/service-worker/ServiceWorkerGlobalScope/resources/update-worker.py

@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3304–3306 (2026-12-28) — **🎉🎉 全仓 7/7 `static-router-*` (43/43 子测) 100.0% 大满贯！`wpt-tier1` 达 `1,888 / 1,939 (97.37%)`！**
+- `src/cdp/session_hooks.cp`：`_fbResp` 回退分支识别 `_fbMode === 'no-cors' && !sameOrig` 返回 `type: 'opaque'`。
+- `src/js/impl/web_apis_misc_impl.cp`：新增 `navDispatchPageSwapEvent`，在跨文档导航 `pagehide` 前派发 `pageswap` 事件（`reentrancy-on-serialize` 基础设施）。
+- `src/eval/wpt_native_runner.cp` + `src/js/impl/html_image_iframe_impl.cp`：`wptLoadCspFromHeaders` 统一替换 `{{$id:uuid()}}`/`{{$id}}`；新增 `/reporting/resources/report.py` stash mock（`op=put`/`retrieve_report`）；`frame-src 'none'` 拦截分支通过 `__capsurf_http_request` 同步 POST `csp-report`。
+- **🏆 `service-workers/service-worker/static-router-subresource.https.html`**：`17/18 -> 18/18 PASS`（全组 7/7 `static-router-*` **43/43 子测 100.0%**！）。
+- **`content-security-policy/generic/policy-inherited-correctly-by-plznavigate.html`**：`0/2 -> 1/2`（**+1**，`iframe still inherits correct CSP` PASS！）。
+- 烟测全绿：`document-write-iframe.html` (`3/3`)、`prefetch-generate-directives.html` (`26/26`)、`static-router-main-resource` (`9/9`)、`invalid-rules` (`8/8`)、`no-fetch-handler` (`3/3`)。
+- `test/stats.db`：**`wpt-tier1` `1,888 / 1,939 (97.37%)`** | 子测试 **`9,061 / 9,156` (+2, `98.96%`!!)** | **`service-workers` `175 / 193 (94.52%)`** | **`CSP` `238 / 245 (98.40%)`** | 剩 **51** 文件（含 4 过期路径 = **47** 真实文件）！
+
 ### Phase 3302–3303 (2026-12-28) — **🎉🎉 `static-router-*` 大满贯 +3 PASS / +29 子测试！`wpt-tier1` 达 `1,887 / 1,939 (97.32%)`、真实剩文件破 `50` (`48`)！**
 - `src/cdp/session_hooks.cp`：
   - `InstallEvent.prototype.addRoutes` 补齐 4 类规范校验：`requestMethod`（ByteString/HTTP token/forbidden）、`condition` 递归深度上限（10）、规则数上限（1024）、无 fetch handler 时拒绝 `fetch-event`/`race-network-and-fetch-handler`。

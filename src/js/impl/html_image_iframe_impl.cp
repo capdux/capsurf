@@ -9182,6 +9182,26 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\                  _frameOwnerWin.dispatchEvent(_spvEv);
             \\                }
             \\              }
+            \\              var _ruMatch = /report-uri\s+([^\s;]+)/i.exec(_fBlockedPol);
+            \\              if (_ruMatch && _ruMatch[1]) {
+            \\                var _ruBase = (_frameOwnerDoc && _frameOwnerDoc.URL) || (globalThis.location && globalThis.location.href) || "";
+            \\                var _ruUrl = _ruBase ? new URL(_ruMatch[1], _ruBase).href : _ruMatch[1];
+            \\                var _ruBody = JSON.stringify({
+            \\                  "csp-report": {
+            \\                    "document-uri": _ruBase,
+            \\                    "blocked-uri": _fBlockedUrl,
+            \\                    "effective-directive": "frame-src",
+            \\                    "violated-directive": "frame-src 'none'",
+            \\                    "original-policy": _fBlockedPol,
+            \\                    "disposition": "enforce"
+            \\                  }
+            \\                });
+            \\                if (typeof globalThis.__capsurf_http_request === "function") {
+            \\                  try { globalThis.__capsurf_http_request(_ruUrl, "POST", _ruBody, "application/csp-report", "{}"); } catch (_eRuSync) {}
+            \\                } else if (typeof globalThis.fetch === "function") {
+            \\                  globalThis.fetch(_ruUrl, { method: "POST", headers: { "Content-Type": "application/csp-report" }, body: _ruBody }).catch(function () {});
+            \\                }
+            \\              }
             \\            } catch (_eSpvFrame) {}
             \\          });
             \\          return;
