@@ -6215,6 +6215,20 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
         if (s := dbg_src_owned) unsafe { dbg_alloc.free(s); }
     }
     if (iiIsObjectOrFunction(win)) {
+        const flush_early_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_flush_early_msgs") };
+        if (JS_IsFunction(ctx, flush_early_fn)) {
+            const nav_v = unsafe { JS_GetPropertyStr(ctx, win, "navigator") };
+            if (iiIsObjectOrFunction(nav_v)) {
+                const sw_v = unsafe { JS_GetPropertyStr(ctx, nav_v, "serviceWorker") };
+                if (iiIsObjectOrFunction(sw_v)) {
+                    const fr = iiCall1(ctx, flush_early_fn, g, sw_v);
+                    JS_FreeValue(ctx, fr);
+                }
+                JS_FreeValue(ctx, sw_v);
+            }
+            JS_FreeValue(ctx, nav_v);
+        }
+        JS_FreeValue(ctx, flush_early_fn);
         const disp = unsafe { JS_GetPropertyStr(ctx, win, "dispatchEvent") };
         defer JS_FreeValue(ctx, disp);
         if (dbg_iframe && !JS_IsFunction(ctx, disp)) {

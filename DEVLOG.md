@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3212–3213 (2026-12-28) — **🏆 `controlled-iframe-postMessage` `5/5 PASS`！SW 突破 `78.0%` (`151/193`)**
+- `session_hooks.cp`：跳过 `about:blank` 提前绑定以确保 early message 入队 `_earlyClientMsgs`；`html_image_iframe_impl.cp`：`iiFireIframeLoadEvent` 在 `load` 前 flush 未认领队列。
+- **`wpt-tier1` `1,833 / 1,939 (94.53%)`** | 子测试 **`8,752 / 9,138 (95.78%)`** | **`service-workers` `151/193 (78.24%, 605/748 = 80.88%)`**。
+
 ### Phase 3211 (2026-12-28) — **🏆 SW 正式突破 `150` PASS (`150/193 = 77.72%`)！`navigation-preload` 三基线全满贯**
 - `session_hooks.cp`：修复 SW `g.Headers` `Array.isArray(init)` 与 `init.forEach` 顺序倒置，一次拿下 **`empty-preload-response-body.https.html` (`1/1 PASS`)**。
 - **`wpt-tier1` `1,832 / 1,939 (94.48%)`** | 子测试 **`8,751 / 9,138 (95.76%)`** | **`service-workers` `150/193 (77.72%, 604/748 = 80.75%)`**。

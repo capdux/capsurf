@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3212–3213 (2026-12-28) — 🏆 **`controlled-iframe-postMessage.https.html` `5/5 PASS`！`service-workers` 突破 `78.0%` (`151/193 = 78.24%`)！**
+- `src/cdp/session_hooks.cp`：`__capsurf_sw_host_client_post_message` 跳过 `document.URL === 'about:blank'` 的 iframe，避免提前绑定导致 early message 跳过 `_earlyClientMsgs` 入队。
+- `src/js/impl/html_image_iframe_impl.cp`：`iiFireIframeLoadEvent` 在触发 `load` 前调用 `__capsurf_sw_flush_early_msgs`，确保未同步注册 `onmessage` 的文档不再延迟回放过期消息。
+- **`service-workers/service-worker/controlled-iframe-postMessage.https.html`**：`4/5 -> 5/5 PASS`！
+- `test/stats.db`：`wpt-tier1` **`1,833 / 1,939 (94.53%)`** | 子测试 **`8,752 / 9,138` (+1, 95.78%)** | `service-workers` **`151 / 193 (78.24%, 605/748 = 80.88%)`**！
+
 ### Phase 3211 (2026-12-28) — 🏆 **`service-workers` 正式突破 `150` PASS (`150/193 = 77.72%`)！`empty-preload-response-body` `1/1 PASS`！**
 - `src/cdp/session_hooks.cp`：修复 SW `g.Headers` 构造函数将 `typeof init.forEach === 'function'` 置于 `Array.isArray(init)` 前导致 `[['content-type','text/html']]` 被解析为 `"0": "content-type,text/html"` 的 Bug。
 - **`service-workers/service-worker/navigation-preload/empty-preload-response-body.https.html`**：`0/1 -> 1/1 PASS`（189ms，`navigation-preload/` 3 个基线用例 `navigationPreload`/`get-state`/`empty-preload-response-body` **全满贯！**）

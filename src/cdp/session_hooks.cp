@@ -6862,6 +6862,8 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        var pendBase = pendUrl.split('#')[0];\n" ++
     "        for (var pj = 0; pj < wins.length; pj++) {\n" ++
     "          var pe = wins[pj];\n" ++
+    "          var peDocUrl = (pe.win && pe.win.document && pe.win.document.URL) ? String(pe.win.document.URL) : '';\n" ++
+    "          if (!peDocUrl || peDocUrl === 'about:blank') continue;\n" ++
     "          var pInfo = _winInfo(pe);\n" ++
     "          var pUrlBase = String(pInfo.url || '').split('#')[0];\n" ++
     "          if (pUrlBase && (pInfo.url === pendUrl || pUrlBase === pendBase)) {\n" ++
