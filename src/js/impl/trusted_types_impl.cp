@@ -1799,7 +1799,7 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
     JS_FreeValue(ctx, factory_proto);
 
     // Expose per-iframe Trusted Types CSP configuration hook used by html_image_iframe_impl.cp.
-    const iframe_csp_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_configure_iframe_csp, "__capsurf_configure_iframe_tt_csp", 2, JS_CFUNC_generic, 0) };
+    const iframe_csp_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_configure_iframe_csp, "__capsurf_configure_iframe_tt_csp", 3, JS_CFUNC_generic, 0) };
     * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_configure_iframe_tt_csp", iframe_csp_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
     const nav_tt_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_check_js_url_nav, "__capsurf_native_check_js_url_tt", 2, JS_CFUNC_generic, 0) };
     * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_native_check_js_url_tt", nav_tt_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
@@ -2215,13 +2215,18 @@ fn ttParseCspHeaderIntoState(csp: *TrustedTypesCspState, header_val: []const u8,
     if (g_trusted_type_policy_factory_class_id == 0) return jsUndefined();
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
-    const iframe_win = ttGetActiveIframeWin(ctx, global_obj);
-    if (iframe_win.tag != JS_TAG_OBJECT) {
+    let win_key: u64 = 0;
+    if (argc >= 3 && unsafe { argv[2] }.tag == JS_TAG_OBJECT) {
+        win_key = unsafe { argv[2] }.u.uint64;
+    } else {
+        const iframe_win = ttGetActiveIframeWin(ctx, global_obj);
+        if (iframe_win.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, iframe_win);
+            return jsUndefined();
+        }
+        win_key = iframe_win.u.uint64;
         JS_FreeValue(ctx, iframe_win);
-        return jsUndefined();
     }
-    const win_key = iframe_win.u.uint64;
-    JS_FreeValue(ctx, iframe_win);
 
     const tt_obj = unsafe { JS_GetPropertyStr(ctx, global_obj, "trustedTypes") };
     defer JS_FreeValue(ctx, tt_obj);

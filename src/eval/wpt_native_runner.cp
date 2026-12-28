@@ -12918,6 +12918,10 @@ fn wptDispatchRawHttpRequest(
         }
     }
 
+    if (std.mem.endsWith(u8, path_no_q, "/content-security-policy/support/resource.py")) {
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"application/json\",\"access-control-allow-origin\":\"*\"", "{ \"result\": \"success\" }");
+    }
+
     // /cors/resources/cors-makeheader.py
     if (std.mem.endsWith(u8, path_no_q, "/cors/resources/cors-makeheader.py") ||
         std.mem.endsWith(u8, path_no_q, "/resources/cors-makeheader.py"))
@@ -18355,7 +18359,8 @@ pub struct WptNativeRunner {
                 "  var origGet = desc.get;\n" ++
                 "  var wrappedSet = function(val) {\n" ++
                 "    var s = String(val == null ? '' : val);\n" ++
-                "    if (s && typeof g.__capsurf_native_check_img_csp === 'function' && !g.__capsurf_native_check_img_csp(s, true)) {\n" ++
+                "    var _isMainDocImg = !(this && this.ownerDocument && this.ownerDocument !== g.document);\n" ++
+                "    if (s && _isMainDocImg && typeof g.__capsurf_native_check_img_csp === 'function' && !g.__capsurf_native_check_img_csp(s, true)) {\n" ++
                 "      this._capsurf_img_csp_blocked = true;\n" ++
                 "      try { this._capsurf_img_blocked_src = s; } catch (_e) {}\n" ++
                 "      var self = this;\n" ++

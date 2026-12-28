@@ -5300,7 +5300,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\      try { gg.__capsurf_csp_doc_uri = String(doc.URL || "about:blank"); } catch (e) {}
             \\      if (!win._ttCspConfigured && typeof gg.__capsurf_configure_iframe_tt_csp === "function") {
             \\        win._ttCspConfigured = true;
-            \\        try { gg.__capsurf_configure_iframe_tt_csp(win._cspHdr || "", win._cspRoHdr || ""); } catch (e) {}
+            \\        try { gg.__capsurf_configure_iframe_tt_csp(win._cspHdr || "", win._cspRoHdr || "", win); } catch (e) {}
             \\      }
             \\    }
             \\    try { return fn(); } finally {
@@ -5887,7 +5887,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\          }
             \\          if (!win._ttCspConfigured && typeof globalThis.__capsurf_configure_iframe_tt_csp === "function") {
             \\            win._ttCspConfigured = true;
-            \\            try { globalThis.__capsurf_configure_iframe_tt_csp(win._cspHdr || "", win._cspRoHdr || ""); } catch (e) {}
+            \\            try { globalThis.__capsurf_configure_iframe_tt_csp(win._cspHdr || "", win._cspRoHdr || "", win); } catch (e) {}
             \\          }
             \\          fn.call(win, win, doc, win.location, win.fetch, win, win, win.addEventListener.bind(win), win.removeEventListener.bind(win), win.postMessage.bind(win), win.parent, win.top, win.frames, win.frameElement, win.origin, lsVal, ssVal, globalThis.__capsurf_export_iframe_fn, scopeWin, wrapEval);
             \\          for (var vi2 = 0; vi2 < allTopVars.length; vi2++) {

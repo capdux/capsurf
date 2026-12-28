@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3221–3222 (2026-12-28) — **`inside-dedicated-worker` `0/3 -> 1/3` (+1) & 跨帧隔离加固**
+- `trusted_types_impl.cp` + `html_image_iframe_impl.cp`：`__capsurf_configure_iframe_tt_csp` 支持显式第 3 参数 `win`。
+- `index_doc_ext_impl.cp`：`document.write` 内联脚本改用 `this_val.defaultView`；`wpt_native_runner.cp`：补 `/content-security-policy/support/resource.py` mock 及 iframe `<img>` CSP 隔离；`html_element_impl.cp`：`getPropIntOrNeg1` 清理异常。
+- **`wpt-tier1` `1,841 / 1,939 (94.95%)`** | 子测试 **`8,783 / 9,138 (96.12%)`**。
+
 ### Phase 3219 (2026-12-28) — **🏆 `navigate-204-205-download-then-same-document` `3/3 PASS`！`wpt-tier1` `94.95%`**
 - `web_apis_misc_impl.cp` + `html_image_iframe_impl.cp`：跨文档导航前保存 `__nav_pending_prev_*` 快照，204/205/`attachment` `result.ignore` 时统一回滚 `navigation` 状态。
 - **`wpt-tier1` `1,841 / 1,939 (94.95%)`** | 子测试 **`8,782 / 9,138 (96.10%)`** | **`navigation-api` `422/443 (95.26%)`**。

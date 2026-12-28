@@ -326,10 +326,17 @@ fn getCustomIsValueJs(ctx: *JSContext, el: JSValue): JSValue {
 
 fn getPropIntOrNeg1(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): i32 {
     const v = unsafe { JS_GetPropertyStr(ctx, obj, prop) };
+    if (jsIsException(v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return -1;
+    }
     defer JS_FreeValue(ctx, v);
     if (jsIsUndefined(v) || jsIsNull(v)) return -1;
     let n: i32 = -1;
-    if (JS_ToInt32(ctx, &n, v) < 0) return -1;
+    if (JS_ToInt32(ctx, &n, v) < 0) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return -1;
+    }
     return n;
 }
 

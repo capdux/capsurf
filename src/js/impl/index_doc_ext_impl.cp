@@ -3650,7 +3650,13 @@ fn deInsertParsedNode(ctx: *JSContext, parent: JSValue, before: JSValue, node: J
             break;
         }
     }
-    const had_scripts = if (defer_scripts) false else deEnqueueWrittenScripts(ctx, global, state, markup);
+    let had_scripts = false;
+    if (!defer_scripts) {
+        const dv_scr = JS_GetPropertyStr(ctx, this_val, "defaultView");
+        defer JS_FreeValue(ctx, dv_scr);
+        const target_scr_global = if (deIsObj(dv_scr)) dv_scr else global;
+        had_scripts = deEnqueueWrittenScripts(ctx, target_scr_global, state, markup);
+    }
     const should_strip = had_scripts || defer_scripts;
     const non_script = if (should_strip) (deStripScriptsAlloc(arena, markup) catch return jsException()) else markup;
     defer if (should_strip) unsafe { arena.free(non_script); }

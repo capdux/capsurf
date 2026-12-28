@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3221–3222 (2026-12-28) — **`inside-dedicated-worker.html` `0/3 -> 1/3` (+1) & 跨帧隔离加固**
+- `src/js/impl/trusted_types_impl.cp` + `src/js/impl/html_image_iframe_impl.cp`：`__capsurf_configure_iframe_tt_csp` 新增显式第 3 参数 `win`（arity `2 -> 3`），严格按目标 iframe `win_key` 索引 `factory.iframe_csp_states`。
+- `src/js/impl/index_doc_ext_impl.cp`：`qjs_de_doc_write_impl` 将 `deEnqueueWrittenScripts` 改为使用 `this_val.defaultView`（`target_scr_global`），避免 iframe `document.write` 内联脚本误入顶层 `global`。
+- `src/eval/wpt_native_runner.cp`：新增 `/content-security-policy/support/resource.py` mock（**`inside-dedicated-worker.html` `0/3 -> 1/3`**）；`img_wrap_js` 对非主文档 `<img>` 跳过顶层 `__capsurf_native_check_img_csp` 快捷拦截。
+- `src/js/impl/html_element_impl.cp`：`getPropIntOrNeg1` 补充 `jsIsException` 异常清理，防止泄漏 `TypeError: Illegal invocation`。
+- `test/stats.db`：`wpt-tier1` **`1,841 / 1,939 (94.95%)`** | 子测试 **`8,783 / 9,138` (+1, 96.12%)**！
+
 ### Phase 3219 (2026-12-28) — 🏆 **`navigate-204-205-download-then-same-document.html` `0/3 -> 3/3 PASS`！**
 - `src/js/impl/web_apis_misc_impl.cp`：跨文档 `push`/`replace`/`traverse` 在变更前保存 `__nav_pending_prev_entries`、`__nav_pending_prev_index`、`__nav_pending_prev_doc_id`。
 - `src/js/impl/html_image_iframe_impl.cp`：`result.ignore`（204/205/`Content-Disposition: attachment`）不限于 `back_forward`，统一回滚 `navigation` 条目与索引。
