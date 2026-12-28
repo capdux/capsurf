@@ -6228,7 +6228,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null };\n" ++
     "      }\n" ++
     "      var _ct = String(hdrs['content-type'] || '').toLowerCase();\n" ++
-    "      var _isBin = (_ct.indexOf('image/') === 0 || _ct.indexOf('audio/') === 0 || _ct.indexOf('video/') === 0 || _ct.indexOf('font/') === 0 || _ct.indexOf('application/octet-stream') === 0 || _ct.indexOf('application/wasm') === 0);\n" ++
+    "      var _isBin = (_ct.indexOf('image/') === 0 || _ct.indexOf('multipart/') === 0 || _ct.indexOf('audio/') === 0 || _ct.indexOf('video/') === 0 || _ct.indexOf('font/') === 0 || _ct.indexOf('application/octet-stream') === 0 || _ct.indexOf('application/wasm') === 0);\n" ++
     "      if (_isBin && typeof resp._capsurf_body_b64 === 'string' && resp._capsurf_body_b64.length > 0) {\n" ++
     "        return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null, bodyBase64: resp._capsurf_body_b64 };\n" ++
     "      }\n" ++

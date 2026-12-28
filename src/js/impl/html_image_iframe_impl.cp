@@ -8532,7 +8532,7 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\    }
             \\    if (typeof newDoc.querySelectorAll === "function") {
             \\      try {
-            \\        var nestedFrames = newDoc.querySelectorAll("iframe, frame");
+            \\        var nestedFrames = newDoc.querySelectorAll("iframe, frame, embed, object");
             \\        var ioDbg = typeof globalThis.__capsurf_debug_io_log === "function" ? globalThis.__capsurf_debug_io_log : null;
             \\        if (ioDbg) {
             \\          ioDbg("applyLoaded nestedFrames doc='" + String(newDoc.URL || "") + "' count=" + nestedFrames.length);

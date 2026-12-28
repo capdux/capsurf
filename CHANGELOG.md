@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3267 (2026-12-28) — 🏆 **`multipart-image.https.html` `6/6 PASS`！`wpt-tier1` 突破 `1,870` (`96.44%`)！`embed-and-object` 解除串行阻塞！**
+- `src/cdp/session_hooks.cp`：`_isBin` 补充 `_ct.indexOf('multipart/') === 0`，修复 `multipart/x-mixed-replace` 响应误走 `resp.text()` 破坏 PNG 魔数的问题。
+- `src/js/impl/html_image_iframe_impl.cp`：`nestedFrames` 补充 `embed, object`，静态 `<embed>`/`<object>` 正常触发导航（`embed-and-object-are-not-intercepted.https.html` 子测 1/2 解除 `promise did not settle`，仅剩 `_bypassServiceWorker`）。
+- **`service-workers/service-worker/multipart-image.https.html`**：`4/6 -> 6/6 PASS`！（自 `3/6` 累计 **+3** 全绿通关！）
+- 烟测全绿：`webvtt-cross-origin` (`10/10`)、`redirected-response` (`26/26`)。
+- `test/stats.db`：**`wpt-tier1` `1,870 / 1,939 (96.44%)`** | 子测试 **`8,949 / 9,159` (+2, `97.71%`)** | **`service-workers` `168 / 196 (699/802 = 87.16%!)`** | 剩 **69** 文件（含 4 过期路径 = **65** 真实文件）！
+
 ### Phase 3266 (2026-12-28) — **`multipart-image.https.html` `3/6 -> 4/6` (+1 子测试！`service-workers` 逼近 `700` 子测试 `697/802`)**
 - `src/eval/wpt_native_runner.cp`：新增 `/service-workers/service-worker/resources/multipart-image.py` mock（真实 `red.png` / `red-16x16.png` 双 part multipart 响应，支持 `approvecors`）。
 - `src/js/impl/html_image_iframe_impl.cp`：`qjs_ii_on_iframe_connected` 新增 `iiUrlLooksLikeDoc` 回退允许无显式 `type` 的 `.html`/`.xhtml`/`.xml` `<embed>`/`<object>` 走子文档加载。

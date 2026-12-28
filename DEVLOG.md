@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3267 (2026-12-28) — **🏆 `multipart-image.https.html` `6/6 PASS`！`wpt-tier1` 破 `1,870` (`96.44%`)**
+- `session_hooks.cp`：`_isBin` 补 `multipart/`；`html_image_iframe_impl.cp`：`nestedFrames` 补 `embed, object`。
+- **`wpt-tier1` `1,870 / 1,939 (96.44%)`** | 子测试 **`8,949 / 9,159 (97.71%)`** | **`service-workers` `699/802 (87.16%)`** | 剩 **69** 文件（**65** 真实文件）！
+
 ### Phase 3266 (2026-12-28) — **`multipart-image.https.html` `3/6 -> 4/6` (+1)**
 - `wpt_native_runner.cp`：新增 `multipart-image.py` mock；`html_image_iframe_impl.cp`：`qjs_ii_on_iframe_connected` 支持无 `type` `.html`/`.xml` `<embed>`/`<object>`。
 - **`wpt-tier1` `1,869 / 1,939 (96.39%)`** | 子测试 **`8,947 / 9,159 (97.69%)`** | **`service-workers` `697/802 (86.91%)`**！
