@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3097 (2026-12-28) — **`SW xhr-response-url.https.html` `6/6 PASS`，`wpt-tier1` `1,758 / 1,936 (90.81%)`**
+- `parseDocumentResponse` 回退 `xhr_obj._ownerWindow.DOMParser` 解决跨 realm `responseXML === null`，并同步覆写 `URL`/`documentURI`/`baseURI` 为 `d.response_url`，`service-workers` 跃升至 **`111 / 193 (57.51%)`**。
+
 ### Phase 3096 (2026-12-28) — **SW `installing -> installed` 屏障上线（`update-not-allowed` `0/3 -> 1/3`, `skip-waiting` `34×` 提速）**
 - 镜像 `activating -> activated` 屏障补齐 `swWaitForHostInstalled` 与 `regObj.update()` 的 `InvalidStateError` 校验，4/4 核心 SW 回归全绿且 `skip-waiting-without-using-registration` 从 `6,350ms` 降至 `185ms`。
 

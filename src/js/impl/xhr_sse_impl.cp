@@ -1233,12 +1233,48 @@ fn xhrClearTimeoutTimer(ctx: *JSContext, d: *XhrData) {
     return jsUndefined();
 }
 
-fn parseDocumentResponse(ctx: *JSContext, d: *XhrData, body_text: []const u8): JSValue {
+fn parseDocumentResponse(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, body_text: []const u8): JSValue {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const dp_ctor = unsafe { JS_GetPropertyStr(ctx, global, "DOMParser") };
+    let dp_ctor = unsafe { JS_GetPropertyStr(ctx, global, "DOMParser") };
+    if (jsIsUndefined(dp_ctor) || jsIsNull(dp_ctor) || jsIsException(dp_ctor)) {
+        if (jsIsException(dp_ctor)) clearPendingException(ctx) else JS_FreeValue(ctx, dp_ctor);
+        dp_ctor = jsUndefined();
+        const owner_win = unsafe { JS_GetPropertyStr(ctx, xhr_obj, "_ownerWindow") };
+        defer JS_FreeValue(ctx, owner_win);
+        if (jsIsException(owner_win)) {
+            clearPendingException(ctx);
+        } else if (!jsIsUndefined(owner_win) && !jsIsNull(owner_win)) {
+            dp_ctor = unsafe { JS_GetPropertyStr(ctx, owner_win, "DOMParser") };
+            if (jsIsException(dp_ctor)) {
+                clearPendingException(ctx);
+                dp_ctor = jsUndefined();
+            }
+        }
+        if (jsIsUndefined(dp_ctor) || jsIsNull(dp_ctor)) {
+            JS_FreeValue(ctx, dp_ctor);
+            dp_ctor = jsUndefined();
+            const owner_doc = unsafe { JS_GetPropertyStr(ctx, xhr_obj, "_ownerDoc") };
+            defer JS_FreeValue(ctx, owner_doc);
+            if (jsIsException(owner_doc)) {
+                clearPendingException(ctx);
+            } else if (!jsIsUndefined(owner_doc) && !jsIsNull(owner_doc)) {
+                const default_view = unsafe { JS_GetPropertyStr(ctx, owner_doc, "defaultView") };
+                defer JS_FreeValue(ctx, default_view);
+                if (jsIsException(default_view)) {
+                    clearPendingException(ctx);
+                } else if (!jsIsUndefined(default_view) && !jsIsNull(default_view)) {
+                    dp_ctor = unsafe { JS_GetPropertyStr(ctx, default_view, "DOMParser") };
+                    if (jsIsException(dp_ctor)) {
+                        clearPendingException(ctx);
+                        dp_ctor = jsUndefined();
+                    }
+                }
+            }
+        }
+    }
     defer JS_FreeValue(ctx, dp_ctor);
-    if (jsIsUndefined(dp_ctor) || jsIsException(dp_ctor)) {
+    if (jsIsUndefined(dp_ctor) || jsIsNull(dp_ctor) || jsIsException(dp_ctor)) {
         if (jsIsException(dp_ctor)) clearPendingException(ctx);
         return jsNull();
     }
@@ -1303,22 +1339,10 @@ fn parseDocumentResponse(ctx: *JSContext, d: *XhrData, body_text: []const u8): J
         unsafe { * = JS_SetPropertyStr(ctx, doc, "contentType", newJsStr(ctx, parse_mime)); }
     }
     if (!jsIsNull(doc) && !jsIsUndefined(doc) && d.response_url.len > 0) {
-        const cur_url_val = unsafe { JS_GetPropertyStr(ctx, doc, "URL") };
-        let need_set_url = jsIsUndefined(cur_url_val) || jsIsNull(cur_url_val);
-        if (!need_set_url && !jsIsException(cur_url_val)) {
-            if (cur_u := jsValToOwnedSlice(ctx, cur_url_val)) {
-                if (cur_u.len == 0 || std.mem.eql(u8, cur_u, "about:blank")) {
-                    need_set_url = true;
-                }
-                freeSlice(cur_u);
-            }
-        }
-        if (jsIsException(cur_url_val)) clearPendingException(ctx) else JS_FreeValue(ctx, cur_url_val);
-        if (need_set_url) {
-            unsafe {
-                * = JS_DefinePropertyValueStr(ctx, doc, "URL", newJsStr(ctx, d.response_url), JS_PROP_C_W_E);
-                * = JS_DefinePropertyValueStr(ctx, doc, "documentURI", newJsStr(ctx, d.response_url), JS_PROP_C_W_E);
-            }
+        unsafe {
+            * = JS_DefinePropertyValueStr(ctx, doc, "URL", newJsStr(ctx, d.response_url), JS_PROP_C_W_E);
+            * = JS_DefinePropertyValueStr(ctx, doc, "documentURI", newJsStr(ctx, d.response_url), JS_PROP_C_W_E);
+            * = JS_DefinePropertyValueStr(ctx, doc, "baseURI", newJsStr(ctx, d.response_url), JS_PROP_C_W_E);
         }
     }
     return doc;
@@ -1437,13 +1461,13 @@ fn finalizeXhrTextResponse(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, text:
     } else if (std.mem.eql(u8, d.response_type, "json")) {
         d.response_val = parseJsonResponseBytes(ctx, text);
     } else if (std.mem.eql(u8, d.response_type, "document")) {
-        const doc = parseDocumentResponse(ctx, d, text);
+        const doc = parseDocumentResponse(ctx, xhr_obj, d, text);
         d.response_val = JS_DupValue(ctx, doc);
         d.response_xml = doc;
     } else {
         d.response_val = newJsStr(ctx, text);
         if (d.response_type.len == 0 && xhrIsXmlMimeResponse(d)) {
-            d.response_xml = parseDocumentResponse(ctx, d, text);
+            d.response_xml = parseDocumentResponse(ctx, xhr_obj, d, text);
         }
     }
 

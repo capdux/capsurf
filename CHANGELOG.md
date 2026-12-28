@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3097 (2026-12-28) — 🏆 **`SW xhr-response-url.https.html` `3/6 -> 6/6 PASS`！`service-workers` `111 / 193 (57.51%)`！`wpt-tier1` `1,758 / 1,936 (90.81%)`！**
+- `src/js/impl/xhr_sse_impl.cp`：`parseDocumentResponse` 新增 `xhr_obj` 参数，当 `global.DOMParser` 在跨 realm worker 上下文中为 `undefined` 时回退读取 `xhr_obj._ownerWindow.DOMParser` / `xhr_obj._ownerDoc.defaultView.DOMParser`；并无条件同步设置 `doc.URL` / `doc.documentURI` / `doc.baseURI` 为 `d.response_url`。
+- **`service-workers/service-worker/xhr-response-url.https.html`**：`3/6 -> 6/6 PASS`！
+- 2/2 回归全绿（`getregistration.https.html` **6/6**、`skip-waiting-without-using-registration.https.html` **2/2**）。
+- `test/stats.db`：`wpt-tier1` **`1,758 / 1,936 (90.81%)`** | 子测试 **`7,882 / 9,097` (86.64%)** | `service-workers` **111 / 193 (57.51%, 440/713)** | `wpt` **11,697 / 11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3096 (2026-12-28) — **SW `installing -> installed` 屏障上线！`update-not-allowed` `0/3 -> 1/3` & `skip-waiting` 提速 `34×`（`6,350ms -> 185ms`）！**
 - `src/cdp/session_hooks.cp`：派发 `install` 前后 emit `'installing'` / `'installed'`，镜像 `_swInstState` / `_swInstWaiters` 与 `__capsurf_sw_host_is_installing` / `__capsurf_sw_host_on_installed`（并在 `'redundant'` 时唤醒等待者）；worker 侧 `regObj.update()` 在 `_swState === 'installing'` 时直接 reject `InvalidStateError`。
 - `src/js/impl/web_apis_misc_impl.cp`：镜像 `swWaitForHostActivated` 新增 `swWaitForHostInstalled`，在 `qjs_sw_state_advance_cb` `magic == 1` 等待 worker 完成 `installing`。
