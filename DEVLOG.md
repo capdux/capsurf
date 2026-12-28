@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3274 (2026-12-28) — **`document-write-iframe.html` `1/3 -> 2/3` (+1)**
+- `index_doc_ext_impl.cp`：`deIndirectEval` 导出子帧顶层 `function` 至 `__capsurf_doc_w`；`events_core_impl.cp`：`hydrateContentAttrHandler` 绑定 `ownerDocument.defaultView` 作用域。
+- **`wpt-tier1` `1,873 / 1,939 (96.60%)`** | 子测试 **`8,963 / 9,159 (97.86%)`**！
+
 ### Phase 3271–3273 (2026-12-28) — **🏆 `postMessage-wasm-module.html` `1/1 PASS`！`CSP` 达 `96.33%`**
 - `window_kbd_focus_impl.cp`：`wkfDispatchPostMessageFn` 校验 `WebAssembly.Module` 与 `wasm-unsafe-eval` CSP 并派发 `securitypolicyviolation`。
 - `element_ext_impl.cp` + `html_image_iframe_impl.cp`：`<object>.data` 委托 `setAttribute("data", ...)`，`querySelectorAll` 补 `embed, object`。

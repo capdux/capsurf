@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3274 (2026-12-28) — **`content-security-policy/inheritance/document-write-iframe.html` `1/3 -> 2/3` (+1！子测 3 解除阻塞)**
+- `src/js/impl/index_doc_ext_impl.cp`：`deIndirectEval` 在子帧 `with(__capsurf_doc_w)` 执行后将顶层 `function <name>(` 导出至 `__capsurf_doc_w.<name>`。
+- `src/js/impl/events_core_impl.cp`：`hydrateContentAttrHandler` 对子帧节点在内联 `on*` 属性编译时绑定 `ownerDocument.defaultView` 作用域并维护 `__capsurf_active_window_stack`。
+- **`content-security-policy/inheritance/document-write-iframe.html`**：`1/3 -> 2/3`（+1，`/common/blank.html` PASS！仅余 transient `about:blank` `expected "blocked" but got "loaded"`）。
+- 烟测全绿：`trusted-types-navigation` (`?26-30`/`?31-35` 全 `5/5`)、`postMessage-wasm-module` (`1/1`)。
+- `test/stats.db`：**`wpt-tier1` `1,873 / 1,939 (96.60%)`** | 子测试 **`8,963 / 9,159` (+2, `97.86%`)** | **`CSP` `236 / 245 (527/567 = 92.95%)`**！
+
 ### Phase 3271–3273 (2026-12-28) — 🏆 **`content-security-policy/wasm-unsafe-eval/postMessage-wasm-module.html` `0/1 -> 1/1 PASS`！`CSP` 达 `236/245 (96.33%)`！**
 - `src/js/impl/window_kbd_focus_impl.cp`：`wkfDispatchPostMessageFn` 在 structured clone 前检测 `WebAssembly.Module`，当接收端 `_cspHdr` 不含 `'unsafe-eval'` / `'wasm-unsafe-eval'` 时向 `target_win` 派发 `SecurityPolicyViolationEvent`（`violatedDirective: "script-src"`, `blockedURI: "wasm-eval"`）。
 - `src/js/impl/element_ext_impl.cp` + `src/js/impl/html_image_iframe_impl.cp`：`qjs_element_set_data` 对 `<object>` 委托 `setAttribute("data", ...)`（已验证 `<object data="/common/blank.html">` 正常触发 `connected`/`nav`/`fireLoad`）；3 处 `querySelectorAll("iframe, frame")` 补充 `embed, object`。

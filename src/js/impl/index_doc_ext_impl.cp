@@ -557,7 +557,35 @@ fn deIndirectEval(ctx: *JSContext, global: JSValue, code: JSValue) {
                 const suffix = "\n}";
                 let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
                 defer arena.deinit();
-                const wrapped = std.fmt.allocPrint(arena.allocator(), "{s}{s}{s}", .{ prefix, cstr, suffix }) catch "";
+                let tail = OwnedBytes.init(arena.allocator());
+                let scan: usize = 0;
+                while (scan + 9 <= cstr.len) : (scan += 1) {
+                    if (std.mem.eql(u8, cstr[scan .. scan + 8], "function")) {
+                        const prev_ok = (scan == 0) || !(std.ascii.isAlphanumeric(cstr[scan - 1]) || cstr[scan - 1] == '_' || cstr[scan - 1] == '$');
+                        const next_ok = (cstr[scan + 8] == ' ' || cstr[scan + 8] == '\t' || cstr[scan + 8] == '\n' || cstr[scan + 8] == '\r');
+                        if (prev_ok && next_ok) {
+                            let ns = scan + 8;
+                            while (ns < cstr.len && (cstr[ns] == ' ' || cstr[ns] == '\t' || cstr[ns] == '\n' || cstr[ns] == '\r')) : (ns += 1) {}
+                            let ne = ns;
+                            while (ne < cstr.len && (std.ascii.isAlphanumeric(cstr[ne]) || cstr[ne] == '_' || cstr[ne] == '$')) : (ne += 1) {}
+                            if (ne > ns && !std.ascii.isDigit(cstr[ns])) {
+                                let after = ne;
+                                while (after < cstr.len && (cstr[after] == ' ' || cstr[after] == '\t' || cstr[after] == '\n' || cstr[after] == '\r')) : (after += 1) {}
+                                if (after < cstr.len && cstr[after] == '(') {
+                                    const fname = cstr[ns..ne];
+                                    tail.appendSlice("\ntry{if(typeof ") catch {};
+                                    tail.appendSlice(fname) catch {};
+                                    tail.appendSlice("==='function')__capsurf_doc_w.") catch {};
+                                    tail.appendSlice(fname) catch {};
+                                    tail.appendSlice("=") catch {};
+                                    tail.appendSlice(fname) catch {};
+                                    tail.appendSlice(";}catch(_eExp){}") catch {};
+                                }
+                            }
+                        }
+                    }
+                }
+                const wrapped = std.fmt.allocPrint(arena.allocator(), "{s}{s}{s}{s}", .{ prefix, cstr, tail.items, suffix }) catch "";
                 JS_FreeCString(ctx, cptr);
                 if (wrapped.len > 0) {
                     const p0 = jsNewString(ctx, "__capsurf_doc_w");

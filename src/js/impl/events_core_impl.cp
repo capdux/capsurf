@@ -2464,7 +2464,48 @@ fn hydrateContentAttrHandler(ctx: *JSContext, core: *EventsCoreState, target: JS
         if (body_str := jsValToString(ctx, attr_val, alloc)) {
             defer freeSlice(alloc, body_str);
             if (!checkScriptAttrCspAllowed(ctx, body_str, target)) return;
-            const fn_val = compileContentHandlerFn(ctx, prop_buf, body_str);
+            let fn_val = jsUndefined();
+            let used_subframe_win = false;
+            {
+                const g_ev = JS_GetGlobalObject(ctx);
+                defer JS_FreeValue(ctx, g_ev);
+                const od_ev = getPropStr(ctx, target, "ownerDocument");
+                if (od_ev.tag == JS_TAG_OBJECT) {
+                    const dv_ev = getPropStr(ctx, od_ev, "defaultView");
+                    if (dv_ev.tag == JS_TAG_OBJECT && !(dv_ev.tag == g_ev.tag && dv_ev.u.uint64 == g_ev.u.uint64)) {
+                        let fc = getPropStr(ctx, g_ev, "__capsurf_orig_Function");
+                        if (!JS_IsFunction(ctx, fc)) {
+                            JS_FreeValue(ctx, fc);
+                            fc = getPropStr(ctx, g_ev, "Function");
+                        }
+                        if (JS_IsFunction(ctx, fc)) {
+                            let arena_ev = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+                            defer arena_ev.deinit();
+                            const wsrc = std.fmt.allocPrint(arena_ev.allocator(), "return function(event){{with(__capsurf_on_w){{var _s=globalThis.__capsurf_active_window_stack;var _p=false;if(Array.isArray(_s)){{_s.push(__capsurf_on_w);_p=true;}}try{{return (function(event){{{s}\n}}).call(this,event);}}finally{{if(_p)_s.pop();}}}}}};", .{body_str}) catch "";
+                            if (wsrc.len > 0) {
+                                const p0 = newJsStr(ctx, "__capsurf_on_w");
+                                const p1 = newJsStr(ctx, wsrc);
+                                let fargs: [2]JSValue = [p0, p1];
+                                const factory_fn = unsafe { JS_CallConstructor(ctx, fc, 2, @ptrCast(&fargs[0])) };
+                                JS_FreeValue(ctx, p0);
+                                JS_FreeValue(ctx, p1);
+                                if (!jsIsException(factory_fn) && JS_IsFunction(ctx, factory_fn)) {
+                                    let cargs: [1]JSValue = [dv_ev];
+                                    fn_val = unsafe { JS_Call(ctx, factory_fn, dv_ev, 1, @ptrCast(&cargs[0])) };
+                                    used_subframe_win = true;
+                                }
+                                if (jsIsException(factory_fn)) clearPendingException(ctx) else JS_FreeValue(ctx, factory_fn);
+                            }
+                        }
+                        JS_FreeValue(ctx, fc);
+                    }
+                    JS_FreeValue(ctx, dv_ev);
+                }
+                JS_FreeValue(ctx, od_ev);
+            }
+            if (!used_subframe_win) {
+                fn_val = compileContentHandlerFn(ctx, prop_buf, body_str);
+            }
             if (jsIsException(fn_val)) {
                 const exc = JS_GetException(ctx);
                 reportErrorNative(ctx, exc);
