@@ -4453,7 +4453,14 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
 
         const get_def = JS_GetPropertyStr(ctx, gt, "__capsurf_getCustomElementDefinition");
         const ce_reg = if (has_opt_cer) JS_DupValue(ctx, opt_cer) else ibResolveDocCeRegistry(ctx, this_val);
-        const skip_ce_lookup = has_opt_cer && jsIsNull(ce_reg);
+        let skip_ce_lookup = has_opt_cer && jsIsNull(ce_reg);
+        if (!has_opt_cer && !ibIsObj(ce_reg)) {
+            const g_doc = JS_GetPropertyStr(ctx, gt, "document");
+            if (this_val.tag != g_doc.tag || this_val.u.uint64 != g_doc.u.uint64) {
+                skip_ce_lookup = true;
+            }
+            JS_FreeValue(ctx, g_doc);
+        }
         let def = jsNull();
         if (is_html_doc && !is_inert_tpl && !skip_ce_lookup && JS_IsFunction(ctx, get_def)) {
             if (!jsIsNull(is_opt) && !has_hyphen) {

@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3215 (2026-12-28) — **`custom-elements/upgrading.html` `17/28 -> 21/28` (+4)**
+- `index_boot_impl.cp`：`createHTMLDocument` 等无 browsing context 文档置 `skip_ce_lookup = true`；`html_element_impl.cp`：`shadow_disabled` 检查前移至 `JS_SetPrototype` 前。
+- **`wpt-tier1` `1,835 / 1,939 (94.64%)`** | 子测试 **`8,762 / 9,138 (95.89%)`** | **`custom-elements` `153/161 (4,274/4,308 = 99.21%)`**。
+
 ### Phase 3214 (2026-12-28) — **🏆 SW 双杀：`windowclient-ancestorOrigins` `4/4` + `cache-keys-attributes` `2/2`！**
 - `session_hooks.cp` + `html_image_iframe_impl.cp`：补齐 `WindowClient.ancestorOrigins` 与 iframe `location.ancestorOrigins` facade（`4/4 PASS`）。
 - `session_hooks.cp` + `wtg_cache_popup.cp`：`CacheStorageEntry` 新增 `req_flags` 持久化 `isReloadNavigation`/`isHistoryNavigation`（`2/2 PASS`）。

@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3215 (2026-12-28) — **`custom-elements/upgrading.html` 跃升 `17/28 -> 21/28`（+4）！**
+- `src/js/impl/index_boot_impl.cp`：`qjs_ib_doc_create_element` 对非 `global.document` 且无 browsing context 的文档置 `skip_ce_lookup = true`，修复 `createHTMLDocument` 误升级。
+- `src/js/impl/html_element_impl.cp`：`upgradeCustomElementInternal` 将 `shadow_disabled` + `has_sr` 检查前移至 `JS_SetPrototype` 与 `upgraded_node_ids` 写入之前。
+- **`custom-elements/upgrading.html`**：`17/28 -> 21/28`（+4，剩余 7 项均为同源 `Illegal invocation` 聚类）。
+- `test/stats.db`：`wpt-tier1` **`1,835 / 1,939 (94.64%)`** | 子测试 **`8,762 / 9,138` (+4, 95.89%)** | `custom-elements` **`153 / 161 (95.03%, 4,274/4,308 = 99.21%)`**！
+
 ### Phase 3214 (2026-12-28) — 🏆 **SW 双杀！`windowclient-ancestorOrigins` `4/4 PASS` + `cache-keys-attributes-for-service-worker` `2/2 PASS`！**
 - `src/cdp/session_hooks.cp` + `src/js/impl/html_image_iframe_impl.cp`：`_wrapClient` 挂载 `[SameObject]` FrozenArray `ancestorOrigins`，`_winInfo` 与 iframe `iiMakeIframeLocationFacade` 沿祖先链按 `referrerpolicy` 规则计算 `ancestorOrigins`。
 - `src/cdp/session_hooks.cp` + `src/js/impl/wtg/wtg_cache_popup.cp`：`CacheStorageEntry` 新增 `req_flags` 位标志持久化 `isReloadNavigation`/`isHistoryNavigation` 并在 `cache.keys()` 重建 `Request` 时恢复。
