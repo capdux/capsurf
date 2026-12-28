@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3214 (2026-12-28) — 🏆 **SW 双杀！`windowclient-ancestorOrigins` `4/4 PASS` + `cache-keys-attributes-for-service-worker` `2/2 PASS`！**
+- `src/cdp/session_hooks.cp` + `src/js/impl/html_image_iframe_impl.cp`：`_wrapClient` 挂载 `[SameObject]` FrozenArray `ancestorOrigins`，`_winInfo` 与 iframe `iiMakeIframeLocationFacade` 沿祖先链按 `referrerpolicy` 规则计算 `ancestorOrigins`。
+- `src/cdp/session_hooks.cp` + `src/js/impl/wtg/wtg_cache_popup.cp`：`CacheStorageEntry` 新增 `req_flags` 位标志持久化 `isReloadNavigation`/`isHistoryNavigation` 并在 `cache.keys()` 重建 `Request` 时恢复。
+- **`service-workers/service-worker/windowclient-ancestorOrigins.sub.https.html`**：`0/4 -> 4/4 PASS`！
+- **`service-workers/cache-storage/cache-keys-attributes-for-service-worker.https.html`**：`0/2 -> 2/2 PASS`！
+- `test/stats.db`：`wpt-tier1` **`1,835 / 1,939 (94.64%)`** | 子测试 **`8,758 / 9,138` (+6, 95.84%)** | `service-workers` **`154 / 196 (78.57%)`**！
+
 ### Phase 3212–3213 (2026-12-28) — 🏆 **`controlled-iframe-postMessage.https.html` `5/5 PASS`！`service-workers` 突破 `78.0%` (`151/193 = 78.24%`)！**
 - `src/cdp/session_hooks.cp`：`__capsurf_sw_host_client_post_message` 跳过 `document.URL === 'about:blank'` 的 iframe，避免提前绑定导致 early message 跳过 `_earlyClientMsgs` 入队。
 - `src/js/impl/html_image_iframe_impl.cp`：`iiFireIframeLoadEvent` 在触发 `load` 前调用 `__capsurf_sw_flush_early_msgs`，确保未同步注册 `onmessage` 的文档不再延迟回放过期消息。

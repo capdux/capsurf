@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3214 (2026-12-28) — **🏆 SW 双杀：`windowclient-ancestorOrigins` `4/4` + `cache-keys-attributes` `2/2`！**
+- `session_hooks.cp` + `html_image_iframe_impl.cp`：补齐 `WindowClient.ancestorOrigins` 与 iframe `location.ancestorOrigins` facade（`4/4 PASS`）。
+- `session_hooks.cp` + `wtg_cache_popup.cp`：`CacheStorageEntry` 新增 `req_flags` 持久化 `isReloadNavigation`/`isHistoryNavigation`（`2/2 PASS`）。
+- **`wpt-tier1` `1,835 / 1,939 (94.64%)`** | 子测试 **`8,758 / 9,138 (95.84%)`** | **`service-workers` `154/196 (78.57%)`**。
+
 ### Phase 3212–3213 (2026-12-28) — **🏆 `controlled-iframe-postMessage` `5/5 PASS`！SW 突破 `78.0%` (`151/193`)**
 - `session_hooks.cp`：跳过 `about:blank` 提前绑定以确保 early message 入队 `_earlyClientMsgs`；`html_image_iframe_impl.cp`：`iiFireIframeLoadEvent` 在 `load` 前 flush 未认领队列。
 - **`wpt-tier1` `1,833 / 1,939 (94.53%)`** | 子测试 **`8,752 / 9,138 (95.78%)`** | **`service-workers` `151/193 (78.24%, 605/748 = 80.88%)`**。

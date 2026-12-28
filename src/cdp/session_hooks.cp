@@ -98,7 +98,8 @@ pub fn runSpeculativePrefetchForNav(bctx: []const u8, origin: []const u8, nav_se
                 e.prefetched_nav_seq = nav_seq;
             } else {
                 // 404 / gone: stop prefetching on subsequent navigations
-                e.active = false;
+                e.req_flags = 0;
+        e.active = false;
                 e.prefetched_nav_seq = 0;
                 e.prefetched_body_len = 0;
             }
@@ -1557,6 +1558,7 @@ pub struct CacheStorageEntry {
     cache_len: usize = 0,
     url: []u8 = [],
     payload: []u8 = [],
+    req_flags: u8 = 0,
     active: bool = false,
 }
 
@@ -1635,7 +1637,15 @@ fn ensureCacheEntriesInit() {
             unsafe { std.heap.c_allocator.free(slot.payload); }
             slot.payload = [];
         }
+        slot.req_flags = 0;
         slot.active = false;
+    }
+    let req_flags: u8 = 0;
+    if (argc >= 5) {
+        let rf_i: i32 = 0;
+        if (JS_ToInt32(ctx, &rf_i, unsafe { argv[4] }) == 0 && rf_i > 0) {
+            req_flags = @intCast(rf_i & 0xff);
+        }
     }
     const ol = @min(origin.len, slot.origin_buf.len);
     if (ol > 0) @memcpy(slot.origin_buf[0..ol], origin[0..ol]);
@@ -1651,6 +1661,7 @@ fn ensureCacheEntriesInit() {
         let dup_buf = OwnedBytes.fromSlice(std.heap.c_allocator, payload) catch return jsUndefined();
         slot.payload = dup_buf.toOwnedSlice() catch "";
     }
+    slot.req_flags = req_flags;
     slot.active = true;
     return jsUndefined();
 }
@@ -1677,7 +1688,12 @@ fn ensureCacheEntriesInit() {
         if (std.mem.eql(u8, slot.origin_buf[0..slot.origin_len], origin) &&
             std.mem.eql(u8, slot.cache_buf[0..slot.cache_len], cname))
         {
-            * = JS_SetPropertyUint32(ctx, out, out_idx, jsNewString(ctx, slot.url));
+            const item = JS_NewObject(ctx);
+            unsafe {
+                * = JS_SetPropertyStr(ctx, item, "url", jsNewString(ctx, slot.url));
+                * = JS_SetPropertyStr(ctx, item, "reqFlags", jsInt(@intCast(slot.req_flags)));
+            }
+            * = JS_SetPropertyUint32(ctx, out, out_idx, item);
             out_idx += 1;
         }
     }
@@ -1783,6 +1799,7 @@ fn ensureCacheEntriesInit() {
             unsafe { std.heap.c_allocator.free(e.payload); }
             e.payload = [];
         }
+        e.req_flags = 0;
         e.active = false;
         deleted = true;
     }
@@ -4931,6 +4948,12 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        if (c.type === 'window') {\n" ++
     "          c.visibilityState = info.visibilityState || 'visible';\n" ++
     "          c.focused = Boolean(info.focused);\n" ++
+    "          var _ancestorOrigins = Object.freeze(Array.isArray(info.ancestorOrigins) ? info.ancestorOrigins.map(String) : []);\n" ++
+    "          Object.defineProperty(c, 'ancestorOrigins', {\n" ++
+    "            enumerable: true,\n" ++
+    "            configurable: false,\n" ++
+    "            get: function() { return _ancestorOrigins; }\n" ++
+    "          });\n" ++
     "        }\n" ++
     "        c.lifecycleState = info.lifecycleState || 'active';\n" ++
     "        c.postMessage = function(msg, transferOrOpts) {\n" ++
@@ -6268,7 +6291,36 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      else if (g.__capsurf_sw_last_focused_win) focused = (g.__capsurf_sw_last_focused_win === w);\n" ++
     "      else if (w === g && w.document && typeof w.document.hasFocus === 'function') focused = Boolean(w.document.hasFocus());\n" ++
     "    } catch (e) {}\n" ++
-    "    return { id: String(w.__capsurf_sw_client_id || ''), url: url, frameType: entry.frameType, type: 'window', visibilityState: vis, focused: focused, lifecycleState: lcState };\n" ++
+    "    var ancestorOrigins = [];\n" ++
+    "    try {\n" ++
+    "      var childOrig = _originOf(url);\n" ++
+    "      var curW = w;\n" ++
+    "      var curFe = entry.frameEl || (w && (w._frameElement || (w.document && w.document._iframeElement))) || null;\n" ++
+    "      var depth = 0;\n" ++
+    "      while (curW && depth < 32) {\n" ++
+    "        depth++;\n" ++
+    "        var parW = (curW._capsurf_parentWin && curW._capsurf_parentWin !== curW) ? curW._capsurf_parentWin : ((curW.parent && curW.parent !== curW) ? curW.parent : null);\n" ++
+    "        if (!parW) {\n" ++
+    "          if (curW === w && entry.parentUrl) {\n" ++
+    "            var fbRp = '';\n" ++
+    "            try { fbRp = String((curFe && typeof curFe.getAttribute === 'function' ? curFe.getAttribute('referrerpolicy') : '') || (curFe && curFe.referrerPolicy) || '').trim().toLowerCase(); } catch (eRp0) {}\n" ++
+    "            var fbOrig = _originOf(entry.parentUrl);\n" ++
+    "            if (fbRp === 'no-referrer' || (fbRp === 'same-origin' && fbOrig !== childOrig)) ancestorOrigins.push('null');\n" ++
+    "            else ancestorOrigins.push(fbOrig);\n" ++
+    "          }\n" ++
+    "          break;\n" ++
+    "        }\n" ++
+    "        var pOrig = 'null';\n" ++
+    "        try { pOrig = (parW.location && parW.location.origin) ? String(parW.location.origin) : _originOf(entry.parentUrl || ''); } catch (ePo) { pOrig = (curW === w && entry.parentUrl) ? _originOf(entry.parentUrl) : 'null'; }\n" ++
+    "        var rp = '';\n" ++
+    "        try { rp = String((curFe && typeof curFe.getAttribute === 'function' ? curFe.getAttribute('referrerpolicy') : '') || (curFe && curFe.referrerPolicy) || '').trim().toLowerCase(); } catch (eRp) {}\n" ++
+    "        if (rp === 'no-referrer' || (rp === 'same-origin' && pOrig !== childOrig)) ancestorOrigins.push('null');\n" ++
+    "        else ancestorOrigins.push(pOrig);\n" ++
+    "        curW = parW;\n" ++
+    "        curFe = (curW && (curW._frameElement || (curW.document && curW.document._iframeElement))) || null;\n" ++
+    "      }\n" ++
+    "    } catch (eAo) {}\n" ++
+    "    return { id: String(w.__capsurf_sw_client_id || ''), url: url, frameType: entry.frameType, type: 'window', visibilityState: vis, focused: focused, lifecycleState: lcState, ancestorOrigins: ancestorOrigins };\n" ++
     "  }\n" ++
     "  function _swOrigin(wid, swScope) {\n" ++
     "    if (swScope) return _originOf(swScope);\n" ++

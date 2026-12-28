@@ -3321,6 +3321,37 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\      }
             \\      try { return new URL(current).origin; } catch (e) { return "null"; }
             \\    },
+            \\    get ancestorOrigins() {
+            \\      var list = [];
+            \\      try {
+            \\        var childOrig = "null";
+            \\        try { childOrig = new URL(current).origin; } catch (eCo) {}
+            \\        var curW = contentWindow;
+            \\        var curFe = iframeEl || (curW && (curW._frameElement || (curW.document && curW.document._iframeElement))) || null;
+            \\        var depth = 0;
+            \\        while (curW && depth < 32) {
+            \\          depth++;
+            \\          var parW = (curW._capsurf_parentWin && curW._capsurf_parentWin !== curW) ? curW._capsurf_parentWin : ((curW.parent && curW.parent !== curW) ? curW.parent : null);
+            \\          if (!parW) break;
+            \\          var pOrig = "null";
+            \\          try { pOrig = (parW.location && parW.location.origin) ? String(parW.location.origin) : "null"; } catch (ePo) {}
+            \\          var rp = "";
+            \\          try { rp = String((curFe && typeof curFe.getAttribute === "function" ? curFe.getAttribute("referrerpolicy") : "") || (curFe && curFe.referrerPolicy) || "").trim().toLowerCase(); } catch (eRp) {}
+            \\          if (rp === "no-referrer" || (rp === "same-origin" && pOrig !== childOrig)) list.push("null");
+            \\          else list.push(pOrig);
+            \\          curW = parW;
+            \\          curFe = (curW && (curW._frameElement || (curW.document && curW.document._iframeElement))) || null;
+            \\        }
+            \\      } catch (eAo) {}
+            \\      var dsl = {
+            \\        length: list.length,
+            \\        item: function (i) { var idx = Number(i) | 0; return (idx >= 0 && idx < list.length) ? list[idx] : null; },
+            \\        contains: function (s) { return list.indexOf(String(s)) !== -1; }
+            \\      };
+            \\      for (var ai = 0; ai < list.length; ai++) dsl[ai] = list[ai];
+            \\      dsl[Symbol.iterator] = function () { return list[Symbol.iterator](); };
+            \\      return dsl;
+            \\    },
             \\    toString: function () { return current; },
             \\    valueOf: function () { return current; },
             \\    assign: function (v) { resolveAndNavigate(v); },

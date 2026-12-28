@@ -546,8 +546,9 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
     const native_put = if (wtgIsObj(gt)) unsafe { JS_GetPropertyStr(ctx, gt, "__capsurf_cache_put") } else jsUndefined();
     defer JS_FreeValue(ctx, native_put);
     if (JS_IsFunction(ctx, native_put)) {
-        const args: [4]JSValue = [ origin, name, full_url, payload ];
-        const r = unsafe { JS_Call(ctx, native_put, gt, 4, @ptrCast(&args[0])) };
+        const req_flags = unsafe { func_data[5] };
+        const args: [5]JSValue = [ origin, name, full_url, payload, req_flags ];
+        const r = unsafe { JS_Call(ctx, native_put, gt, 5, @ptrCast(&args[0])) };
         if (jsIsException(r)) return r;
         JS_FreeValue(ctx, r);
     } else {
@@ -621,8 +622,17 @@ fn wtgNewInstanceFromTarget(ctx: *JSContext, new_target: JSValue): JSValue {
     defer JS_FreeValue(ctx, then_fn_prop);
     if (!JS_IsFunction(ctx, then_fn_prop)) return JS_DupValue(ctx, prom);
 
-    let fd: [5]JSValue = [ origin, name, full_url, res, mem_caches ];
-    const cb = unsafe { JS_NewCFunctionData2(ctx, wtgCachePutThen, "putThen", 1, 0, 5, @ptrCast(&fd[0])) };
+    let req_flags: i32 = 0;
+    if (wtgIsObj(req)) {
+        const rn = unsafe { JS_GetPropertyStr(ctx, req, "isReloadNavigation") };
+        if (jsToBool(ctx, rn)) req_flags |= 1;
+        JS_FreeValue(ctx, rn);
+        const hn = unsafe { JS_GetPropertyStr(ctx, req, "isHistoryNavigation") };
+        if (jsToBool(ctx, hn)) req_flags |= 2;
+        JS_FreeValue(ctx, hn);
+    }
+    let fd: [6]JSValue = [ origin, name, full_url, res, mem_caches, jsInt(req_flags) ];
+    const cb = unsafe { JS_NewCFunctionData2(ctx, wtgCachePutThen, "putThen", 1, 0, 6, @ptrCast(&fd[0])) };
     defer JS_FreeValue(ctx, cb);
     const args: [1]JSValue = [ cb ];
     return unsafe { JS_Call(ctx, then_fn_prop, prom, 1, @ptrCast(&args[0])) };
@@ -851,7 +861,16 @@ fn wtgCacheUrlMatches(ctx: *JSContext, u_val: JSValue, filter_url: JSValue, has_
             let i: i32 = 0;
             let out_idx: u32 = 0;
             while (i < n) : (i += 1) {
-                const u_val = JS_GetPropertyUint32(ctx, k_arr, @intCast(i));
+                const entry = JS_GetPropertyUint32(ctx, k_arr, @intCast(i));
+                let u_val = entry;
+                let req_flags: i32 = 0;
+                if (wtgIsObj(entry)) {
+                    u_val = unsafe { JS_GetPropertyStr(ctx, entry, "url") };
+                    const rf_v = unsafe { JS_GetPropertyStr(ctx, entry, "reqFlags") };
+                    * = JS_ToInt32(ctx, &req_flags, rf_v);
+                    JS_FreeValue(ctx, rf_v);
+                    JS_FreeValue(ctx, entry);
+                }
                 if (!wtgCacheUrlMatches(ctx, u_val, filter_url, has_req)) {
                     JS_FreeValue(ctx, u_val);
                     continue;
@@ -860,6 +879,12 @@ fn wtgCacheUrlMatches(ctx: *JSContext, u_val: JSValue, filter_url: JSValue, has_
                 const r_obj = unsafe { JS_CallConstructor(ctx, req_ctor, 1, @ptrCast(&r_args[0])) };
                 JS_FreeValue(ctx, u_val);
                 if (!jsIsException(r_obj)) {
+                    if ((req_flags & 1) != 0) {
+                        unsafe { * = JS_DefinePropertyValueStr(ctx, r_obj, "isReloadNavigation", jsBool(true), JS_PROP_CONFIGURABLE); }
+                    }
+                    if ((req_flags & 2) != 0) {
+                        unsafe { * = JS_DefinePropertyValueStr(ctx, r_obj, "isHistoryNavigation", jsBool(true), JS_PROP_CONFIGURABLE); }
+                    }
                     * = JS_SetPropertyUint32(ctx, reqs, out_idx, r_obj);
                     out_idx += 1;
                 } else {
