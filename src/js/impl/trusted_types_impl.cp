@@ -1776,6 +1776,8 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
     * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_tt_set_bypass", bypass_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
     const set_src_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_set_eval_source_url, "__capsurf_tt_set_eval_source_url", 2, JS_CFUNC_generic, 0) };
     * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_tt_set_eval_source_url", set_src_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
+    const script_data_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_script_data, "__capsurf_tt_script_data", 1, JS_CFUNC_generic, 0) };
+    * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_tt_script_data", script_data_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
 
     // Wrap global eval(), Function, AsyncFunction, GeneratorFunction, AsyncGeneratorFunction,
     // Element.prototype.toggleAttribute, and HTMLIFrameElement.prototype.srcdoc setter
@@ -1785,10 +1787,12 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
         "var req=g.__capsurf_tt_require_script_eval;" ++
         "var bypass=g.__capsurf_tt_set_bypass;" ++
         "var setSrcUrl=g.__capsurf_tt_set_eval_source_url;" ++
+        "var getScriptData=g.__capsurf_tt_script_data;" ++
         "try{delete g.__capsurf_tt_require_script_eval;}catch(_){}" ++
         "try{delete g.__capsurf_tt_set_bypass;}catch(_){}" ++
         "try{delete g.__capsurf_tt_set_eval_source_url;}catch(_){}" ++
-        "if(typeof req!=='function')return;" ++
+        "try{delete g.__capsurf_tt_script_data;}catch(_){}" ++
+        "if(typeof req!=='function'||typeof getScriptData!=='function')return;" ++
         "var tt=g.trustedTypes;" ++
         "if(!tt)return;" ++
         "if(typeof g.__capsurf_orig_eval!=='function'&&typeof g.eval==='function')g.__capsurf_orig_eval=g.eval;" ++
@@ -1796,7 +1800,7 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
         "var origEval=g.__capsurf_orig_eval||g.eval;" ++
         "if(typeof origEval==='function'&&!g.eval.__capsurf_tt_wrapped){" ++
         "var wEval=function eval(x){" ++
-        "if(tt.isScript(x)){var s=x.toString();if(typeof setSrcUrl==='function'&&s.indexOf('sourceURL=')!==-1){var prev=setSrcUrl(s,1);try{return origEval.call(this,s);}finally{setSrcUrl(prev,0);}}return origEval.call(this,s);}" ++
+        "if(tt.isScript(x)){var s=getScriptData(x);if(typeof setSrcUrl==='function'&&s.indexOf('sourceURL=')!==-1){var prev=setSrcUrl(s,1);try{return origEval.call(this,s);}finally{setSrcUrl(prev,0);}}return origEval.call(this,s);}" ++
         "if(typeof x==='string'){var checked=req(x,'eval');if(checked!==x)throw new g.EvalError('Refused to evaluate a string as JavaScript because a Trusted Types default policy modified it.');if(typeof setSrcUrl==='function'&&checked.indexOf('sourceURL=')!==-1){var prev2=setSrcUrl(checked,1);try{return origEval.call(this,checked);}finally{setSrcUrl(prev2,0);}}return origEval.call(this,checked);}" ++
         "return origEval.apply(this,arguments);" ++
         "};" ++
@@ -1812,7 +1816,7 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
         "var allTrusted=true;" ++
         "for(var i=0;i<len;i++){" ++
         "var a=arguments[i];" ++
-        "if(tt.isScript(a)){rawArgs[i]=a.toString();}else{allTrusted=false;rawArgs[i]=String(a);}" ++
+        "if(tt.isScript(a)){rawArgs[i]=getScriptData(a);}else{allTrusted=false;rawArgs[i]=String(a);}" ++
         "}" ++
         "if(!allTrusted){" ++
         "var params=len>1?rawArgs.slice(0,len-1).join(','):'';" ++
@@ -1864,6 +1868,14 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
     } else {
         JS_FreeValue(ctx, ew_res);
     }
+}
+
+@c fn qjs_tt_script_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) {
+        return jsNewString(ctx, "");
+    }
+    return ttExtractValue(ctx, unsafe { argv[0] }, g_trusted_script_class_id);
 }
 
 @c fn qjs_tt_set_bypass(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

@@ -355,26 +355,6 @@ fn isCtorProtoOfElement(ctx: *JSContext, ctor: JSValue, el: JSValue): bool {
 // Custom Element Name & HTML Tag Validation
 // ============================================================================
 
-fn isPCENChar(cp: u32): bool {
-    if (cp == 0x2d || cp == 0x2e || cp == 0x5f || cp == 0xb7) return true;
-    if (cp >= 0x30 && cp <= 0x39) return true;
-    if (cp >= 0x61 && cp <= 0x7a) return true;
-    if (cp >= 0xc0 && cp <= 0xd6) return true;
-    if (cp == 0xd7 || cp == 0x3000) return true;
-    if (cp >= 0xd8 && cp <= 0xf6) return true;
-    if (cp >= 0xf8 && cp <= 0x37d) return true;
-    if (cp >= 0x37f && cp <= 0x1fff) return true;
-    if (cp == 0x200c || cp == 0x200d) return true;
-    if (cp == 0x203f || cp == 0x2040) return true;
-    if (cp >= 0x2070 && cp <= 0x218f) return true;
-    if (cp >= 0x2c00 && cp <= 0x2fef) return true;
-    if (cp >= 0x3001 && cp <= 0xd7ff) return true;
-    if (cp >= 0xf900 && cp <= 0xfdcf) return true;
-    if (cp >= 0xfdf0 && cp <= 0xfffd) return true;
-    if (cp >= 0x10000 && cp <= 0x10ffff) return true;
-    return false;
-}
-
 fn isReservedCustomElementName(name: []const u8): bool {
     if (std.mem.eql(u8, name, "annotation-xml")) return true;
     if (std.mem.eql(u8, name, "color-profile")) return true;
@@ -420,6 +400,9 @@ fn isKnownHtmlTag(name: []const u8): bool {
 }
 
 fn isValidCustomElementNameSlice(name: []const u8): bool {
+    // WHATWG HTML PR #7991:
+    // - non-empty, starts with ASCII lowercase [a-z], contains '-', not reserved
+    // - subsequent chars must be valid UTF-8 and must not be [A-Z] or [\0\t\n\f\r />]
     if (name.len == 0) return false;
     const first = name[0];
     if (first < 'a' || first > 'z') return false;
@@ -445,7 +428,10 @@ fn isValidCustomElementNameSlice(name: []const u8): bool {
         } else {
             return false;
         }
-        if (!isPCENChar(cp)) return false;
+        if (cp >= 'A' && cp <= 'Z') return false;
+        if (cp == 0x00 || cp == 0x09 || cp == 0x0a || cp == 0x0c || cp == 0x0d || cp == 0x20 || cp == '/' || cp == '>') {
+            return false;
+        }
         i += step;
     }
     return true;

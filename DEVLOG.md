@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3116 (2026-12-28) — **🎉 `wpt-tier1` 子测试突破 `90.0%` (`8,201 / 9,108`, `+292`!)，`trusted-types` 破 `92%`**
+- `trusted_types_impl.cp` 以原生 `ttExtractValue` 替代 `wEval`/`wrapFnCtor` 的 `.toString()`，双杀 `eval-function-constructor` (**65/65**) 与 `eval-function-constructor-untrusted-arguments...` (**12/12**)；`html_element_impl.cp` 按 WHATWG HTML PR #7991 对齐 `isValidCustomElementNameSlice`，将 `valid-custom-element-names.html` 从 `2,148/2,371` 推进至 **`2,368/2,371 (+220)`**。
+
 ### Phase 3115 (2026-12-28) — **SW 集群 B 双满贯（`Service-Worker-Allowed-header` `8/8`、`registration-scope` `10/10`）+ XHR TAO 修复**
 - `qjs_sw_container_register` 补齐 scope scheme / `%2f` `%5c` / `Service-Worker-Allowed` 响应头完整校验链；`xhr_sse_impl.cp` 在 CORS 过滤前解析 `timing-allow-origin` 传入 `recordResourceTimingForWindowTao`。
 - `wpt-tier1` 跃升至 **`1,768 / 1,936 (91.32%)`**，子测试 **`7,909 / 9,108 (+10)`**，`service-workers` 突破 **`62.69%` (`121/193`)**。

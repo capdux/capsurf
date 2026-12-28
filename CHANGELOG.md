@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3116 (2026-12-28) — 🎉 **`wpt-tier1` 子测试正式突破 `90.0%` (`8,201 / 9,108 = 90.04%`, `+292`!)！`trusted-types` 破 `92%` (`196/213`)！**
+- `src/js/impl/trusted_types_impl.cp`：新增原生提取函数 `__capsurf_tt_script_data`（调用 `ttExtractValue` 读取 `[[Data]]`），替换 `wEval` / `wrapFnCtor` 中的 `.toString()` 调用，杜绝触发伪造自有属性 `toString()`。
+- `src/js/impl/html_element_impl.cp`：按 WHATWG HTML PR #7991 对齐 `isValidCustomElementNameSlice`（保留 UTF-8 合法性校验，放开除 ASCII 大写与 `\0`/`\t`/`\n`/`\f`/`\r`/` `/`/`/`>` 外的字符），移除仅内部使用的 `isPCENChar`。
+- **`trusted-types/eval-function-constructor.html`**：`1/65 -> 65/65 PASS`（121ms, **+64** 子测试）！
+- **`trusted-types/eval-function-constructor-untrusted-arguments-and-applying-default-policy.html`**：`4/12 -> 12/12 PASS`（89ms, **+8** 子测试）！
+- **`custom-elements/registries/valid-custom-element-names.html`**：`2,148/2,371 -> 2,368/2,371`（827ms, **+220** 子测试，仅剩 3 项）！
+- 回归全绿：`trusted-types-eval-reporting-no-unsafe-eval` **3/3**、`custom-elements/reactions/Document.html` **12/12**。
+- `test/stats.db`：`wpt-tier1` **`1,770 / 1,936 (91.43%)`** | 子测试 **`8,201 / 9,108` (+292, 90.04%)** | `trusted-types` **196/213 (92.02%, 2,245/2,333)** | `custom-elements` **141/161 (87.58%, 3,948/4,307)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3115 (2026-12-28) — 🏆 **SW 集群 B 双满贯！`Service-Worker-Allowed-header` `8/8` + `registration-scope` `10/10`！`service-workers` 破 `62%` (`121/193`)！**
 - `src/js/impl/web_apis_misc_impl.cp`：新增 `swHasEncodedSlashOrBackslash` 与 `swFetchServiceWorkerAllowedHeader`（经 `__capsurf_http_request` 大小写不敏感读取 `Service-Worker-Allowed`）；`qjs_sw_container_register` 补齐 scope URL scheme 校验（非 `http`/`https` -> `TypeError`）、`%2f`/`%5c` 编码斜杠拒绝（`TypeError`）以及 `Service-Worker-Allowed` 同源与 max scope 前缀校验（`SecurityError`）。
 - `src/js/impl/xhr_sse_impl.cp`：`handleSyncXhr` 在 CORS 响应头过滤前从 `raw_list` 解析 `timing-allow-origin` 并改调 `recordResourceTimingForWindowTao`。
