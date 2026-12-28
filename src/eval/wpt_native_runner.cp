@@ -10905,9 +10905,21 @@ fn wptMakeHttpMetaJson(
     defer JS_FreeCString(raw_ctx, u_ptr);
     const raw_url = unsafe { u_ptr.?[0..u_len] };
 
+    let path_end: usize = raw_url.len;
     if (q_idx := std.mem.indexOfScalar(u8, raw_url, '?')) {
-        const path_no_q = raw_url[0..q_idx];
-        if (std.mem.endsWith(u8, path_no_q, "/echo-query")) {
+        path_end = q_idx;
+    }
+    if (h_idx := std.mem.indexOfScalar(u8, raw_url[0..path_end], '#')) {
+        path_end = h_idx;
+    }
+    const path_no_q = raw_url[0..path_end];
+    if (std.mem.endsWith(u8, path_no_q, "/echo")) {
+        return JS_NewStringLen(raw_ctx, "".ptr, 0);
+    }
+
+    if (q_idx := std.mem.indexOfScalar(u8, raw_url, '?')) {
+        const q_path = raw_url[0..q_idx];
+        if (std.mem.endsWith(u8, q_path, "/echo-query")) {
             const after_q = raw_url[q_idx + 1 ..];
             const h_idx = std.mem.indexOfScalar(u8, after_q, '#') orelse after_q.len;
             const query = after_q[0..h_idx];
@@ -12538,6 +12550,37 @@ fn wptDispatchRawHttpRequest(
     if (std.mem.endsWith(u8, path_no_q, "/service-workers/service-worker/resources/request-headers.py")) {
         const hdrs_obj: []const u8 = if (headers_json.len >= 2 && headers_json[0] == '{') headers_json else "{}";
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"application/json\"", hdrs_obj);
+    }
+
+    if (std.mem.endsWith(u8, path_no_q, "/fetch/api/resources/trickle.py")) {
+        let count: usize = 50;
+        let has_notype = false;
+        let q_it = std.mem.splitScalar(u8, query, '&');
+        while (part := q_it.next()) {
+            if (part.len == 0) continue;
+            let k: []const u8 = part;
+            let v: []const u8 = "";
+            if (eq := std.mem.indexOfScalar(u8, part, '=')) {
+                k = part[0..eq];
+                v = part[eq + 1 ..];
+            }
+            if (std.mem.eql(u8, k, "count")) {
+                count = std.fmt.parseInt(usize, v, 10) catch 50;
+                if (count > 50) count = 50;
+            } else if (std.mem.eql(u8, k, "notype")) {
+                has_notype = true;
+            }
+        }
+        const hdr_json: []const u8 = if (has_notype) "" else "\"content-type\":\"text/plain\"";
+        const chunk = "TEST_TRICKLE\n";
+        let body_buf: [650]u8 = undefined;
+        let body_len: usize = 0;
+        let ci: usize = 0;
+        while (ci < count) : (ci += 1) {
+            std.mem.copyForwards(u8, body_buf[body_len .. body_len + chunk.len], chunk);
+            body_len += chunk.len;
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_json, body_buf[0..body_len]);
     }
 
     if (std.mem.endsWith(u8, path_no_q, "/service-workers/service-worker/resources/fetch-access-control.py")) {

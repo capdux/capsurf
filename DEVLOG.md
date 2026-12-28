@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3141 (2026-12-28) — **🏆 `fetch-event-respond-with-body-loaded-in-chunk` `1/1 PASS`（`wpt-tier1` `92.10%`）**
+- `wpt_native_runner.cp` 补 `/fetch/api/resources/trickle.py` 与 `/echo` WebSocket 路由，收官 `fetch-event-respond-with-body-loaded-in-chunk.https.html`。
+- `service-workers` **`129 / 193 (66.84%)`** | `wpt-tier1` **`1,783 / 1,936 (92.10%)`** | 子测试 **`8,535 / 9,109 (93.70%)`**。
+
 ### Phase 3140 (2026-12-28) — **SW `clients-matchall-client-types` `0 -> 1/2`（`__capsurf_sw_creation_url` 回退）**
 - `web_apis_misc_impl.cp` `qjs_sw_container_get_controller` + `session_hooks.cp` `_entryUrl` 优先读取 `__capsurf_sw_creation_url`，修复 `history.pushState` 后 `.controller` 丢失。
 - `wpt-tier1` **`1,782 / 1,936 (92.05%)`** | 子测试 **`8,534 / 9,109 (93.69%)`**。

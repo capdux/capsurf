@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3141 (2026-12-28) — 🏆 **SW `fetch-event-respond-with-body-loaded-in-chunk.https.html` `1/1 PASS`！`wpt-tier1` `1,783 / 1,936 (92.10%)`！**
+- `src/eval/wpt_native_runner.cp`：新增 `/fetch/api/resources/trickle.py` 路由（解析 `count`/`notype`，零堆拼接 `"TEST_TRICKLE\n"`）；`wptNativeWsEchoQuery` 匹配 `/echo` 路径返回 `""`（`websocket.https.html` 推进至 `open` 后等待 `close` 事件）。
+- **`service-workers/service-worker/fetch-event-respond-with-body-loaded-in-chunk.https.html`**：`0/1 -> 1/1 PASS`（409ms）！
+- 4/4 核心 SW 回归全绿（`clients-matchall-client-types` **1/2**、`fetch-request-css-cross-origin` **4/4**、`fetch-request-xhr-sync` **1/1**、`registration-schedule-job` **3/3**）。
+- `test/stats.db`：`wpt-tier1` **`1,783 / 1,936 (92.10%)`** | 子测试 **`8,535 / 9,109` (+1, 93.70%)** | `service-workers` **129/193 (66.84%, 517/724 = 71.41%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3140 (2026-12-28) — **SW `clients-matchall-client-types` `0/2 -> 1/2`（固化 `__capsurf_sw_creation_url`）！**
 - `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_container_get_controller` 在 `__capsurf_sw_doc_url` 未命中时补查 `__capsurf_sw_creation_url`（修复 `history.pushState` 后 `.controller` 变 `null`）。
 - `src/cdp/session_hooks.cp`：`_entryUrl` 优先返回 `w.__capsurf_sw_creation_url`。
