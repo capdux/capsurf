@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3227–3228 (2026-12-28) — **🏆 `content-type-minimization` `0/78 -> 78/78 PASS`！`wpt-tier1` 子测试突破 `97.0%` (`97.03%`)，SW 破 `80.0%` (`80.31%`)！**
+- `fetch_core_impl.cp`：`qjs_fc_deferred_rt_resolve` 将 `fetch()` RT 通知与 resolve 延迟 1 个微任务（保留 `start_mono_ns` 纳秒精度），使紧随 `fetch(url)` 的 `PerformanceObserver.observe` 不再漏接。
+- `performance_impl.cp`：复用 `cap:mime` `essence_buf` 并排除 `image/jpe`（**`content-type-minimization.html` `78/78 PASS`**，**`resource-timing-fetch-variants` `5/5 PASS`** 零回归）。
+- 免费收割：`worker-client-id.https.html` **`1/1 PASS`**（**`service-workers` 突破 `80.0%`: `155/193 = 80.31%`**）。
+- **`wpt-tier1` `1,847 / 1,939 (95.26%)`** | 子测试 **`8,867 / 9,138 (97.03%)`** | `resource-timing` **`72/77 (240/242 = 99.17%)`**！
+
 ### Phase 3225–3226 (2026-12-28) — **`redirected-response` `21/26 -> 22/26` (+1) & `document.write` 隐式 `open` 修复**
 - `session_hooks.cp`：worker `URL.href` 保留 `rawQ`/`rawH`（**`redirected-response.https.html` `21/26 -> 22/26`**）。
 - `index_doc_ext_impl.cp`：隐式 `open()` 后置 `_reopened = true`（修复 `custom-element-reaction-queue.html` #1/#5 `"not an object"`）。

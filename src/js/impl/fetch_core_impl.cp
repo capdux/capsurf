@@ -1489,6 +1489,63 @@ fn fcIsTimingAllowOriginAllowed(doc_origin: []const u8, tao_hdr: []const u8): bo
     return false;
 }
 
+@c fn qjs_fc_deferred_rt_resolve(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    const owner_win = unsafe { func_data[0] };
+    const url_v = unsafe { func_data[1] };
+    const init_v = unsafe { func_data[2] };
+    const proto_v = unsafe { func_data[3] };
+    const ct_v = unsafe { func_data[4] };
+    const resolve_fn = unsafe { func_data[5] };
+    const resp = unsafe { func_data[6] };
+    const bsize_v = unsafe { func_data[7] };
+    const start_lo_v = unsafe { func_data[8] };
+    const start_hi_v = unsafe { func_data[9] };
+    const tao_allowed = (magic & 1) != 0;
+
+    let url_len: usize = 0;
+    const url_p = JS_ToCStringLen2(ctx, &url_len, url_v, 0);
+    defer if (url_p != null) JS_FreeCString(ctx, url_p);
+    const url_s = if (url_p != null) unsafe { url_p.?[0..url_len] } else "";
+
+    let init_len: usize = 0;
+    const init_p = JS_ToCStringLen2(ctx, &init_len, init_v, 0);
+    defer if (init_p != null) JS_FreeCString(ctx, init_p);
+    const init_s = if (init_p != null) unsafe { init_p.?[0..init_len] } else "fetch";
+
+    let proto_len: usize = 0;
+    const proto_p = JS_ToCStringLen2(ctx, &proto_len, proto_v, 0);
+    defer if (proto_p != null) JS_FreeCString(ctx, proto_p);
+    const proto_s = if (proto_p != null) unsafe { proto_p.?[0..proto_len] } else "";
+
+    let ct_len: usize = 0;
+    const ct_p = JS_ToCStringLen2(ctx, &ct_len, ct_v, 0);
+    defer if (ct_p != null) JS_FreeCString(ctx, ct_p);
+    const ct_s = if (ct_p != null) unsafe { ct_p.?[0..ct_len] } else "";
+
+    let bsize_f: f64 = 0.0;
+    * = JS_ToFloat64(ctx, &bsize_f, bsize_v);
+    const bsize: usize = if (bsize_f > 0.0) @as(usize, @intFromFloat(bsize_f)) else 0;
+
+    let start_lo_f: f64 = 0.0;
+    let start_hi_f: f64 = 0.0;
+    * = JS_ToFloat64(ctx, &start_lo_f, start_lo_v);
+    * = JS_ToFloat64(ctx, &start_hi_f, start_hi_v);
+    const start_lo: u32 = @bitCast(@as(i32, @intFromFloat(start_lo_f)));
+    const start_hi: u32 = @bitCast(@as(i32, @intFromFloat(start_hi_f)));
+    const start_ns: u64 = (@as(u64, start_hi) << 32) | @as(u64, start_lo);
+
+    recordResourceTimingForWindowWithContentType(ctx, owner_win, url_s, init_s, start_ns, tao_allowed, bsize, proto_s, ct_s);
+    let rargs: [1]JSValue = [resp];
+    const r = JS_Call(ctx, resolve_fn, jsUndefined(), 1, unsafe { @ptrCast(&rargs[0]) });
+    if (jsIsException(r)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else {
+        JS_FreeValue(ctx, r);
+    }
+    return jsUndefined();
+}
+
 fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
     if (st.settled) {
         JS_FreeValue(ctx, resp);
@@ -1514,6 +1571,52 @@ fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
     }
     if (!st.is_navigation && !st.from_cache) {
         const init_type = if (st.initiator_type.len > 0) st.initiator_type else "fetch";
+        const prom_ctor = unsafe { JS_GetPropertyStr(ctx, g_init, "Promise") };
+        if (!jsIsException(prom_ctor) && prom_ctor.tag == JS_TAG_OBJECT) {
+            const res_fn = unsafe { JS_GetPropertyStr(ctx, prom_ctor, "resolve") };
+            if (JS_IsFunction(ctx, res_fn)) {
+                const resolved_p = JS_Call(ctx, res_fn, prom_ctor, 0, unsafe { @ptrCast(&res_fn) });
+                JS_FreeValue(ctx, res_fn);
+                JS_FreeValue(ctx, prom_ctor);
+                if (!jsIsException(resolved_p) && resolved_p.tag == JS_TAG_OBJECT) {
+                    let fdata: [10]JSValue = [
+                        st.sw_ctrl_win,
+                        jsNewString(ctx, st.url),
+                        jsNewString(ctx, init_type),
+                        jsNewString(ctx, next_hop_proto),
+                        jsNewString(ctx, st.response_content_type),
+                        st.resolve_fn,
+                        resp,
+                        jsInt(@as(i32, @intCast(@min(st.body_size, 0x7fffffff)))),
+                        jsInt(@as(i32, @bitCast(@as(u32, @truncate(st.start_mono_ns))))),
+                        jsInt(@as(i32, @bitCast(@as(u32, @truncate(st.start_mono_ns >> 32))))),
+                    ];
+                    const magic_flags: i32 = if (st.tao_allowed) 1 else 0;
+                    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_fc_deferred_rt_resolve, "onDeferredRtResolve", 1, magic_flags, 10, @ptrCast(&fdata[0])) };
+                    JS_FreeValue(ctx, fdata[1]);
+                    JS_FreeValue(ctx, fdata[2]);
+                    JS_FreeValue(ctx, fdata[3]);
+                    JS_FreeValue(ctx, fdata[4]);
+                    JS_FreeValue(ctx, fdata[7]);
+                    JS_FreeValue(ctx, fdata[8]);
+                    JS_FreeValue(ctx, fdata[9]);
+                    const chained = fcChainThen(ctx, resolved_p, cb, jsUndefined());
+                    JS_FreeValue(ctx, chained);
+                    JS_FreeValue(ctx, resp);
+                    if (has_init) {
+                        * = unsafe { JS_SetPropertyStr(ctx, g_init, "__capsurf_current_initiator_url", prev_init) };
+                    }
+                    JS_FreeValue(ctx, g_init);
+                    return;
+                }
+                if (jsIsException(resolved_p)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, resolved_p);
+            } else {
+                JS_FreeValue(ctx, res_fn);
+                JS_FreeValue(ctx, prom_ctor);
+            }
+        } else {
+            if (jsIsException(prom_ctor)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, prom_ctor);
+        }
         recordResourceTimingForWindowWithContentType(ctx, st.sw_ctrl_win, st.url, init_type, st.start_mono_ns, st.tao_allowed, st.body_size, next_hop_proto, st.response_content_type);
     } else if (std.mem.eql(u8, st.initiator_type, "iframe") || std.mem.eql(u8, st.initiator_type, "document")) {
         if (st.url.len > 0 && !std.ascii.startsWithIgnoreCase(st.url, "about:") && !std.ascii.startsWithIgnoreCase(st.url, "data:")) {

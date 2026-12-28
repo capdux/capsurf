@@ -1120,6 +1120,7 @@ fn minimizeResourceContentType(raw_ct: []const u8, out_buf: []u8): []const u8 {
     if (isJson(ess)) return "application/json";
     if (std.mem.eql(u8, ess, "image/svg+xml")) return "image/svg+xml";
     if (isXml(ess)) return "application/xml";
+    if (std.mem.eql(u8, ess, "image/jpe")) return "";
     if (isHtml(ess) || isCss(ess) || isFont(ess) || isImage(ess) || isAudioOrVideo(ess) || isWebAssembly(ess) || isTextMime(ess)) {
         const n = @min(ess.len, out_buf.len);
         @memcpy(out_buf[0..n], ess[0..n]);

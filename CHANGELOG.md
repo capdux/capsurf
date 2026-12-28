@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3227–3228 (2026-12-28) — 🏆 **史诗级大捷！`content-type-minimization.html` `0/78 -> 78/78 PASS` (+78) + `worker-client-id` `1/1 PASS`！**
+- `src/js/impl/fetch_core_impl.cp`：`fcResolveFetchState` 通过 `Promise.resolve().then(...)`（`qjs_fc_deferred_rt_resolve`）将同步 `fetch()` 的 `recordResourceTimingForWindowWithContentType` 与 `resolve_fn` 延迟 1 个微任务，并完整透传 `st.start_mono_ns`（高低 32 位拆分打包）与 `st.body_size`。
+- `src/js/impl/performance_impl.cp`：`minimizeResourceContentType` 直接复用 `cap:mime` `essence_buf`，并排除非标准 `image/jpe`。
+- **`resource-timing/content-type-minimization.html`**：**`0/78 -> 78/78 PASS`（+78 子测试！）**！
+- 免费收割：**`service-workers/service-worker/worker-client-id.https.html` `1/1 PASS`**！
+- 烟测零回归：**`resource-timing-fetch-variants.https.html` `5/5 PASS`**！
+- `test/stats.db`：`wpt-tier1` **`1,847 / 1,939 (95.26%)`** | 子测试 **`8,867 / 9,138` (+79, `97.03%`!!)** | `resource-timing` **`72 / 77 (93.51%, 240/242 = 99.17%!)`** | `service-workers` **`155 / 193 (80.31%)`**！
+
 ### Phase 3225–3226 (2026-12-28) — **`redirected-response.https.html` `21/26 -> 22/26` (+1) & `contentType` 贯通 `cap:mime`**
 - `src/cdp/session_hooks.cp`：修复 worker `URL` 构造器使用 `this.search + this.hash` 丢失尾随 `?`/`#` 的 Bug（改用 `rawQ`/`rawH`），拿下 **`redirected-response.https.html` `21/26 -> 22/26`**（子测 #5 `simple.txt?` 转绿）。
 - `src/js/impl/index_doc_ext_impl.cp`：`qjs_de_doc_write_impl` 隐式 `open()` 清空 `body` 后置 `_reopened = true`，消除 **`custom-element-reaction-queue.html`** 子测 #1/#5 的 `"not an object"` 错误（合流至 `Illegal invocation` 聚类）。
