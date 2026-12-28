@@ -5209,7 +5209,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        return (this._reg && this._reg.scope) ? String(this._reg.scope) : String(_swScope || loc.href);\n" ++
     "      };\n" ++
     "      NavigationPreloadManager.prototype._hasActive = function() {\n" ++
-    "        return Boolean(this._reg && this._reg.active);\n" ++
+    "        return Boolean((this._reg && this._reg.active) || (_isServiceWorker && (_swState === 'activating' || _swState === 'activated')));\n" ++
     "      };\n" ++
     "      NavigationPreloadManager.prototype._readState = function() {\n" ++
     "        try {\n" ++

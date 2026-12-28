@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3209–3210 (2026-12-28) — 🏆 **`service-workers` 突破 `77.0%` (`149/193 = 77.20%`)！`clients-matchall-client-types` `2/2 PASS` + `navigationPreload` 激活态放行！**
+- `src/js/impl/window_hit_pointer_impl.cp`：在 `whpWorkerStartMicrotask` 中把主页面 `global` 传入 `func_data[3]`，解决跨 Realm `Promise` 回调在 `w_ctx` 下找不到 `__capsurf_worker_spawn` 的问题。
+- `src/cdp/session_hooks.cp`：`NavigationPreloadManager.prototype._hasActive` 兼容 SW `activating`/`activated` 状态（不碰 `reg.installing`/`waiting`/`active` 槽位，`get-state` `3/3` 与 `skip-waiting` `1/1` 零回归），`empty-preload-response-body` 从 `""` 推进至 `"<body>[]</body>"`。
+- **`service-workers/service-worker/clients-matchall-client-types.https.html`**：`1/2 -> 2/2 PASS`（358ms）！
+- `test/stats.db`：`wpt-tier1` **`1,831 / 1,939 (94.43%)`** | 子测试 **`8,750 / 9,138` (+1, 95.75%)** | `service-workers` **`149 / 193 (77.20%, 603/748 = 80.61%)`**！
+
 ### Phase 3207 (2026-12-28) — 🏆 **`srcdoc-iframe.https.html` `5/5 PASS`！`wpt-tier1` 破 `1,830` (`1,830/1,939 = 94.38%`)！**
 - `src/cdp/session_hooks.cp`：`_effectiveWinOrigin` 对非 opaque 的 `about:srcdoc` 向上继承 `parentUrl` / `parent` 的 origin，打通 `g.__capsurf_sw_host_get` 同源校验，使 `event.source.postMessage` 正常回传 `srcdocFrame`。
 - **`service-workers/service-worker/srcdoc-iframe.https.html`**：`0/5 -> 2/5 -> 4/5 -> 5/5 PASS`（839ms）！

@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3209–3210 (2026-12-28) — **🏆 SW 突破 `77.0%` (`149/193 = 77.20%`)！`clients-matchall-client-types` `2/2 PASS`**
+- `window_hit_pointer_impl.cp`：`func_data[3] = global` 修复跨 Realm SW `Promise` 回调错位（`clients-matchall-client-types` **`2/2 PASS`**）。
+- `session_hooks.cp`：`_hasActive()` 兼容 SW `activating`/`activated`（`empty-preload-response-body` `"" -> "<body>[]</body>"`）。
+- **`wpt-tier1` `1,831 / 1,939 (94.43%)`** | 子测试 **`8,750 / 9,138 (95.75%)`** | **`service-workers` `149/193 (77.20%, 603/748 = 80.61%)`**。
+
 ### Phase 3207 (2026-12-28) — **🏆 `srcdoc-iframe.https.html` `5/5 PASS`！`wpt-tier1` 破 `1,830`！**
 - `session_hooks.cp`：`_effectiveWinOrigin` 对非 opaque `about:srcdoc` 沿 `parentUrl`/`parent` 继承 origin，修复 `event.source` 为 `null` 的问题（`5/5 PASS`）。
 - **`wpt-tier1` `1,830 / 1,939 (94.38%)`** | 子测试 **`8,749 / 9,138 (95.74%)`** | **`service-workers` `148/193 (76.68%, 602/748 = 80.48%)`**。

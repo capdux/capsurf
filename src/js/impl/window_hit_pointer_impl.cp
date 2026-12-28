@@ -3276,8 +3276,7 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
     * = argc;
     * = argv;
     * = magic;
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
+    const global = unsafe { func_data[3] };
     whpWorkerFallbackFetch(ctx, global, unsafe { func_data[0] }, unsafe { func_data[1] }, unsafe { func_data[2] });
     return jsUndefined();
 }
@@ -3288,8 +3287,7 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
     const wstate = unsafe { func_data[0] };
     const ws = unsafe { func_data[1] };
     const href_v = unsafe { func_data[2] };
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
+    const global = unsafe { func_data[3] };
 
     const done_v = unsafe { JS_GetPropertyStr(ctx, ws, "done") };
     const is_done = jsToBool(ctx, done_v);
@@ -3545,9 +3543,9 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
                     JS_FreeValue(ctx, p_ctor);
                     const then_fn = unsafe { JS_GetPropertyStr(ctx, local_prom, "then") };
                     if (JS_IsFunction(ctx, then_fn)) {
-                        let fdata: [3]JSValue = [ wstate, ws, href_v ];
-                        const ok_cb = unsafe { JS_NewCFunctionData2(ctx, whpWorkerSwFetchThen, "", 1, 0, 3, @ptrCast(&fdata[0])) };
-                        const err_cb = unsafe { JS_NewCFunctionData2(ctx, whpWorkerSwFetchFallback, "", 0, 0, 3, @ptrCast(&fdata[0])) };
+                        let fdata: [4]JSValue = [ wstate, ws, href_v, global ];
+                        const ok_cb = unsafe { JS_NewCFunctionData2(ctx, whpWorkerSwFetchThen, "", 1, 0, 4, @ptrCast(&fdata[0])) };
+                        const err_cb = unsafe { JS_NewCFunctionData2(ctx, whpWorkerSwFetchFallback, "", 0, 0, 4, @ptrCast(&fdata[0])) };
                         const thargs: [2]JSValue = [ ok_cb, err_cb ];
                         const tr = unsafe { JS_Call(ctx, then_fn, local_prom, 2, @ptrCast(&thargs[0])) };
                         if (jsIsException(tr)) whpClearExc(ctx) else JS_FreeValue(ctx, tr);
