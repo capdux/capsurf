@@ -2842,23 +2842,7 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
                 } else {
                     const cc = getCeLifecycleCallback(ctx, node, "connectedCallback", "connectedCallback");
                     if (JS_IsFunction(ctx, cc)) {
-                        let dummy: [1]JSValue = [jsUndefined()];
-                        const cr = unsafe { JS_Call(ctx, cc, node, 0, @ptrCast(&dummy[0])) };
-                        if (jsIsException(cr)) {
-                            const exc = JS_GetException(ctx);
-                            const cons = JS_GetPropertyStr(ctx, g, "console");
-                            const cw = JS_GetPropertyStr(ctx, cons, "warn");
-                            if (JS_IsFunction(ctx, cw)) {
-                                let wargs: [1]JSValue = [exc];
-                                const wr = unsafe { JS_Call(ctx, cw, cons, 1, @ptrCast(&wargs[0])) };
-                                if (jsIsException(wr)) clearExc(ctx) else JS_FreeValue(ctx, wr);
-                            }
-                            JS_FreeValue(ctx, cw);
-                            JS_FreeValue(ctx, cons);
-                            JS_FreeValue(ctx, exc);
-                        } else {
-                            JS_FreeValue(ctx, cr);
-                        }
+                        ndcEnqueueCeReaction(ctx, g, node, "connected", cc, jsUndefined(), jsUndefined());
                     }
                     JS_FreeValue(ctx, cc);
                     const sf1 = JS_GetPropertyStr(ctx, g, "__capsurf_syncFaceState");
@@ -2888,9 +2872,7 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
         if (is_custom) {
             const cc = getCeLifecycleCallback(ctx, node, "connectedCallback", "connectedCallback");
             if (JS_IsFunction(ctx, cc)) {
-                let dummy: [1]JSValue = [jsUndefined()];
-                const cr = unsafe { JS_Call(ctx, cc, node, 0, @ptrCast(&dummy[0])) };
-                if (jsIsException(cr)) clearExc(ctx) else JS_FreeValue(ctx, cr);
+                ndcEnqueueCeReaction(ctx, g, node, "connected", cc, jsUndefined(), jsUndefined());
             }
             JS_FreeValue(ctx, cc);
             const sf2 = JS_GetPropertyStr(ctx, g, "__capsurf_syncFaceState");
@@ -2927,6 +2909,43 @@ fn notifyConnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
         const k = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
         notifyConnectedCustomElementsHelper(ctx, k);
         JS_FreeValue(ctx, k);
+    }
+}
+
+fn ndcEnqueueCeReaction(ctx: *JSContext, g: JSValue, node: JSValue, kind: []const u8, cb: JSValue, a0: JSValue, a1: JSValue) {
+    const rq = JS_GetPropertyStr(ctx, g, "__capsurf_ce_rq");
+    if (rq.tag == JS_TAG_OBJECT) {
+        const enq = JS_GetPropertyStr(ctx, rq, "enqueue");
+        if (JS_IsFunction(ctx, enq)) {
+            const kstr = jsNewString(ctx, kind);
+            let eargs: [5]JSValue = [node, kstr, cb, a0, a1];
+            const er = unsafe { JS_Call(ctx, enq, rq, 5, @ptrCast(&eargs[0])) };
+            JS_FreeValue(ctx, kstr);
+            if (jsIsException(er)) clearExc(ctx) else JS_FreeValue(ctx, er);
+            JS_FreeValue(ctx, enq);
+            JS_FreeValue(ctx, rq);
+            return;
+        }
+        JS_FreeValue(ctx, enq);
+    }
+    JS_FreeValue(ctx, rq);
+    let args: [2]JSValue = [a0, a1];
+    const argc_n: i32 = if (std.mem.eql(u8, kind, "adopted")) 2 else 0;
+    const r = unsafe { JS_Call(ctx, cb, node, argc_n, @ptrCast(&args[0])) };
+    if (jsIsException(r)) {
+        const exc = JS_GetException(ctx);
+        const cons = JS_GetPropertyStr(ctx, g, "console");
+        const cw = JS_GetPropertyStr(ctx, cons, "warn");
+        if (JS_IsFunction(ctx, cw)) {
+            let wargs: [1]JSValue = [exc];
+            const wr = unsafe { JS_Call(ctx, cw, cons, 1, @ptrCast(&wargs[0])) };
+            if (jsIsException(wr)) clearExc(ctx) else JS_FreeValue(ctx, wr);
+        }
+        JS_FreeValue(ctx, cw);
+        JS_FreeValue(ctx, cons);
+        JS_FreeValue(ctx, exc);
+    } else {
+        JS_FreeValue(ctx, r);
     }
 }
 
@@ -2995,25 +3014,9 @@ fn notifyDisconnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
     if (!isNodeCePrecustomized(ctx, node)) {
         const dc = getCeLifecycleCallback(ctx, node, "disconnectedCallback", "disconnectedCallback");
         if (JS_IsFunction(ctx, dc)) {
-            let dummy: [1]JSValue = [jsUndefined()];
-            const dr = unsafe { JS_Call(ctx, dc, node, 0, @ptrCast(&dummy[0])) };
-            if (jsIsException(dr)) {
-                const exc = JS_GetException(ctx);
-                const g = JS_GetGlobalObject(ctx);
-                const cons = JS_GetPropertyStr(ctx, g, "console");
-                const cw = JS_GetPropertyStr(ctx, cons, "warn");
-                if (JS_IsFunction(ctx, cw)) {
-                    let wargs: [1]JSValue = [exc];
-                    const wr = unsafe { JS_Call(ctx, cw, cons, 1, @ptrCast(&wargs[0])) };
-                    if (jsIsException(wr)) clearExc(ctx) else JS_FreeValue(ctx, wr);
-                }
-                JS_FreeValue(ctx, cw);
-                JS_FreeValue(ctx, cons);
-                JS_FreeValue(ctx, g);
-                JS_FreeValue(ctx, exc);
-            } else {
-                JS_FreeValue(ctx, dr);
-            }
+            const g_dc = JS_GetGlobalObject(ctx);
+            ndcEnqueueCeReaction(ctx, g_dc, node, "disconnected", dc, jsUndefined(), jsUndefined());
+            JS_FreeValue(ctx, g_dc);
         }
         JS_FreeValue(ctx, dc);
         {
@@ -3186,9 +3189,9 @@ fn adoptSubtreeOnInsertHelper(ctx: *JSContext, node: JSValue, old_doc: JSValue, 
         }
         const ac = getCeLifecycleCallback(ctx, node, "adoptedCallback", "adoptedCallback");
         if (JS_IsFunction(ctx, ac)) {
-            let args: [2]JSValue = [old_doc, new_doc];
-            const ar = unsafe { JS_Call(ctx, ac, node, 2, @ptrCast(&args[0])) };
-            if (jsIsException(ar)) clearExc(ctx) else JS_FreeValue(ctx, ar);
+            const g_ac = JS_GetGlobalObject(ctx);
+            ndcEnqueueCeReaction(ctx, g_ac, node, "adopted", ac, old_doc, new_doc);
+            JS_FreeValue(ctx, g_ac);
         }
         JS_FreeValue(ctx, ac);
     }
@@ -5412,6 +5415,29 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
     webidlDefineMethod(ctx, global, "notifyDisconnectedCustomElements", qjs_ndc_notify_disconnected_ce, 1);
     webidlDefineMethod(ctx, global, "adoptSubtreeOnInsert", qjs_ndc_adopt_subtree, 3);
     webidlDefineMethod(ctx, global, "computeDocumentBaseURI", qjs_ndc_compute_doc_base_uri, 1);
+
+    // Lightweight [CEReactions] element queue stack + per-element reaction queue
+    const ce_rq_src =
+        "(function(g){" ++
+        "if(g.__capsurf_ce_rq)return g.__capsurf_ce_rq;" ++
+        "var stack=[];var queues=new WeakMap();" ++
+        "function getQ(el){var q=queues.get(el);if(!q){q=[];queues.set(el,q);}return q;}" ++
+        "function invokeOne(el,r){try{" ++
+        "if(r.kind==='connected'||r.kind==='disconnected')r.cb.call(el);" ++
+        "else if(r.kind==='adopted')r.cb.call(el,r.a0,r.a1);" ++
+        "else if(r.kind==='attr')r.cb.call(el,r.a0,r.a1,r.a2,r.a3);" ++
+        "}catch(e){if(g.console&&g.console.warn)g.console.warn(e);}}" ++
+        "function flushEl(el){var q=queues.get(el);while(q&&q.length>0){invokeOne(el,q.shift());}}" ++
+        "var api={" ++
+        "push:function(){stack.push([]);}," ++
+        "pop:function(){if(stack.length===0)return;var eq=stack.pop();for(var i=0;i<eq.length;i++)flushEl(eq[i]);}," ++
+        "enqueue:function(el,kind,cb,a0,a1,a2,a3){if(typeof cb!=='function')return;var r={kind:kind,cb:cb,a0:a0,a1:a1,a2:a2,a3:a3};getQ(el).push(r);if(stack.length===0){flushEl(el);return;}stack[stack.length-1].push(el);}," ++
+        "enqueueAndFlushEl:function(el,kind,cb,a0,a1,a2,a3){if(typeof cb!=='function')return;var r={kind:kind,cb:cb,a0:a0,a1:a1,a2:a2,a3:a3};getQ(el).push(r);flushEl(el);}" ++
+        "};" ++
+        "g.__capsurf_ce_rq=api;return api;" ++
+        "})(globalThis);\x00";
+    const ce_rq_res = unsafe { JS_Eval(ctx, ce_rq_src.ptr, ce_rq_src.len - 1, "<ce-reactions>", 0) };
+    if (jsIsException(ce_rq_res)) clearExc(ctx) else JS_FreeValue(ctx, ce_rq_res);
 
     // markNative on getRootNode & normalize
     const grn = JS_GetPropertyStr(ctx, node_proto, "getRootNode");

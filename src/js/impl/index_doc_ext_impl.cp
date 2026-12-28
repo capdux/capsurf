@@ -1726,8 +1726,27 @@ fn deAdoptSubtree(ctx: *JSContext, global: JSValue, n: JSValue, old_doc: JSValue
                 JS_FreeValue(ctx, get_cb);
             }
             if (JS_IsFunction(ctx, acb)) {
-                let args: [2]JSValue = [old_doc, new_doc];
-                JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, acb, n, 2, &args)));
+                const rq_ad = JS_GetPropertyStr(ctx, global, "__capsurf_ce_rq");
+                if (deIsObj(rq_ad)) {
+                    const ef_ad = JS_GetPropertyStr(ctx, rq_ad, "enqueueAndFlushEl");
+                    if (JS_IsFunction(ctx, ef_ad)) {
+                        const k_ad = jsNewString(ctx, "adopted");
+                        let eargs_ad: [5]JSValue = [n, k_ad, acb, old_doc, new_doc];
+                        JS_FreeValue(ctx, deClearException(ctx, unsafe { JS_Call(ctx, ef_ad, rq_ad, 5, @ptrCast(&eargs_ad[0])) }));
+                        JS_FreeValue(ctx, k_ad);
+                        JS_FreeValue(ctx, ef_ad);
+                        JS_FreeValue(ctx, rq_ad);
+                    } else {
+                        JS_FreeValue(ctx, ef_ad);
+                        JS_FreeValue(ctx, rq_ad);
+                        let args: [2]JSValue = [old_doc, new_doc];
+                        JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, acb, n, 2, &args)));
+                    }
+                } else {
+                    JS_FreeValue(ctx, rq_ad);
+                    let args: [2]JSValue = [old_doc, new_doc];
+                    JS_FreeValue(ctx, deClearException(ctx, JS_Call(ctx, acb, n, 2, &args)));
+                }
             }
             JS_FreeValue(ctx, acb);
         }

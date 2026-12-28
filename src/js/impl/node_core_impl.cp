@@ -2413,6 +2413,31 @@ fn detachChildInternal(ctx: *JSContext, parent: JSValue, child: JSValue, suppres
     }
 
     if (!suppress_lifecycle && was_connected) {
+        const g_ce_dc = JS_GetGlobalObject(ctx);
+        const rq_dc = JS_GetPropertyStr(ctx, g_ce_dc, "__capsurf_ce_rq");
+        const has_rq_dc = rq_dc.tag == JS_TAG_OBJECT;
+        if (has_rq_dc) {
+            const pf = JS_GetPropertyStr(ctx, rq_dc, "push");
+            if (JS_IsFunction(ctx, pf)) {
+                let d0: [1]JSValue = [jsUndefined()];
+                const pr = unsafe { JS_Call(ctx, pf, rq_dc, 0, @ptrCast(&d0[0])) };
+                if (jsIsException(pr)) clearPendingException(ctx) else JS_FreeValue(ctx, pr);
+            }
+            JS_FreeValue(ctx, pf);
+        }
+        defer {
+            if (has_rq_dc) {
+                const pp = JS_GetPropertyStr(ctx, rq_dc, "pop");
+                if (JS_IsFunction(ctx, pp)) {
+                    let d1: [1]JSValue = [jsUndefined()];
+                    const ppr = unsafe { JS_Call(ctx, pp, rq_dc, 0, @ptrCast(&d1[0])) };
+                    if (jsIsException(ppr)) clearPendingException(ctx) else JS_FreeValue(ctx, ppr);
+                }
+                JS_FreeValue(ctx, pp);
+            }
+            JS_FreeValue(ctx, rq_dc);
+            JS_FreeValue(ctx, g_ce_dc);
+        }
         callGlobal1(ctx, "notifyDisconnectedCustomElements", child);
     } else if (!suppress_lifecycle) {
         callGlobal1(ctx, "__capsurf_syncFaceState", child);
@@ -2743,6 +2768,32 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     const will_be_connected = nodeIsConnected(ctx, this_val);
     const doc_changed = old_doc.tag == JS_TAG_OBJECT && new_doc.tag == JS_TAG_OBJECT && !jsSameObject(old_doc, new_doc);
 
+    const g_ce_ac = JS_GetGlobalObject(ctx);
+    const rq_ac = JS_GetPropertyStr(ctx, g_ce_ac, "__capsurf_ce_rq");
+    const has_rq_ac = rq_ac.tag == JS_TAG_OBJECT;
+    if (has_rq_ac) {
+        const pf = JS_GetPropertyStr(ctx, rq_ac, "push");
+        if (JS_IsFunction(ctx, pf)) {
+            let d0: [1]JSValue = [jsUndefined()];
+            const pr = unsafe { JS_Call(ctx, pf, rq_ac, 0, @ptrCast(&d0[0])) };
+            if (jsIsException(pr)) clearPendingException(ctx) else JS_FreeValue(ctx, pr);
+        }
+        JS_FreeValue(ctx, pf);
+    }
+    defer {
+        if (has_rq_ac) {
+            const pp = JS_GetPropertyStr(ctx, rq_ac, "pop");
+            if (JS_IsFunction(ctx, pp)) {
+                let d1: [1]JSValue = [jsUndefined()];
+                const ppr = unsafe { JS_Call(ctx, pp, rq_ac, 0, @ptrCast(&d1[0])) };
+                if (jsIsException(ppr)) clearPendingException(ctx) else JS_FreeValue(ctx, ppr);
+            }
+            JS_FreeValue(ctx, pp);
+        }
+        JS_FreeValue(ctx, rq_ac);
+        JS_FreeValue(ctx, g_ce_ac);
+    }
+
     detachFromExistingParent(ctx, this_val, child);
     if (was_connected && (!will_be_connected || doc_changed)) {
         callGlobal1(ctx, "notifyDisconnectedCustomElements", child);
@@ -2961,6 +3012,32 @@ fn docDoctypeOffsetShift(ctx: *JSContext, parent: JSValue, parent_nt: i32, kids:
     const was_connected = nodeIsConnected(ctx, new_child);
     const will_be_connected = nodeIsConnected(ctx, this_val);
     const doc_changed = old_doc.tag == JS_TAG_OBJECT && new_doc.tag == JS_TAG_OBJECT && !jsSameObject(old_doc, new_doc);
+
+    const g_ce_ib = JS_GetGlobalObject(ctx);
+    const rq_ib = JS_GetPropertyStr(ctx, g_ce_ib, "__capsurf_ce_rq");
+    const has_rq_ib = rq_ib.tag == JS_TAG_OBJECT;
+    if (has_rq_ib) {
+        const pf = JS_GetPropertyStr(ctx, rq_ib, "push");
+        if (JS_IsFunction(ctx, pf)) {
+            let d0: [1]JSValue = [jsUndefined()];
+            const pr = unsafe { JS_Call(ctx, pf, rq_ib, 0, @ptrCast(&d0[0])) };
+            if (jsIsException(pr)) clearPendingException(ctx) else JS_FreeValue(ctx, pr);
+        }
+        JS_FreeValue(ctx, pf);
+    }
+    defer {
+        if (has_rq_ib) {
+            const pp = JS_GetPropertyStr(ctx, rq_ib, "pop");
+            if (JS_IsFunction(ctx, pp)) {
+                let d1: [1]JSValue = [jsUndefined()];
+                const ppr = unsafe { JS_Call(ctx, pp, rq_ib, 0, @ptrCast(&d1[0])) };
+                if (jsIsException(ppr)) clearPendingException(ctx) else JS_FreeValue(ctx, ppr);
+            }
+            JS_FreeValue(ctx, pp);
+        }
+        JS_FreeValue(ctx, rq_ib);
+        JS_FreeValue(ctx, g_ce_ib);
+    }
 
     detachFromExistingParent(ctx, this_val, new_child);
     if (was_connected && (!will_be_connected || doc_changed)) {

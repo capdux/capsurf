@@ -3825,6 +3825,25 @@ fn upgradeVisitSubtree(ctx: *JSContext, state: *CeRealmState, registry_val: JSVa
         return jsUndefined();
     }
 
+    const g_rq = JS_GetGlobalObject(ctx);
+    const rq = unsafe { JS_GetPropertyStr(ctx, g_rq, "__capsurf_ce_rq") };
+    if (rq.tag == JS_TAG_OBJECT) {
+        const ef = unsafe { JS_GetPropertyStr(ctx, rq, "enqueueAndFlushEl") };
+        if (JS_IsFunction(ctx, ef)) {
+            const kstr = jsNewString(ctx, "attr");
+            let eargs: [7]JSValue = [el, kstr, cb, name_arg, old_v, new_v, ns_v];
+            const er = unsafe { JS_Call(ctx, ef, rq, 7, @ptrCast(&eargs[0])) };
+            JS_FreeValue(ctx, kstr);
+            if (jsIsException(er)) heClearExc(ctx) else JS_FreeValue(ctx, er);
+            JS_FreeValue(ctx, ef);
+            JS_FreeValue(ctx, rq);
+            JS_FreeValue(ctx, g_rq);
+            return jsUndefined();
+        }
+        JS_FreeValue(ctx, ef);
+    }
+    JS_FreeValue(ctx, rq);
+    JS_FreeValue(ctx, g_rq);
     const r = jsCall4(ctx, cb, el, name_arg, old_v, new_v, ns_v);
     JS_FreeValue(ctx, r);
     return jsUndefined();

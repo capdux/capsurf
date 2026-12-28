@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3347–3351 (2026-12-28) — **🎉🎉🏆 `custom-element-reaction-queue` `6/6 PASS` + `enqueue-...` `7/8`！`wpt-tier1` 子测突破 `99.50%`！**
+- `node_dom_core_impl.cp` + `node_core_impl.cp` + `html_element_impl.cp` + `index_doc_ext_impl.cp`：落地轻量 `[CEReactions]` 元素反应队列 `globalThis.__capsurf_ce_rq`（始终先入队后按空栈 `flushEl`），包裹 `appendChild`/`insertBefore`/`detachChildInternal`/`deAdoptSubtree`/`notify_attr_changed`。
+- 12/12 `custom-elements` 兄弟回归（303/303 子测）全绿；`wpt-tier1` **`1,902 / 1,939 (98.09%)`** | 子测 **`9,145 / 9,191 (99.50%)`** | 剩 **33** 真实文件！
+
 ### Phase 3346 (2026-12-28) — **修复 `P3318` `postmessage` 兄弟回归（8/8 全绿）**
 - `window_lifecycle_doc_impl.cp` + `session_hooks.cp`：主文档 DCL 后置位 `__capsurf_sw_dcl_passed`，`_qs` 懒初始化据此决定 `started`；`_drainQ` 改为每宏任务 `shift()` 派发 1 条保障微任务排空。
 - `postmessage-from-waiting-serviceworker` `1/1 PASS`、`postmessage` `5/5 PASS`、其余 6 个兄弟全绿。

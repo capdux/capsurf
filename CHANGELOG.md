@@ -2,6 +2,16 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3347–3351 (2026-12-28) — **🎉🎉🏆 `custom-element-reaction-queue` `6/6 PASS` + `enqueue-...` `1/8 -> 7/8`！`wpt-tier1` 达 `1,902 / 1,939 (98.09%)` / 子测 `99.50%`！**
+- `src/js/impl/node_dom_core_impl.cp`：注入轻量 `[CEReactions]` 元素反应队列 `globalThis.__capsurf_ce_rq`（`push`/`pop`/`enqueue`/`enqueueAndFlushEl`），始终先入队后在空栈时 `flushEl`；`notifyConnectedCustomElementsHelper`（含跨 realm `else` 分支）、`notifyDisconnectedCustomElementsHelper`、`adoptSubtreeOnInsertHelper` 统一改走 `ndcEnqueueCeReaction`。
+- `src/js/impl/node_core_impl.cp`：`appendChild`、`insertBefore` 与 `detachChildInternal`（`!suppress_lifecycle && was_connected`）包裹 `push()` / `defer pop()`。
+- `src/js/impl/html_element_impl.cp`：`qjs_helper_notify_attr_changed` 接入 `enqueueAndFlushEl`。
+- `src/js/impl/index_doc_ext_impl.cp`：`deAdoptSubtree` 接入 `enqueueAndFlushEl`。
+- **🏆 `custom-elements/custom-element-reaction-queue.html`**：`5/6 -> 6/6 PASS`！
+- **`custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html`**：`1/8 -> 7/8`（**+6**，仅余 Test 5 `qjs_its_html_element_ctor` `ownerDocument`）。
+- 回归全绿（12/12 `custom-elements` reaction/lifecycle，**`303/303` 子测试**）：`connected-callbacks` (`40/40`)、`disconnected-callbacks` (`40/40`)、`adopted-callback` (`71/71`)、`reaction-timing` (`3/3`)、`attribute-changed-callback` (`13/13`)、`reactions/{Attr,Node,Range,Element,CSSStyleDeclaration,DOMTokenList,NamedNodeMap}` 全绿、`upgrading-enqueue-reactions` (`5/5`)。
+- `test/stats.db`：**`wpt-tier1` `1,902 / 1,939 (98.09%)`** | 子测试 **`9,145 / 9,191` (+7, `99.50%`!!)** | 剩 **37** 文件（含 4 过期路径 = **33** 真实文件）！
+
 ### Phase 3346 (2026-12-28) — **修复 `P3318` 引入的 `postmessage` 兄弟回归（8/8 兄弟用例 100% 全绿）**
 - `src/js/impl/window_lifecycle_doc_impl.cp`：主文档 `DOMContentLoaded` 派发后置位 `g.__capsurf_sw_dcl_passed = true`。
 - `src/cdp/session_hooks.cp`：懒建 `_qs` 时按 `w.__capsurf_sw_dcl_passed === true || w.document.readyState === 'complete'` 初始化 `started`（修复主文档 `register()` 晚于 `DOMContentLoaded` 导致消息永久滞留）；`_drainQ` 改为每宏任务 `shift()` 派发 1 条并链式 `setTimeout(_drainQ, 0)`，确保消息间正常排空微任务。
