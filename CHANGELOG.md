@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3138 (2026-12-28) — 🎉 **`wpt-tier1` 正式突破 `92.0%` (`1,781 / 1,936`)！`fetch-request-xhr-sync.https.html` `1/1 PASS`！**
+- `src/js/impl/xhr_sse_impl.cp`：新增 `swReadControllerWidFromObj` 与 `handleSyncXhrViaServiceWorker`（参考 `cssom_rules_impl.cp` 同步 pump `__capsurf_sw_host_fetch`，支持 `bodyBase64`/`body`、响应头过滤、TAO 与 ResourceTiming），在 `qjs_xhr_send` 同步分支挂接拦截。
+- **`service-workers/service-worker/fetch-request-xhr-sync.https.html`**：`0/1 -> 1/1 PASS`（455ms）！
+- 5/5 核心 SW/XHR 回归全绿（`xhr-response-url` **6/6**、`credentials` **1/1**、`registration-schedule-job` **3/3**、`fetch-request-css-cross-origin` **3/4**、`navigation-timing-sizes` **3/3**）。
+- `test/stats.db`：`wpt-tier1` **`1,781 / 1,936 (91.99%)`** | 子测试 **`8,532 / 9,109` (+1, 93.67%)** | `service-workers` **127/193 (65.80%, 514/724 = 70.99%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3137 (2026-12-28) — 🏆 **SW `registration-schedule-job` `3/3 PASS` + `fetch-request-css-cross-origin` `3/4`！`service-workers` 破 `65%` (`126/193`)！距 `wpt-tier1` `92.0%` 仅差 1 文件！**
 - `src/js/impl/web_apis_misc_impl.cp`：`qjs_sw_container_register` 解析并校验 `updateViaCache`/`type`、纳入 `same_active` 复用等价性判定并写入 `reg`/`sw`（含 `qjs_sw_deferred_register_cb` 与 `swGetOrCreateRealmReg`）；透传 `is_module` 给 `__capsurf_worker_spawn`。
 - `src/cdp/session_hooks.cp`：`js_capsurf_worker_spawn` / `__capsurf_worker_init` 透传 `_isModule`；`g.importScripts` 对 module worker 抛 `TypeError`。

@@ -41,6 +41,10 @@ import {
     JS_TAG_STRING,
     JS_NewClassID,
     JS_NewClass,
+    JS_GetRuntime,
+    JS_PromiseState,
+    JS_PromiseResult,
+    JS_ExecutePendingJob,
     JS_NewObject,
     JS_NewArray,
     JS_NewObjectClass,
@@ -2269,6 +2273,457 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
     return true;
 }
 
+fn swReadControllerWidFromObj(ctx: *JSContext, obj: JSValue): i32 {
+    if (obj.tag != JS_TAG_OBJECT || jsIsNull(obj)) return 0;
+
+    let sw_wid: i32 = 0;
+    const cwid_v = unsafe { JS_GetPropertyStr(ctx, obj, "__capsurf_sw_controller_wid") };
+    if (jsIsException(cwid_v)) {
+        clearPendingException(ctx);
+    } else {
+        if (!jsIsUndefined(cwid_v) && !jsIsNull(cwid_v)) {
+            let cwid_f: f64 = 0.0;
+            if (JS_ToFloat64(ctx, &cwid_f, cwid_v) == 0 && cwid_f > 0.0) {
+                sw_wid = @as(i32, @intFromFloat(cwid_f));
+            }
+        }
+        JS_FreeValue(ctx, cwid_v);
+    }
+    if (sw_wid > 0) return sw_wid;
+
+    const nav_v = unsafe { JS_GetPropertyStr(ctx, obj, "navigator") };
+    if (jsIsException(nav_v)) {
+        clearPendingException(ctx);
+    } else {
+        if (nav_v.tag == JS_TAG_OBJECT && !jsIsNull(nav_v)) {
+            const swc_v = unsafe { JS_GetPropertyStr(ctx, nav_v, "serviceWorker") };
+            if (jsIsException(swc_v)) {
+                clearPendingException(ctx);
+            } else {
+                if (swc_v.tag == JS_TAG_OBJECT && !jsIsNull(swc_v)) {
+                    const ctrl_v = unsafe { JS_GetPropertyStr(ctx, swc_v, "controller") };
+                    if (jsIsException(ctrl_v)) {
+                        clearPendingException(ctx);
+                    } else {
+                        if (ctrl_v.tag == JS_TAG_OBJECT && !jsIsNull(ctrl_v)) {
+                            const wid_v = unsafe { JS_GetPropertyStr(ctx, ctrl_v, "_sw_worker_id") };
+                            if (jsIsException(wid_v)) {
+                                clearPendingException(ctx);
+                            } else {
+                                if (!jsIsUndefined(wid_v) && !jsIsNull(wid_v)) {
+                                    let wid_f: f64 = 0.0;
+                                    if (JS_ToFloat64(ctx, &wid_f, wid_v) == 0 && wid_f > 0.0) {
+                                        sw_wid = @as(i32, @intFromFloat(wid_f));
+                                    }
+                                }
+                                JS_FreeValue(ctx, wid_v);
+                            }
+                        }
+                        JS_FreeValue(ctx, ctrl_v);
+                    }
+                }
+                JS_FreeValue(ctx, swc_v);
+            }
+        }
+        JS_FreeValue(ctx, nav_v);
+    }
+    return sw_wid;
+}
+
+fn handleSyncXhrViaServiceWorker(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, global: JSValue): bool {
+    let owner_win = unsafe { JS_GetPropertyStr(ctx, xhr_obj, "_ownerWindow") };
+    let has_owner_win = false;
+    if (jsIsException(owner_win)) {
+        clearPendingException(ctx);
+        owner_win = jsUndefined();
+    } else if (owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) {
+        has_owner_win = true;
+    }
+    defer JS_FreeValue(ctx, owner_win);
+
+    let sw_wid: i32 = 0;
+    if (has_owner_win) {
+        sw_wid = swReadControllerWidFromObj(ctx, owner_win);
+    }
+    if (sw_wid <= 0) {
+        sw_wid = swReadControllerWidFromObj(ctx, global);
+    }
+    if (sw_wid <= 0) {
+        const find_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_find_controller_for_url") };
+        if (jsIsException(find_fn)) {
+            clearPendingException(ctx);
+        } else {
+            defer JS_FreeValue(ctx, find_fn);
+            if (JS_IsFunction(ctx, find_fn)) {
+                let lookup_url_v = jsUndefined();
+                let has_lookup_url = false;
+                if (has_owner_win) {
+                    const loc_v = unsafe { JS_GetPropertyStr(ctx, owner_win, "location") };
+                    if (jsIsException(loc_v)) {
+                        clearPendingException(ctx);
+                    } else {
+                        if (loc_v.tag == JS_TAG_OBJECT && !jsIsNull(loc_v)) {
+                            const lh_v = unsafe { JS_GetPropertyStr(ctx, loc_v, "href") };
+                            if (jsIsException(lh_v)) {
+                                clearPendingException(ctx);
+                            } else {
+                                if (lh_v.tag == JS_TAG_STRING) {
+                                    if (lh_s := jsValToOwnedSlice(ctx, lh_v)) {
+                                        if (lh_s.len > 0) {
+                                            lookup_url_v = newJsStr(ctx, lh_s);
+                                            has_lookup_url = true;
+                                        }
+                                        freeSlice(lh_s);
+                                    }
+                                }
+                                JS_FreeValue(ctx, lh_v);
+                            }
+                        }
+                        JS_FreeValue(ctx, loc_v);
+                    }
+                }
+                if (!has_lookup_url) {
+                    lookup_url_v = newJsStr(ctx, d.url);
+                }
+                let fargs: [1]JSValue = [lookup_url_v];
+                const wid_v = unsafe { JS_Call(ctx, find_fn, global, 1, @ptrCast(&fargs[0])) };
+                JS_FreeValue(ctx, fargs[0]);
+                if (jsIsException(wid_v)) {
+                    clearPendingException(ctx);
+                } else {
+                    * = JS_ToInt32(ctx, &sw_wid, wid_v);
+                    JS_FreeValue(ctx, wid_v);
+                }
+            }
+        }
+    }
+    if (sw_wid <= 0) return false;
+
+    const sw_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_host_fetch") };
+    if (jsIsException(sw_fn)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, sw_fn);
+    if (!JS_IsFunction(ctx, sw_fn)) return false;
+
+    const hdr_obj = JS_NewObject(ctx);
+    let hi: usize = 0;
+    while (hi < d.req_headers.items.len) : (hi += 1) {
+        const kv = d.req_headers.items[hi];
+        let key_c = OwnedBytes.init(std.heap.c_allocator);
+        defer key_c.deinit();
+        key_c.appendSlice(kv.name) catch continue;
+        key_c.appendByte(0) catch continue;
+        unsafe { * = JS_SetPropertyStr(ctx, hdr_obj, @ptrCast(key_c.items.ptr), newJsStr(ctx, kv.value)); }
+    }
+    let hdrs_json = JS_JSONStringify(ctx, hdr_obj, jsUndefined(), jsUndefined());
+    JS_FreeValue(ctx, hdr_obj);
+    if (jsIsException(hdrs_json)) {
+        clearPendingException(ctx);
+        hdrs_json = newJsStr(ctx, "{}");
+    } else if (hdrs_json.tag != JS_TAG_STRING) {
+        JS_FreeValue(ctx, hdrs_json);
+        hdrs_json = newJsStr(ctx, "{}");
+    }
+
+    let cid_v = jsUndefined();
+    let has_cid = false;
+    if (has_owner_win) {
+        const wcid_v = unsafe { JS_GetPropertyStr(ctx, owner_win, "__capsurf_sw_client_id") };
+        if (jsIsException(wcid_v)) {
+            clearPendingException(ctx);
+        } else {
+            if (wcid_v.tag == JS_TAG_STRING) {
+                if (wcid_s := jsValToOwnedSlice(ctx, wcid_v)) {
+                    if (wcid_s.len > 0) {
+                        cid_v = newJsStr(ctx, wcid_s);
+                        has_cid = true;
+                    }
+                    freeSlice(wcid_s);
+                }
+            }
+            JS_FreeValue(ctx, wcid_v);
+        }
+    }
+    if (!has_cid) {
+        const gcid_v = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sw_client_id") };
+        if (jsIsException(gcid_v)) {
+            clearPendingException(ctx);
+        } else if (gcid_v.tag == JS_TAG_STRING) {
+            cid_v = gcid_v;
+            has_cid = true;
+        } else {
+            JS_FreeValue(ctx, gcid_v);
+        }
+    }
+    if (!has_cid) {
+        cid_v = newJsStr(ctx, "");
+    }
+
+    const opts_json_s: []const u8 = if (d.with_credentials)
+        "{\"mode\":\"cors\",\"credentials\":\"include\",\"destination\":\"\"}"
+    else
+        "{\"mode\":\"cors\",\"credentials\":\"same-origin\",\"destination\":\"\"}";
+    const url_v = newJsStr(ctx, d.url);
+    const method_v = newJsStr(ctx, d.method);
+    const opts_v = newJsStr(ctx, opts_json_s);
+    let sw_args: [6]JSValue = [jsInt(sw_wid), url_v, method_v, hdrs_json, cid_v, opts_v];
+    const sw_prom = unsafe { JS_Call(ctx, sw_fn, global, 6, @ptrCast(&sw_args[0])) };
+    JS_FreeValue(ctx, url_v);
+    JS_FreeValue(ctx, method_v);
+    JS_FreeValue(ctx, hdrs_json);
+    JS_FreeValue(ctx, cid_v);
+    JS_FreeValue(ctx, opts_v);
+    if (jsIsException(sw_prom)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    if (sw_prom.tag != JS_TAG_OBJECT || jsIsNull(sw_prom)) {
+        JS_FreeValue(ctx, sw_prom);
+        return false;
+    }
+    defer JS_FreeValue(ctx, sw_prom);
+
+    const rt = JS_GetRuntime(ctx);
+    let limit: i32 = 2000;
+    while (JS_PromiseState(ctx, sw_prom) == 0 && limit > 0) : (limit -= 1) {
+        let pctx: (*JSContext)? = null;
+        const rc = JS_ExecutePendingJob(rt, &pctx);
+        if (rc < 0) {
+            if (pc := pctx) {
+                JS_FreeValue(pc, JS_GetException(pc));
+            }
+            break;
+        }
+        if (rc == 0) break;
+    }
+    if (JS_PromiseState(ctx, sw_prom) != 1) return false;
+
+    const res = JS_PromiseResult(ctx, sw_prom);
+    defer JS_FreeValue(ctx, res);
+    if (res.tag != JS_TAG_OBJECT || jsIsNull(res)) return false;
+
+    const resp_v = unsafe { JS_GetPropertyStr(ctx, res, "responded") };
+    if (jsIsException(resp_v)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    const responded = jsToBool(ctx, resp_v);
+    JS_FreeValue(ctx, resp_v);
+    if (!responded) return false;
+
+    const err_v = unsafe { JS_GetPropertyStr(ctx, res, "error") };
+    if (jsIsException(err_v)) {
+        clearPendingException(ctx);
+    } else {
+        const has_err = (err_v.tag == JS_TAG_STRING);
+        JS_FreeValue(ctx, err_v);
+        if (has_err) {
+            d.status = 0;
+            freeSlice(d.status_text);
+            d.status_text = dupSlice("");
+            d.ready_state = 4;
+            xhrEmit(ctx, xhr_obj, d, "readystatechange", 7);
+            xhrEmit(ctx, xhr_obj, d, "error", 3);
+            xhrEmit(ctx, xhr_obj, d, "loadend", 6);
+            return true;
+        }
+    }
+
+    const st_val = unsafe { JS_GetPropertyStr(ctx, res, "status") };
+    let st_i32: i32 = 0;
+    if (jsIsException(st_val)) {
+        clearPendingException(ctx);
+    } else {
+        if (!jsIsUndefined(st_val) && !jsIsNull(st_val)) * = JS_ToInt32(ctx, &st_i32, st_val);
+        JS_FreeValue(ctx, st_val);
+    }
+    d.status = if (st_i32 > 0) @as(u32, st_i32) else 0;
+
+    freeSlice(d.status_text);
+    d.status_text = dupSlice("");
+    const stt_val = unsafe { JS_GetPropertyStr(ctx, res, "statusText") };
+    if (jsIsException(stt_val)) {
+        clearPendingException(ctx);
+    } else {
+        if (!jsIsUndefined(stt_val) && !jsIsNull(stt_val)) {
+            if (s := jsValToOwnedSlice(ctx, stt_val)) {
+                freeSlice(d.status_text);
+                d.status_text = s;
+            }
+        }
+        JS_FreeValue(ctx, stt_val);
+    }
+
+    freeSlice(d.response_url);
+    d.response_url = dupSlice(d.url);
+    const url_v2 = unsafe { JS_GetPropertyStr(ctx, res, "url") };
+    if (jsIsException(url_v2)) {
+        clearPendingException(ctx);
+    } else {
+        if (!jsIsUndefined(url_v2) && !jsIsNull(url_v2)) {
+            if (u := jsValToOwnedSlice(ctx, url_v2)) {
+                if (u.len > 0) {
+                    freeSlice(d.response_url);
+                    d.response_url = u;
+                } else {
+                    freeSlice(u);
+                }
+            }
+        }
+        JS_FreeValue(ctx, url_v2);
+    }
+
+    freeHeaderList(&d.resp_headers);
+    d.resp_headers = ManagedVec<XhrHeaderKV>.init(std.heap.c_allocator);
+    let tao_allowed = false;
+    const sync_hdrs_obj = unsafe { JS_GetPropertyStr(ctx, res, "headers") };
+    if (jsIsException(sync_hdrs_obj)) {
+        clearPendingException(ctx);
+    } else {
+        if (!jsIsUndefined(sync_hdrs_obj) && !jsIsNull(sync_hdrs_obj) && sync_hdrs_obj.tag == JS_TAG_OBJECT) {
+            let doc_href_s: []u8 = "";
+            let doc_origin_s: []u8 = "";
+            defer freeSlice(doc_origin_s);
+            const g_obj = if (has_owner_win) owner_win else global;
+            const loc_obj = unsafe { JS_GetPropertyStr(ctx, g_obj, "location") };
+            if (jsIsException(loc_obj)) {
+                clearPendingException(ctx);
+            } else {
+                if (loc_obj.tag == JS_TAG_OBJECT && !jsIsNull(loc_obj)) {
+                    const href_v = unsafe { JS_GetPropertyStr(ctx, loc_obj, "href") };
+                    if (jsIsException(href_v)) {
+                        clearPendingException(ctx);
+                    } else {
+                        if (href_s := jsValToOwnedSlice(ctx, href_v)) doc_href_s = href_s;
+                        JS_FreeValue(ctx, href_v);
+                    }
+                    const orig_v = unsafe { JS_GetPropertyStr(ctx, loc_obj, "origin") };
+                    if (jsIsException(orig_v)) {
+                        clearPendingException(ctx);
+                    } else {
+                        if (orig_s := jsValToOwnedSlice(ctx, orig_v)) doc_origin_s = orig_s;
+                        JS_FreeValue(ctx, orig_v);
+                    }
+                }
+                JS_FreeValue(ctx, loc_obj);
+            }
+
+            const sync_is_cross = if (doc_origin_s.len == 0 || std.mem.eql(u8, doc_origin_s, "null")) true else isCrossOrigin(if (doc_href_s.len > 0) doc_href_s else doc_origin_s, d.response_url);
+            freeSlice(doc_href_s);
+
+            let raw_list = ManagedVec<XhrHeaderKV>.init(std.heap.c_allocator);
+            let ptab: ([*]JSPropertyEnum)? = null;
+            let plen: u32 = 0;
+            const rc = unsafe { JS_GetOwnPropertyNames(ctx, &ptab, &plen, sync_hdrs_obj, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) };
+            if (rc == 0 && ptab != null) {
+                let pi: u32 = 0;
+                while (pi < plen) : (pi += 1) {
+                    const atom = unsafe { ptab.?[pi].atom };
+                    let klen: usize = 0;
+                    const kc = unsafe { JS_AtomToCStringLen(ctx, &klen, atom) };
+                    if (kc != null) {
+                        const k_slice = unsafe { kc.?[0..klen] };
+                        const prop_v = unsafe { JS_GetProperty(ctx, sync_hdrs_obj, atom) };
+                        if (jsIsException(prop_v)) {
+                            clearPendingException(ctx);
+                        } else {
+                            if (v_s := jsValToOwnedSlice(ctx, prop_v)) {
+                                const lower_k = asciiLowerSlice(k_slice);
+                                setOrAppendHeader(&raw_list, lower_k, v_s);
+                                freeSlice(lower_k);
+                                freeSlice(v_s);
+                            }
+                            JS_FreeValue(ctx, prop_v);
+                        }
+                        unsafe { JS_FreeCString(ctx, kc); }
+                    }
+                }
+                unsafe { JS_FreePropertyEnum(ctx, ptab, plen); }
+            }
+
+            if (tao_hdr := findHeaderValue(&raw_list, "timing-allow-origin")) {
+                tao_allowed = xhrIsTaoHeaderAllowed(doc_origin_s, tao_hdr);
+            }
+
+            const expose_hdr = if (sync_is_cross) (findHeaderValue(&raw_list, "access-control-expose-headers") ?? "") else "";
+            for (kv of raw_list.items) {
+                if (isForbiddenResponseHeader(kv.name)) continue;
+                if (sync_is_cross && !isCorsExposedHeaderName(expose_hdr, kv.name, d.with_credentials)) continue;
+                setOrAppendHeader(&d.resp_headers, kv.name, kv.value);
+            }
+            freeHeaderList(&raw_list);
+        }
+        JS_FreeValue(ctx, sync_hdrs_obj);
+    }
+
+    d.ready_state = 2;
+    xhrEmit(ctx, xhr_obj, d, "readystatechange", 7);
+    if (d.aborted) return true;
+
+    let body_bytes: []u8 = "";
+    defer freeSlice(body_bytes);
+    let got_b64 = false;
+    const b64_val = unsafe { JS_GetPropertyStr(ctx, res, "bodyBase64") };
+    if (jsIsException(b64_val)) {
+        clearPendingException(ctx);
+    } else {
+        if (!jsIsUndefined(b64_val) && !jsIsNull(b64_val) && b64_val.tag == JS_TAG_STRING) {
+            if (b64_s := jsValToOwnedSlice(ctx, b64_val)) {
+                defer freeSlice(b64_s);
+                if (b64_s.len > 0) {
+                    const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64_s) catch 0;
+                    if (dec_len > 0) {
+                        let dec_ob = OwnedBytes.init(std.heap.c_allocator);
+                        defer dec_ob.deinit();
+                        dec_ob.reserve(dec_len) catch {};
+                        if (dec_ob.buf.len >= dec_len) {
+                            * = std.base64.standard.Decoder.decode(dec_ob.buf[0..dec_len], b64_s) catch {};
+                            dec_ob.len = dec_len;
+                            dec_ob.items = dec_ob.buf[0..dec_len];
+                            body_bytes = dec_ob.toOwnedSlice() catch "";
+                            got_b64 = true;
+                        }
+                    }
+                }
+            }
+        }
+        JS_FreeValue(ctx, b64_val);
+    }
+    if (!got_b64) {
+        const body_val = unsafe { JS_GetPropertyStr(ctx, res, "body") };
+        if (jsIsException(body_val)) {
+            clearPendingException(ctx);
+        } else {
+            if (!jsIsUndefined(body_val) && !jsIsNull(body_val) && body_val.tag == JS_TAG_STRING) {
+                if (body_s := jsValToOwnedSlice(ctx, body_val)) {
+                    body_bytes = body_s;
+                }
+            }
+            JS_FreeValue(ctx, body_val);
+        }
+    }
+
+    if (d.status > 0) {
+        const rt_url = if (d.response_url.len > 0) d.response_url else d.url;
+        const rt_owner = if (has_owner_win) owner_win else global;
+        recordResourceTimingForWindowTao(ctx, rt_owner, rt_url, "xmlhttprequest", 0, tao_allowed);
+    }
+
+    if (std.mem.eql(u8, d.response_type, "arraybuffer") ||
+        std.mem.eql(u8, d.response_type, "blob") ||
+        std.mem.eql(u8, d.response_type, "json"))
+    {
+        finalizeXhrTextResponse(ctx, xhr_obj, d, body_bytes);
+    } else {
+        const decoded = xhrDecodeResponseBytes(ctx, d, body_bytes);
+        defer freeSlice(decoded);
+        finalizeXhrTextResponse(ctx, xhr_obj, d, decoded);
+    }
+    return true;
+}
+
 @c fn qjs_xhr_send(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_xhr_class_id);
     if (ptr == null) return jsException();
@@ -2311,6 +2766,9 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
     }
 
     if (!d.async_flag) {
+        if (handleSyncXhrViaServiceWorker(ctx, this_val, d, global)) {
+            return jsUndefined();
+        }
         const sync_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_sync_xhr") };
         defer JS_FreeValue(ctx, sync_fn);
         if (JS_IsFunction(ctx, sync_fn)) {
