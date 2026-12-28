@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3238 (2026-12-28) — **Worker / SW 上下文注册原生 `URLPattern`**
+- `src/js/native_webapis.cp` + `src/cdp/session_hooks.cp`：导出并在 `js_capsurf_worker_spawn` 调用 `registerUrlPatternClass(w_ctx, wg)`，消除 SW 静态路由 `new URLPattern(...)` 的 `ReferenceError`。
+- 烟测零回归：`skip-waiting.https.html` (`1/1`)、`registration-attribute.https.html` (`1/2`)。
+- `test/stats.db`：`wpt-tier1` **`1,856 / 1,939 (95.72%)`** | 子测试 **`8,893 / 9,150 (97.19%)`**！
+
 ### Phase 3236–3237 (2026-12-28) — **SW Static Router 规则持久化与 `javascript:` URL 窗口作用域隔离加固**
 - `src/cdp/session_hooks.cp`：`InstallEvent.prototype.addRoutes` 持久化 `_swStaticRoutes` 并在 `__capsurf_sw_dispatch_fetch` 增加 `cache`/`network` 路由匹配（烟测 `fetch-event-within-sw` `2/2` 零回归）。
 - `src/js/impl/history_location_impl.cp`：新增 `hlEvalJsUrlInTarget`，`hlScheduleJsUrl` 捕获 `__capsurf_active_window_stack` 顶层窗口并在 `with (w)` 中执行 `javascript:` URL（烟测 `trusted-types-navigation` `?21-25`/`?26-30`/`?31-35` 全部 `5/5` 零回归）。

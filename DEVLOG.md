@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3238 (2026-12-28) — **Worker / SW 注册原生 `URLPattern`**
+- `native_webapis.cp` + `session_hooks.cp`：导出并注册 `registerUrlPatternClass(w_ctx, wg)`；烟测 `skip-waiting` `1/1`、`registration-attribute` `1/2` 零回归。
+- **`wpt-tier1` `1,856 / 1,939 (95.72%)`** | 子测试 **`8,893 / 9,150 (97.19%)`**。
+
 ### Phase 3236–3237 (2026-12-28) — **SW Static Router 规则持久化与 `javascript:` URL 窗口作用域隔离**
 - `session_hooks.cp`：`addRoutes` 持久化 `_swStaticRoutes` 并匹配 `cache`/`network` 路由；`history_location_impl.cp`：新增 `hlEvalJsUrlInTarget`。
 - 烟测全绿：`fetch-event-within-sw` `2/2`、`trusted-types-navigation` `?21-25`/`?26-30`/`?31-35` 全 `5/5`。

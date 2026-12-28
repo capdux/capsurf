@@ -6,6 +6,7 @@ import { JsDomContext } from "../js/dom_binding.cp";
 import { registerCryptoClasses } from "../js/impl/crypto_impl.cp";
 import { registerIndexedDBClasses } from "../js/impl/idb_impl.cp";
 import { registerStreamsCoreClasses } from "../js/impl/streams_core_impl.cp";
+import { registerUrlPatternClass } from "../js/native_webapis.cp";
 import { recordResourceTimingForWindowFull } from "../js/impl/performance_impl.cp";
 import { installWebAssemblyFallback, wasmModuleCloneId, wasmModuleFromCloneId } from "../js/impl/window_tail_globals_impl.cp";
 import { installCacheAndStorage } from "../js/impl/wtg/wtg_cache_popup.cp";
@@ -8331,6 +8332,7 @@ fn ensureSwClientHost(creator_ctx: *JSContext) {
     registerStreamsCoreClasses(w_ctx, JS_GetRuntime(w_ctx), wg);
     installWebAssemblyFallback(w_ctx, wg);
     installCacheAndStorage(w_ctx, wg);
+    registerUrlPatternClass(w_ctx, wg);
     defineMethod(w_ctx, wg, "__capsurf_wasm_mod_encode", js_capsurf_wasm_mod_encode, 1);
     defineMethod(w_ctx, wg, "__capsurf_wasm_mod_decode", js_capsurf_wasm_mod_decode, 1);
     JS_FreeValue(w_ctx, wg);

@@ -554,7 +554,7 @@ fn execUrlPatternCommon(ctx: *JSContext, d: *JsUrlPatternData, argc: i32, argv: 
     return execUrlPatternCommon(ctx, d, argc, argv, true);
 }
 
-fn registerUrlPatternClass(ctx: *JSContext, global_obj: JSValue) {
+pub fn registerUrlPatternClass(ctx: *JSContext, global_obj: JSValue) {
     const rt = JS_GetRuntime(ctx);
     webidlEnsureClassId(rt, &g_urlpattern_class_id);
     let def = JSClassDef{
