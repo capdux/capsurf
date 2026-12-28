@@ -1505,6 +1505,11 @@ pub struct TreeBuilder {
                     }
                 }
             },
+            .Eof => {
+                if (_.is_fragment) {
+                    return NextTokenizerState.Data;
+                }
+            },
             * => {},
         }
         _.popElement();
@@ -1592,7 +1597,7 @@ pub struct TreeBuilder {
                 // phantom <body> at EOF so head-only scripts that replace
                 // documentElement before a body would exist do not inherit body
                 // styles (quirks/tables-inherit-color-from-body-quirk-{006,007}).
-                if (_.doc.in_quirks_mode) {
+                if (_.is_fragment || _.doc.in_quirks_mode) {
                     return NextTokenizerState.Data;
                 }
             },

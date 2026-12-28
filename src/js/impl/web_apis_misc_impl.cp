@@ -8410,8 +8410,8 @@ fn navPerformNavigationWithCaps(
             if (realm_g.tag == JS_TAG_OBJECT) {
                 unsafe { * = JS_DefinePropertyValueStr(ctx, realm_g, "_nav_unloading", jsBool(true), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
             }
+            navDispatchPageSwapEvent(ctx, realm_g, nav_obj);
             if (!navRealmWillNavigateIframe(ctx, g, realm_g)) {
-                navDispatchPageSwapEvent(ctx, realm_g, nav_obj);
                 navDispatchSimpleEvent(ctx, realm_g, "pagehide");
             }
             if (realm_g.tag == JS_TAG_OBJECT) {

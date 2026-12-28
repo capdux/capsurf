@@ -2691,16 +2691,57 @@ fn b3DispatchMediaCspViolation(ctx: *JSContext, g: JSValue, el: JSValue, blocked
         return jsUndefined();
     }
 
-    const has_cross = callHasAttribute(ctx, el, "crossorigin");
-    let fp = jsUndefined();
-    if (has_cross) {
-        fp = jsCall1(ctx, fetch_fn, jsUndefined(), resolved_js);
-    } else {
-        const opts = JS_NewObject(ctx);
-        unsafe { * = JS_SetPropertyStr(ctx, opts, "mode", jsNewString(ctx, "no-cors")); }
-        fp = jsCall2(ctx, fetch_fn, jsUndefined(), resolved_js, opts);
-        JS_FreeValue(ctx, opts);
+    const res_type: []const u8 = if (magic == 1) "audio" else "video";
+    let co_is_null = true;
+    let co_use_creds = false;
+    {
+        const ga_fn = unsafe { JS_GetPropertyStr(ctx, el, "getAttribute") };
+        if (JS_IsFunction(ctx, ga_fn)) {
+            const co_key = jsNewString(ctx, "crossorigin");
+            const co_v = jsCall1(ctx, ga_fn, el, co_key);
+            JS_FreeValue(ctx, co_key);
+            if (!jsIsException(co_v) && !jsIsNull(co_v) && !jsIsUndefined(co_v)) {
+                co_is_null = false;
+                if (co_v.tag == JS_TAG_STRING) {
+                    let colen: usize = 0;
+                    const coptr = JS_ToCStringLen2(ctx, &colen, co_v, 0);
+                    if (coptr != null) {
+                        const cos = std.mem.trim(u8, unsafe { coptr.?[0..colen] }, " \t\r\n");
+                        if (std.ascii.eqlIgnoreCase(cos, "use-credentials")) {
+                            co_use_creds = true;
+                        }
+                        JS_FreeCString(ctx, coptr);
+                    }
+                }
+            }
+            if (jsIsException(co_v)) b3ClearExc(ctx) else JS_FreeValue(ctx, co_v);
+        }
+        JS_FreeValue(ctx, ga_fn);
     }
+    const f_mode: []const u8 = if (co_is_null) "no-cors" else "cors";
+    const f_creds: []const u8 = if (co_is_null || co_use_creds) "include" else "same-origin";
+    let fetch_this = jsUndefined();
+    let owns_ft = false;
+    const od_m = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
+    if (isObjectOrFunction(od_m)) {
+        const dv_m = unsafe { JS_GetPropertyStr(ctx, od_m, "defaultView") };
+        if (isObjectOrFunction(dv_m)) {
+            fetch_this = dv_m;
+            owns_ft = true;
+        } else {
+            JS_FreeValue(ctx, dv_m);
+        }
+    }
+    JS_FreeValue(ctx, od_m);
+    const opts = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, opts, "mode", jsNewString(ctx, f_mode));
+        * = JS_SetPropertyStr(ctx, opts, "credentials", jsNewString(ctx, f_creds));
+        * = JS_SetPropertyStr(ctx, opts, "_resourceType", jsNewString(ctx, res_type));
+    }
+    const fp = jsCall2(ctx, fetch_fn, fetch_this, resolved_js, opts);
+    JS_FreeValue(ctx, opts);
+    if (owns_ft) JS_FreeValue(ctx, fetch_this);
     if (isObjectOrFunction(fp)) {
         const then_fn = unsafe { JS_GetPropertyStr(ctx, fp, "then") };
         if (JS_IsFunction(ctx, then_fn)) {

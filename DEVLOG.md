@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3324–3326 (2026-12-28) — **🎉🎉 `navigation-api/` 非 bfcache 100% 通关！`reentrancy-on-serialize` `1/1 PASS` + `fetch-request-resources` `55/67` (+23！)**
+- `tree_builder.cp`：fragment EOF 不再在 `<head>` 合成幽灵 `<body>`；`wpt_native_runner.cp`：`WptPendingDynImport` 快照 `sw_wid`/`sw_client_id`；`cssom_rules_impl.cp`：CSS `<link>` SW fetch 透传 `integrity`；`web_apis_misc_impl.cp`：`window.open` popup 派发 `pageswap`。
+- **`wpt-tier1` `1,896 / 1,939 (97.78%)`** | 子测试 **`9,105 / 9,191 (99.06%)`** | **真实剩文件破 `40` (`39`)！**
+
 ### Phase 3323 (2026-12-28) — **🏆 `registration-attribute` `2/2 PASS`！`wpt-tier1` `97.73%` / 子测 `99.17%`！**
 - `session_hooks.cp`：SW 侧 `_getRegWorkersObj()` 按 `_swState` 只读投影自身 `_workerId`，零回归保住 Host `found.reg` -> `registration-attribute.https.html` `2/2 PASS`！
 - **`wpt-tier1` `1,895 / 1,939 (97.73%)`** | 子测试 **`9,081 / 9,157 (99.17%)`** | 剩 **40** 真实文件！

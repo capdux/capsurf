@@ -6422,16 +6422,55 @@ fn sheetTryLoadViaServiceWorker(ctx: *JSContext, sheet_val: JSValue, data: *CSSS
     if (!has_cid) {
         cid_v = jsNewString(ctx, "");
     }
-    const mode_json: []const u8 = if (!has_co)
-        "{\"mode\":\"no-cors\",\"credentials\":\"include\",\"destination\":\"style\"}"
-    else if (co_use_cred)
-        "{\"mode\":\"cors\",\"credentials\":\"include\",\"destination\":\"style\"}"
-    else
-        "{\"mode\":\"cors\",\"credentials\":\"same-origin\",\"destination\":\"style\"}";
+    let integ_v = jsUndefined();
+    const ga_integ = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "getAttribute") };
+    if (JS_IsFunction(ctx, ga_integ)) {
+        let ia_args: [1]JSValue = [jsNewString(ctx, "integrity")];
+        const ia_res = unsafe { JS_Call(ctx, ga_integ, data.owner_node, 1, @ptrCast(&ia_args[0])) };
+        JS_FreeValue(ctx, ia_args[0]);
+        if (jsIsException(ia_res)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else if (ia_res.tag == JS_TAG_STRING) {
+            integ_v = ia_res;
+        } else {
+            JS_FreeValue(ctx, ia_res);
+        }
+    }
+    JS_FreeValue(ctx, ga_integ);
+    const mode_val: []const u8 = if (!has_co) "no-cors" else "cors";
+    const creds_val: []const u8 = if (!has_co || co_use_cred) "include" else "same-origin";
+    const opts_obj = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, opts_obj, "mode", jsNewString(ctx, mode_val));
+        * = JS_SetPropertyStr(ctx, opts_obj, "credentials", jsNewString(ctx, creds_val));
+        * = JS_SetPropertyStr(ctx, opts_obj, "destination", jsNewString(ctx, "style"));
+        if (integ_v.tag == JS_TAG_STRING) {
+            * = JS_SetPropertyStr(ctx, opts_obj, "integrity", integ_v);
+        }
+    }
+    let opts_v = jsNewString(ctx, "{}");
+    const json_obj_c = unsafe { JS_GetPropertyStr(ctx, g, "JSON") };
+    if (json_obj_c.tag == JS_TAG_OBJECT) {
+        const str_fn_c = unsafe { JS_GetPropertyStr(ctx, json_obj_c, "stringify") };
+        if (JS_IsFunction(ctx, str_fn_c)) {
+            let sargs_c: [1]JSValue = [opts_obj];
+            const jres_c = unsafe { JS_Call(ctx, str_fn_c, json_obj_c, 1, @ptrCast(&sargs_c[0])) };
+            if (!jsIsException(jres_c) && jres_c.tag == JS_TAG_STRING) {
+                JS_FreeValue(ctx, opts_v);
+                opts_v = jres_c;
+            } else if (jsIsException(jres_c)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            } else {
+                JS_FreeValue(ctx, jres_c);
+            }
+        }
+        JS_FreeValue(ctx, str_fn_c);
+    }
+    JS_FreeValue(ctx, json_obj_c);
+    JS_FreeValue(ctx, opts_obj);
     const url_v = jsNewString(ctx, href_s);
     const method_v = jsNewString(ctx, "GET");
     const hdrs_v = jsNewString(ctx, "{}");
-    const opts_v = jsNewString(ctx, mode_json);
     let sw_args: [6]JSValue = [jsInt(sw_wid), url_v, method_v, hdrs_v, cid_v, opts_v];
     const sw_prom = unsafe { JS_Call(ctx, sw_fn, g, 6, @ptrCast(&sw_args[0])) };
     JS_FreeValue(ctx, url_v);

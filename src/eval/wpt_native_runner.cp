@@ -213,6 +213,8 @@ struct WptPendingDynImport {
     filename: [:0]u8,
     token: JSValue,
     attributes: JSValue,
+    sw_wid: i32,
+    sw_client_id: JSValue,
 }
 
 @tls let g_wpt_im_imports: WptTlsList<WptImEntry> = .{};
@@ -10376,6 +10378,27 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
     g_wpt_dyn_import_seq +%= 1;
     const id = g_wpt_dyn_import_seq;
     const attr_dup = JS_DupValue(raw_ctx, attributes);
+    let snap_sw_wid: i32 = 0;
+    let snap_sw_cid = jsUndefined();
+    {
+        const g_di = JS_GetGlobalObject(raw_ctx);
+        const w_di = unsafe { JS_GetPropertyStr(raw_ctx, g_di, "__capsurf_active_mod_sw_wid") };
+        if (!jsIsException(w_di) && !jsIsUndefined(w_di) && !jsIsNull(w_di)) {
+            * = unsafe { JS_ToInt32(raw_ctx, &snap_sw_wid, w_di) };
+        }
+        if (jsIsException(w_di)) JS_FreeValue(raw_ctx, JS_GetException(raw_ctx)) else JS_FreeValue(raw_ctx, w_di);
+        if (snap_sw_wid > 0) {
+            const c_di = unsafe { JS_GetPropertyStr(raw_ctx, g_di, "__capsurf_active_mod_client_id") };
+            if (!jsIsException(c_di) && c_di.tag == JS_TAG_STRING) {
+                snap_sw_cid = c_di;
+            } else if (jsIsException(c_di)) {
+                JS_FreeValue(raw_ctx, JS_GetException(raw_ctx));
+            } else {
+                JS_FreeValue(raw_ctx, c_di);
+            }
+        }
+        JS_FreeValue(raw_ctx, g_di);
+    }
     g_wpt_pending_dyn_imports.append(alloc, WptPendingDynImport{
         id: id,
         ctx: raw_ctx,
@@ -10383,10 +10406,13 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
         filename: fn_z,
         token: token,
         attributes: attr_dup,
+        sw_wid: snap_sw_wid,
+        sw_client_id: snap_sw_cid,
     }) catch {
         unsafe { alloc.free(bn_z); }
         unsafe { alloc.free(fn_z); }
         JS_FreeValue(raw_ctx, attr_dup);
+        JS_FreeValue(raw_ctx, snap_sw_cid);
         wptFinishDynImportSync(raw_ctx, basename, filename, token, attributes);
         return;
     };
@@ -10397,6 +10423,7 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
         unsafe { alloc.free(removed.basename); }
         unsafe { alloc.free(removed.filename); }
         JS_FreeValue(raw_ctx, removed.attributes);
+        JS_FreeValue(raw_ctx, removed.sw_client_id);
         wptFinishDynImportSync(raw_ctx, basename, filename, token, attributes);
         return;
     };
@@ -10411,6 +10438,7 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
         unsafe { alloc.free(removed.basename); }
         unsafe { alloc.free(removed.filename); }
         JS_FreeValue(raw_ctx, removed.attributes);
+        JS_FreeValue(raw_ctx, removed.sw_client_id);
         wptFinishDynImportSync(raw_ctx, basename, filename, token, attributes);
         return;
     }
@@ -10429,7 +10457,26 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
         if (g_wpt_pending_dyn_imports.items[idx].id == target_id) {
             const entry = g_wpt_pending_dyn_imports.orderedRemove(idx);
             * = usleep(1000);
+            let prev_wid = jsUndefined();
+            let prev_cid = jsUndefined();
+            let did_swap_sw = false;
+            const g_run = JS_GetGlobalObject(entry.ctx);
+            if (entry.sw_wid > 0) {
+                prev_wid = unsafe { JS_GetPropertyStr(entry.ctx, g_run, "__capsurf_active_mod_sw_wid") };
+                if (jsIsException(prev_wid)) { JS_FreeValue(entry.ctx, JS_GetException(entry.ctx)); prev_wid = jsUndefined(); }
+                prev_cid = unsafe { JS_GetPropertyStr(entry.ctx, g_run, "__capsurf_active_mod_client_id") };
+                if (jsIsException(prev_cid)) { JS_FreeValue(entry.ctx, JS_GetException(entry.ctx)); prev_cid = jsUndefined(); }
+                * = unsafe { JS_SetPropertyStr(entry.ctx, g_run, "__capsurf_active_mod_sw_wid", jsInt(entry.sw_wid)) };
+                * = unsafe { JS_SetPropertyStr(entry.ctx, g_run, "__capsurf_active_mod_client_id", JS_DupValue(entry.ctx, entry.sw_client_id)) };
+                did_swap_sw = true;
+            }
             wptFinishDynImportSync(entry.ctx, entry.basename.ptr, entry.filename.ptr, entry.token, entry.attributes);
+            if (did_swap_sw) {
+                * = unsafe { JS_SetPropertyStr(entry.ctx, g_run, "__capsurf_active_mod_sw_wid", prev_wid) };
+                * = unsafe { JS_SetPropertyStr(entry.ctx, g_run, "__capsurf_active_mod_client_id", prev_cid) };
+            }
+            JS_FreeValue(entry.ctx, g_run);
+            JS_FreeValue(entry.ctx, entry.sw_client_id);
             unsafe { alloc.free(entry.basename); }
             unsafe { alloc.free(entry.filename); }
             JS_FreeValue(entry.ctx, entry.attributes);
@@ -17419,7 +17466,7 @@ fn wptRecordParserResourceTimings(ctx: *JSContext, doc: *const Document, initial
                     JS_FreeValue(ctx, spb_v);
                 }
             }
-            const style_render_blocking = st_in_head && !st_is_print && (st_has_blocking || style_is_parser);
+            const style_render_blocking = !st_is_print && (st_has_blocking || style_is_parser);
             if (css_buf.items.len > 0) {
                 wptScanCssSubresources(ctx, css_buf.items, base_url, 0, style_render_blocking);
             }

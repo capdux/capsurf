@@ -2,6 +2,17 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3324–3326 (2026-12-28) — **🎉🎉 `navigation-api/` 非 bfcache 真实文件 100.0% 通关！`reentrancy-on-serialize` `1/1 PASS` + `fetch-request-resources` `32/33 -> 55/67` (+23！)**
+- `src/html/tree_builder.cp`：`processInHead` / `processAfterHead` 在 `is_fragment == true` 遇 `Token.Eof` 直接返回，不再向 `<head>` 合成幽灵 `<body></body>`；`render-blocking-status-link.html` 推进至 `stylesheet-inline-imported-dynamic-docwrite`。
+- `src/eval/wpt_native_runner.cp`：`WptPendingDynImport` 在 `setTimeout(15)` 入队时快照 `__capsurf_active_mod_sw_wid` / `__capsurf_active_mod_client_id` 并在执行期临时恢复，`fetch-request-resources.https.html` 突破动态 `import()` 推进 `32/33 -> 49/67`（**+17**）。
+- `src/js/impl/cssom_rules_impl.cp`：CSS `<link>` SW fetch 透传 `integrity` 属性，6/6 CSS integrity 子测试全过（`49/67 -> 55/67`，**+6**，仅余 12 条 Audio/Video）。
+- `src/js/impl/html_classes_batch3_impl.cp`：媒体元素 fetch 对齐 `crossorigin` `mode`/`credentials` 与 `_resourceType`。
+- `src/js/impl/web_apis_misc_impl.cp`：将 `navDispatchPageSwapEvent` 移出 `if (!navRealmWillNavigateIframe(...))` 判断，使 `window.open` popup 跨文档导航正常派发 `pageswap`。
+- **🏆 `navigation-api/updateCurrentEntry-method/reentrancy-on-serialize.html`**：`0/1 -> 1/1 PASS`！（**`navigation-api/` 真实非 bfcache 文件 100.0%！**）
+- **`service-workers/service-worker/fetch-request-resources.https.html`**：`32/33 -> 55/67`（**+23**）。
+- 烟测全绿：`activation-traverse-not-in-entries` (`1/1`)、`static-router-subresource` (`18/18`)、`worker-interception` (`16/16`)、`connection-reuse` (`6/6`)、`prefetch-generate-directives` (`26/26`)、`upgrading` (`28/28`)。
+- `test/stats.db`：**`wpt-tier1` `1,896 / 1,939 (97.78%)`** | 子测试 **`9,105 / 9,191` (+24, `99.06%`)** | 剩 **43** 文件（含 4 过期路径 = **39** 真实文件，**真实剩文件破 `40`！**）！
+
 ### Phase 3323 (2026-12-28) — **🏆 `service-workers/service-worker/ServiceWorkerGlobalScope/registration-attribute.https.html` `1/2 -> 2/2 PASS`！`wpt-tier1` 达 `1,895 / 1,939 (97.73%)`！**
 - `src/cdp/session_hooks.cp`：`_getRegWorkersObj()` 在 SW 侧按自身 `_swState` 对 `_workerId` 做只读槽位投影（`installed` 时将自身从 `installing` 投影至 `waiting`，`activating`/`activated` 时投影至 `active`），完全不触碰 Host 侧 `found.reg`。
 - **🏆 `service-workers/service-worker/ServiceWorkerGlobalScope/registration-attribute.https.html`**：`1/2 -> 2/2 PASS`（**+1**）。
