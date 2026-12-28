@@ -15158,13 +15158,21 @@ fn wptUrlIsCrossOrigin(doc_origin: []const u8, url: []const u8): bool {
         }
     }
 
-    const resp_val = wptExecuteHttpWithCache(raw_ctx, alloc, raw_url, req_method_s, req_body_s, req_ct_s, eff_hdrs);
-    if (jsIsNull(resp_val) || jsIsUndefined(resp_val) || jsIsException(resp_val) || resp_val.tag != JS_TAG_STRING) {
-        wptMarkSyncXhrFailed(raw_ctx);
-        return resp_val;
-    }
+    let cur_url_buf: [2048]u8 = undefined;
+    let cur_url: []const u8 = raw_url;
+    let cur_method: []const u8 = req_method_s;
+    let cur_body: []const u8 = req_body_s;
+    let cur_ct: []const u8 = req_ct_s;
+    let cur_is_cross: bool = is_cross;
+    let redir_count: u32 = 0;
 
-    if (is_cross) {
+    let resp_val = jsNull();
+    while (true) {
+        resp_val = wptExecuteHttpWithCache(raw_ctx, alloc, cur_url, cur_method, cur_body, cur_ct, eff_hdrs);
+        if (jsIsNull(resp_val) || jsIsUndefined(resp_val) || jsIsException(resp_val) || resp_val.tag != JS_TAG_STRING) {
+            wptMarkSyncXhrFailed(raw_ctx);
+            return resp_val;
+        }
         let resp_len: usize = 0;
         const resp_ptr = JS_ToCStringLen2(raw_ctx, &resp_len, resp_val, 0);
         if (resp_ptr == null) {
@@ -15172,36 +15180,107 @@ fn wptUrlIsCrossOrigin(doc_origin: []const u8, url: []const u8): bool {
             wptMarkSyncXhrFailed(raw_ctx);
             return jsNull();
         }
-        defer JS_FreeCString(raw_ctx, resp_ptr);
-        const resp_obj = unsafe { JS_ParseJSON(raw_ctx, @ptrCast(resp_ptr.?), resp_len, "<sync-cors>") };
+        const resp_obj = unsafe { JS_ParseJSON(raw_ctx, @ptrCast(resp_ptr.?), resp_len, "<sync-xhr>") };
+        JS_FreeCString(raw_ctx, resp_ptr);
         if (jsIsException(resp_obj) || resp_obj.tag != JS_TAG_OBJECT) {
             if (jsIsException(resp_obj)) {
                 JS_FreeValue(raw_ctx, JS_GetException(raw_ctx));
             } else {
                 JS_FreeValue(raw_ctx, resp_obj);
             }
-            JS_FreeValue(raw_ctx, resp_val);
-            wptMarkSyncXhrFailed(raw_ctx);
-            return jsNull();
+            if (cur_is_cross) {
+                JS_FreeValue(raw_ctx, resp_val);
+                wptMarkSyncXhrFailed(raw_ctx);
+                return jsNull();
+            }
+            return resp_val;
         }
-        defer JS_FreeValue(raw_ctx, resp_obj);
+
+        const st_v = unsafe { JS_GetPropertyStr(raw_ctx, resp_obj, "status") };
+        let status_code: i32 = 0;
+        if (!jsIsException(st_v) && !jsIsUndefined(st_v)) {
+            * = unsafe { JS_ToInt32(raw_ctx, &status_code, st_v) };
+        }
+        if (jsIsException(st_v)) JS_FreeValue(raw_ctx, JS_GetException(raw_ctx)) else JS_FreeValue(raw_ctx, st_v);
 
         const h_obj = unsafe { JS_GetPropertyStr(raw_ctx, resp_obj, "headers") };
-        defer JS_FreeValue(raw_ctx, h_obj);
-        const acao_v = unsafe { JS_GetPropertyStr(raw_ctx, h_obj, "access-control-allow-origin") };
-        const acac_v = unsafe { JS_GetPropertyStr(raw_ctx, h_obj, "access-control-allow-credentials") };
-        defer JS_FreeValue(raw_ctx, acao_v);
-        defer JS_FreeValue(raw_ctx, acac_v);
-        const acao_s = wptJsValToAllocStr(raw_ctx, alloc, acao_v) ?? "";
-        const acac_s = wptJsValToAllocStr(raw_ctx, alloc, acac_v) ?? "";
-        defer if (acao_s.len > 0) unsafe { alloc.free(acao_s); }
-        defer if (acac_s.len > 0) unsafe { alloc.free(acac_s); }
-
-        if (!checkCorsResponseStrict(doc_origin, acao_s, acac_s, false)) {
-            JS_FreeValue(raw_ctx, resp_val);
-            wptMarkSyncXhrFailed(raw_ctx);
-            return jsNull();
+        if (status_code == 301 || status_code == 302 || status_code == 303 || status_code == 307 || status_code == 308) {
+            const loc_v = unsafe { JS_GetPropertyStr(raw_ctx, h_obj, "location") };
+            const loc_s = wptJsValToAllocStr(raw_ctx, alloc, loc_v) ?? "";
+            if (jsIsException(loc_v)) JS_FreeValue(raw_ctx, JS_GetException(raw_ctx)) else JS_FreeValue(raw_ctx, loc_v);
+            if (loc_s.len > 0 && redir_count < 20) {
+                defer unsafe { alloc.free(loc_s); }
+                let next_url: []const u8 = "";
+                if (std.ascii.startsWithIgnoreCase(loc_s, "http://") || std.ascii.startsWithIgnoreCase(loc_s, "https://")) {
+                    if (loc_s.len <= cur_url_buf.len) {
+                        @memcpy(cur_url_buf[0..loc_s.len], loc_s);
+                        next_url = cur_url_buf[0..loc_s.len];
+                    }
+                } else if (loc_s[0] == '/') {
+                    if (sch_end := std.mem.indexOf(u8, cur_url, "://")) {
+                        const rest = cur_url[sch_end + 3 ..];
+                        const path_off = std.mem.indexOfScalar(u8, rest, '/') ?? rest.len;
+                        const orig_part = cur_url[0 .. sch_end + 3 + path_off];
+                        if (orig_part.len + loc_s.len <= cur_url_buf.len) {
+                            @memcpy(cur_url_buf[0..orig_part.len], orig_part);
+                            @memcpy(cur_url_buf[orig_part.len .. orig_part.len + loc_s.len], loc_s);
+                            next_url = cur_url_buf[0 .. orig_part.len + loc_s.len];
+                        }
+                    }
+                }
+                if (next_url.len > 0) {
+                    if (jsIsException(h_obj)) JS_FreeValue(raw_ctx, JS_GetException(raw_ctx)) else JS_FreeValue(raw_ctx, h_obj);
+                    JS_FreeValue(raw_ctx, resp_obj);
+                    JS_FreeValue(raw_ctx, resp_val);
+                    cur_url = next_url;
+                    if (status_code == 303 || ((status_code == 301 || status_code == 302) && std.ascii.eqlIgnoreCase(cur_method, "POST"))) {
+                        cur_method = "GET";
+                        cur_body = "";
+                        cur_ct = "";
+                    }
+                    let next_origin: []const u8 = "";
+                    if (ns_end := std.mem.indexOf(u8, cur_url, "://")) {
+                        const nrest = cur_url[ns_end + 3 ..];
+                        const npo = std.mem.indexOfScalar(u8, nrest, '/') ?? nrest.len;
+                        next_origin = cur_url[0 .. ns_end + 3 + npo];
+                    }
+                    cur_is_cross = (doc_origin.len > 0 && next_origin.len > 0 && !std.ascii.eqlIgnoreCase(doc_origin, next_origin));
+                    if (cur_is_cross && wptExtractJsonHeaderField(eff_hdrs, "origin") == null) {
+                        const next_h = wptInjectHeaderIntoJsonAlloc(alloc, eff_hdrs, "origin", doc_origin);
+                        if (eff_hdrs_owned.len > 0) unsafe { alloc.free(eff_hdrs_owned); }
+                        eff_hdrs_owned = next_h;
+                        eff_hdrs = eff_hdrs_owned;
+                    }
+                    redir_count += 1;
+                    continue;
+                }
+            } else if (loc_s.len > 0) {
+                unsafe { alloc.free(loc_s); }
+            }
         }
+
+        if (cur_is_cross) {
+            const acao_v = unsafe { JS_GetPropertyStr(raw_ctx, h_obj, "access-control-allow-origin") };
+            const acac_v = unsafe { JS_GetPropertyStr(raw_ctx, h_obj, "access-control-allow-credentials") };
+            const acao_s = wptJsValToAllocStr(raw_ctx, alloc, acao_v) ?? "";
+            const acac_s = wptJsValToAllocStr(raw_ctx, alloc, acac_v) ?? "";
+            JS_FreeValue(raw_ctx, acao_v);
+            JS_FreeValue(raw_ctx, acac_v);
+            const cors_ok = checkCorsResponseStrict(doc_origin, acao_s, acac_s, false);
+            if (acao_s.len > 0) unsafe { alloc.free(acao_s); }
+            if (acac_s.len > 0) unsafe { alloc.free(acac_s); }
+            if (!cors_ok) {
+                if (jsIsException(h_obj)) JS_FreeValue(raw_ctx, JS_GetException(raw_ctx)) else JS_FreeValue(raw_ctx, h_obj);
+                JS_FreeValue(raw_ctx, resp_obj);
+                JS_FreeValue(raw_ctx, resp_val);
+                wptMarkSyncXhrFailed(raw_ctx);
+                return jsNull();
+            }
+        }
+
+        if (jsIsException(h_obj)) JS_FreeValue(raw_ctx, JS_GetException(raw_ctx)) else JS_FreeValue(raw_ctx, h_obj);
+        JS_FreeValue(raw_ctx, resp_obj);
+        break;
     }
 
     return resp_val;

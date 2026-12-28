@@ -3299,13 +3299,13 @@ fn walkTagNameNS(ctx: *JSContext, node: JSValue, ns_is_star: bool, target_ns: ([
     let i: u32 = 0;
     while (i < ni) : (i += 1) {
         const n = JS_GetPropertyUint32(ctx, nodes, i);
+        if (has_target_doc) setSubtreeOwnerDocument(ctx, n, target_doc);
         const r = callMethod1(ctx, this_val, "appendChild", n);
         if (jsIsException(r)) {
             JS_FreeValue(ctx, n);
             return r;
         }
         JS_FreeValue(ctx, r);
-        if (has_target_doc) setSubtreeOwnerDocument(ctx, n, target_doc);
         JS_FreeValue(ctx, n);
     }
     return jsUndefined();

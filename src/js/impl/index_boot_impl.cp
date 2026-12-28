@@ -2805,7 +2805,24 @@ fn ibLookupSvgCtor(exact: []const u8, allow_ci: bool): [*:0]const u8 {
 }
 
 fn ibSetProtoFromCtorName(ctx: *JSContext, global: JSValue, el: JSValue, ctor_name: [*:0]const u8, fallback_name: [*:0]const u8) {
-    let ctor = JS_GetPropertyStr(ctx, global, ctor_name);
+    let ctor = jsUndefined();
+    const od = JS_GetPropertyStr(ctx, el, "ownerDocument");
+    if (ibIsObj(od)) {
+        const dv = JS_GetPropertyStr(ctx, od, "defaultView");
+        if (ibIsObj(dv) && !(dv.tag == global.tag && dv.u.uint64 == global.u.uint64)) {
+            ctor = JS_GetPropertyStr(ctx, dv, ctor_name);
+            if (!ibIsObj(ctor) && !JS_IsFunction(ctx, ctor)) {
+                JS_FreeValue(ctx, ctor);
+                ctor = JS_GetPropertyStr(ctx, dv, fallback_name);
+            }
+        }
+        JS_FreeValue(ctx, dv);
+    }
+    JS_FreeValue(ctx, od);
+    if (!ibIsObj(ctor) && !JS_IsFunction(ctx, ctor)) {
+        JS_FreeValue(ctx, ctor);
+        ctor = JS_GetPropertyStr(ctx, global, ctor_name);
+    }
     if (!ibIsObj(ctor) && !JS_IsFunction(ctx, ctor)) {
         JS_FreeValue(ctx, ctor);
         ctor = JS_GetPropertyStr(ctx, global, fallback_name);
@@ -3076,9 +3093,16 @@ fn ibShouldSkipGlobalUceProtoRestore(ctx: *JSContext, el: JSValue): bool {
         const scs = JS_ToCStringLen2(ctx, &slen, st_v, 0);
         if (scs != null) {
             const state = unsafe { scs.?[0..slen] };
-            const skip = std.mem.eql(u8, state, "custom") || std.mem.eql(u8, state, "failed");
+            const is_custom = std.mem.eql(u8, state, "custom");
+            const is_failed = std.mem.eql(u8, state, "failed");
             JS_FreeCString(ctx, scs);
-            if (skip) return true;
+            if (is_custom) return true;
+            if (is_failed) {
+                const is_v = JS_GetPropertyStr(ctx, el, "_isValue");
+                const has_is = jsToBool(ctx, is_v);
+                JS_FreeValue(ctx, is_v);
+                if (!has_is) return true;
+            }
         }
     }
     return false;

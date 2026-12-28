@@ -1043,6 +1043,40 @@ pub fn recordResourceTimingForWindow(
     recordResourceTimingForWindowTao(ctx, owner_win, name, initiator_type, start_mono_ns, false);
 }
 
+@tls let g_next_rt_is_revalidated: bool = false;
+@tls let g_next_rt_had_redirect: bool = false;
+
+pub fn recordResourceTimingForWindowTaoStatus(
+    ctx: *JSContext,
+    owner_win: JSValue,
+    name: []const u8,
+    initiator_type: []const u8,
+    start_mono_ns: u64,
+    tao_allowed: bool,
+    status: u32,
+) {
+    const prev = g_next_rt_is_revalidated;
+    g_next_rt_is_revalidated = (status == 304);
+    recordResourceTimingForWindowFull(ctx, owner_win, name, initiator_type, start_mono_ns, tao_allowed, 0, "");
+    g_next_rt_is_revalidated = prev;
+}
+
+pub fn recordResourceTimingForWindowTaoStatusRedirect(
+    ctx: *JSContext,
+    owner_win: JSValue,
+    name: []const u8,
+    initiator_type: []const u8,
+    start_mono_ns: u64,
+    tao_allowed: bool,
+    status: u32,
+    had_redirect: bool,
+) {
+    const prev_r = g_next_rt_had_redirect;
+    g_next_rt_had_redirect = had_redirect;
+    recordResourceTimingForWindowTaoStatus(ctx, owner_win, name, initiator_type, start_mono_ns, tao_allowed, status);
+    g_next_rt_had_redirect = prev_r;
+}
+
 pub fn recordResourceTimingForWindowTao(
     ctx: *JSContext,
     owner_win: JSValue,
@@ -1383,17 +1417,23 @@ fn recordResourceTimingIntoPerfWithOwner(
         if (std.ascii.startsWithIgnoreCase(name, "https://") || std.mem.indexOf(u8, name, "redirect=https://") != null) {
             data.secure_connection_start = start_ms;
         }
+        if (g_next_rt_had_redirect) {
+            data.redirect_start = start_ms;
+            data.redirect_end = start_ms;
+        }
         data.request_start = start_ms;
         data.response_start = now_ms;
         let is_mem_cache_hit = false;
         let ei: usize = 0;
-        while (ei < pdata.entries.len) : (ei += 1) {
-            if (prev := getResourcePtr(ctx, pdata.entries[ei])) {
-                if (std.mem.eql(u8, prev.entry_type, "resource") &&
-                    std.mem.eql(u8, prev.initiator_type, initiator_type) &&
-                    std.mem.eql(u8, prev.name, name)) {
-                    is_mem_cache_hit = true;
-                    break;
+        if (!g_next_rt_is_revalidated) {
+            while (ei < pdata.entries.len) : (ei += 1) {
+                if (prev := getResourcePtr(ctx, pdata.entries[ei])) {
+                    if (std.mem.eql(u8, prev.entry_type, "resource") &&
+                        std.mem.eql(u8, prev.initiator_type, initiator_type) &&
+                        std.mem.eql(u8, prev.name, name)) {
+                        is_mem_cache_hit = true;
+                        break;
+                    }
                 }
             }
         }

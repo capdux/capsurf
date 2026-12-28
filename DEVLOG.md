@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3250–3255 (2026-12-28) — **🏆 `connection-reuse.html` `6/6 PASS`！`resource-timing` 子测试达 `99.62%`**
+- `wpt_native_runner.cp` + `performance_impl.cp` + `xhr_sse_impl.cp`：同步 XHR 跟随 301/302/303/307/308、304 重验证 `transferSize=300`、重定向保留初始 URL 并记录 `redirectStart/End`。
+- `cssom_rules_impl.cp` + `xhr_sse_impl.cp`：CSSOM 内部同步 XHR 标 `_capsurf_skip_rt` 跳过重复 `non-blocking` RT 条目（`render-blocking-status-link` 推进至 `stylesheet-head`）。
+- **`wpt-tier1` `1,864 / 1,939 (96.13%)`** | 子测试 **`8,913 / 9,159 (97.31%)`** | **`resource-timing` `76 / 78 (260/261)`** | 剩 **75** 文件（**71** 真实文件）！
+
 ### Phase 3246–3249 (2026-12-28) — **🏆 `secure-context.https.html` `1/1 PASS`！消除 CE 17 处假 `Illegal invocation`**
 - `html_image_iframe_impl.cp` + `fetch_core_impl.cp`：`isSecureContext` 向上校验祖先链，非安全上下文置 `_bypassServiceWorker = true`。
 - `wpt_native_runner.cp`：`format_value` 安全读取 `val.nodeType`；`wptNativeModuleLoader2` 接入 `wptTryFetchModuleViaServiceWorker`。

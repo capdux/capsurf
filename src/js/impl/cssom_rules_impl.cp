@@ -6986,6 +6986,7 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
         return;
     }
     defer JS_FreeValue(ctx, xhr);
+    unsafe { * = JS_SetPropertyStr(ctx, xhr, "_capsurf_skip_rt", jsBool(true)); }
 
     const open_fn = unsafe { JS_GetPropertyStr(ctx, xhr, "open") };
     defer JS_FreeValue(ctx, open_fn);

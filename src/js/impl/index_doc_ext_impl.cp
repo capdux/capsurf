@@ -542,6 +542,46 @@ fn deHasTruthyProp(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8): bool {
 
 fn deIndirectEval(ctx: *JSContext, global: JSValue, code: JSValue) {
     if (!deIsStr(code)) return;
+    const top_g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, top_g);
+    const is_subframe = deIsObj(global) && !(global.tag == top_g.tag && global.u.uint64 == top_g.u.uint64);
+    if (is_subframe) {
+        const fn_ctor = deGetGlobalOrFallback(ctx, top_g, "Function");
+        defer JS_FreeValue(ctx, fn_ctor);
+        if (JS_IsFunction(ctx, fn_ctor)) {
+            let clen: usize = 0;
+            const cptr = JS_ToCStringLen2(ctx, &clen, code, 0);
+            if (cptr != null) {
+                const cstr = unsafe { cptr.?[0..clen] };
+                const prefix = "with(__capsurf_doc_w){";
+                const suffix = "\n}";
+                let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+                defer arena.deinit();
+                const wrapped = std.fmt.allocPrint(arena.allocator(), "{s}{s}{s}", .{ prefix, cstr, suffix }) catch "";
+                JS_FreeCString(ctx, cptr);
+                if (wrapped.len > 0) {
+                    const p0 = jsNewString(ctx, "__capsurf_doc_w");
+                    const p1 = jsNewString(ctx, wrapped);
+                    let fargs: [2]JSValue = [p0, p1];
+                    const fobj = JS_CallConstructor(ctx, fn_ctor, 2, &fargs);
+                    JS_FreeValue(ctx, p0);
+                    JS_FreeValue(ctx, p1);
+                    if (!jsIsException(fobj) && JS_IsFunction(ctx, fobj)) {
+                        let cargs: [1]JSValue = [global];
+                        const r = JS_Call(ctx, fobj, global, 1, &cargs);
+                        if (jsIsException(r)) {
+                            JS_FreeValue(ctx, JS_GetException(ctx));
+                        } else {
+                            JS_FreeValue(ctx, r);
+                        }
+                        JS_FreeValue(ctx, fobj);
+                        return;
+                    }
+                    if (jsIsException(fobj)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, fobj);
+                }
+            }
+        }
+    }
     let eval_fn = deGetGlobalOrFallback(ctx, global, "__capsurf_orig_eval");
     if (!JS_IsFunction(ctx, eval_fn)) {
         JS_FreeValue(ctx, eval_fn);

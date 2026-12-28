@@ -29,7 +29,7 @@ import {
 import {
     encodeBlobToPayloadJS,
 } from "./blob_file_impl.cp";
-import { recordResourceTimingForWindowTao } from "./performance_impl.cp";
+import { recordResourceTimingForWindowTao, recordResourceTimingForWindowTaoStatus, recordResourceTimingForWindowTaoStatusRedirect } from "./performance_impl.cp";
 import { ttSetBypassDomParser } from "./trusted_types_impl.cp";
 import {
     JSRuntime,
@@ -2254,10 +2254,16 @@ fn handleSyncXhr(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData, sync_fn: JSValu
     }
 
     if (d.status > 0) {
-        const rt_url = if (d.response_url.len > 0) d.response_url else d.url;
-        const rt_owner = unsafe { JS_GetPropertyStr(ctx, xhr_obj, "_ownerWindow") };
-        defer JS_FreeValue(ctx, rt_owner);
-        recordResourceTimingForWindowTao(ctx, rt_owner, rt_url, "xmlhttprequest", 0, tao_allowed);
+        const skip_rt_v = unsafe { JS_GetPropertyStr(ctx, xhr_obj, "_capsurf_skip_rt") };
+        const skip_rt = jsToBool(ctx, skip_rt_v);
+        JS_FreeValue(ctx, skip_rt_v);
+        if (!skip_rt) {
+            const had_redir = (d.response_url.len > 0 && !std.mem.eql(u8, d.response_url, d.url));
+            const rt_url = if (had_redir) d.url else (if (d.response_url.len > 0) d.response_url else d.url);
+            const rt_owner = unsafe { JS_GetPropertyStr(ctx, xhr_obj, "_ownerWindow") };
+            defer JS_FreeValue(ctx, rt_owner);
+            recordResourceTimingForWindowTaoStatusRedirect(ctx, rt_owner, rt_url, "xmlhttprequest", 0, tao_allowed, d.status, had_redir);
+        }
     }
 
     if (std.mem.eql(u8, d.response_type, "arraybuffer") ||
@@ -2706,9 +2712,15 @@ fn handleSyncXhrViaServiceWorker(ctx: *JSContext, xhr_obj: JSValue, d: *XhrData,
     }
 
     if (d.status > 0) {
-        const rt_url = if (d.response_url.len > 0) d.response_url else d.url;
-        const rt_owner = if (has_owner_win) owner_win else global;
-        recordResourceTimingForWindowTao(ctx, rt_owner, rt_url, "xmlhttprequest", 0, tao_allowed);
+        const skip_rt_v = unsafe { JS_GetPropertyStr(ctx, xhr_obj, "_capsurf_skip_rt") };
+        const skip_rt = jsToBool(ctx, skip_rt_v);
+        JS_FreeValue(ctx, skip_rt_v);
+        if (!skip_rt) {
+            const had_redir = (d.response_url.len > 0 && !std.mem.eql(u8, d.response_url, d.url));
+            const rt_url = if (had_redir) d.url else (if (d.response_url.len > 0) d.response_url else d.url);
+            const rt_owner = if (has_owner_win) owner_win else global;
+            recordResourceTimingForWindowTaoStatusRedirect(ctx, rt_owner, rt_url, "xmlhttprequest", 0, tao_allowed, d.status, had_redir);
+        }
     }
 
     if (std.mem.eql(u8, d.response_type, "arraybuffer") ||

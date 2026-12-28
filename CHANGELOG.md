@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3250–3255 (2026-12-28) — 🏆 **`resource-timing/connection-reuse.html` `2/6 -> 6/6 PASS`！`resource-timing` 达 `76/78 (99.62% 子测试)`！**
+- `src/eval/wpt_native_runner.cp`：`wptNativeSyncXhr` 支持跟随 `301/302/303/307/308` 重定向（最多 20 跳，按规范转换 `POST->GET` 并更新跨源 `Origin`/CORS 检查）。
+- `src/js/impl/performance_impl.cp` + `src/js/impl/xhr_sse_impl.cp`：新增 `recordResourceTimingForWindowTaoStatus` / `recordResourceTimingForWindowTaoStatusRedirect`（304 重验证不误判为内存缓存命中，`transferSize = 300.0`；重定向记录 `redirectStart/End` 且 `entry.name` 保留初始 URL `d.url`）。
+- `src/js/impl/cssom_rules_impl.cp` + `src/js/impl/xhr_sse_impl.cp`：CSSOM 内部同步 XHR 标 `_capsurf_skip_rt = true` 跳过重复 `non-blocking` RT 条目（`render-blocking-status-link.html` 推进通过 `stylesheet-head-dynamic-docWrite`，仅余静态 `stylesheet-head`）。
+- 同步防御性加固：`deIndirectEval` 子帧 `with(__capsurf_doc_w)` 隔离、`ibSetProtoFromCtorName` 优先查 `ownerDocument.defaultView`、`qjs_parsed_element_set_inner_html` 先设 `ownerDocument` 再 `appendChild`、`ibShouldSkipGlobalUceProtoRestore` 对带 `_isValue` 的 customized built-in 失败构造保留恢复。
+- **`resource-timing/connection-reuse.html`**：`2/6 -> 6/6 PASS`！（+4 子测试，+1 文件）
+- 烟测全绿：`content-type-minimization.html` (`78/78`)、`initiator-type/workers.html` (`2/2`)、`custom-elements/reactions/Document.html` (`12/12`)。
+- `test/stats.db`：**`wpt-tier1` `1,864 / 1,939 (96.13%)`** | 子测试 **`8,913 / 9,159` (+4, `97.31%`)** | **`resource-timing` `76 / 78 (260/261 = 99.62%)`** | 剩 **75** 文件（含 4 过期路径 = **71** 真实文件）！
+
 ### Phase 3246–3249 (2026-12-28) — 🏆 **`service-workers/service-worker/secure-context.https.html` `0/1 -> 1/1 PASS`！消除 `custom-elements` 17 处假 `Illegal invocation`！**
 - `src/js/impl/html_image_iframe_impl.cp` + `src/js/impl/fetch_core_impl.cp`：`win.isSecureContext` 向上校验祖先 `win.parent` 链；导航 fetch 在非安全上下文置 `_bypassServiceWorker = true`，`fetch_core_impl.cp` 识别 `_bypassServiceWorker` 并检查 `ctrl_win.isSecureContext`（**`secure-context.https.html` `0/1 -> 1/1 PASS`**）。
 - `src/eval/wpt_native_runner.cp`：`testharness.js` shim `format_value` 为 `val.nodeType` 补 `try/catch`，消除 `custom-elements` 3 文件共 17 处假 `Illegal invocation` 遮蔽；`wptNativeModuleLoader2` 接入 `wptTryFetchModuleViaServiceWorker`。
