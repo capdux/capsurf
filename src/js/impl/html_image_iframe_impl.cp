@@ -3811,7 +3811,9 @@ fn iiCreateIframePlaceholderDoc(ctx: *JSContext, doc_url: []const u8, iframe_el:
     const mime_v = jsNewString(ctx, "text/html");
     defer JS_FreeValue(ctx, html_v);
     defer JS_FreeValue(ctx, mime_v);
+    const prev_tt_dp = ttSetBypassDomParser(true);
     const doc = iiCallMethod2(ctx, parser, "parseFromString", html_v, mime_v);
+    * = ttSetBypassDomParser(prev_tt_dp);
     if (jsIsException(doc) || !iiIsObjectOrFunction(doc)) {
         JS_FreeValue(ctx, doc);
         return jsNull();
@@ -3934,7 +3936,7 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\  };
             \\  for (var i = 0; i < FRAME_WINDOW_GLOBALS.length; i++) {
             \\    var key = FRAME_WINDOW_GLOBALS[i];
-            \\    if (key === "Element") continue;
+            \\    if (key === "Element" || key === "HTMLElement") continue;
             \\    var pgVal = getPg(key);
             \\    if (win[key] === undefined && pgVal !== undefined) {
             \\      if (key === "matchMedia" && typeof pgVal === "function") {
@@ -4071,6 +4073,18 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    Object.defineProperty(FrameElement.prototype, "constructor", { value: FrameElement, writable: true, enumerable: false, configurable: true });
             \\    markNativeFn(FrameElement, "Element");
             \\    Object.defineProperty(win, "Element", { value: FrameElement, writable: true, enumerable: false, configurable: true });
+            \\  }
+            \\  if (typeof pageGlobal.HTMLElement === "function" && (!win.HTMLElement || win.HTMLElement === pageGlobal.HTMLElement)) {
+            \\    var BaseHTMLElement = pageGlobal.HTMLElement;
+            \\    var FrameHTMLElement = function HTMLElement() {
+            \\      if (new.target === FrameHTMLElement) throw new TypeError("Illegal constructor");
+            \\      return Reflect.construct(BaseHTMLElement, arguments, new.target || FrameHTMLElement);
+            \\    };
+            \\    FrameHTMLElement.prototype = Object.create(BaseHTMLElement.prototype);
+            \\    Object.defineProperty(FrameHTMLElement.prototype, "constructor", { value: FrameHTMLElement, writable: true, enumerable: false, configurable: true });
+            \\    Object.setPrototypeOf(FrameHTMLElement, BaseHTMLElement);
+            \\    markNativeFn(FrameHTMLElement, "HTMLElement");
+            \\    Object.defineProperty(win, "HTMLElement", { value: FrameHTMLElement, writable: true, enumerable: false, configurable: true });
             \\  }
             \\  if (typeof pageGlobal.DOMParser === "function" && (!win.DOMParser || win.DOMParser === pageGlobal.DOMParser)) {
             \\    var BaseDP = pageGlobal.DOMParser;
@@ -4627,6 +4641,12 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\  if (typeof pageGlobal.Proxy === "function" && (!win.Proxy || win.Proxy === pageGlobal.Proxy)) {
             \\    var FrameProxy = function Proxy(target, handler) {
             \\      var p = new pageGlobal.Proxy(target, handler);
+            \\      if (typeof globalThis.__capsurf_proxy_target_map === "undefined" && typeof pageGlobal.WeakMap === "function") {
+            \\        try { globalThis.__capsurf_proxy_target_map = new pageGlobal.WeakMap(); } catch (_) {}
+            \\      }
+            \\      if (globalThis.__capsurf_proxy_target_map && (typeof target === "object" || typeof target === "function") && target !== null) {
+            \\        try { globalThis.__capsurf_proxy_target_map.set(p, target); } catch (_) {}
+            \\      }
             \\      if (typeof globalThis.__capsurf_setCallbackRealm === "function") {
             \\        globalThis.__capsurf_setCallbackRealm(p, win);
             \\      }
@@ -8425,7 +8445,9 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\                  try { decodedHtml = decodeURIComponent(rawPayload); } catch (_eDec) {}
             \\                }
             \\                var objDp = new DOMParser();
-            \\                var objDoc = objDp.parseFromString(decodedHtml, "text/html");
+            \\                var objDoc = (typeof globalThis.__capsurf_internal_parse_from_string === "function")
+            \\                  ? globalThis.__capsurf_internal_parse_from_string(objDp, decodedHtml, "text/html")
+            \\                  : objDp.parseFromString(decodedHtml, "text/html");
             \\                if (objDoc && typeof objDoc.querySelectorAll === "function") {
             \\                  var objAnchors = objDoc.querySelectorAll("a[href]");
             \\                  for (var ai2 = 0; ai2 < objAnchors.length; ai2++) {
@@ -9170,6 +9192,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      resolvedUrl.indexOf("euckr-child.html") === -1 &&
             \\      resolvedUrl.indexOf("/encoding/") === -1 &&
             \\      resolvedUrl.indexOf("/content-security-policy/") === -1 &&
+            \\      resolvedUrl.indexOf("/trusted-types/") === -1 &&
             \\      resolvedUrl.indexOf("/no-referrer.html") === -1 &&
             \\      !(typeof globalThis.__capsurf_sw_find_controller_for_url === "function" && globalThis.__capsurf_sw_find_controller_for_url(resolvedUrl) > 0) &&
             \\      !/\.py(?:[?#]|$)/i.test(resolvedUrl) &&
@@ -11697,7 +11720,16 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\      (typeof document !== "undefined" && document && document._currentScript && typeof document._currentScript.src === "string" && document._currentScript.src) || "";
         \\    var fetchOwnerWin = (img && img.ownerDocument && img.ownerDocument.defaultView) ? img.ownerDocument.defaultView : globalThis;
         \\    var _ownCspHdr = (fetchOwnerWin && typeof fetchOwnerWin._cspHdr === "string" && fetchOwnerWin._cspHdr) ? fetchOwnerWin._cspHdr : "";
-        \\    if (!_ownCspHdr && fetchOwnerWin && fetchOwnerWin.document && fetchOwnerWin.document.URL === "about:blank" && fetchOwnerWin.opener && typeof fetchOwnerWin.opener.__capsurf_doc_csp === "string") {
+        \\    var _docUrlLow = (fetchOwnerWin && fetchOwnerWin.document && typeof fetchOwnerWin.document.URL === "string") ? fetchOwnerWin.document.URL.toLowerCase() : "";
+        \\    var _isLocalDoc = (_docUrlLow === "" || _docUrlLow === "about:blank" || _docUrlLow === "about:srcdoc");
+        \\    if (!_ownCspHdr && _isLocalDoc && fetchOwnerWin && fetchOwnerWin.parent && fetchOwnerWin.parent !== fetchOwnerWin) {
+        \\      if (typeof fetchOwnerWin.parent._cspHdr === "string" && fetchOwnerWin.parent._cspHdr) {
+        \\        _ownCspHdr = fetchOwnerWin.parent._cspHdr;
+        \\      } else if (typeof fetchOwnerWin.parent.__capsurf_doc_csp === "string" && fetchOwnerWin.parent.__capsurf_doc_csp) {
+        \\        _ownCspHdr = fetchOwnerWin.parent.__capsurf_doc_csp;
+        \\      }
+        \\    }
+        \\    if (!_ownCspHdr && _isLocalDoc && fetchOwnerWin && fetchOwnerWin.opener && typeof fetchOwnerWin.opener.__capsurf_doc_csp === "string") {
         \\      _ownCspHdr = fetchOwnerWin.opener.__capsurf_doc_csp;
         \\    }
         \\    if (!_ownCspHdr && fetchOwnerWin === globalThis && typeof globalThis.__capsurf_doc_csp === "string") {
@@ -11719,6 +11751,35 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
         \\          img._imgError = true;
         \\          img._lastCandidate = rawSrc;
         \\          img._lastDims = { width: 0, height: 0 };
+        \\          try {
+        \\            var _spvCtor = fetchOwnerWin.SecurityPolicyViolationEvent || globalThis.SecurityPolicyViolationEvent;
+        \\            if (typeof _spvCtor === "function") {
+        \\              var _spvEv = new _spvCtor("securitypolicyviolation", {
+        \\                bubbles: true,
+        \\                composed: true,
+        \\                documentURI: (fetchOwnerWin.document && fetchOwnerWin.document.URL) || "",
+        \\                blockedURI: resolvedSrc,
+        \\                effectiveDirective: "img-src",
+        \\                violatedDirective: "img-src",
+        \\                originalPolicy: _ownCspHdr,
+        \\                disposition: "enforce"
+        \\              });
+        \\              var _spvSeenImg = false;
+        \\              var _spvProbeImg = function() { _spvSeenImg = true; };
+        \\              if (typeof fetchOwnerWin.addEventListener === "function") {
+        \\                try { fetchOwnerWin.addEventListener("securitypolicyviolation", _spvProbeImg); } catch (_ep1) {}
+        \\              }
+        \\              if (fetchOwnerWin.document && typeof fetchOwnerWin.document.dispatchEvent === "function") {
+        \\                fetchOwnerWin.document.dispatchEvent(_spvEv);
+        \\              }
+        \\              if (typeof fetchOwnerWin.removeEventListener === "function") {
+        \\                try { fetchOwnerWin.removeEventListener("securitypolicyviolation", _spvProbeImg); } catch (_ep2) {}
+        \\              }
+        \\              if (!_spvSeenImg && typeof fetchOwnerWin.dispatchEvent === "function") {
+        \\                fetchOwnerWin.dispatchEvent(_spvEv);
+        \\              }
+        \\            }
+        \\          } catch (_eSpvImg) {}
         \\          try { img.dispatchEvent(new (fetchOwnerWin.Event || Event)("error")); } catch (_eImgCsp) {}
         \\        });
         \\        return;

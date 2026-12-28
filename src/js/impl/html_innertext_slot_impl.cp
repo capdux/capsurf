@@ -617,7 +617,53 @@ fn itsIsAlreadyConstructedSentinel(ctx: *JSContext, val: JSValue): bool {
                             JS_FreeValue(ctx, target_proto);
                         } else {
                             JS_FreeValue(ctx, target_proto);
-                            const html_ctor = unsafe { JS_GetPropertyStr(ctx, g, "HTMLElement") };
+                            let realm_win = jsUndefined();
+                            let cur_nt = JS_DupValue(ctx, new_target);
+                            let ptm = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_proxy_target_map") };
+                            if (itsIsObject(ptm)) {
+                                const get_fn = unsafe { JS_GetPropertyStr(ctx, ptm, "get") };
+                                if (JS_IsFunction(ctx, get_fn)) {
+                                    let depth: i32 = 0;
+                                    while (depth < 16) : (depth += 1) {
+                                        let g_args: [1]JSValue = [ cur_nt ];
+                                        const next_t = unsafe { JS_Call(ctx, get_fn, ptm, 1, @ptrCast(&g_args[0])) };
+                                        if (jsIsException(next_t)) {
+                                            const e = JS_GetException(ctx);
+                                            JS_FreeValue(ctx, e);
+                                            break;
+                                        }
+                                        if (!itsIsObject(next_t)) {
+                                            JS_FreeValue(ctx, next_t);
+                                            break;
+                                        }
+                                        JS_FreeValue(ctx, cur_nt);
+                                        cur_nt = next_t;
+                                    }
+                                }
+                                JS_FreeValue(ctx, get_fn);
+                            }
+                            JS_FreeValue(ctx, ptm);
+                            const gcr = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_getCallbackRealm") };
+                            if (JS_IsFunction(ctx, gcr)) {
+                                let r_args: [1]JSValue = [ cur_nt ];
+                                const rv = unsafe { JS_Call(ctx, gcr, g, 1, @ptrCast(&r_args[0])) };
+                                if (jsIsException(rv)) {
+                                    const e = JS_GetException(ctx);
+                                    JS_FreeValue(ctx, e);
+                                } else if (itsIsObject(rv)) {
+                                    realm_win = rv;
+                                } else {
+                                    JS_FreeValue(ctx, rv);
+                                }
+                            }
+                            JS_FreeValue(ctx, gcr);
+                            JS_FreeValue(ctx, cur_nt);
+                            let html_ctor = if (itsIsObject(realm_win)) unsafe { JS_GetPropertyStr(ctx, realm_win, "HTMLElement") } else jsUndefined();
+                            if (!itsIsObject(html_ctor)) {
+                                JS_FreeValue(ctx, html_ctor);
+                                html_ctor = unsafe { JS_GetPropertyStr(ctx, g, "HTMLElement") };
+                            }
+                            JS_FreeValue(ctx, realm_win);
                             if (itsIsObject(html_ctor)) {
                                 const fallback_proto = unsafe { JS_GetPropertyStr(ctx, html_ctor, "prototype") };
                                 if (itsIsObject(fallback_proto)) {

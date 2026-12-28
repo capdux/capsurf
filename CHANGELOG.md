@@ -2,6 +2,15 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3183–3185 (2026-12-28) — 🏆 **CE+CSP 三连满贯！`wpt-tier1` 达 `1,814/1,938 (93.60%)`，`newtarget.html` `10/10`、`location-reload.html` `3/3`！**
+- `src/js/impl/html_image_iframe_impl.cp` + `src/js/impl/html_innertext_slot_impl.cp` + `src/js/impl/html_element_impl.cp`：新增 per-realm `FrameHTMLElement`、`FrameProxy` target WeakMap（`GetFunctionRealm`）、`qjs_its_html_element_ctor` fallback realm 及 `qjs_builtin_html_element_ctor` 跨 realm `getCeStateByCtor` 查找。
+- `src/js/impl/html_image_iframe_impl.cp`：iframe 导航排除 `/trusted-types/` 以走 HTTP `.headers`（消除 `trusted-types-navigation` 全部 8 个分片绕过并触发真实 TT 校验）；内部 `DOMParser.parseFromString`（`L3814`/`L8446`）包入 `ttSetBypassDomParser(true)`（彻底消除 `?06-10`/`?31-35` 伪 SPV）；`__capsurf_fetchImageLoad` 为 `about:blank`/`about:srcdoc` 继承 `parent._cspHdr || __capsurf_doc_csp` 并在拦截时派发 `securitypolicyviolation`。
+- **`custom-elements/htmlconstructor/newtarget.html`**：`2/10 -> 10/10 PASS`（+8）！
+- **`content-security-policy/inheritance/location-reload.html`**：`1/3 -> 3/3 PASS`（+2）！
+- 零重编收割：**`content-security-policy/inheritance/javascript-url-srcdoc-cross-origin-iframe-inheritance.html` `1/1 PASS`**！
+- `trusted-types/trusted-types-navigation.html`：`?01-05`/`?11-15`/`?21-25` 均 `0/5 -> 1/5`（+3），`?06-10`/`?31-35` 伪 `DOMParser` SPV 已清零。
+- `test/stats.db`：`wpt-tier1` **`1,814 / 1,938 (93.60%)`** | 子测试 **`8,678 / 9,136` (+15, 94.99%)** | `content-security-policy` **`232 / 245 (94.69%, 513/567 = 90.48%)`** | `custom-elements` **`152 / 161 (94.41%, 4,262/4,308 = 98.93%)`** | `trusted-types` **`198 / 213 (92.96%, 2,279/2,333 = 97.69%)`**。
+
 ### Phase 3179–3182 (2026-12-28) — 🏆 **CSP+CE 四连满贯！`wpt-tier1` 达 `1,811/1,938 (93.45%)`，CSP 破 `230` (`230/245 = 93.88%`)！**
 - `src/js/impl/html_image_iframe_impl.cp`：`frameHistoryEntries` 新增 `csp` 快照并在 `history.back()` 回到 `blob:` 本地文档时恢复 `opts.historyCsp`；`javascript:` 分支把 `_savedJsCspHdr`/`_savedJsCspMetas` 合并写入 `_jsApplyOpts.cspHeader` 早于同步 `<img>` 加载；`__capsurf_native_check_js_url_tt` 调用期间压入/弹出 `iframeEl._contentWindow`。
 - `src/js/impl/wtg/wtg_cache_popup.cp`：`qjs_window_open` 在 `target === "_self"` 时直接导航 `caller_win.location` 并返回 `caller_win`；`__capsurf_open_popup` 早返回分支补齐 `op_ret.name` 与 `__capsurf_named_popups` 注册。

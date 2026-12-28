@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3183–3185 (2026-12-28) — **🏆 CE+CSP 三连满贯：`newtarget` `10/10` + `location-reload` `3/3` + `srcdoc` `1/1`**
+- `html_image_iframe_impl.cp` + `html_innertext_slot_impl.cp` + `html_element_impl.cp`：新增 `FrameHTMLElement`、`FrameProxy` target WeakMap、`GetFunctionRealm` fallback 及 `getCeStateByCtor` 跨 realm 查找。
+- `html_image_iframe_impl.cp`：排除 `/trusted-types/` 走 HTTP `.headers`、内部 `DOMParser` 加 `ttSetBypassDomParser(true)`、`__capsurf_fetchImageLoad` 补齐 `parent` CSP 继承与 SPV 派发。
+- **`wpt-tier1` `1,814 / 1,938 (93.60%)`** | 子测试 **`8,678 / 9,136 (94.99%)`** | **`content-security-policy` `232/245 (94.69%)`** | **`custom-elements` `152/161 (94.41%)`**。
+
 ### Phase 3179–3182 (2026-12-28) — **🏆 CSP+CE 四连满贯！`wpt-tier1` `1,811/1,938 (93.45%)`，CSP 破 `230`**
 - `html_image_iframe_impl.cp`：`frameHistoryEntries` 持久化/恢复 `blob:` `historyCsp`；`javascript:` URL 导航在 `__capsurf_apply_iframe_html` 同步插 `<img>` 前合并写入 `_jsApplyOpts.cspHeader`。
 - `wtg_cache_popup.cp` + `wpt_native_runner.cp`：补齐 `window.open(..., "_self")`、named popup 注册及延迟弹窗 `pop._hasLoadedDocument = false`。
