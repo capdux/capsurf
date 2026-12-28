@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3358 (2026-12-29) — **`capsurf-gui` P0+P1 完整可用版升级并通过全量无头 Vulkan 烟雾验收**
+- `src/main_gui.cp`：新增 `GuiTab`/`BrowserShell`（持久 DOM/QuickJS、真导航历史栈、`window.__capInvoke` IPC、多标签独立 `ExternalSurfaceBridge` 槽位 0 重绘切换、`TextRun` 地址栏/进度条/右键菜单/DevTools 抽屉）；Strict-RAII 0 违规；`--headless-smoke` 全绿 0 泄漏；`wpt_dbg` 零依赖污染。
+
 ### Phase 3357 (2026-12-29) — **原生 GPU GUI 壳 `profiles.gui` (`bin/capsurf-gui`) 落地并通过 Vulkan 1.3 无头烟雾测试**
 - `cap.json` + `src/main_gui.cp`：接入 `@cap/ui v1.1.0` + `@cap/ui-host v0.3.0` + `@cap/motion v0.1.0`；Strict-RAII 0 违规；`--headless-smoke` 实跑 Vulkan 1.3 `readbackRgba (32,128,224,255)` + Chrome 栏 + CJK IME + hscroll + 0 泄漏 PASS；`wpt_dbg` 零依赖污染。
 

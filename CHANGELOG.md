@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3358 (2026-12-29) — **🎉🎉 `capsurf-gui` 升级 P0+P1 完整浏览器与桌面容器（结单 `task-cp-20261229-capsurf-gui-p0-p1-browser-app`）**
+- `src/main_gui.cp`（100% Pure Safe CP Strict-RAII：`raw_alloc: 0, zig_unmanaged: 0`）：
+  - **P0 真导航与持久 DOM/QuickJS 交互闭环**：`GuiTab` 持久化 `Document`/`LayoutTree`/`JsRuntime`/`JsContext`/`LiteDomState` 与独立历史栈（`http`/`https` 复用 `fetchHttpSimple`、`file://` 本地加载、`about:capsurf`、地址栏回车导航、前进/后退）；视口点击命中元素触发 `onclick` JS 与 `<a href>` 跳转、脏标记驱动按需重绘，完整分发横纵滚轮/键盘/CJK IME/`Resize`。
+  - **P0 `--app` 原生 IPC 桥与多标签页**：`--app` 模式注入双向桥 `window.__capInvoke(cmd, payload)`（含 `globalThis.window = globalThis`）；普通模式支持多标签页（最多 64 槽位 `ExternalSurfaceBridge` 独立纹理与历史栈，切标签 0 重绘）。
+  - **P1 完整浏览器 Chrome 外壳**：`url_bar` (`ui.field.TextField`) `displayTextInto` 绘入 `FrameSubmit.runs` (`uiHost.TextRun`) + 光标 + `kit.progress` 进度条 + 右键菜单与简易 DevTools 抽屉（Console/DOM 摘要）。
+- 实跑验收：`./bin/capsurf-gui --headless-smoke` 输出 `PASS: capsurf-gui --headless-smoke P0+P1 (Vulkan 1.3 + click->JS (32,128,224)->(240,80,40) + multi-tab 0-rerender + --app __capInvoke IPC + TextRun Chrome + CJK IME + hscroll + 0 leaks)`；`cap build -p wpt_dbg`（`389ms`, `transpiled=0`）与 `ldd` 确认零 `ui_host`/`vulkan` 依赖污染。
+
 ### Phase 3357 (2026-12-29) — **🎉 落地原生 GPU GUI 壳原型 `profiles.gui` (`bin/capsurf-gui`) 与 Vulkan 1.3 CI 无头烟雾测试（结单 `task-cp-20261229-capsurf-gui-profile-mvp`）**
 - `cap.json`：新增 `@cap/ui`、`@cap/ui-host`、`@cap/motion` 依赖与独立 `profiles.gui`（`entry: src/main_gui.cp`, `out_bin: bin/capsurf-gui`）；创建 `cap_modules/@cap/{ui,ui-host,motion}` 软链。
 - `src/main_gui.cp`（100% Pure Safe CP Strict-RAII：`raw_alloc: 0, zig_unmanaged: 0`）：支持普通窗口模式、`--app` 无地址栏应用壳模式、`--headless-smoke` 无头 Vulkan 1.3 CI 烟雾模式；顶部 `@cap/ui` Chrome 外壳（`ui.field.TextField` 地址栏含 CJK IME、`ui.kit` 配色按钮、`ui.routing.OverscrollAxisPair`）；下方网页视口通过 `uiHost.ExternalSurfaceBridge.attach(win, 1)` 零转换上传 CapSurf `Canvas.pixels`（RGBA8888, `stride = width * 4`）并在同帧 `presentFrame` 合成，完成点击/横纵滚轮/键盘/CJK IME 坐标转换分发。
