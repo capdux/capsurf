@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3315 (2026-12-28) — **`fetch-request-resources` `31/32 -> 32/33`（补注册 `__capsurf_eval_module_script`）**
+- `session_hooks.cp`：`registerWorkerHooksOnly` 注册 `__capsurf_eval_module_script`，消除 WPT iframe 内联 ES module `SyntaxError` -> `32/33`，烟测 `16/16`、`18/18` 全绿。
+
 ### Phase 3314 (2026-12-28) — **`client-url-creation-url` `0/10 -> 1/10`（保住 `resource-timing-cross-origin` `2/2`）**
 - `html_image_iframe_impl.cp`：HTTP iframe 仅在含 `img[src]` 时保留 `setTimeout(_fireNow, 0)`，否则微任务直发 `load` -> `client-url-creation-url` `1/10`、子测试 **`9,071 / 9,156 (99.07%)`**。
 

@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3315 (2026-12-28) — **`fetch-request-resources.https.html` 推进 `31/32 -> 32/33`（`__capsurf_eval_module_script` 注册补齐）**
+- `src/cdp/session_hooks.cp`：`registerWorkerHooksOnly` 补注册 `__capsurf_eval_module_script`（此前仅 CDP 路径注册，导致 WPT iframe 内联 `<script type="module">` 回退 `(0, eval)(code)` 报 `SyntaxError: Unexpected string`）。
+- **`service-workers/service-worker/fetch-request-resources.https.html`**：`31/32 -> 32/33`（**+1**，通过 `import_module_integrity_test` 并推进至下一动态子测试）。
+- 烟测全绿：`worker-interception.https.html` (`16/16`)、`static-router-subresource.https.html` (`18/18`)。
+- `test/stats.db`：**`wpt-tier1` `1,892 / 1,939 (97.58%)`** | 子测试 **`9,072 / 9,157` (+1, `99.07%`)** | 剩 **47** 文件（含 4 过期路径 = **43** 真实文件）！
+
 ### Phase 3314 (2026-12-28) — **`client-url-creation-url.https.html` `0/10 -> 1/10` 且零回归保住 `resource-timing-cross-origin.https.html` `2/2 PASS`**
 - `src/js/impl/html_image_iframe_impl.cp`：HTTP iframe 导航完成后仅当 `_contentDocument.querySelector("img[src]")` 存在时才保留 `setTimeout(_fireNow, 0)` 延迟 `load` 事件；无 `<img>` 文档直接在 `.then()` 微任务触发 `frame.onload`，确保先于内联 `<script>` `postMessage('done')` 宏任务。
 - **`service-workers/service-worker/client-url-creation-url.https.html`**：`0/10 -> 1/10`（**+1**）。
