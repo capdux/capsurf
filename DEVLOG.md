@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3132 (2026-12-28) — **🎉 `resource-timing` 突破 `90.0%` (`70/77`)，`load-from-mem-cache-transfer-size` `1/1 PASS`**
+- `performance_impl.cp` 注册 `__capsurf_record_rt`；`wpt_native_runner.cp` 在 iframe 动态脚本 fixture 短路分支补调记录并让 `fetchFn` 绑定 iframe `win`，收官 `load-from-mem-cache-transfer-size.html`。
+- `wpt-tier1` 跃升至 **`1,777 / 1,936 (91.79%)`**，子测试 **`8,515 / 9,109 (93.48%)`**。
+
 ### Phase 3129 (2026-12-28) — **清除 `wmCallEventTargetInit` 挂起异常**
 - `web_apis_misc_impl.cp` 释放 `JS_Call(EventTarget)` 的挂起异常，消除 `navigate-cross-document-double.html` 的 `<harness> TypeError`。
 

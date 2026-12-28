@@ -4713,11 +4713,16 @@ const WPT_SHIM_P7: []const u8 =
     "                  }\n" ++
     "                  if (typeof root.__capsurf_native_load_fixture === 'function') {\n" ++
     "                    var fx = root.__capsurf_native_load_fixture(resolvedSrc);\n" ++
-    "                    if (typeof fx === 'string') return runFetched(fx);\n" ++
+    "                    if (typeof fx === 'string') {\n" ++
+    "                      if (typeof root.__capsurf_record_rt === 'function') {\n" ++
+    "                        try { root.__capsurf_record_rt(win, resolvedSrc, 'script', fx.length); } catch (_ert) {}\n" ++
+    "                      }\n" ++
+    "                      return runFetched(fx);\n" ++
+    "                    }\n" ++
     "                  }\n" ++
     "                  var fetchFn = root.__capsurf_native_fetch || root.fetch;\n" ++
     "                  if (typeof fetchFn === 'function') {\n" ++
-    "                    return Promise.resolve(fetchFn(resolvedSrc, { _resourceType: 'script' })).then(function(res) {\n" ++
+    "                    return Promise.resolve(fetchFn.call(win, resolvedSrc, { _resourceType: 'script' })).then(function(res) {\n" ++
     "                      if (!res || (!res.ok && res.status !== 200)) {\n" ++
     "                        _dispatchDynScriptEvt(sc, 'error');\n" ++
     "                        return;\n" ++

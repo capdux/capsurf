@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3132 (2026-12-28) — 🎉 **`resource-timing` 正式突破 `90.0%` (`70/77 = 90.91%`)！`load-from-mem-cache-transfer-size` `1/1 PASS`！**
+- `src/js/impl/performance_impl.cp`：新增并注册 `global_obj.__capsurf_record_rt`（4 参桥接 `recordResourceTimingForWindowFull`）。
+- `src/eval/wpt_native_runner.cp`：iframe 动态脚本 `fetchFn` 改用 `.call(win, ...)`；`__capsurf_native_load_fixture` 命中时补调 `__capsurf_record_rt(win, resolvedSrc, 'script', fx.length)` 写入目标窗口条目与全局 `_capsurf_script_mem_cache`。
+- **`resource-timing/load-from-mem-cache-transfer-size.html`**：`0/1 -> 1/1 PASS`（388ms）！
+- 3/3 回归全绿（`resource_reparenting` **PASS**、`detached-context` **4/4**、`getregistrations` **6/6**）。
+- `test/stats.db`：`wpt-tier1` **`1,777 / 1,936 (91.79%)`** | 子测试 **`8,515 / 9,109` (+1, 93.48%)** | `resource-timing` **70/77 (90.91%, 159/242)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3129 (2026-12-28) — **清除 `wmCallEventTargetInit` 挂起 `TypeError`，解锁 `navigate-cross-document-double`**
 - `src/js/impl/web_apis_misc_impl.cp`：`wmCallEventTargetInit` 调用 `EventTarget` 后检查并释放挂起异常（修复 `TypeError: must be called with new` 残留冒泡至 `<harness>`）。
 - `navigation-api/ordering-and-transition/navigate-cross-document-double.html`：从 `<harness> TypeError` 推进至真实事件排序断言（待补第 2 次跨文档 `navigate()` 中断第 1 次的 `AbortSignal abort` + `navigateerror`）。

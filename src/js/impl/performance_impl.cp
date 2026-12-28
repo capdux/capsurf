@@ -3411,6 +3411,44 @@ fn perfMarkNavTypeImpl(ctx: *JSContext, perf_val: JSValue, nav_type_code: i32, n
     return jsUndefined();
 }
 
+@c fn qjs_perf_record_rt(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    const url_val = getArg(argc, argv, 1);
+    let url_len: usize = 0;
+    const url_ptr = JS_ToCStringLen2(ctx, &url_len, url_val, 0);
+    if (url_ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, url_ptr);
+    if (url_len == 0) return jsUndefined();
+    const url_s = unsafe { url_ptr.?[0..url_len] };
+
+    let body_size: usize = 0;
+    if (argc >= 4) {
+        const sz_val = getArg(argc, argv, 3);
+        let sz_f: f64 = 0.0;
+        if (JS_ToFloat64(ctx, &sz_f, sz_val) >= 0 && std.math.isFinite(sz_f) && sz_f > 0.0) {
+            body_size = @as(usize, @intFromFloat(sz_f));
+        }
+    }
+
+    if (argc >= 3) {
+        const init_val = getArg(argc, argv, 2);
+        if (!jsIsUndefined(init_val) && !jsIsNull(init_val)) {
+            let init_len: usize = 0;
+            const init_ptr = JS_ToCStringLen2(ctx, &init_len, init_val, 0);
+            if (init_ptr != null) {
+                defer JS_FreeCString(ctx, init_ptr);
+                const init_s = if (init_len > 0) unsafe { init_ptr.?[0..init_len] } else "script";
+                recordResourceTimingForWindowFull(ctx, unsafe { argv[0] }, url_s, init_s, 0, false, body_size, "");
+                return jsUndefined();
+            }
+        }
+    }
+
+    recordResourceTimingForWindowFull(ctx, unsafe { argv[0] }, url_s, "script", 0, false, body_size, "");
+    return jsUndefined();
+}
+
 pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     const ctx_origin_mono_ns = osMonotonicNs();
     const ctx_origin_epoch_ms = @as(f64, @floatFromInt(getHostMilliTimestamp()));
@@ -3703,6 +3741,8 @@ pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_perf_mark_nav_type", mark_nav_type_fn, JS_PROP_C_W_E); }
     const record_unload_fn = unsafe { JS_NewCFunction2(ctx, qjs_perf_record_unload, "__capsurf_perf_record_unload", 3, 0, 0) };
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_perf_record_unload", record_unload_fn, JS_PROP_C_W_E); }
+    const record_rt_fn = unsafe { JS_NewCFunction2(ctx, qjs_perf_record_rt, "__capsurf_record_rt", 4, 0, 0) };
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_record_rt", record_rt_fn, JS_PROP_C_W_E); }
 
     // 13. Default crossOriginIsolated getter (false for non-isolated contexts) if unset
     const existing_coi = unsafe { JS_GetPropertyStr(ctx, global_obj, "crossOriginIsolated") };
