@@ -934,25 +934,65 @@ fn wkfIsJsMime(ct: []const u8): bool {
             const cw = wkfGetStrProp(ctx, child, "contentWindow");
             JS_FreeValue(ctx, cw);
         } else if (wkfEql(tag, "audio") || wkfEql(tag, "video")) {
-            const src_val = wkfGetStrProp(ctx, child, "src");
+            const queued_v = wkfGetStrProp(ctx, child, "__capsurf_media_src_queued");
+            const src_already_queued = jsToBool(ctx, queued_v);
+            JS_FreeValue(ctx, queued_v);
+            const src_val = if (src_already_queued) jsUndefined() else wkfGetStrProp(ctx, child, "src");
             defer JS_FreeValue(ctx, src_val);
-            if (jsToBool(ctx, src_val)) {
+            if (!src_already_queued && jsToBool(ctx, src_val)) {
                 const s_src = wkfToSlice(ctx, alloc, src_val);
                 defer wkfFreeSlice(alloc, s_src);
                 const fetch_fn = wkfGetStrProp(ctx, global, "fetch");
                 defer JS_FreeValue(ctx, fetch_fn);
                 if (JS_IsFunction(ctx, fetch_fn)) {
+                    let co_is_null = true;
+                    let co_use_creds = false;
+                    const ga_fn = wkfGetStrProp(ctx, child, "getAttribute");
+                    if (JS_IsFunction(ctx, ga_fn)) {
+                        const co_key = jsNewString(ctx, "crossorigin");
+                        const co_v = wkfCallMethod1(ctx, child, "getAttribute", co_key);
+                        JS_FreeValue(ctx, co_key);
+                        if (!jsIsException(co_v) && !jsIsNull(co_v) && !jsIsUndefined(co_v)) {
+                            co_is_null = false;
+                            const co_s = wkfToSlice(ctx, alloc, co_v);
+                            if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, co_s, " \t\r\n"), "use-credentials")) {
+                                co_use_creds = true;
+                            }
+                            wkfFreeSlice(alloc, co_s);
+                        }
+                        if (jsIsException(co_v)) wkfClearExc(ctx) else JS_FreeValue(ctx, co_v);
+                    }
+                    JS_FreeValue(ctx, ga_fn);
+                    const f_mode: []const u8 = if (co_is_null) "no-cors" else "cors";
+                    const f_creds: []const u8 = if (co_is_null || co_use_creds) "include" else "same-origin";
+                    let fetch_this = global;
+                    let owns_ft = false;
+                    const od_m = wkfGetStrProp(ctx, child, "ownerDocument");
+                    if (wkfIsObj(od_m)) {
+                        const dv_m = wkfGetStrProp(ctx, od_m, "defaultView");
+                        if (wkfIsObj(dv_m)) {
+                            fetch_this = dv_m;
+                            owns_ft = true;
+                        } else {
+                            JS_FreeValue(ctx, dv_m);
+                        }
+                    }
+                    JS_FreeValue(ctx, od_m);
+                    defer if (owns_ft) JS_FreeValue(ctx, fetch_this);
                     const src_js = jsNewString(ctx, s_src);
                     const init_obj = JS_NewObject(ctx);
                     const hdrs = JS_NewObject(ctx);
                     unsafe {
                         * = JS_SetPropertyStr(ctx, hdrs, "Range", jsNewString(ctx, "bytes=0-"));
                         * = JS_SetPropertyStr(ctx, init_obj, "headers", hdrs);
+                        * = JS_SetPropertyStr(ctx, init_obj, "mode", jsNewString(ctx, f_mode));
+                        * = JS_SetPropertyStr(ctx, init_obj, "credentials", jsNewString(ctx, f_creds));
+                        * = JS_SetPropertyStr(ctx, init_obj, "_resourceType", jsNewString(ctx, tag));
                     }
                     defer JS_FreeValue(ctx, src_js);
                     defer JS_FreeValue(ctx, init_obj);
                     let fargs: [2]JSValue = [src_js, init_obj];
-                    const prom = unsafe { JS_Call(ctx, fetch_fn, global, 2, &fargs) };
+                    const prom = unsafe { JS_Call(ctx, fetch_fn, fetch_this, 2, &fargs) };
                     if (jsIsException(prom)) {
                         wkfClearExc(ctx);
                     } else {

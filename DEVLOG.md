@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3328 (2026-12-28) — **🎉🎉🏆 `fetch-request-resources` `67/67 PASS`！`wpt-tier1` `97.89%` / 子测 `99.21%`！**
+- `html_classes_batch3_impl.cp`：`qjs_media_src_microtask` 按 `el.tagName` 判 `audio`/`video`，`qjs_media_src_set` 置 `__capsurf_media_src_queued`。
+- `window_kbd_focus_impl.cp`：`wkfWrappedAppendChildFn` 跳过已排队媒体元素并补齐 `mode`/`credentials`/`_resourceType` -> **`fetch-request-resources.https.html` `67/67 PASS`！**
+- **`wpt-tier1` `1,898 / 1,939 (97.89%)`** | 子测试 **`9,118 / 9,191 (99.21%)`** | 剩 **37** 真实文件！
+
 ### Phase 3327 (2026-12-28) — **🎉🎉 `resource-timing/` 真实文件 100% 通关 (`261/261` 子测)！`render-blocking-status-link` `1/1 PASS`！**
 - `index_doc_ext_impl.cp`：`deMarkParserInsertedLinks` 登记 `document.write` 非 `print` `<style>`；`wpt_native_runner.cp`：查表移除 `st_in_head` 限制 -> `1/1 PASS`！
 - **`wpt-tier1` `1,897 / 1,939 (97.83%)`** | 子测试 **`9,106 / 9,191 (99.08%)`** | 剩 **38** 真实文件！

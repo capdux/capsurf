@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3328 (2026-12-28) — **🎉🎉🏆 `service-workers/service-worker/fetch-request-resources.https.html` `67/67 PASS`！`wpt-tier1` 达 `1,898 / 1,939 (97.89%)` / 子测试 `99.21%`！**
+- `src/js/impl/html_classes_batch3_impl.cp`：`qjs_media_src_microtask` 按 `el.tagName` 判定 `audio`/`video`（而非错误用 `magic == 1`）；`qjs_media_src_set` 排入微任务时置 `__capsurf_media_src_queued = true`。
+- `src/js/impl/window_kbd_focus_impl.cp`：`wkfWrappedAppendChildFn` 跳过已由 `qjs_media_src_set` 排队的媒体元素避免抢跑裸 `fetch`；未排队路径补齐 `mode`/`credentials`/`_resourceType` 与 `defaultView` 接收者。
+- **🏆 `service-workers/service-worker/fetch-request-resources.https.html`**：`55/67 -> 67/67 PASS`（自 `31/32` 累计 **+36**，12/12 Audio/Video 全过，**全卷大满贯！**）。
+- 烟测全绿：`static-router-subresource` (`18/18`)、`worker-interception` (`16/16`)、`referrer-policy-header` (`3/3`)。
+- `test/stats.db`：**`wpt-tier1` `1,898 / 1,939 (97.89%)`** | 子测试 **`9,118 / 9,191` (+12, `99.21%`!!)** | **`service-workers` `183 / 196 (807 / 837 = 96.42%!!)`** | 剩 **41** 文件（含 4 过期路径 = **37** 真实文件）！
+
 ### Phase 3327 (2026-12-28) — **🎉🎉 `resource-timing/` 真实文件 100.0% 通关！`render-blocking-status-link.html` `0/1 -> 1/1 PASS`！**
 - `src/js/impl/index_doc_ext_impl.cp`：`deMarkParserInsertedLinks` 为 `document.write` 插入的非 `media=print` `<style>` 标记 `_isParserInserted = true` 并登记 `"__style__:<trimmed_css>"` 至 `doc._capsurf_parser_blocking_links`。
 - `src/eval/wpt_native_runner.cp`：`wptRecordParserResourceTimings` `<style>` 查表移除 `st_in_head` 限制。

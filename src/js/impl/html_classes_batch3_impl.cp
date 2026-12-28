@@ -2691,7 +2691,20 @@ fn b3DispatchMediaCspViolation(ctx: *JSContext, g: JSValue, el: JSValue, blocked
         return jsUndefined();
     }
 
-    const res_type: []const u8 = if (magic == 1) "audio" else "video";
+    let is_audio_tag = false;
+    {
+        const tn_v = unsafe { JS_GetPropertyStr(ctx, el, "tagName") };
+        if (tn_v.tag == JS_TAG_STRING) {
+            let tnlen: usize = 0;
+            const tnptr = JS_ToCStringLen2(ctx, &tnlen, tn_v, 0);
+            if (tnptr != null) {
+                is_audio_tag = std.ascii.eqlIgnoreCase(unsafe { tnptr.?[0..tnlen] }, "audio");
+                JS_FreeCString(ctx, tnptr);
+            }
+        }
+        if (jsIsException(tn_v)) b3ClearExc(ctx) else JS_FreeValue(ctx, tn_v);
+    }
+    const res_type: []const u8 = if (is_audio_tag) "audio" else "video";
     let co_is_null = true;
     let co_use_creds = false;
     {
@@ -2807,6 +2820,7 @@ fn b3DispatchMediaCspViolation(ctx: *JSContext, g: JSValue, el: JSValue, blocked
             const then_fn = unsafe { JS_GetPropertyStr(ctx, p, "then") };
             defer JS_FreeValue(ctx, then_fn);
             if (JS_IsFunction(ctx, then_fn)) {
+                unsafe { * = JS_SetPropertyStr(ctx, this_val, "__capsurf_media_src_queued", jsBool(true)); }
                 const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_media_src_microtask, "", 0, seq, 3, @ptrCast(&data[0])) };
                 const r = jsCall1(ctx, then_fn, p, cb);
                 JS_FreeValue(ctx, cb);
