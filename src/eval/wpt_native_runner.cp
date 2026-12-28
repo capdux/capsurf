@@ -1197,21 +1197,52 @@ const WPT_SHIM_P1: []const u8 =
     "    report.tests.push(entry);\n" ++
     "    var cleanups = [];\n" ++
     "    function runCleanups() {\n" ++
+    "      var pending = null;\n" ++
     "      while (cleanups.length > 0) {\n" ++
     "        var cf = cleanups.shift();\n" ++
-    "        try { cf(); } catch (_ce) {}\n" ++
+    "        try {\n" ++
+    "          var cres = cf();\n" ++
+    "          if (cres && typeof cres.then === 'function') {\n" ++
+    "            if (!pending) pending = [];\n" ++
+    "            pending.push(cres);\n" ++
+    "          }\n" ++
+    "        } catch (_ce) {}\n" ++
     "      }\n" ++
+    "      if (pending && pending.length > 0) {\n" ++
+    "        return Promise.all(pending);\n" ++
+    "      }\n" ++
+    "      return undefined;\n" ++
     "    }\n" ++
     "    var _settled = false;\n" ++
     "    var pToken = { _done: false };\n" ++
+    "    function _finishAfterCleanups() {\n" ++
+    "      var cp = runCleanups();\n" ++
+    "      if (cp && typeof cp.then === 'function') {\n" ++
+    "        var _finished = false;\n" ++
+    "        function _finish() {\n" ++
+    "          if (_finished) return;\n" ++
+    "          _finished = true;\n" ++
+    "          pToken._done = true;\n" ++
+    "          _notifyResult(entry);\n" ++
+    "        }\n" ++
+    "        return cp.then(_finish, _finish);\n" ++
+    "      }\n" ++
+    "      pToken._done = true;\n" ++
+    "      _notifyResult(entry);\n" ++
+    "    }\n" ++
     "    function _settleFail(e) {\n" ++
     "      if (_settled) return;\n" ++
     "      _settled = true;\n" ++
-    "      pToken._done = true;\n" ++
     "      entry.status = (e instanceof OptionalFeatureUnsupportedError) ? 'PRECONDITION_FAILED' : 'FAIL';\n" ++
     "      entry.message = (e && e.message) ? String(e.message) : String(e);\n" ++
-    "      runCleanups();\n" ++
-    "      _notifyResult(entry);\n" ++
+    "      return _finishAfterCleanups();\n" ++
+    "    }\n" ++
+    "    function _settlePass() {\n" ++
+    "      if (_settled) return;\n" ++
+    "      _settled = true;\n" ++
+    "      entry.status = 'PASS';\n" ++
+    "      entry.message = '';\n" ++
+    "      return _finishAfterCleanups();\n" ++
     "    }\n" ++
     "    var t = {\n" ++
     "      name: name || '',\n" ++
@@ -1299,17 +1330,11 @@ const WPT_SHIM_P1: []const u8 =
     "      } catch (_fe) {\n" ++
     "        _firstRes = Promise.reject(_fe);\n" ++
     "      }\n" ++
-    "      _setupPromise = _firstRes.then(\n" ++
-    "        function() { if (_settled) return; _settled = true; pToken._done = true; entry.status = 'PASS'; entry.message = ''; runCleanups(); _notifyResult(entry); },\n" ++
-    "        _settleFail\n" ++
-    "      );\n" ++
+    "      _setupPromise = _firstRes.then(_settlePass, _settleFail);\n" ++
     "    } else {\n" ++
     "      _setupPromise = _setupPromise.then(function() {\n" ++
     "        return fn.call(t, t);\n" ++
-    "      }).then(\n" ++
-    "        function() { if (_settled) return; _settled = true; pToken._done = true; entry.status = 'PASS'; entry.message = ''; runCleanups(); _notifyResult(entry); },\n" ++
-    "        _settleFail\n" ++
-    "      );\n" ++
+    "      }).then(_settlePass, _settleFail);\n" ++
     "    }\n" ++
     "  }\n" ++
     "  function on_event(object, event, callback) {\n" ++
@@ -3394,8 +3419,10 @@ const WPT_SHIM_P6: []const u8 =
     "      }\n" ++
     "      if (typeof root.Function === 'function' && !win.__capsurfWptFunctionBound) {\n" ++
     "        win.__capsurfWptFunctionBound = true;\n" ++
+    "        var origWinFn = win.Function;\n" ++
+    "        var hasCustomWinFn = origWinFn && typeof origWinFn === 'function' && origWinFn !== root.Function;\n" ++
     "        win.Function = function() {\n" ++
-    "          var fn = root.Function.apply(root, arguments);\n" ++
+    "          var fn = hasCustomWinFn ? origWinFn.apply(win, arguments) : root.Function.apply(root, arguments);\n" ++
     "          if (fn && typeof fn === 'function') {\n" ++
     "            try { fn.__capsurfWptRealmWin = win; } catch (_e) {}\n" ++
     "            try { Object.defineProperty(fn, '__capsurf_realm', { value: win, configurable: true, writable: true }); } catch (_e2) {}\n" ++
@@ -3405,7 +3432,8 @@ const WPT_SHIM_P6: []const u8 =
     "          }\n" ++
     "          return fn;\n" ++
     "        };\n" ++
-    "        if (root.Function.prototype) win.Function.prototype = root.Function.prototype;\n" ++
+    "        if (hasCustomWinFn && origWinFn.prototype) win.Function.prototype = origWinFn.prototype;\n" ++
+    "        else if (root.Function.prototype) win.Function.prototype = root.Function.prototype;\n" ++
     "      }\n" ++
     "      if (win.onerror === undefined) win.onerror = null;\n" ++
     "      return win;\n" ++

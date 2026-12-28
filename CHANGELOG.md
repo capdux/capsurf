@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3127 (2026-12-28) — 🏆 **SW 双满分收官！`detached-context` `4/4` + `getregistrations` `6/6`！`service-workers` 破 `63.7%` (`123/193`)！**
+- `src/eval/wpt_native_runner.cp`：保留 iframe 已有 `FrameFunction`（修复 `with (__csRealmWin)` 作用域绑定被覆盖，收官 `detached-context`）；`runCleanups()` 收集并等待 thenable cleanup Promise 完成再推进下一个 `promise_test`（收官 `getregistrations`）。
+- **`service-workers/service-worker/detached-context.https.html`**：`3/4 -> 4/4 PASS`（339ms）！
+- **`service-workers/service-worker/getregistrations.https.html`**：`5/6 -> 6/6 PASS`（316ms，累计 `0/6 -> 6/6`）！
+- 5/5 核心 SW 回归全绿（`getregistration` **6/6**、`Service-Worker-Allowed-header` **8/8**、`registration-scope` **10/10**、`postmessage` **5/5**、`update-not-allowed` **3/3**）。
+- `test/stats.db`：`wpt-tier1` **`1,776 / 1,936 (91.74%)`** | 子测试 **`8,514 / 9,109` (+2, 93.47%)** | `service-workers` **123/193 (63.73%, 497/724 = 68.65%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3126 (2026-12-28) — **SW `fetch-request-resources` `7 -> 9/10` + `registration-attribute` 突破顶层求值！**
 - `src/js/impl/cssom_rules_impl.cp`：`<link rel="stylesheet">` 直调 `__capsurf_sw_host_fetch` 的 `mode_json` 补齐 `"destination":"style"`。
 - `src/cdp/session_hooks.cp`：`regObj.active` getter 在 `rw == null` 时返回 `null`（不再误兜底 `_activeSw` 导致 `registration-attribute-worker.js` 顶层断言抛错中止）。

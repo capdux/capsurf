@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3127 (2026-12-28) — **🏆 SW 双满分：`detached-context` `4/4` + `getregistrations` `6/6`（`service-workers` `123/193`）**
+- `wpt_native_runner.cp` 保留 iframe `FrameFunction` 作用域并让 `runCleanups()` 异步等待 thenable Promise，一次双杀 `detached-context.https.html` 与 `getregistrations.https.html`。
+- `wpt-tier1` 跃升至 **`1,776 / 1,936 (91.74%)`**，子测试 **`8,514 / 9,109 (93.47%)`**。
+
 ### Phase 3126 (2026-12-28) — **SW `fetch-request-resources` `9/10` + `regObj.active` 顶层求值修复**
 - `cssom_rules_impl.cp` 补 `"destination":"style"` 将 `fetch-request-resources.https.html` 推至 **`9/10`**；`session_hooks.cp` 修复 `regObj.active` 在 `rw == null` 时误返 `_activeSw`，解锁 `registration-attribute-worker.js` 顶层求值。
 - `wpt-tier1` 子测试 **`8,512 / 9,109 (93.45%)`**，`service-workers` 子测试 **`495 / 724 (68.37%)`**。
