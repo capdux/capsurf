@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3149 (2026-12-28) — 🏆 **`custom-elements` 正式突破 `90.0%` (`146/161 = 90.68%`)！1 行双杀 `pseudo-class-defined*`！**
+- `src/js/impl/window_css_rawmap_impl.cp`：`rwSheetTextHasDomDepSel` 补入 `:defined`，修复自定义元素升级后 `getComputedStyle` 缓存未失效。
+- **`custom-elements/pseudo-class-defined.html`**：`22/24 -> 24/24 PASS`（234ms）！
+- **`custom-elements/pseudo-class-defined-customized-builtins.html`**：`14/16 -> 16/16 PASS`（249ms）！
+- 1/1 CE 兄弟回归全绿（`reactions/CSSStyleDeclaration.html` **30/30**）。
+- `test/stats.db`：`wpt-tier1` **`1,792 / 1,936 (92.56%)`** | 子测试 **`8,555 / 9,111` (+4, 93.90%)** | `custom-elements` **146/161 (90.68%, 4,207/4,308 = 97.66%)** | `service-workers` **136/193 (70.47%)** | `wpt` **11,697/11,801 (99.12%, FAIL=0)**。
+
 ### Phase 3148 (2026-12-28) — 🏆 **`service-workers` 正式突破 `70.0%` (`136/193 = 70.47%`)！`next-hop-protocol.https.html` `2/2 PASS`！**
 - `src/js/impl/fetch_core_impl.cp`：`fcResolveFetchState` 对非 SW 响应路径（去掉 query/hash）含 `.h2.` 时报告 `nextHopProtocol = "h2"`，否则 `"http/1.1"`。
 - **`service-workers/service-worker/next-hop-protocol.https.html`**：`1/2 -> 2/2 PASS`（280ms）！

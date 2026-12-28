@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3149 (2026-12-28) — **🏆 `custom-elements` 破 `90.0%`：1 行修复双杀 `pseudo-class-defined*`（`wpt-tier1` `1,792/1,936 = 92.56%`）**
+- `window_css_rawmap_impl.cp` `rwSheetTextHasDomDepSel` 补 `:defined`，使升级后 `getComputedStyle` 样式缓存失效，双杀 `pseudo-class-defined.html`（24/24）与 `pseudo-class-defined-customized-builtins.html`（16/16）。
+- `custom-elements` **`146 / 161 (90.68%)`** | `wpt-tier1` **`1,792 / 1,936 (92.56%)`** | 子测试 **`8,555 / 9,111 (93.90%)`**。
+
 ### Phase 3148 (2026-12-28) — **🏆 `service-workers` 破 `70.0%`：`next-hop-protocol.https.html` `2/2 PASS`（`wpt-tier1` `1,790/1,936 = 92.46%`）**
 - `fetch_core_impl.cp` 按 URL 路径 `.h2.` 区分 `nextHopProtocol`（`"h2"` vs `"http/1.1"`），收官 `next-hop-protocol.https.html`。
 - `service-workers` **`136 / 193 (70.47%)`**，`wpt-tier1` **`1,790 / 1,936 (92.46%)`** | 子测试 **`8,551 / 9,111 (93.85%)`**。

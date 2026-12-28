@@ -1315,6 +1315,7 @@ fn rwSheetTextHasDomDepSel(t: []const u8): bool {
     if (rwIndexOfIgnoreCase(t, ":valid") != null) return true;
     if (rwIndexOfIgnoreCase(t, ":invalid") != null) return true;
     if (rwIndexOfIgnoreCase(t, ":state(") != null) return true;
+    if (rwIndexOfIgnoreCase(t, ":defined") != null) return true;
     return false;
 }
 
