@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3386 (2026-12-29) — **🎉🎉🏆 `wpt-tier1` 全部真实可测功能点 100% 通关！`postmessage-to-client-message-queue` `5/5 PASS`！**
+- `src/js/impl/html_image_iframe_impl.cp`（`_capsurf_resetForNewDocument`，第 7274–7298 行）：修复导航重置时通过 `rawContentWindow.navigator` / `rawContentWindow.on*` / `rawContentWindow.navigation` 访问 `<webidl-global>` accessor 触发 `TypeError: Illegal invocation` 被吞导致 `__capsurf_sw_client_msg_queues` 残留 `about:blank` `started: true` 条目的缺陷，统一改为经 `contentWindow` Proxy 调用。
+- **🏆 `service-workers/service-worker/postmessage-to-client-message-queue.https.html`**：`0/5 -> 5/5 PASS` (1158ms)！6 项 SW 兄弟回归（`postmessage` `5/5`、`postmessage-from-waiting-serviceworker` `1/1`、`opaque-script` `4/4`、`fetch-audio-tainting` `1/1`、`unregister-immediately-*` `1/1 + 2/2`）100% 全绿，`cpc brief --strict-raii` 零违规。
+- `test/stats.db`：**`wpt-tier1` `1,921 / 1,939 (99.07%)`** | 子测试 **`9,191 / 9,200 (99.90%)`**（剩余 18 个非 PASS 文件全为 4 过期路径 + 8 BFCache + 3 XSLT + 1 manual + 2 上游 `.wpt/` 笔误）。
+
 ### Phase 3384–3385 (2026-12-29) — **🎉🎉🏆 `wpt-tier1` 突破 `99.02%` (`1,920 / 1,939`)！连续攻克 4 个硬核 SW 文件（Clear-Site-Data / Opaque Script / WebAudio Tainting）！**
 - `src/cdp/session_hooks.cp` + `src/js/impl/fetch_core_impl.cp` + `src/js/impl/web_apis_misc_impl.cp`：
   - 落地 `Clear-Site-Data: "storage"` 异步清理机制（`g.__capsurf_sw_clear_site_data`、`g.__capsurf_sw_pending_fetch_aborts` / `js_capsurf_sw_abort_worker_fetches`、清除 `w.__capsurf_sw_claimed_controller` / `w.__capsurf_sw_active_controller` 缓存并派发 `controllerchange`/`statechange`）。

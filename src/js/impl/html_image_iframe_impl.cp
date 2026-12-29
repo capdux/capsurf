@@ -7273,7 +7273,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      rawContentWindow.__capsurf_sw_dcl_passed = false;
             \\      try {
             \\        var _qMap = globalThis.__capsurf_sw_client_msg_queues;
-            \\        var _swNav = rawContentWindow.navigator;
+            \\        var _swNav = contentWindow.navigator;
             \\        if (_qMap && _swNav && Object.prototype.hasOwnProperty.call(_swNav, "serviceWorker")) {
             \\          var _swResetObj = _swNav.serviceWorker;
             \\          var _topSw = (globalThis.navigator && globalThis.navigator.serviceWorker) || null;
@@ -7283,17 +7283,17 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        }
             \\      } catch (_eSwR) {}
             \\      rawContentWindow._ttCspConfigured = false;
-            \\      rawContentWindow.onmessage = null;
-            \\      rawContentWindow.onload = null;
-            \\      rawContentWindow.onerror = null;
-            \\      rawContentWindow.onmessageerror = null;
-            \\      rawContentWindow.onbeforeunload = null;
-            \\      rawContentWindow.onunload = null;
-            \\      rawContentWindow.onhashchange = null;
-            \\      rawContentWindow.onscroll = null;
-            \\      rawContentWindow.onscrollend = null;
+            \\      try { contentWindow.onmessage = null; } catch (_eOh1) {}
+            \\      try { contentWindow.onload = null; } catch (_eOh2) {}
+            \\      try { contentWindow.onerror = null; } catch (_eOh3) {}
+            \\      try { contentWindow.onmessageerror = null; } catch (_eOh4) {}
+            \\      try { contentWindow.onbeforeunload = null; } catch (_eOh5) {}
+            \\      try { contentWindow.onunload = null; } catch (_eOh6) {}
+            \\      try { contentWindow.onhashchange = null; } catch (_eOh7) {}
+            \\      try { contentWindow.onscroll = null; } catch (_eOh8) {}
+            \\      try { contentWindow.onscrollend = null; } catch (_eOh9) {}
             \\      try {
-            \\        var navResetObj = rawContentWindow.navigation;
+            \\        var navResetObj = contentWindow.navigation;
             \\        if (navResetObj && typeof navResetObj === "object") {
             \\          navResetObj.__nav_ongoing_ev = null;
             \\          navResetObj.__nav_ongoing_state = null;

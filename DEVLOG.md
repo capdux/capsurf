@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3386 (2026-12-29) — **🎉🎉🏆 `wpt-tier1` 全部真实可测功能点 100% 通关！`postmessage-to-client-message-queue` `5/5 PASS`**
+- `html_image_iframe_impl.cp`（`_capsurf_resetForNewDocument`）：`rawContentWindow.navigator` / `on*` / `navigation` 改经 `contentWindow` Proxy 调用，根治 WebIDL receiver 校验抛 `Illegal invocation` 导致 `__capsurf_sw_client_msg_queues.delete` 被跳过的问题 -> `postmessage-to-client-message-queue.https.html` **`5/5 PASS`**（6 项 SW 回归全绿）。
+- **`wpt-tier1` `1,921 / 1,939 (99.07%)`** | 子测 **`9,191 / 9,200 (99.90%)`**（剩余 18 项全为过期路径/BFCache/XSLT/manual/上游笔误）。
+
 ### Phase 3384–3385 (2026-12-29) — **🎉🎉🏆 `wpt-tier1` 突破 `99.02%` (`1,920 / 1,939`)！连续攻克 4 个 SW 文件（Clear-Site-Data / Opaque Script / WebAudio Tainting）**
 - `session_hooks.cp` + `fetch_core_impl.cp` + `web_apis_misc_impl.cp`：`Clear-Site-Data` 异步注销/中断挂起 fetch/清 `__capsurf_sw_active_controller`；SW 解析临时 `JS_SetInterruptHandler` (150ms `SW_PARSE_STALLED`) + `ensureSwClientHost(ctx)`；`qjs_fetch_sw_on_resolve`/`reject` 修正传 `st.sw_host_ctx ?? ctx` 根治 SW fetch 回调错落 worker realm 导致的 `Illegal invocation`。
 - `wpt_native_runner.cp` + `html_image_iframe_impl.cp` + `geo_audio_impl.cp` + `html_classes_batch3_impl.cp`：动态/iframe opaque `<script>` 错误静音；完整 Web Audio `AudioContext`/`AudioNode`/`AudioBuffer`/`ScriptProcessorNode` + `<audio autoplay>` 自动 `play()`。
