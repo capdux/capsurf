@@ -1015,15 +1015,6 @@ fn nodeHasAttr(ctx: *JSContext, node: JSValue, attr_name: []const u8): bool {
     const alloc = std.heap.c_allocator;
     const rt_str = jsValToAllocSlice(ctx, rtype, alloc);
     JS_FreeValue(ctx, rtype);
-    const fd0_dbg = unsafe { func_data[0] };
-    if (fd0_dbg.tag == JS_TAG_STRING) {
-        if (s_dbg := jsValToAllocSlice(ctx, fd0_dbg, alloc)) {
-            if (std.mem.indexOf(u8, s_dbg, "opaque-script") != null) {
-                std.debug.print("[OP_CB] url={s} rt={s}\n", .{ s_dbg, rt_str ?? "null" });
-            }
-            unsafe { alloc.free(s_dbg); }
-        }
-    }
     let is_opaque = if (rs := rt_str) std.mem.eql(u8, rs, "opaque") else false;
     if (rs := rt_str) unsafe { alloc.free(rs); }
     if (!is_opaque) {
@@ -1053,9 +1044,6 @@ fn nodeHasAttr(ctx: *JSContext, node: JSValue, attr_name: []const u8): bool {
                             const d_orig = d_sl[0 .. d_sch.? + 3 + d_end];
                             if (!std.ascii.eqlIgnoreCase(s_orig, d_orig)) {
                                 is_opaque = true;
-                            }
-                            if (std.mem.indexOf(u8, s_sl, "opaque-script") != null) {
-                                std.debug.print("[OP_DBG] s_orig={s} d_orig={s} is_op={}\n", .{ s_orig, d_orig, is_opaque });
                             }
                         }
                     }

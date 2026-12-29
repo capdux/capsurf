@@ -1900,6 +1900,22 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                         fcSetCookieFromResponse(ctx, final_url, sc_val);
                     }
                 }
+                if (csd_val := fcFindHeader(resp_hdrs.items, "clear-site-data")) {
+                    const has_storage = (std.mem.indexOf(u8, csd_val, "\"storage\"") != null) || (std.mem.indexOf(u8, csd_val, "\"*\"") != null);
+                    if (has_storage) {
+                        const g_csd = JS_GetGlobalObject(ctx);
+                        const csd_fn = unsafe { JS_GetPropertyStr(ctx, g_csd, "__capsurf_sw_clear_site_data") };
+                        if (JS_IsFunction(ctx, csd_fn)) {
+                            const url_js = jsNewString(ctx, final_url);
+                            let cargs: [1]JSValue = [url_js];
+                            const cr = unsafe { JS_Call(ctx, csd_fn, g_csd, 1, @ptrCast(&cargs[0])) };
+                            JS_FreeValue(ctx, url_js);
+                            if (jsIsException(cr)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, cr);
+                        }
+                        JS_FreeValue(ctx, csd_fn);
+                        JS_FreeValue(ctx, g_csd);
+                    }
+                }
 
                 // Redirect handling
                 if (isRedirectStatus(status_u16)) {
@@ -2504,6 +2520,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
     if (ptr == null) return jsUndefined();
     let st = unsafe { @as(*FetchAsyncState, @ptrCast(ptr.?)) };
     if (st.settled) return jsUndefined();
+    const sw_host_c = st.sw_host_ctx ?? ctx;
     const alloc = std.heap.c_allocator;
 
     if (argc >= 1) {
@@ -2518,7 +2535,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                     const err_s = fcJsStrDup(ctx, err_v, alloc);
                     JS_FreeValue(ctx, err_v);
                     defer fcFreeSlice(alloc, err_s);
-                    fcRejectFetchStateTypeError(ctx, st, if (err_s.len > 0) err_s else "Failed to fetch");
+                    fcRejectFetchStateTypeError(sw_host_c, st, if (err_s.len > 0) err_s else "Failed to fetch");
                     return jsUndefined();
                 }
                 JS_FreeValue(ctx, err_v);
@@ -2530,7 +2547,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                     const raw_resp = unsafe { JS_GetPropertyStr(ctx, res, "response") };
                     if (raw_resp.tag == JS_TAG_OBJECT) {
                         st.is_sw_response = true;
-                        fcResolveFetchState(ctx, st, raw_resp);
+                        fcResolveFetchState(sw_host_c, st, raw_resp);
                         return jsUndefined();
                     }
                     JS_FreeValue(ctx, raw_resp);
@@ -2580,19 +2597,19 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                         if (std.mem.eql(u8, sw_type_owned, "opaqueredirect") && !std.mem.eql(u8, st.redirect_mode, "manual")) {
                             JS_FreeValue(ctx, body_v);
                             JS_FreeValue(ctx, init_obj);
-                            fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: opaqueredirect response requires redirect mode 'manual'");
+                            fcRejectFetchStateTypeError(sw_host_c, st, "Failed to fetch: opaqueredirect response requires redirect mode 'manual'");
                             return jsUndefined();
                         }
                         if (raw_resp_redir && !std.mem.eql(u8, st.redirect_mode, "follow")) {
                             JS_FreeValue(ctx, body_v);
                             JS_FreeValue(ctx, init_obj);
-                            fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: redirected response requires redirect mode 'follow'");
+                            fcRejectFetchStateTypeError(sw_host_c, st, "Failed to fetch: redirected response requires redirect mode 'follow'");
                             return jsUndefined();
                         }
                         if (isRedirectStatus(status_u16) && std.mem.eql(u8, st.redirect_mode, "error")) {
                             JS_FreeValue(ctx, body_v);
                             JS_FreeValue(ctx, init_obj);
-                            fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: redirect mode is error");
+                            fcRejectFetchStateTypeError(sw_host_c, st, "Failed to fetch: redirect mode is error");
                             return jsUndefined();
                         }
                         if (isRedirectStatus(status_u16) && std.mem.eql(u8, st.redirect_mode, "follow")) {
@@ -2607,14 +2624,14 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                                         if (st.redirect_count >= MAX_REDIRECT_COUNT) {
                                             JS_FreeValue(ctx, body_v);
                                             JS_FreeValue(ctx, init_obj);
-                                            fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: too many redirects");
+                                            fcRejectFetchStateTypeError(sw_host_c, st, "Failed to fetch: too many redirects");
                                             return jsUndefined();
                                         }
                                         const next_url_opt = fcResolveUrl(ctx, loc_hdr, rurl_owned, alloc);
                                         if (next_url_opt == null) {
                                             JS_FreeValue(ctx, body_v);
                                             JS_FreeValue(ctx, init_obj);
-                                            fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: invalid redirect Location");
+                                            fcRejectFetchStateTypeError(sw_host_c, st, "Failed to fetch: invalid redirect Location");
                                             return jsUndefined();
                                         }
                                         const next_url = next_url_opt.?;
@@ -2622,7 +2639,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                                             fcFreeSlice(alloc, next_url);
                                             JS_FreeValue(ctx, body_v);
                                             JS_FreeValue(ctx, init_obj);
-                                            fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: invalid redirect scheme");
+                                            fcRejectFetchStateTypeError(sw_host_c, st, "Failed to fetch: invalid redirect scheme");
                                             return jsUndefined();
                                         }
                                         st.redirect_count += 1;
@@ -2661,7 +2678,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                                         JS_FreeValue(ctx, init_obj);
                                         const sw_dispatch_ctx = st.sw_host_ctx ?? ctx;
                                         if (!fcTryDispatchSwFetch(sw_dispatch_ctx, state_val, st, st.sw_wid, st.sw_ctrl_win)) {
-                                            fcDriveFetchStep(ctx, state_val, st, alloc);
+                                            fcDriveFetchStep(sw_host_c, state_val, st, alloc);
                                         }
                                         return jsUndefined();
                                     }
@@ -2856,7 +2873,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                         JS_FreeValue(ctx, init_obj);
                         if (jsIsException(built)) {
                             const exc = JS_GetException(ctx);
-                            fcRejectFetchState(ctx, st, exc);
+                            fcRejectFetchState(sw_host_c, st, exc);
                             return jsUndefined();
                         }
                         if (!sw_has_content_type && !is_sw_null_body) {
@@ -2934,7 +2951,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                             st.sw_cross_origin = true;
                         }
                         st.is_sw_response = true;
-                        fcResolveFetchState(ctx, st, built);
+                        fcResolveFetchState(sw_host_c, st, built);
                         return jsUndefined();
                     }
                 }
@@ -2942,7 +2959,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
         }
     }
 
-    fcDriveFetchStep(ctx, state_val, st, alloc);
+    fcDriveFetchStep(sw_host_c, state_val, st, alloc);
     return jsUndefined();
 }
 
@@ -2953,7 +2970,8 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
     if (ptr == null) return jsUndefined();
     let st = unsafe { @as(*FetchAsyncState, @ptrCast(ptr.?)) };
     if (st.settled) return jsUndefined();
-    fcDriveFetchStep(ctx, state_val, st, std.heap.c_allocator);
+    const host_ctx = st.sw_host_ctx ?? ctx;
+    fcDriveFetchStep(host_ctx, state_val, st, std.heap.c_allocator);
     return jsUndefined();
 }
 
@@ -2964,6 +2982,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
     if (ptr == null) return jsUndefined();
     let st = unsafe { @as(*FetchAsyncState, @ptrCast(ptr.?)) };
     if (st.settled) return jsUndefined();
+    const sw_host_c = st.sw_host_ctx ?? ctx;
     const alloc = std.heap.c_allocator;
     if (argc >= 1) {
         const u8_val = unsafe { argv[0] };

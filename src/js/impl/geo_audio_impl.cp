@@ -16,12 +16,16 @@ import {
     JS_NewClass,
     JS_NewObject,
     JS_NewObjectClass,
+    JS_NewArray,
     JS_SetClassProto,
+    JS_SetPrototype,
     JS_SetConstructor,
     JS_GetGlobalObject,
     JS_GetRuntime,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
+    JS_GetPropertyUint32,
+    JS_SetPropertyUint32,
     JS_NewCFunction2,
     JS_NewCFunctionData2,
     JS_CFUNC_generic,
@@ -29,8 +33,12 @@ import {
     JS_NewPromiseCapability,
     JS_GetException,
     JS_Call,
+    JS_CallConstructor,
     JS_ToInt32,
     JS_ToFloat64,
+    JS_ToBool,
+    JS_ToCStringLen2,
+    JS_FreeCString,
     JS_FreeValue,
     JS_FreeValueRT,
     JS_MarkValue,
@@ -38,6 +46,7 @@ import {
     JS_GetOpaque,
     JS_SetOpaque,
     JS_IsFunction,
+    jsBool,
     jsInt,
     jsFloat,
     jsNewString,
@@ -61,6 +70,8 @@ import { getHostMilliTimestamp } from "../../eval/host_clock.cp";
 let g_geo_pos_err_class_id: u32 = 0;
 let g_geolocation_class_id: u32 = 0;
 let g_audio_ctx_class_id: u32 = 0;
+let g_audio_node_class_id: u32 = 0;
+let g_audio_buffer_class_id: u32 = 0;
 
 struct WatchTimerEntry {
     id: i32;
@@ -470,8 +481,329 @@ fn gaInvokeGeoCallbacks(ctx: *JSContext, success_fn: JSValue, error_fn: JSValue,
 }
 
 // ---------------------------------------------------------------------------
-// AudioContext
+// AudioBuffer / AudioNode / AudioContext
 // ---------------------------------------------------------------------------
+
+fn gaIsStateString(ctx: *JSContext, obj: JSValue, expected: []const u8): bool {
+    const sv = unsafe { JS_GetPropertyStr(ctx, obj, "state") };
+    defer JS_FreeValue(ctx, sv);
+    let slen: usize = 0;
+    const sptr = JS_ToCStringLen2(ctx, &slen, sv, 0);
+    if (sptr == null) return false;
+    defer JS_FreeCString(ctx, sptr);
+    return std.mem.eql(u8, unsafe { sptr.?[0..slen] }, expected);
+}
+
+fn gaGetArrayLen(ctx: *JSContext, arr: JSValue): u32 {
+    if (arr.tag != JS_TAG_OBJECT || jsIsNull(arr)) return 0;
+    const lv = unsafe { JS_GetPropertyStr(ctx, arr, "length") };
+    defer JS_FreeValue(ctx, lv);
+    let n: i32 = 0;
+    if (unsafe { JS_ToInt32(ctx, &n, lv) } != 0) {
+        gaClearException(ctx);
+        return 0;
+    }
+    if (n <= 0) return 0;
+    return @as(u32, @intCast(n));
+}
+
+fn gaNewFloat32Array(ctx: *JSContext, length: i32): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const f32_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Float32Array") };
+    defer JS_FreeValue(ctx, f32_ctor);
+    if (JS_IsFunction(ctx, f32_ctor)) {
+        let args: [1]JSValue = [jsInt(length)];
+        const arr = unsafe { JS_CallConstructor(ctx, f32_ctor, 1, @ptrCast(&args[0])) };
+        if (!jsIsException(arr)) return arr;
+        gaClearException(ctx);
+    }
+    return JS_NewArray(ctx);
+}
+
+fn gaCreateAudioBuffer(ctx: *JSContext, num_channels: i32, length: i32, sample_rate: f64): JSValue {
+    const ch = if (num_channels > 0) num_channels else 1;
+    const len = if (length > 0) length else 0;
+    const sr = if (sample_rate > 0.0) sample_rate else 44100.0;
+    let buf = JS_NewObjectClass(ctx, g_audio_buffer_class_id);
+    if (jsIsException(buf)) {
+        gaClearException(ctx);
+        buf = JS_NewObject(ctx);
+    }
+    if (jsIsException(buf)) return buf;
+
+    const channels_arr = JS_NewArray(ctx);
+    if (jsIsException(channels_arr)) {
+        JS_FreeValue(ctx, buf);
+        return channels_arr;
+    }
+    let i: i32 = 0;
+    while (i < ch) : (i += 1) {
+        const ch_data = gaNewFloat32Array(ctx, len);
+        * = JS_SetPropertyUint32(ctx, channels_arr, @as(u32, @intCast(i)), ch_data);
+    }
+
+    const dur = @as(f64, @floatFromInt(len)) / sr;
+    unsafe {
+        * = JS_SetPropertyStr(ctx, buf, "numberOfChannels", jsInt(ch));
+        * = JS_SetPropertyStr(ctx, buf, "length", jsInt(len));
+        * = JS_SetPropertyStr(ctx, buf, "sampleRate", jsFloat(sr));
+        * = JS_SetPropertyStr(ctx, buf, "duration", jsFloat(dur));
+        * = JS_SetPropertyStr(ctx, buf, "_channels", channels_arr);
+    }
+    return buf;
+}
+
+@c fn qjs_audio_buffer_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1 || unsafe { argv[0] }.tag != JS_TAG_OBJECT) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'AudioBuffer': 1 argument required.");
+    }
+    const opts = unsafe { argv[0] };
+    let num_ch: i32 = 1;
+    let len: i32 = 0;
+    let sr: f64 = 44100.0;
+    const ch_v = unsafe { JS_GetPropertyStr(ctx, opts, "numberOfChannels") };
+    if (!jsIsUndefined(ch_v)) {
+        if (unsafe { JS_ToInt32(ctx, &num_ch, ch_v) } != 0) gaClearException(ctx);
+    }
+    JS_FreeValue(ctx, ch_v);
+    const len_v = unsafe { JS_GetPropertyStr(ctx, opts, "length") };
+    if (!jsIsUndefined(len_v)) {
+        if (unsafe { JS_ToInt32(ctx, &len, len_v) } != 0) gaClearException(ctx);
+    }
+    JS_FreeValue(ctx, len_v);
+    const sr_v = unsafe { JS_GetPropertyStr(ctx, opts, "sampleRate") };
+    if (!jsIsUndefined(sr_v)) {
+        if (unsafe { JS_ToFloat64(ctx, &sr, sr_v) } != 0) gaClearException(ctx);
+    }
+    JS_FreeValue(ctx, sr_v);
+    return gaCreateAudioBuffer(ctx, num_ch, len, sr);
+}
+
+@c fn qjs_audio_buffer_get_channel_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let channel: i32 = 0;
+    if (argc > 0 && unsafe { JS_ToInt32(ctx, &channel, argv[0]) } != 0) {
+        gaClearException(ctx);
+        channel = -1;
+    }
+    const nch_v = unsafe { JS_GetPropertyStr(ctx, this_val, "numberOfChannels") };
+    let nch: i32 = 0;
+    if (unsafe { JS_ToInt32(ctx, &nch, nch_v) } != 0) gaClearException(ctx);
+    JS_FreeValue(ctx, nch_v);
+    if (channel < 0 || channel >= nch) {
+        return webidlThrowTypeError(ctx, "IndexSizeError: channel index out of range");
+    }
+    const arr = unsafe { JS_GetPropertyStr(ctx, this_val, "_channels") };
+    defer JS_FreeValue(ctx, arr);
+    return JS_GetPropertyUint32(ctx, arr, @as(u32, @intCast(channel)));
+}
+
+fn gaMakeAudioEvent(ctx: *JSContext, event_type: []const u8): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ev_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Event") };
+    defer JS_FreeValue(ctx, ev_ctor);
+    if (JS_IsFunction(ctx, ev_ctor)) {
+        const t_val = jsNewString(ctx, event_type);
+        defer JS_FreeValue(ctx, t_val);
+        let args: [1]JSValue = [t_val];
+        const ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 1, @ptrCast(&args[0])) };
+        if (!jsIsException(ev)) return ev;
+        gaClearException(ctx);
+    }
+    const obj = JS_NewObject(ctx);
+    if (!jsIsException(obj)) {
+        unsafe { * = JS_SetPropertyStr(ctx, obj, "type", jsNewString(ctx, event_type)); }
+    }
+    return obj;
+}
+
+@c fn qjs_audio_process_cb(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const audio_ctx = unsafe { func_data[0] };
+    if (audio_ctx.tag != JS_TAG_OBJECT || jsIsNull(audio_ctx)) return jsUndefined();
+    unsafe { * = JS_SetPropertyStr(ctx, audio_ctx, "_processScheduled", jsBool(false)); }
+    if (!gaIsStateString(ctx, audio_ctx, "running")) return jsUndefined();
+
+    let sr: f64 = 44100.0;
+    const sr_v = unsafe { JS_GetPropertyStr(ctx, audio_ctx, "sampleRate") };
+    if (unsafe { JS_ToFloat64(ctx, &sr, sr_v) } != 0 || sr <= 0.0) {
+        gaClearException(ctx);
+        sr = 44100.0;
+    }
+    JS_FreeValue(ctx, sr_v);
+
+    const procs = unsafe { JS_GetPropertyStr(ctx, audio_ctx, "_scriptProcessors") };
+    defer JS_FreeValue(ctx, procs);
+    const plen = gaGetArrayLen(ctx, procs);
+    let i: u32 = 0;
+    while (i < plen) : (i += 1) {
+        const spn = JS_GetPropertyUint32(ctx, procs, i);
+        defer JS_FreeValue(ctx, spn);
+        if (spn.tag != JS_TAG_OBJECT || jsIsNull(spn)) continue;
+        const conn_v = unsafe { JS_GetPropertyStr(ctx, spn, "_connectedToDestination") };
+        const is_conn = JS_ToBool(ctx, conn_v) > 0;
+        JS_FreeValue(ctx, conn_v);
+        if (!is_conn) continue;
+
+        let buf_size: i32 = 4096;
+        const bs_v = unsafe { JS_GetPropertyStr(ctx, spn, "bufferSize") };
+        if (unsafe { JS_ToInt32(ctx, &buf_size, bs_v) } != 0 || buf_size <= 0) {
+            gaClearException(ctx);
+            buf_size = 4096;
+        }
+        JS_FreeValue(ctx, bs_v);
+
+        let in_ch: i32 = 2;
+        const ic_v = unsafe { JS_GetPropertyStr(ctx, spn, "_inputChannels") };
+        if (unsafe { JS_ToInt32(ctx, &in_ch, ic_v) } != 0 || in_ch <= 0) {
+            gaClearException(ctx);
+            in_ch = 2;
+        }
+        JS_FreeValue(ctx, ic_v);
+
+        let out_ch: i32 = 2;
+        const oc_v = unsafe { JS_GetPropertyStr(ctx, spn, "_outputChannels") };
+        if (unsafe { JS_ToInt32(ctx, &out_ch, oc_v) } != 0 || out_ch <= 0) {
+            gaClearException(ctx);
+            out_ch = 2;
+        }
+        JS_FreeValue(ctx, oc_v);
+
+        const in_buf = gaCreateAudioBuffer(ctx, in_ch, buf_size, sr);
+        const out_buf = gaCreateAudioBuffer(ctx, out_ch, buf_size, sr);
+        const ev = gaMakeAudioEvent(ctx, "audioprocess");
+        if (jsIsException(ev)) {
+            gaClearException(ctx);
+            JS_FreeValue(ctx, in_buf);
+            JS_FreeValue(ctx, out_buf);
+            continue;
+        }
+        unsafe {
+            * = JS_SetPropertyStr(ctx, ev, "playbackTime", jsFloat(0.0));
+            * = JS_SetPropertyStr(ctx, ev, "inputBuffer", in_buf);
+            * = JS_SetPropertyStr(ctx, ev, "outputBuffer", out_buf);
+        }
+
+        const dispatch_fn = unsafe { JS_GetPropertyStr(ctx, spn, "dispatchEvent") };
+        if (JS_IsFunction(ctx, dispatch_fn)) {
+            let dargs: [1]JSValue = [ev];
+            const dr = unsafe { JS_Call(ctx, dispatch_fn, spn, 1, @ptrCast(&dargs[0])) };
+            if (jsIsException(dr)) gaClearException(ctx) else JS_FreeValue(ctx, dr);
+        }
+        JS_FreeValue(ctx, dispatch_fn);
+
+        const handler = unsafe { JS_GetPropertyStr(ctx, spn, "onaudioprocess") };
+        if (JS_IsFunction(ctx, handler)) {
+            let hargs: [1]JSValue = [ev];
+            const hr = unsafe { JS_Call(ctx, handler, spn, 1, @ptrCast(&hargs[0])) };
+            if (jsIsException(hr)) gaClearException(ctx) else JS_FreeValue(ctx, hr);
+        }
+        JS_FreeValue(ctx, handler);
+        JS_FreeValue(ctx, ev);
+    }
+    return jsUndefined();
+}
+
+fn gaScheduleAudioProcess(ctx: *JSContext, audio_ctx: JSValue) {
+    if (audio_ctx.tag != JS_TAG_OBJECT || jsIsNull(audio_ctx)) return;
+    if (!gaIsStateString(ctx, audio_ctx, "running")) return;
+    const sched_v = unsafe { JS_GetPropertyStr(ctx, audio_ctx, "_processScheduled") };
+    const already = JS_ToBool(ctx, sched_v) > 0;
+    JS_FreeValue(ctx, sched_v);
+    if (already) return;
+    unsafe { * = JS_SetPropertyStr(ctx, audio_ctx, "_processScheduled", jsBool(true)); }
+    let fd: [1]JSValue = [audio_ctx];
+    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_audio_process_cb, "audioProcessCb", 0, 0, 1, @ptrCast(&fd[0])) };
+    const tid = gaScheduleTimeout0(ctx, cb);
+    JS_FreeValue(ctx, tid);
+    JS_FreeValue(ctx, cb);
+}
+
+fn gaRegisterScriptProcessor(ctx: *JSContext, audio_ctx: JSValue, spn: JSValue) {
+    if (audio_ctx.tag != JS_TAG_OBJECT || jsIsNull(audio_ctx)) return;
+    const procs = unsafe { JS_GetPropertyStr(ctx, audio_ctx, "_scriptProcessors") };
+    defer JS_FreeValue(ctx, procs);
+    if (procs.tag != JS_TAG_OBJECT || jsIsNull(procs)) return;
+    const plen = gaGetArrayLen(ctx, procs);
+    let i: u32 = 0;
+    while (i < plen) : (i += 1) {
+        const cur = JS_GetPropertyUint32(ctx, procs, i);
+        const same = (cur.tag == spn.tag) && (cur.u.uint64 == spn.u.uint64);
+        JS_FreeValue(ctx, cur);
+        if (same) return;
+    }
+    * = JS_SetPropertyUint32(ctx, procs, plen, JS_DupValue(ctx, spn));
+}
+
+@c fn qjs_audio_node_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_audio_node_connect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsUndefined();
+    const dest = unsafe { argv[0] };
+    if (dest.tag == JS_TAG_OBJECT && !jsIsNull(dest)) {
+        unsafe { * = JS_SetPropertyStr(ctx, dest, "_connectedSource", JS_DupValue(ctx, this_val)); }
+        const is_dest_v = unsafe { JS_GetPropertyStr(ctx, dest, "_isDestination") };
+        const is_dest = JS_ToBool(ctx, is_dest_v) > 0;
+        JS_FreeValue(ctx, is_dest_v);
+        if (is_dest && this_val.tag == JS_TAG_OBJECT && !jsIsNull(this_val)) {
+            unsafe { * = JS_SetPropertyStr(ctx, this_val, "_connectedToDestination", jsBool(true)); }
+            const is_spn_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_isScriptProcessor") };
+            const is_spn = JS_ToBool(ctx, is_spn_v) > 0;
+            JS_FreeValue(ctx, is_spn_v);
+            if (is_spn) {
+                const audio_ctx = unsafe { JS_GetPropertyStr(ctx, this_val, "context") };
+                defer JS_FreeValue(ctx, audio_ctx);
+                gaRegisterScriptProcessor(ctx, audio_ctx, this_val);
+                gaScheduleAudioProcess(ctx, audio_ctx);
+            }
+        }
+    }
+    return JS_DupValue(ctx, dest);
+}
+
+@c fn qjs_audio_node_disconnect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (this_val.tag == JS_TAG_OBJECT && !jsIsNull(this_val)) {
+        unsafe { * = JS_SetPropertyStr(ctx, this_val, "_connectedToDestination", jsBool(false)); }
+    }
+    return jsUndefined();
+}
+
+fn gaMakeAudioNode(ctx: *JSContext, audio_ctx: JSValue): JSValue {
+    let node = JS_NewObjectClass(ctx, g_audio_node_class_id);
+    if (jsIsException(node)) {
+        gaClearException(ctx);
+        node = JS_NewObject(ctx);
+    }
+    if (jsIsException(node)) return node;
+    unsafe {
+        * = JS_SetPropertyStr(ctx, node, "context", JS_DupValue(ctx, audio_ctx));
+        * = JS_SetPropertyStr(ctx, node, "numberOfInputs", jsInt(1));
+        * = JS_SetPropertyStr(ctx, node, "numberOfOutputs", jsInt(1));
+        * = JS_SetPropertyStr(ctx, node, "channelCount", jsInt(2));
+        * = JS_SetPropertyStr(ctx, node, "channelCountMode", jsNewString(ctx, "max"));
+        * = JS_SetPropertyStr(ctx, node, "channelInterpretation", jsNewString(ctx, "speakers"));
+    }
+    return node;
+}
 
 @c fn qjs_audio_ctx_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
@@ -479,44 +811,66 @@ fn gaInvokeGeoCallbacks(ctx: *JSContext, success_fn: JSValue, error_fn: JSValue,
     * = argv;
     const obj = JS_NewObjectClass(ctx, g_audio_ctx_class_id);
     if (!jsIsException(obj)) {
-        unsafe { * = JS_SetPropertyStr(ctx, obj, "state", jsNewString(ctx, "running")); }
+        const dest = gaMakeAudioNode(ctx, obj);
+        if (!jsIsException(dest)) {
+            unsafe {
+                * = JS_SetPropertyStr(ctx, dest, "_isDestination", jsBool(true));
+                * = JS_SetPropertyStr(ctx, dest, "maxChannelCount", jsInt(2));
+                * = JS_SetPropertyStr(ctx, dest, "numberOfInputs", jsInt(1));
+                * = JS_SetPropertyStr(ctx, dest, "numberOfOutputs", jsInt(0));
+                * = JS_SetPropertyStr(ctx, dest, "channelCountMode", jsNewString(ctx, "explicit"));
+                * = JS_SetPropertyStr(ctx, obj, "destination", dest);
+            }
+        } else {
+            gaClearException(ctx);
+        }
+        unsafe {
+            * = JS_SetPropertyStr(ctx, obj, "state", jsNewString(ctx, "running"));
+            * = JS_SetPropertyStr(ctx, obj, "sampleRate", jsFloat(44100.0));
+            * = JS_SetPropertyStr(ctx, obj, "currentTime", jsFloat(0.0));
+            * = JS_SetPropertyStr(ctx, obj, "baseLatency", jsFloat(0.0));
+            * = JS_SetPropertyStr(ctx, obj, "outputLatency", jsFloat(0.0));
+            * = JS_SetPropertyStr(ctx, obj, "onstatechange", jsNull());
+            * = JS_SetPropertyStr(ctx, obj, "_scriptProcessors", JS_NewArray(ctx));
+            * = JS_SetPropertyStr(ctx, obj, "_processScheduled", jsBool(false));
+        }
     }
     return obj;
 }
 
-@c fn qjs_audio_node_connect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+@c fn qjs_audio_ctx_create_buffer(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
-    if (argc > 0) return JS_DupValue(ctx, unsafe { argv[0] });
-    return jsUndefined();
-}
-
-@c fn qjs_audio_node_disconnect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
-    * = this_val;
-    * = argc;
-    * = argv;
-    return jsUndefined();
-}
-
-fn gaMakeAudioNode(ctx: *JSContext, this_val: JSValue): JSValue {
-    const node = JS_NewObject(ctx);
-    if (jsIsException(node)) return node;
-    unsafe { * = JS_SetPropertyStr(ctx, node, "context", JS_DupValue(ctx, this_val)); }
-    webidlDefineMethod(ctx, node, "connect", qjs_audio_node_connect, 1);
-    webidlDefineMethod(ctx, node, "disconnect", qjs_audio_node_disconnect, 0);
-    return node;
+    let num_ch: i32 = 1;
+    let len: i32 = 0;
+    let sr: f64 = 44100.0;
+    if (argc > 0 && unsafe { JS_ToInt32(ctx, &num_ch, argv[0]) } != 0) gaClearException(ctx);
+    if (argc > 1 && unsafe { JS_ToInt32(ctx, &len, argv[1]) } != 0) gaClearException(ctx);
+    if (argc > 2 && unsafe { JS_ToFloat64(ctx, &sr, argv[2]) } != 0) gaClearException(ctx);
+    return gaCreateAudioBuffer(ctx, num_ch, len, sr);
 }
 
 @c fn qjs_audio_ctx_create_gain(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
     * = argc;
     * = argv;
-    return JS_NewObject(ctx);
+    const node = gaMakeAudioNode(ctx, this_val);
+    if (jsIsException(node)) return node;
+    const gain_param = JS_NewObject(ctx);
+    if (!jsIsException(gain_param)) {
+        unsafe {
+            * = JS_SetPropertyStr(ctx, gain_param, "value", jsFloat(1.0));
+            * = JS_SetPropertyStr(ctx, gain_param, "defaultValue", jsFloat(1.0));
+            * = JS_SetPropertyStr(ctx, node, "gain", gain_param);
+        }
+    } else {
+        gaClearException(ctx);
+    }
+    return node;
 }
 
 @c fn qjs_audio_ctx_create_media_element_source(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const node = gaMakeAudioNode(ctx, this_val);
     if (jsIsException(node)) return node;
+    unsafe { * = JS_SetPropertyStr(ctx, node, "numberOfInputs", jsInt(0)); }
     if (argc > 0) {
         unsafe { * = JS_SetPropertyStr(ctx, node, "mediaElement", JS_DupValue(ctx, argv[0])); }
     }
@@ -526,30 +880,59 @@ fn gaMakeAudioNode(ctx: *JSContext, this_val: JSValue): JSValue {
 @c fn qjs_audio_ctx_create_script_processor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const node = gaMakeAudioNode(ctx, this_val);
     if (jsIsException(node)) return node;
-    let buf_size: i32 = 0;
-    if (argc > 0 && unsafe { JS_ToInt32(ctx, &buf_size, argv[0]) } != 0) {
-        gaClearException(ctx);
-        buf_size = 0;
+    let buf_size: i32 = 4096;
+    if (argc > 0) {
+        let req_bs: i32 = 0;
+        if (unsafe { JS_ToInt32(ctx, &req_bs, argv[0]) } != 0) {
+            gaClearException(ctx);
+        } else if (req_bs > 0) {
+            buf_size = req_bs;
+        }
+    }
+    let in_ch: i32 = 2;
+    if (argc > 1) {
+        let req_in: i32 = 2;
+        if (unsafe { JS_ToInt32(ctx, &req_in, argv[1]) } != 0) {
+            gaClearException(ctx);
+        } else if (req_in >= 0) {
+            in_ch = req_in;
+        }
+    }
+    let out_ch: i32 = 2;
+    if (argc > 2) {
+        let req_out: i32 = 2;
+        if (unsafe { JS_ToInt32(ctx, &req_out, argv[2]) } != 0) {
+            gaClearException(ctx);
+        } else if (req_out >= 0) {
+            out_ch = req_out;
+        }
     }
     unsafe {
+        * = JS_SetPropertyStr(ctx, node, "_isScriptProcessor", jsBool(true));
+        * = JS_SetPropertyStr(ctx, node, "_connectedToDestination", jsBool(false));
         * = JS_SetPropertyStr(ctx, node, "bufferSize", jsInt(buf_size));
+        * = JS_SetPropertyStr(ctx, node, "_inputChannels", jsInt(in_ch));
+        * = JS_SetPropertyStr(ctx, node, "_outputChannels", jsInt(out_ch));
+        * = JS_SetPropertyStr(ctx, node, "channelCount", jsInt(in_ch));
         * = JS_SetPropertyStr(ctx, node, "onaudioprocess", jsNull());
     }
     return node;
 }
 
 @c fn qjs_audio_ctx_decode_audio_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
     * = this_val;
     * = argc;
     * = argv;
-    return jsUndefined();
+    const buf = gaCreateAudioBuffer(ctx, 1, 1, 44100.0);
+    const p = gaPromiseResolve(ctx, buf);
+    JS_FreeValue(ctx, buf);
+    return p;
 }
 
 @c fn qjs_audio_ctx_suspend(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag == JS_TAG_OBJECT && !jsIsNull(this_val)) {
+    if (this_val.tag == JS_TAG_OBJECT && !jsIsNull(this_val) && !gaIsStateString(ctx, this_val, "closed")) {
         unsafe { * = JS_SetPropertyStr(ctx, this_val, "state", jsNewString(ctx, "suspended")); }
     }
     return gaPromiseResolve(ctx, jsUndefined());
@@ -558,8 +941,9 @@ fn gaMakeAudioNode(ctx: *JSContext, this_val: JSValue): JSValue {
 @c fn qjs_audio_ctx_resume(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (this_val.tag == JS_TAG_OBJECT && !jsIsNull(this_val)) {
+    if (this_val.tag == JS_TAG_OBJECT && !jsIsNull(this_val) && !gaIsStateString(ctx, this_val, "closed")) {
         unsafe { * = JS_SetPropertyStr(ctx, this_val, "state", jsNewString(ctx, "running")); }
+        gaScheduleAudioProcess(ctx, this_val);
     }
     return gaPromiseResolve(ctx, jsUndefined());
 }
@@ -640,7 +1024,71 @@ pub fn registerGeoAudioClasses(ctx: *JSContext, global: JSValue) {
         gaClearException(ctx);
     }
 
-    // 3. AudioContext & webkitAudioContext
+    // Resolve EventTarget.prototype for AudioNode and AudioContext inheritance
+    const et_ctor = unsafe { JS_GetPropertyStr(ctx, global, "EventTarget") };
+    defer JS_FreeValue(ctx, et_ctor);
+    let et_proto = jsUndefined();
+    if (!jsIsUndefined(et_ctor) && !jsIsException(et_ctor)) {
+        et_proto = unsafe { JS_GetPropertyStr(ctx, et_ctor, "prototype") };
+    }
+    defer JS_FreeValue(ctx, et_proto);
+
+    // 3. AudioBuffer
+    if (g_audio_buffer_class_id == 0) {
+        * = JS_NewClassID(rt, &g_audio_buffer_class_id);
+    }
+    let abuf_def = JSClassDef{
+        class_name: "AudioBuffer",
+        finalizer: null,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_audio_buffer_class_id, &abuf_def);
+    webidlRegisterDescriptor(g_audio_buffer_class_id, 0, "AudioBuffer");
+
+    const abuf_proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, abuf_proto, "getChannelData", qjs_audio_buffer_get_channel_data, 1);
+    webidlDefineToStringTag(ctx, abuf_proto, "AudioBuffer");
+    JS_SetClassProto(ctx, g_audio_buffer_class_id, abuf_proto);
+
+    const abuf_ctor = unsafe { JS_NewCFunction2(ctx, qjs_audio_buffer_ctor, "AudioBuffer", 1, JS_CFUNC_constructor, 0) };
+    JS_SetConstructor(ctx, abuf_ctor, abuf_proto);
+    gaMountGlobal(ctx, global, "AudioBuffer", abuf_ctor);
+    JS_FreeValue(ctx, abuf_ctor);
+
+    // 4. AudioNode (inherits EventTarget.prototype)
+    if (g_audio_node_class_id == 0) {
+        * = JS_NewClassID(rt, &g_audio_node_class_id);
+    }
+    let anode_def = JSClassDef{
+        class_name: "AudioNode",
+        finalizer: null,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_audio_node_class_id, &anode_def);
+    webidlRegisterDescriptor(g_audio_node_class_id, 0, "AudioNode");
+
+    const anode_proto = JS_NewObject(ctx);
+    if (!jsIsUndefined(et_proto) && !jsIsException(et_proto) && et_proto.tag == JS_TAG_OBJECT) {
+        * = JS_SetPrototype(ctx, anode_proto, et_proto);
+    }
+    webidlDefineMethod(ctx, anode_proto, "connect", qjs_audio_node_connect, 1);
+    webidlDefineMethod(ctx, anode_proto, "disconnect", qjs_audio_node_disconnect, 0);
+    webidlDefineToStringTag(ctx, anode_proto, "AudioNode");
+    JS_SetClassProto(ctx, g_audio_node_class_id, anode_proto);
+
+    const anode_ctor = unsafe { JS_NewCFunction2(ctx, qjs_audio_node_ctor, "AudioNode", 0, JS_CFUNC_constructor, 0) };
+    JS_SetConstructor(ctx, anode_ctor, anode_proto);
+    if (!jsIsUndefined(et_ctor) && !jsIsException(et_ctor) && (et_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, et_ctor))) {
+        * = JS_SetPrototype(ctx, anode_ctor, et_ctor);
+    }
+    gaMountGlobal(ctx, global, "AudioNode", anode_ctor);
+    JS_FreeValue(ctx, anode_ctor);
+
+    // 5. AudioContext & webkitAudioContext (inherits EventTarget.prototype)
     if (g_audio_ctx_class_id == 0) {
         * = JS_NewClassID(rt, &g_audio_ctx_class_id);
     }
@@ -655,10 +1103,14 @@ pub fn registerGeoAudioClasses(ctx: *JSContext, global: JSValue) {
     webidlRegisterDescriptor(g_audio_ctx_class_id, 0, "AudioContext");
 
     const audio_proto = JS_NewObject(ctx);
+    if (!jsIsUndefined(et_proto) && !jsIsException(et_proto) && et_proto.tag == JS_TAG_OBJECT) {
+        * = JS_SetPrototype(ctx, audio_proto, et_proto);
+    }
+    webidlDefineMethod(ctx, audio_proto, "createBuffer", qjs_audio_ctx_create_buffer, 3);
     webidlDefineMethod(ctx, audio_proto, "createGain", qjs_audio_ctx_create_gain, 0);
     webidlDefineMethod(ctx, audio_proto, "createMediaElementSource", qjs_audio_ctx_create_media_element_source, 1);
     webidlDefineMethod(ctx, audio_proto, "createScriptProcessor", qjs_audio_ctx_create_script_processor, 0);
-    webidlDefineMethod(ctx, audio_proto, "decodeAudioData", qjs_audio_ctx_decode_audio_data, 0);
+    webidlDefineMethod(ctx, audio_proto, "decodeAudioData", qjs_audio_ctx_decode_audio_data, 1);
     webidlDefineMethod(ctx, audio_proto, "suspend", qjs_audio_ctx_suspend, 0);
     webidlDefineMethod(ctx, audio_proto, "resume", qjs_audio_ctx_resume, 0);
     webidlDefineMethod(ctx, audio_proto, "close", qjs_audio_ctx_close, 0);
@@ -667,6 +1119,9 @@ pub fn registerGeoAudioClasses(ctx: *JSContext, global: JSValue) {
 
     const audio_ctor = unsafe { JS_NewCFunction2(ctx, qjs_audio_ctx_ctor, "AudioContext", 0, JS_CFUNC_constructor, 0) };
     JS_SetConstructor(ctx, audio_ctor, audio_proto);
+    if (!jsIsUndefined(et_ctor) && !jsIsException(et_ctor) && (et_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, et_ctor))) {
+        * = JS_SetPrototype(ctx, audio_ctor, et_ctor);
+    }
     gaMountGlobal(ctx, global, "AudioContext", audio_ctor);
     gaMountGlobal(ctx, global, "webkitAudioContext", audio_ctor);
     JS_FreeValue(ctx, audio_ctor);

@@ -4056,7 +4056,8 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    "ReadableStream", "ReadableStreamDefaultReader", "WritableStream", "TransformStream",
             \\    "CountQueuingStrategy", "ByteLengthQueuingStrategy",
             \\    "IntersectionObserver", "screen", "devicePixelRatio", "Option", "Image",
-            \\    "XPathResult", "NodeFilter", "Window"
+            \\    "XPathResult", "NodeFilter", "Window",
+            \\    "AudioContext", "webkitAudioContext", "AudioNode", "AudioBuffer"
             \\  ];
             \\  var pageGlobal = typeof window !== "undefined" ? window : globalThis;
             \\  var getPg = function (k) {
@@ -5100,15 +5101,17 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\  }
             \\  if (win.reportError === undefined) {
             \\    win.reportError = function reportError(err) {
-            \\      var msg = (err && err.message) ? String(err.message) : String(err);
+            \\      var _isOpErr = Boolean(err && typeof err.stack === "string" && err.stack.indexOf("__capsurf_opaque_script__:") !== -1);
+            \\      var msg = _isOpErr ? "Script error." : ((err && err.message) ? String(err.message) : String(err));
+            \\      var evErr = _isOpErr ? null : err;
             \\      if (typeof win.onerror === "function") {
-            \\        try { win.onerror(msg, "", 0, 0, err); } catch (_) {}
+            \\        try { win.onerror(msg, "", 0, 0, evErr); } catch (_) {}
             \\        return;
             \\      }
             \\      var ErrEvCtor = getPg("ErrorEvent");
             \\      var _repWin = (win && win.window && typeof win.window.dispatchEvent === "function") ? win.window : win;
             \\      if (typeof ErrEvCtor === "function" && typeof _repWin.dispatchEvent === "function") {
-            \\        try { _repWin.dispatchEvent(new ErrEvCtor("error", { message: msg, error: err, cancelable: true })); } catch (_) {}
+            \\        try { _repWin.dispatchEvent(new ErrEvCtor("error", { message: msg, error: evErr, cancelable: true })); } catch (_) {}
             \\      }
             \\    };
             \\  }
@@ -6237,9 +6240,10 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\      if (integ.length > 0) fOpts.integrity = integ;
             \\      return nativeFetch.call(fetchThis, resolvedSrc, fOpts).then(function (res) {
             \\        if (!res || (res.type !== "opaque" && !res.ok)) return "";
-            \\        if (res.type === "opaque") {
+            \\        var _isCrossNoCors = (coRaw === null) && docOrigin && resolvedSrc && resolvedSrc.indexOf("http") === 0 && resolvedSrc.indexOf(docOrigin + "/") !== 0 && resolvedSrc !== docOrigin;
+            \\        if (res.type === "opaque" || _isCrossNoCors) {
             \\          if (sc) sc._capsurf_opaque_script = true;
-            \\          if (typeof res._capsurf_opaque_body === "string" && res._capsurf_opaque_body.length > 0) {
+            \\          if (res.type === "opaque" && typeof res._capsurf_opaque_body === "string" && res._capsurf_opaque_body.length > 0) {
             \\            return res._capsurf_opaque_body;
             \\          }
             \\        }
@@ -7273,7 +7277,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        if (_qMap && _swNav && Object.prototype.hasOwnProperty.call(_swNav, "serviceWorker")) {
             \\          var _swResetObj = _swNav.serviceWorker;
             \\          var _topSw = (globalThis.navigator && globalThis.navigator.serviceWorker) || null;
-            \\          if (_swResetObj && _swResetObj !== _topSw && _swResetObj._ownerWin === rawContentWindow) {
+            \\          if (_swResetObj && _swResetObj !== _topSw && (_swResetObj._ownerWin === rawContentWindow || _swResetObj._ownerWin === contentWindow)) {
             \\            _qMap.delete(_swResetObj);
             \\          }
             \\        }

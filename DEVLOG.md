@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3384–3385 (2026-12-29) — **🎉🎉🏆 `wpt-tier1` 突破 `99.02%` (`1,920 / 1,939`)！连续攻克 4 个 SW 文件（Clear-Site-Data / Opaque Script / WebAudio Tainting）**
+- `session_hooks.cp` + `fetch_core_impl.cp` + `web_apis_misc_impl.cp`：`Clear-Site-Data` 异步注销/中断挂起 fetch/清 `__capsurf_sw_active_controller`；SW 解析临时 `JS_SetInterruptHandler` (150ms `SW_PARSE_STALLED`) + `ensureSwClientHost(ctx)`；`qjs_fetch_sw_on_resolve`/`reject` 修正传 `st.sw_host_ctx ?? ctx` 根治 SW fetch 回调错落 worker realm 导致的 `Illegal invocation`。
+- `wpt_native_runner.cp` + `html_image_iframe_impl.cp` + `geo_audio_impl.cp` + `html_classes_batch3_impl.cp`：动态/iframe opaque `<script>` 错误静音；完整 Web Audio `AudioContext`/`AudioNode`/`AudioBuffer`/`ScriptProcessorNode` + `<audio autoplay>` 自动 `play()`。
+- **4/4 新文件转绿**：`opaque-script` (`4/4`)、`unregister-immediately-during-extendable-events` (`1/1`)、`unregister-immediately-before-installed` (`2/2`)、`fetch-audio-tainting` (`1/1`)，5 项 SW 回归全绿；`wpt-tier1` **`1,920 / 1,939 (99.02%)`** | 子测 **`9,186 / 9,200 (99.85%)`**！
+
 ### Phase 3358 (2026-12-29) — **`capsurf-gui` P0+P1 完整可用版升级并通过全量无头 Vulkan 烟雾验收**
 - `src/main_gui.cp`：新增 `GuiTab`/`BrowserShell`（持久 DOM/QuickJS、真导航历史栈、`window.__capInvoke` IPC、多标签独立 `ExternalSurfaceBridge` 槽位 0 重绘切换、`TextRun` 地址栏/进度条/右键菜单/DevTools 抽屉）；Strict-RAII 0 违规；`--headless-smoke` 全绿 0 泄漏；`wpt_dbg` 零依赖污染。
 

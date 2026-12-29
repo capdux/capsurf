@@ -2,6 +2,22 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3384–3385 (2026-12-29) — **🎉🎉🏆 `wpt-tier1` 突破 `99.02%` (`1,920 / 1,939`)！连续攻克 4 个硬核 SW 文件（Clear-Site-Data / Opaque Script / WebAudio Tainting）！**
+- `src/cdp/session_hooks.cp` + `src/js/impl/fetch_core_impl.cp` + `src/js/impl/web_apis_misc_impl.cp`：
+  - 落地 `Clear-Site-Data: "storage"` 异步清理机制（`g.__capsurf_sw_clear_site_data`、`g.__capsurf_sw_pending_fetch_aborts` / `js_capsurf_sw_abort_worker_fetches`、清除 `w.__capsurf_sw_claimed_controller` / `w.__capsurf_sw_active_controller` 缓存并派发 `controllerchange`/`statechange`）。
+  - 在 `js_capsurf_worker_spawn` 中为 SW 脚本解析挂接临时 `JS_SetInterruptHandler`（150ms 截止，`SW_PARSE_STALLED` -> `g.__capsurf_sw_make_pending_register` 待 `Clear-Site-Data` 触发 `AbortError` 拒绝），并在 SW 启动前确保调用 `ensureSwClientHost(ctx)`。
+  - 修复 `qjs_fetch_sw_on_resolve` / `qjs_fetch_sw_on_reject` 跨 realm `JSContext` 错传问题（改用 `st.sw_host_ctx ?? ctx` 派发 `fcResolveFetchState`/`fcRejectFetchState`/`fcDriveFetchStep`，彻底消除 SW fetch 回调落入 worker context 引发的 `Illegal invocation`）。
+- `src/eval/wpt_native_runner.cp` + `src/js/impl/html_image_iframe_impl.cp` + `src/js/impl/node_dom_core_impl.cp`：
+  - 为动态/iframe 跨域 `no-cors` 及 `cache_storage` opaque `<script>` 透传 `_capsurf_opaque_script` 标记与 `res._capsurf_opaque_body`，在 `ErrorEvent` 阶段按规范静音为 `"Script error."`。
+- `src/js/impl/geo_audio_impl.cp` + `src/js/impl/html_image_iframe_impl.cp` + `src/js/impl/html_classes_batch3_impl.cp`：
+  - 完善 Web Audio `AudioContext` / `AudioNode` / `AudioBuffer` / `ScriptProcessorNode`（继承 `EventTarget.prototype`、`destination`、`createMediaElementSource`、`createScriptProcessor`、`suspend`/`resume`/`close` 与 `audioprocess` 全 0 静音 buffer 派发），补齐 iframe `FRAME_WINDOW_GLOBALS` 及动态 `<audio autoplay>` 加载完成自动 `play()`。
+- **🏆 4 个新 PASS 文件**（5 项 SW 兄弟回归 100% 全绿，全部改动通过 `cpc brief --strict-raii` 零违规）：
+  - `service-workers/service-worker/opaque-script.https.html`：`2/4 -> 4/4 PASS` (481ms)
+  - `service-workers/service-worker/unregister-immediately-during-extendable-events.https.html`：`0/1 -> 1/1 PASS` (194ms)
+  - `service-workers/service-worker/unregister-immediately-before-installed.https.html`：`TIMEOUT -> 2/2 PASS` (318ms)
+  - `service-workers/service-worker/fetch-audio-tainting.https.html`：`0/1 -> 1/1 PASS` (288ms)
+- `test/stats.db`：**`wpt-tier1` `1,920 / 1,939 (99.02%)`** | 子测 **`9,186 / 9,200 (99.85%)`**！
+
 ### Phase 3358 (2026-12-29) — **🎉🎉 `capsurf-gui` 升级 P0+P1 完整浏览器与桌面容器（结单 `task-cp-20261229-capsurf-gui-p0-p1-browser-app`）**
 - `src/main_gui.cp`（100% Pure Safe CP Strict-RAII：`raw_alloc: 0, zig_unmanaged: 0`）：
   - **P0 真导航与持久 DOM/QuickJS 交互闭环**：`GuiTab` 持久化 `Document`/`LayoutTree`/`JsRuntime`/`JsContext`/`LiteDomState` 与独立历史栈（`http`/`https` 复用 `fetchHttpSimple`、`file://` 本地加载、`about:capsurf`、地址栏回车导航、前进/后退）；视口点击命中元素触发 `onclick` JS 与 `<a href>` 跳转、脏标记驱动按需重绘，完整分发横纵滚轮/键盘/CJK IME/`Resize`。

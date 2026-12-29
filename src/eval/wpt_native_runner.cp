@@ -4770,7 +4770,7 @@ const WPT_SHIM_P7: []const u8 =
     "                        : String((root.location && root.location.href) || 'http://web-platform.test:8000/')));\n" ++
     "                  var resolvedSrc = entry.rawSrc;\n" ++
     "                  try { resolvedSrc = new URL(entry.rawSrc, docBase).href; } catch (_eu) {}\n" ++
-    "                  var runFetched = function(code) {\n" ++
+    "                  var runFetched = function(code, isOp) {\n" ++
     "                    if (typeof code !== 'string') {\n" ++
     "                      _dispatchDynScriptEvt(sc, 'error');\n" ++
     "                      return Promise.resolve();\n" ++
@@ -4780,6 +4780,7 @@ const WPT_SHIM_P7: []const u8 =
     "                      tagName: 'SCRIPT',\n" ++
     "                      localName: 'script',\n" ++
     "                      textContent: code,\n" ++
+    "                      _capsurf_opaque_script: Boolean(isOp),\n" ++
     "                      getAttribute: function(k) {\n" ++
     "                        var kl = String(k || '').toLowerCase();\n" ++
     "                        if (kl === 'type') return rawType;\n" ++
@@ -4829,7 +4830,10 @@ const WPT_SHIM_P7: []const u8 =
     "                      if (typeof root.__capsurf_record_rt === 'function') {\n" ++
     "                        try { root.__capsurf_record_rt(win, resolvedSrc, 'script', fx.length); } catch (_ert) {}\n" ++
     "                      }\n" ++
-    "                      return runFetched(fx);\n" ++
+    "                      var _fxHasCo = sc && sc.hasAttribute && sc.hasAttribute('crossorigin');\n" ++
+    "                      var _fxOrig = (win && win.location && win.location.origin) ? String(win.location.origin) : '';\n" ++
+    "                      var _fxIsOp = (!_fxHasCo && _fxOrig && _fxOrig !== 'null' && resolvedSrc.indexOf('http') === 0 && resolvedSrc.indexOf(_fxOrig + '/') !== 0 && resolvedSrc !== _fxOrig);\n" ++
+    "                      return runFetched(fx, _fxIsOp);\n" ++
     "                    }\n" ++
     "                  }\n" ++
     "                  var fetchFn = root.__capsurf_native_fetch || root.fetch;\n" ++
@@ -4849,7 +4853,10 @@ const WPT_SHIM_P7: []const u8 =
     "                        _dispatchDynScriptEvt(sc, 'error');\n" ++
     "                        return;\n" ++
     "                      }\n" ++
-    "                      return res.text().then(runFetched);\n" ++
+    "                      var _scOrig = (win && win.location && win.location.origin) ? String(win.location.origin) : '';\n" ++
+    "                      var _isOpRes = (res.type === 'opaque') || (_scCoRaw === null && _scOrig && _scOrig !== 'null' && resolvedSrc.indexOf('http') === 0 && resolvedSrc.indexOf(_scOrig + '/') !== 0 && resolvedSrc !== _scOrig);\n" ++
+    "                      var _txtP = (res.type === 'opaque' && typeof res._capsurf_opaque_body === 'string' && res._capsurf_opaque_body.length > 0) ? Promise.resolve(res._capsurf_opaque_body) : res.text();\n" ++
+    "                      return _txtP.then(function(t) { return runFetched(t, _isOpRes); });\n" ++
     "                    }).catch(function() {\n" ++
     "                      _dispatchDynScriptEvt(sc, 'error');\n" ++
     "                    });\n" ++

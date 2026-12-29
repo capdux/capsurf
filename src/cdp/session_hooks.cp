@@ -1,7 +1,7 @@
 // src/cdp/session_hooks.cp
 // Page-level JS runtime hooks, native fixture/bake bridge, and inserted-script engine for CdpPageSession.
 
-import { JSRuntime, JSContext, JSModuleDef, JSValue, JS_Eval, JS_EvalFunction, JS_GetRuntime, JS_ExecutePendingJob, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JS_GetUint8Array, JS_NewStringLen, JS_GetGlobalObject, JS_NewObject, JS_NewArray, JS_ParseJSON, JS_FreeValue, JS_DupValue, JS_GetContextOpaque, JS_SetPropertyStr, JS_SetPropertyUint32, JS_GetPropertyStr, JS_GetImportMeta, JS_IsPromise, JS_PromiseState, JS_PromiseResult, JS_NewContext, JS_FreeContext, JS_Call, JS_ToInt32, JS_ToFloat64, JS_IsFunction, JS_TAG_BOOL, JS_TAG_OBJECT, JS_TAG_STRING, jsNull, jsUndefined, jsTrue, jsFalse, jsInt, jsFloat, jsNewString, jsIsException, jsIsNull, jsIsUndefined, defineMethod } from "../js/qjs_engine.cp";
+import { JSRuntime, JSContext, JSModuleDef, JSValue, JS_Eval, JS_EvalFunction, JS_GetRuntime, JS_SetInterruptHandler, JS_ExecutePendingJob, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JS_GetUint8Array, JS_NewStringLen, JS_GetGlobalObject, JS_NewObject, JS_NewArray, JS_ParseJSON, JS_FreeValue, JS_DupValue, JS_GetContextOpaque, JS_SetPropertyStr, JS_SetPropertyUint32, JS_GetPropertyStr, JS_GetImportMeta, JS_IsPromise, JS_PromiseState, JS_PromiseResult, JS_NewContext, JS_FreeContext, JS_Call, JS_ToInt32, JS_ToFloat64, JS_IsFunction, JS_TAG_BOOL, JS_TAG_OBJECT, JS_TAG_STRING, jsNull, jsUndefined, jsTrue, jsFalse, jsInt, jsFloat, jsNewString, jsIsException, jsIsNull, jsIsUndefined, defineMethod } from "../js/qjs_engine.cp";
 import { JsDomContext } from "../js/dom_binding.cp";
 import { registerCryptoClasses } from "../js/impl/crypto_impl.cp";
 import { registerIndexedDBClasses } from "../js/impl/idb_impl.cp";
@@ -1909,6 +1909,7 @@ pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_stream_pull", js_capsurf_sw_stream_pull, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_stream_cancel", js_capsurf_sw_stream_cancel, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_stream_pull_reply", js_capsurf_sw_stream_pull_reply, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_sw_abort_worker_fetches", js_capsurf_sw_abort_worker_fetches, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_dispatch_updatefound", js_capsurf_sw_host_dispatch_updatefound, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_dispatch_statechange", js_capsurf_sw_host_dispatch_statechange, 3);
 }
@@ -1938,6 +1939,7 @@ pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_stream_pull", js_capsurf_sw_stream_pull, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_stream_cancel", js_capsurf_sw_stream_cancel, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_stream_pull_reply", js_capsurf_sw_stream_pull_reply, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_sw_abort_worker_fetches", js_capsurf_sw_abort_worker_fetches, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_dispatch_updatefound", js_capsurf_sw_host_dispatch_updatefound, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_sw_host_dispatch_statechange", js_capsurf_sw_host_dispatch_statechange, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_eval_module_script", js_capsurf_eval_module_script, 2);
@@ -6464,79 +6466,107 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      return { responded: true, error: String(err && err.message ? err.message : err), workerStart: _ws, fetchStart: _fs };\n" ++
     "    });\n" ++
     "  };\n" ++
+    "  g.__capsurf_sw_pending_fetch_aborts = [];\n" ++
+    "  g.__capsurf_sw_abort_pending_fetches = function() {\n" ++
+    "    var list = g.__capsurf_sw_pending_fetch_aborts;\n" ++
+    "    if (!Array.isArray(list) || list.length === 0) return;\n" ++
+    "    g.__capsurf_sw_pending_fetch_aborts = [];\n" ++
+    "    for (var i = 0; i < list.length; i++) { try { list[i](); } catch (_eAf) {} }\n" ++
+    "  };\n" ++
     "  g.__capsurf_sw_dispatch_fetch_flat = function(reqObj) {\n" ++
-    "    return g.__capsurf_sw_dispatch_fetch(reqObj).then(function(res) {\n" ++
-    "      var _swWs = (res && typeof res.workerStart === 'number') ? res.workerStart : 0;\n" ++
-    "      var _swFs = (res && typeof res.fetchStart === 'number') ? res.fetchStart : 0;\n" ++
-    "      if (!res || !res.responded) return { responded: false, swWorkerStart: _swWs, swFetchStart: _swFs };\n" ++
-    "      if (res.error !== undefined) return { responded: true, error: String(res.error), swWorkerStart: _swWs, swFetchStart: _swFs };\n" ++
-    "      var resp = res.response;\n" ++
-    "      if (!resp || typeof resp !== 'object') return { responded: false, swWorkerStart: _swWs, swFetchStart: _swFs };\n" ++
-    "      var st = (resp.status !== undefined) ? Number(resp.status) : 200;\n" ++
-    "      var stxt = (resp.statusText !== undefined) ? String(resp.statusText) : '';\n" ++
-    "      var rurl = (resp.url !== undefined && resp.url !== null) ? String(resp.url) : '';\n" ++
-    "      var isRedirSt = (st === 301 || st === 302 || st === 303 || st === 307 || st === 308);\n" ++
-    "      if (!rurl && !isRedirSt && reqObj) {\n" ++
-    "        rurl = (typeof reqObj === 'object') ? ((reqObj.url !== undefined && reqObj.url !== null) ? String(reqObj.url) : '') : String(reqObj);\n" ++
-    "      }\n" ++
-    "      var rtype = (resp.type !== undefined) ? String(resp.type) : '';\n" ++
-    "      var rredir = Boolean(resp.redirected);\n" ++
-    "      var hdrs = {};\n" ++
-    "      if (resp.headers) {\n" ++
-    "        if (typeof resp.headers.forEach === 'function') {\n" ++
-    "          try { resp.headers.forEach(function(v, k) { hdrs[String(k).toLowerCase()] = String(v); }); } catch (e) {}\n" ++
-    "        } else if (typeof resp.headers === 'object') {\n" ++
-    "          var hk = Object.keys(resp.headers);\n" ++
-    "          for (var hi = 0; hi < hk.length; hi++) hdrs[String(hk[hi]).toLowerCase()] = String(resp.headers[hk[hi]]);\n" ++
+    "    var _settledFlat = false;\n" ++
+    "    return new Promise(function(resolveFlat) {\n" ++
+    "      var _abortFn = function() {\n" ++
+    "        if (_settledFlat) return;\n" ++
+    "        _settledFlat = true;\n" ++
+    "        resolveFlat({ responded: true, error: 'ServiceWorker terminated by Clear-Site-Data' });\n" ++
+    "      };\n" ++
+    "      g.__capsurf_sw_pending_fetch_aborts.push(_abortFn);\n" ++
+    "      var _rmAbort = function() {\n" ++
+    "        var idx = g.__capsurf_sw_pending_fetch_aborts.indexOf(_abortFn);\n" ++
+    "        if (idx >= 0) g.__capsurf_sw_pending_fetch_aborts.splice(idx, 1);\n" ++
+    "      };\n" ++
+    "      g.__capsurf_sw_dispatch_fetch(reqObj).then(function(res) {\n" ++
+    "        if (_settledFlat) return;\n" ++
+    "        _settledFlat = true;\n" ++
+    "        _rmAbort();\n" ++
+    "        var _swWs = (res && typeof res.workerStart === 'number') ? res.workerStart : 0;\n" ++
+    "        var _swFs = (res && typeof res.fetchStart === 'number') ? res.fetchStart : 0;\n" ++
+    "        if (!res || !res.responded) { resolveFlat({ responded: false, swWorkerStart: _swWs, swFetchStart: _swFs }); return; }\n" ++
+    "        if (res.error !== undefined) { resolveFlat({ responded: true, error: String(res.error), swWorkerStart: _swWs, swFetchStart: _swFs }); return; }\n" ++
+    "        var resp = res.response;\n" ++
+    "        if (!resp || typeof resp !== 'object') { resolveFlat({ responded: false, swWorkerStart: _swWs, swFetchStart: _swFs }); return; }\n" ++
+    "        var st = (resp.status !== undefined) ? Number(resp.status) : 200;\n" ++
+    "        var stxt = (resp.statusText !== undefined) ? String(resp.statusText) : '';\n" ++
+    "        var rurl = (resp.url !== undefined && resp.url !== null) ? String(resp.url) : '';\n" ++
+    "        var isRedirSt = (st === 301 || st === 302 || st === 303 || st === 307 || st === 308);\n" ++
+    "        if (!rurl && !isRedirSt && reqObj) {\n" ++
+    "          rurl = (typeof reqObj === 'object') ? ((reqObj.url !== undefined && reqObj.url !== null) ? String(reqObj.url) : '') : String(reqObj);\n" ++
     "        }\n" ++
-    "      }\n" ++
-    "      if (rtype === 'opaqueredirect') {\n" ++
-    "        var _rh = (resp._capsurf_redir_headers && typeof resp._capsurf_redir_headers === 'object') ? resp._capsurf_redir_headers : { location: hdrs['location'] || '', 'referrer-policy': hdrs['referrer-policy'] || '' };\n" ++
-    "        return { responded: true, status: 0, statusText: '', url: rurl, type: 'opaqueredirect', redirected: false, headers: {}, _capsurf_redir_headers: _rh, body: null };\n" ++
-    "      }\n" ++
-    "      if (rtype === 'opaque') {\n" ++
-    "        if (typeof resp._capsurf_opaque_body_b64 === 'string' && resp._capsurf_opaque_body_b64.length > 0) {\n" ++
-    "          return { responded: true, status: 0, statusText: '', url: '', type: 'opaque', redirected: false, headers: resp._capsurf_opaque_headers || {}, body: null, bodyBase64: resp._capsurf_opaque_body_b64 };\n" ++
-    "        }\n" ++
-    "        return { responded: true, status: 0, statusText: '', url: '', type: 'opaque', redirected: false, headers: resp._capsurf_opaque_headers || {}, body: (typeof resp._capsurf_opaque_body === 'string' ? resp._capsurf_opaque_body : null) };\n" ++
-    "      }\n" ++
-    "      if (st === 204 || st === 205 || st === 304) {\n" ++
-    "        return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null };\n" ++
-    "      }\n" ++
-    "      if (reqObj && reqObj.allowStream === true && resp._isReadableStream === true && resp.body && typeof resp.body.getReader === 'function') {\n" ++
-    "        try {\n" ++
-    "          if (!g.__capsurf_sw_stream_readers) { g.__capsurf_sw_stream_readers = new Map(); g.__capsurf_sw_stream_next_id = 1; }\n" ++
-    "          var _sid = g.__capsurf_sw_stream_next_id++;\n" ++
-    "          g.__capsurf_sw_stream_readers.set(_sid, resp.body.getReader());\n" ++
-    "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null, swStreamId: _sid, swStreamWid: _workerId, swWorkerStart: _swWs, swFetchStart: _swFs };\n" ++
-    "        } catch (_eSr) {}\n" ++
-    "      }\n" ++
-    "      var _ct = String(hdrs['content-type'] || '').toLowerCase();\n" ++
-    "      var _isBin = (_ct.indexOf('image/') === 0 || _ct.indexOf('multipart/') === 0 || _ct.indexOf('audio/') === 0 || _ct.indexOf('video/') === 0 || _ct.indexOf('font/') === 0 || _ct.indexOf('application/octet-stream') === 0 || _ct.indexOf('application/wasm') === 0);\n" ++
-    "      if (_isBin && typeof resp._capsurf_body_b64 === 'string' && resp._capsurf_body_b64.length > 0) {\n" ++
-    "        return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null, bodyBase64: resp._capsurf_body_b64 };\n" ++
-    "      }\n" ++
-    "      if (_isBin && typeof resp.arrayBuffer === 'function' && typeof btoa === 'function') {\n" ++
-    "        return resp.arrayBuffer().then(function(ab) {\n" ++
-    "          var u8 = new Uint8Array(ab || 0);\n" ++
-    "          var bin = '';\n" ++
-    "          for (var bi = 0; bi < u8.length; bi++) {\n" ++
-    "            bin += String.fromCharCode(u8[bi]);\n" ++
+    "        var rtype = (resp.type !== undefined) ? String(resp.type) : '';\n" ++
+    "        var rredir = Boolean(resp.redirected);\n" ++
+    "        var hdrs = {};\n" ++
+    "        if (resp.headers) {\n" ++
+    "          if (typeof resp.headers.forEach === 'function') {\n" ++
+    "            try { resp.headers.forEach(function(v, k) { hdrs[String(k).toLowerCase()] = String(v); }); } catch (e) {}\n" ++
+    "          } else if (typeof resp.headers === 'object') {\n" ++
+    "            var hk = Object.keys(resp.headers);\n" ++
+    "            for (var hi = 0; hi < hk.length; hi++) hdrs[String(hk[hi]).toLowerCase()] = String(resp.headers[hk[hi]]);\n" ++
     "          }\n" ++
-    "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null, bodyBase64: btoa(bin) };\n" ++
-    "        }, function(err) {\n" ++
-    "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: '', bodyError: String(err && err.message ? err.message : err) };\n" ++
-    "        });\n" ++
-    "      }\n" ++
-    "      if (typeof resp.text === 'function') {\n" ++
-    "        return resp.text().then(function(txt) {\n" ++
-    "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: String(txt), swWorkerStart: _swWs, swFetchStart: _swFs };\n" ++
-    "        }, function(err) {\n" ++
-    "          return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: '', bodyError: String(err && err.message ? err.message : err), swWorkerStart: _swWs, swFetchStart: _swFs };\n" ++
-    "        });\n" ++
-    "      }\n" ++
-    "      var b = (resp._body === undefined || resp._body === null) ? '' : String(resp._body);\n" ++
-    "      return { responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: b, swWorkerStart: _swWs, swFetchStart: _swFs };\n" ++
+    "        }\n" ++
+    "        if (rtype === 'opaqueredirect') {\n" ++
+    "          var _rh = (resp._capsurf_redir_headers && typeof resp._capsurf_redir_headers === 'object') ? resp._capsurf_redir_headers : { location: hdrs['location'] || '', 'referrer-policy': hdrs['referrer-policy'] || '' };\n" ++
+    "          resolveFlat({ responded: true, status: 0, statusText: '', url: rurl, type: 'opaqueredirect', redirected: false, headers: {}, _capsurf_redir_headers: _rh, body: null }); return;\n" ++
+    "        }\n" ++
+    "        if (rtype === 'opaque') {\n" ++
+    "          if (typeof resp._capsurf_opaque_body_b64 === 'string' && resp._capsurf_opaque_body_b64.length > 0) {\n" ++
+    "            resolveFlat({ responded: true, status: 0, statusText: '', url: '', type: 'opaque', redirected: false, headers: resp._capsurf_opaque_headers || {}, body: null, bodyBase64: resp._capsurf_opaque_body_b64 }); return;\n" ++
+    "          }\n" ++
+    "          resolveFlat({ responded: true, status: 0, statusText: '', url: '', type: 'opaque', redirected: false, headers: resp._capsurf_opaque_headers || {}, body: (typeof resp._capsurf_opaque_body === 'string' ? resp._capsurf_opaque_body : null) }); return;\n" ++
+    "        }\n" ++
+    "        if (st === 204 || st === 205 || st === 304) {\n" ++
+    "          resolveFlat({ responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null }); return;\n" ++
+    "        }\n" ++
+    "        if (reqObj && reqObj.allowStream === true && resp._isReadableStream === true && resp.body && typeof resp.body.getReader === 'function') {\n" ++
+    "          try {\n" ++
+    "            if (!g.__capsurf_sw_stream_readers) { g.__capsurf_sw_stream_readers = new Map(); g.__capsurf_sw_stream_next_id = 1; }\n" ++
+    "            var _sid = g.__capsurf_sw_stream_next_id++;\n" ++
+    "            g.__capsurf_sw_stream_readers.set(_sid, resp.body.getReader());\n" ++
+    "            resolveFlat({ responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null, swStreamId: _sid, swStreamWid: _workerId, swWorkerStart: _swWs, swFetchStart: _swFs }); return;\n" ++
+    "          } catch (_eSr) {}\n" ++
+    "        }\n" ++
+    "        var _ct = String(hdrs['content-type'] || '').toLowerCase();\n" ++
+    "        var _isBin = (_ct.indexOf('image/') === 0 || _ct.indexOf('multipart/') === 0 || _ct.indexOf('audio/') === 0 || _ct.indexOf('video/') === 0 || _ct.indexOf('font/') === 0 || _ct.indexOf('application/octet-stream') === 0 || _ct.indexOf('application/wasm') === 0);\n" ++
+    "        if (_isBin && typeof resp._capsurf_body_b64 === 'string' && resp._capsurf_body_b64.length > 0) {\n" ++
+    "          resolveFlat({ responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null, bodyBase64: resp._capsurf_body_b64 }); return;\n" ++
+    "        }\n" ++
+    "        if (_isBin && typeof resp.arrayBuffer === 'function' && typeof btoa === 'function') {\n" ++
+    "          resp.arrayBuffer().then(function(ab) {\n" ++
+    "            var u8 = new Uint8Array(ab || 0);\n" ++
+    "            var bin = '';\n" ++
+    "            for (var bi = 0; bi < u8.length; bi++) bin += String.fromCharCode(u8[bi]);\n" ++
+    "            resolveFlat({ responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: null, bodyBase64: btoa(bin) });\n" ++
+    "          }, function(err) {\n" ++
+    "            resolveFlat({ responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: '', bodyError: String(err && err.message ? err.message : err) });\n" ++
+    "          });\n" ++
+    "          return;\n" ++
+    "        }\n" ++
+    "        if (typeof resp.text === 'function') {\n" ++
+    "          resp.text().then(function(txt) {\n" ++
+    "            resolveFlat({ responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: String(txt), swWorkerStart: _swWs, swFetchStart: _swFs });\n" ++
+    "          }, function(err) {\n" ++
+    "            resolveFlat({ responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: '', bodyError: String(err && err.message ? err.message : err), swWorkerStart: _swWs, swFetchStart: _swFs });\n" ++
+    "          });\n" ++
+    "          return;\n" ++
+    "        }\n" ++
+    "        var b = (resp._body === undefined || resp._body === null) ? '' : String(resp._body);\n" ++
+    "        resolveFlat({ responded: true, status: st, statusText: stxt, url: rurl, type: rtype, redirected: rredir, headers: hdrs, body: b, swWorkerStart: _swWs, swFetchStart: _swFs });\n" ++
+    "      }, function(err) {\n" ++
+    "        if (_settledFlat) return;\n" ++
+    "        _settledFlat = true;\n" ++
+    "        _rmAbort();\n" ++
+    "        resolveFlat({ responded: true, error: String(err && err.message ? err.message : err) });\n" ++
+    "      });\n" ++
     "    });\n" ++
     "  };\n" ++
     "  g.__capsurf_sw_stream_pull_impl = function(sid, cbId) {\n" ++
@@ -7685,6 +7715,117 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      else _drainQ();\n" ++
     "    }\n" ++
     "  };\n" ++
+    "  g.__capsurf_sw_pending_registers = [];\n" ++
+    "  g.__capsurf_sw_make_pending_register = function(scopeStr, origStr) {\n" ++
+    "    return new Promise(function(_res, rej) {\n" ++
+    "      if (!Array.isArray(g.__capsurf_sw_pending_registers)) g.__capsurf_sw_pending_registers = [];\n" ++
+    "      g.__capsurf_sw_pending_registers.push({ scope: String(scopeStr || ''), origin: String(origStr || ''), reject: rej });\n" ++
+    "    });\n" ++
+    "  };\n" ++
+    "  g.__capsurf_sw_clear_site_data = function(urlStr) {\n" ++
+    "    var _runCsd = function() {\n" ++
+    "    var targetOrig = _originOf(urlStr || (g.location && g.location.href) || '');\n" ++
+    "    if (Array.isArray(g.__capsurf_sw_pending_registers) && g.__capsurf_sw_pending_registers.length > 0) {\n" ++
+    "      var kept = [];\n" ++
+    "      var pend = g.__capsurf_sw_pending_registers;\n" ++
+    "      g.__capsurf_sw_pending_registers = [];\n" ++
+    "      for (var pi = 0; pi < pend.length; pi++) {\n" ++
+    "        var pe = pend[pi];\n" ++
+    "        var pOrig = pe.origin || _originOf(pe.scope);\n" ++
+    "        if (targetOrig === 'null' || pOrig === targetOrig) {\n" ++
+    "          try {\n" ++
+    "            var abErr = (typeof g.DOMException === 'function') ? new g.DOMException('Service worker registration aborted by Clear-Site-Data', 'AbortError') : new Error('AbortError');\n" ++
+    "            pe.reject(abErr);\n" ++
+    "          } catch (_ePr) {}\n" ++
+    "        } else {\n" ++
+    "          kept.push(pe);\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      if (kept.length > 0) g.__capsurf_sw_pending_registers = kept;\n" ++
+    "    }\n" ++
+    "    var stores = [];\n" ++
+    "    if (g.__capsurf_service_worker_instance) stores.push(g.__capsurf_service_worker_instance);\n" ++
+    "    if (g.navigator && g.navigator.serviceWorker && stores.indexOf(g.navigator.serviceWorker) === -1) stores.push(g.navigator.serviceWorker);\n" ++
+    "    var allWinsForStores = _collectWindows(g);\n" ++
+    "    for (var swi = 0; swi < allWinsForStores.length; swi++) {\n" ++
+    "      var ww = allWinsForStores[swi].win;\n" ++
+    "      if (ww && ww.navigator && ww.navigator.serviceWorker && stores.indexOf(ww.navigator.serviceWorker) === -1) stores.push(ww.navigator.serviceWorker);\n" ++
+    "    }\n" ++
+    "    var killedWids = {};\n" ++
+    "    var killedScopes = [];\n" ++
+    "    for (var s = 0; s < stores.length; s++) {\n" ++
+    "      var regs = stores[s]._sw_regs;\n" ++
+    "      if (!regs || typeof regs !== 'object') continue;\n" ++
+    "      var scopes = Object.keys(regs);\n" ++
+    "      for (var k = 0; k < scopes.length; k++) {\n" ++
+    "        var sc = scopes[k];\n" ++
+    "        var reg = regs[sc];\n" ++
+    "        var regScope = (reg && reg.scope) ? String(reg.scope) : sc;\n" ++
+    "        if (targetOrig !== 'null' && _originOf(regScope) !== targetOrig) continue;\n" ++
+    "        killedScopes.push(regScope);\n" ++
+    "        delete regs[sc];\n" ++
+    "        if (!reg) continue;\n" ++
+    "        reg._sw_unregistered = true;\n" ++
+    "        var slots = ['installing', 'waiting', 'active'];\n" ++
+    "        for (var si = 0; si < slots.length; si++) {\n" ++
+    "          var sw = reg[slots[si]];\n" ++
+    "          if (!sw) continue;\n" ++
+    "          var wid = sw._sw_worker_id || 0;\n" ++
+    "          if (wid > 0) {\n" ++
+    "            killedWids[wid] = true;\n" ++
+    "            if (typeof g.__capsurf_sw_abort_worker_fetches === 'function') {\n" ++
+    "              try { g.__capsurf_sw_abort_worker_fetches(wid); } catch (_eAf) {}\n" ++
+    "            }\n" ++
+    "            if (typeof g.__capsurf_worker_terminate === 'function') {\n" ++
+    "              try { g.__capsurf_worker_terminate(wid); } catch (_eTm) {}\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "          if (sw.state !== 'redundant') {\n" ++
+    "            try { sw.state = 'redundant'; } catch (_eSt) {}\n" ++
+    "            try {\n" ++
+    "              var scEv = (typeof g.Event === 'function') ? new g.Event('statechange') : { type: 'statechange' };\n" ++
+    "              if (typeof sw.dispatchEvent === 'function') sw.dispatchEvent(scEv);\n" ++
+    "              else if (typeof sw.onstatechange === 'function') sw.onstatechange(scEv);\n" ++
+    "            } catch (_eSc) {}\n" ++
+    "          }\n" ++
+    "          reg[slots[si]] = null;\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    var wins = _collectWindows(g);\n" ++
+    "    for (var wi = 0; wi < wins.length; wi++) {\n" ++
+    "      var w = wins[wi].win;\n" ++
+    "      if (!w) continue;\n" ++
+    "      var cwid = w.__capsurf_sw_controller_wid || 0;\n" ++
+    "      var claimed = w.__capsurf_sw_claimed_controller || null;\n" ++
+    "      var clWid = (claimed && claimed._sw_worker_id) ? claimed._sw_worker_id : 0;\n" ++
+    "      var navSw = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : null;\n" ++
+    "      var ctrlWid = (navSw && navSw.controller && navSw.controller._sw_worker_id) ? navSw.controller._sw_worker_id : 0;\n" ++
+    "      var wHref = (w.location && w.location.href) ? String(w.location.href) : '';\n" ++
+    "      var scopeMatch = false;\n" ++
+    "      if (wHref) {\n" ++
+    "        for (var ksi = 0; ksi < killedScopes.length; ksi++) {\n" ++
+    "          if (wHref.indexOf(killedScopes[ksi]) === 0) { scopeMatch = true; break; }\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      if ((cwid > 0 && killedWids[cwid]) || (clWid > 0 && killedWids[clWid]) || (ctrlWid > 0 && killedWids[ctrlWid]) || scopeMatch) {\n" ++
+    "        w.__capsurf_sw_controller_wid = 0;\n" ++
+    "        try { w.__capsurf_sw_claimed_controller = null; } catch (_eCl) {}\n" ++
+    "        try { w.__capsurf_sw_active_controller = null; w.__capsurf_sw_active_controller_gen = -1; } catch (_eAc) {}\n" ++
+    "        if (navSw) {\n" ++
+    "          try { navSw.controller = null; } catch (_eNc) {}\n" ++
+    "          try {\n" ++
+    "            var ccEv = (typeof g.Event === 'function') ? new g.Event('controllerchange') : { type: 'controllerchange' };\n" ++
+    "            if (typeof navSw.dispatchEvent === 'function') navSw.dispatchEvent(ccEv);\n" ++
+    "            else if (typeof navSw.oncontrollerchange === 'function') navSw.oncontrollerchange(ccEv);\n" ++
+    "          } catch (_eCc) {}\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    };\n" ++
+    "    if (typeof g.setTimeout === 'function') g.setTimeout(_runCsd, 0);\n" ++
+    "    else Promise.resolve().then(_runCsd);\n" ++
+    "  };\n" ++
     "  g.__capsurf_sw_flush_worker_early = function(targetWid) {\n" ++
     "    var wSt = g.__capsurf_worker_state;\n" ++
     "    var lw = (wSt && wSt.live_workers) ? wSt.live_workers : null;\n" ++
@@ -8585,6 +8726,34 @@ const MAX_SW_PULL_CBS: usize = 64;
     return jsUndefined();
 }
 
+@c fn js_capsurf_sw_abort_worker_fetches(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    let wid: i32 = 0;
+    * = JS_ToInt32(ctx, &wid, unsafe { argv[0] });
+    if (wid <= 0) return jsUndefined();
+    const w_ctx_opt = getWorkerJsContext(@as(u32, @intCast(wid)));
+    if (w_ctx_opt == null) return jsUndefined();
+    const w_ctx = w_ctx_opt.?;
+    const ab_fn = getGlobalProp(w_ctx, "__capsurf_sw_abort_pending_fetches");
+    if (!JS_IsFunction(w_ctx, ab_fn)) {
+        JS_FreeValue(w_ctx, ab_fn);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(w_ctx, ab_fn);
+    const wg = JS_GetGlobalObject(w_ctx);
+    defer JS_FreeValue(w_ctx, wg);
+    let dummy: [1]JSValue = [jsUndefined()];
+    const res = JS_Call(w_ctx, ab_fn, wg, 0, &dummy);
+    if (jsIsException(res)) {
+        JS_FreeValue(w_ctx, JS_GetException(w_ctx));
+    } else {
+        JS_FreeValue(w_ctx, res);
+    }
+    drainWorkerJobs(w_ctx);
+    return jsUndefined();
+}
+
 @c fn js_capsurf_sw_stream_cancel(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsUndefined();
@@ -8848,6 +9017,25 @@ const MAX_SW_PULL_CBS: usize = 64;
         return jsUndefined();
     }
     return wasmModuleFromCloneId(ctx, @as(u32, @intCast(id)));
+}
+
+struct SwParseInterruptState {
+    deadline_ms: f64 = 0.0,
+    checks: u32 = 0,
+    triggered: bool = false,
+}
+
+@c fn swParseInterruptCb(rt: *JSRuntime, opaque_ptr: *!?): i32 {
+    * = rt;
+    if (opaque_ptr == null) return 0;
+    const st: *SwParseInterruptState = unsafe { @ptrCast(@alignCast(opaque_ptr.?)) };
+    st.checks +%= 1;
+    if ((st.checks & 15) != 0) return 0;
+    if (getSystemMilliTimestamp() >= st.deadline_ms) {
+        st.triggered = true;
+        return 1;
+    }
+    return 0;
 }
 
 @c fn js_capsurf_worker_spawn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -9305,6 +9493,16 @@ const MAX_SW_PULL_CBS: usize = 64;
     // Clear any stale exception left on the shared JSRuntime by the main context
     // before evaluating the worker script so it cannot abort worker initialization.
     JS_FreeValue(w_ctx, JS_GetException(w_ctx));
+    let parse_int_state = SwParseInterruptState{
+        deadline_ms: getSystemMilliTimestamp() + 150.0,
+        checks: 0,
+        triggered: false,
+    };
+    const w_rt_eval = JS_GetRuntime(w_ctx);
+    if (is_service_worker) {
+        ensureSwClientHost(ctx);
+        unsafe { JS_SetInterruptHandler(w_rt_eval, swParseInterruptCb, @ptrCast(&parse_int_state)); }
+    }
     let eval_res = jsUndefined();
     if (is_module) {
         const compiled = JS_Eval(w_ctx, src_z.ptr, src_s.len, &fn_buf, 33);
@@ -9325,6 +9523,18 @@ const MAX_SW_PULL_CBS: usize = 64;
         }
     } else {
         eval_res = JS_Eval(w_ctx, src_z.ptr, src_s.len, &fn_buf, 0);
+    }
+    if (is_service_worker) {
+        unsafe { JS_SetInterruptHandler(w_rt_eval, null, null); }
+    }
+    if (parse_int_state.triggered) {
+        if (jsIsException(eval_res)) {
+            JS_FreeValue(w_ctx, JS_GetException(w_ctx));
+        } else {
+            JS_FreeValue(w_ctx, eval_res);
+        }
+        freeWorkerSlot(slot_idx);
+        return jsNewString(ctx, "SW_PARSE_STALLED");
     }
     if (jsIsException(eval_res)) {
         const exc = JS_GetException(w_ctx);
@@ -11573,12 +11783,14 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "      if (integrityAttr.length > 0) fetchOpts.integrity = integrityAttr;\n" ++
     "      g.fetch.call(ownerWin, absUrl, fetchOpts).then(function(res) {\n" ++
     "        if (!res || (res.type !== 'opaque' && !res.ok)) { fireScriptEvent(node, 'error'); return; }\n" ++
-    "        return res.text().then(function(code) {\n" ++
+    "        var _isOpRes = (res.type === 'opaque') || (!hasCrossOrigin && docOrigin.length > 0 && absUrl.indexOf('http') === 0 && absUrl.indexOf(docOrigin + '/') !== 0 && absUrl !== docOrigin);\n" ++
+    "        var _codeProm = (res.type === 'opaque' && typeof res._capsurf_opaque_body === 'string' && res._capsurf_opaque_body.length > 0) ? Promise.resolve(res._capsurf_opaque_body) : res.text();\n" ++
+    "        return _codeProm.then(function(code) {\n" ++
     "          var codeStr = String(code);\n" ++
     "          if (typeof g.__capsurf_record_resource_timing === 'function') {\n" ++
     "            try { g.__capsurf_record_resource_timing(ownerWin, absUrl, 'script', codeStr.length); } catch (e) {}\n" ++
     "          }\n" ++
-    "          evalClassicCode(node, codeStr, false, res.type === 'opaque', absUrl);\n" ++
+    "          evalClassicCode(node, codeStr, false, _isOpRes, absUrl);\n" ++
     "          fireScriptEvent(node, 'load');\n" ++
     "        });\n" ++
     "      }).catch(function() { fireScriptEvent(node, 'error'); });\n" ++
@@ -11617,8 +11829,10 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "      if (integrityAttr.length > 0) fetchOpts2.integrity = integrityAttr;\n" ++
     "      g.fetch.call(ownerWin, absUrl, fetchOpts2).then(function(res) {\n" ++
     "        if (!res || (res.type !== 'opaque' && !res.ok)) { fireScriptEvent(node, 'error'); return; }\n" ++
-    "        return res.text().then(function(code) {\n" ++
-    "          evalClassicCode(node, String(code), false, res.type === 'opaque', absUrl);\n" ++
+    "        var _isOpRes2 = (res.type === 'opaque') || (!hasCrossOrigin && docOrigin.length > 0 && absUrl.indexOf('http') === 0 && absUrl.indexOf(docOrigin + '/') !== 0 && absUrl !== docOrigin);\n" ++
+    "        var _codeProm2 = (res.type === 'opaque' && typeof res._capsurf_opaque_body === 'string' && res._capsurf_opaque_body.length > 0) ? Promise.resolve(res._capsurf_opaque_body) : res.text();\n" ++
+    "        return _codeProm2.then(function(code) {\n" ++
+    "          evalClassicCode(node, String(code), false, _isOpRes2, absUrl);\n" ++
     "          fireScriptEvent(node, 'load');\n" ++
     "        });\n" ++
     "      }).catch(function() { fireScriptEvent(node, 'error'); });\n" ++

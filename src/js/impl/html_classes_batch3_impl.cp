@@ -291,6 +291,10 @@ fn callHasAttribute(ctx: *JSContext, el: JSValue, attr_name: []const u8): bool {
     const k = jsNewString(ctx, attr_name);
     defer JS_FreeValue(ctx, k);
     const res = jsCall1(ctx, fn_val, el, k);
+    if (jsIsException(res)) {
+        b3ClearExc(ctx);
+        return false;
+    }
     const b = JS_ToBool(ctx, res) > 0;
     JS_FreeValue(ctx, res);
     return b;
@@ -2342,6 +2346,19 @@ fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bo
         dispatchSimpleEvent(ctx, el, "loadeddata", false, false, false);
         dispatchSimpleEvent(ctx, el, "canplay", false, false, false);
         dispatchSimpleEvent(ctx, el, "canplaythrough", false, false, false);
+        if (callHasAttribute(ctx, el, "autoplay")) {
+            const pv = unsafe { JS_GetPropertyStr(ctx, st, "paused") };
+            const is_paused = JS_ToBool(ctx, pv) > 0;
+            JS_FreeValue(ctx, pv);
+            if (is_paused) {
+                const play_fn = unsafe { JS_GetPropertyStr(ctx, el, "play") };
+                if (JS_IsFunction(ctx, play_fn)) {
+                    const pr = jsCall0(ctx, play_fn, el);
+                    if (jsIsException(pr)) b3ClearExc(ctx) else JS_FreeValue(ctx, pr);
+                }
+                JS_FreeValue(ctx, play_fn);
+            }
+        }
     } else {
         dispatchSimpleEvent(ctx, el, "error", false, false, false);
     }

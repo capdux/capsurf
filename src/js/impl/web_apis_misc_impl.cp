@@ -3210,6 +3210,7 @@ fn swFetchServiceWorkerAllowedHeader(ctx: *JSContext, g: JSValue, abs_url_v: JSV
 
     // Load script source and spawn ServiceWorker runtime slot if available
     let spawned_wid: i32 = 0;
+    let parse_stalled = false;
     const src_v = swLoadScriptSource(ctx, g, abs_url_v, creator_orig_v);
     defer JS_FreeValue(ctx, src_v);
     if (src_v.tag == JS_TAG_STRING) {
@@ -3270,12 +3271,24 @@ fn swFetchServiceWorkerAllowedHeader(ctx: *JSContext, g: JSValue, abs_url_v: JSV
                         const st_s = unsafe { st_ptr.?[0..st_len] };
                         if (std.mem.eql(u8, st_s, "OK")) {
                             spawned_wid = wid;
+                        } else if (std.mem.eql(u8, st_s, "SW_PARSE_STALLED")) {
+                            parse_stalled = true;
                         }
                         JS_FreeCString(ctx, st_ptr);
                     }
                 }
             }
         }
+    }
+
+    if (parse_stalled) {
+        const mk_pend = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sw_make_pending_register") };
+        if (JS_IsFunction(ctx, mk_pend)) {
+            defer JS_FreeValue(ctx, mk_pend);
+            let pargs: [2]JSValue = [scope_v, creator_orig_v];
+            return unsafe { JS_Call(ctx, mk_pend, g, 2, @ptrCast(&pargs[0])) };
+        }
+        if (jsIsException(mk_pend)) swClearExc(ctx) else JS_FreeValue(ctx, mk_pend);
     }
 
     const reusing = reuse_reg.tag == JS_TAG_OBJECT && !jsIsNull(reuse_reg);
