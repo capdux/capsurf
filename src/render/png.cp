@@ -62,15 +62,20 @@ pub class PngCodec {
         while (y < @as(usize, height)) : (y += 1) {
             const row_offset = y * filtered_row_len;
             const src_offset = y * row_stride;
+            const cur_row = rgba[src_offset .. src_offset + row_stride];
             if (!use_sub) {
                 scanlines[row_offset] = 0; // Filter None
-                @memcpy(scanlines[row_offset + 1 .. row_offset + filtered_row_len], rgba[src_offset .. src_offset + row_stride]);
+                @memcpy(scanlines[row_offset + 1 .. row_offset + filtered_row_len], cur_row);
+            } else if (y > 0 && std.mem.eql(u8, cur_row, rgba[src_offset - row_stride .. src_offset])) {
+                // Kitesurf de37669: equal-row fast path -> Filter Up (2) produces all-zero residuals for deflate.
+                scanlines[row_offset] = 2;
+                @memset(scanlines[row_offset + 1 .. row_offset + filtered_row_len], 0);
             } else {
                 scanlines[row_offset] = 1; // Filter Sub
                 let i: usize = 0;
                 while (i < row_stride) : (i += 1) {
-                    const left: u8 = if (i >= 4) rgba[src_offset + i - 4] else 0;
-                    scanlines[row_offset + 1 + i] = rgba[src_offset + i] -% left;
+                    const left: u8 = if (i >= 4) cur_row[i - 4] else 0;
+                    scanlines[row_offset + 1 + i] = cur_row[i] -% left;
                 }
             }
         }

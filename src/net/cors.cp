@@ -422,6 +422,19 @@ pub struct PreflightCache {
         _.next_evict = 0;
     }
 
+    // https://fetch.spec.whatwg.org/#concept-cache-clear
+    // The spec key has no credentials mode, so both credentials_include entries for the URL go.
+    fn clearEntries(*_, partition: []const u8, origin: []const u8, url: []const u8) {
+        let i: usize = 0;
+        while (i < MAX_PREFLIGHT_CACHE_ENTRIES) : (i += 1) {
+            if (!_.entries[i].valid) continue;
+            if (!std.mem.eql(u8, _.entries[i].partition[0.._.entries[i].partition_len], partition)) continue;
+            if (!std.mem.eql(u8, _.entries[i].origin[0.._.entries[i].origin_len], origin)) continue;
+            if (!std.mem.eql(u8, _.entries[i].url[0.._.entries[i].url_len], url)) continue;
+            _.entries[i].valid = false;
+        }
+    }
+
     fn lookup(
         partition: []const u8,
         origin: []const u8,
@@ -562,6 +575,10 @@ pub fn preflightCacheStore(
     now_ms: i64,
 ) {
     g_preflight_cache.store(partition, origin, url, credentials_include, allow_methods, allow_headers, max_age_seconds, now_ms);
+}
+
+pub fn clearPreflightCacheEntries(partition: []const u8, origin: []const u8, url: []const u8) {
+    g_preflight_cache.clearEntries(partition, origin, url);
 }
 
 pub fn clearPreflightCache() {

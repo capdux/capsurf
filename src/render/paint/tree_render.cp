@@ -24,6 +24,7 @@ import {
     PagedTransformFilter,
     PagedBoundsAcc,
     pt_getInlineFragments,
+    pt_getTextRunFragments,
     resolveClipRefBoxRect,
     resolveClipShape,
     getCaptureBeyondViewport,
@@ -63,6 +64,7 @@ import {
     paintBlockBidiParagraphs,
     hasElementCanvasBackground,
     paintTextNodeContent,
+    pt_drawVectorWebfontText,
 } from "./text_bidi.cp";
 import {
     DeferredPaintItem,
@@ -445,6 +447,310 @@ fn paintNodeRecursive(
     }
 
     paintNodeCore(canvas, doc, styles, rects, node_id, vw, vh, opts, clip, abs_clip, scroll_dx, scroll_dy, abs_scroll_dx, abs_scroll_dy, group_opacity, skip_inline_text, skip_bg_node_id, is_sc_root, sc_auto, sc_pos, sc_neg_painted, null);
+}
+
+/// Resolves paint style while ensuring vertical border-radius percentages resolve against `box_h`.
+fn paintTextClipMaskSubtree(
+    mask_canvas: *Canvas,
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    cur_id: NodeId,
+    root_id: NodeId,
+    opts: *const ScreenshotOptions,
+    eff_scroll_dx: f32,
+    eff_scroll_dy: f32,
+    active_clip: ClipRect?,
+    depth: u32,
+) {
+    if (depth >= 64 || cur_id == NULL_NODE || @as(usize, cur_id) >= doc.nodes.items.len) return;
+    const node = &doc.nodes.items[@as(usize, cur_id)];
+    if (node.node_type == NodeType.Element) {
+        if (cur_id != root_id && @as(usize, cur_id) < styles.len) {
+            const st = &styles[@as(usize, cur_id)];
+            if (st.display.isNone()) return;
+            if (st.position == CssPosition.Absolute || st.position == CssPosition.Fixed) return;
+        }
+        let child = node.first_child;
+        while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
+            paintTextClipMaskSubtree(mask_canvas, doc, styles, rects, child, root_id, opts, eff_scroll_dx, eff_scroll_dy, active_clip, depth + 1);
+            child = doc.nodes.items[@as(usize, child)].next_sibling;
+        }
+        return;
+    }
+    if (node.node_type != NodeType.Text || node.text_content.len == 0) return;
+    if (@as(usize, cur_id) >= rects.len) return;
+    let r = rects[@as(usize, cur_id)];
+    if (!r.visible) return;
+    r.x -= eff_scroll_dx;
+    r.y -= eff_scroll_dy;
+
+    const parent_id = node.parent;
+    const has_parent_st = (parent_id != NULL_NODE && @as(usize, parent_id) < styles.len);
+    const p_style_opt: (*const ComputedStyle)? = if (has_parent_st) &styles[@as(usize, parent_id)] else null;
+    if (ps := p_style_opt) {
+        if (ps.visibility != Visibility.Visible) return;
+    }
+    const mask_col = CssColor.rgba(0, 0, 0, 255);
+    let fsz: f32 = 16.0;
+    let is_ahem = false;
+    if (ps := p_style_opt) {
+        fsz = if (ps.font_size_px > 0.0) ps.font_size_px else 16.0;
+        is_ahem = (ps.hasFontFamily("ahem") || ps.webfont.is_ahem);
+    }
+    const trimmed = std.mem.trim(u8, node.text_content, " \t\r\n");
+    if (trimmed.len == 0) return;
+    const scaled_h = if (is_ahem) fsz else (if (fsz >= 14.0) (fsz * 0.75) else 8.0);
+    const is_mono_txt = if (ps := p_style_opt) (!is_ahem && ps.hasFontFamily("monospace")) else false;
+    const text_step_x: f32 = if (is_mono_txt && fsz >= 14.0) (fsz * 0.6) else 0.0;
+
+    const all_tf = pt_getTextRunFragments(opts);
+    if (all_tf.len > 0 && @as(usize, cur_id) < opts.layout_boxes.len) {
+        const tlb = &opts.layout_boxes[@as(usize, cur_id)];
+        if (tlb.text_frag_count > 0) {
+            const tf_s = @as(usize, tlb.text_frag_start);
+            const tf_e = @min(all_tf.len, tf_s + @as(usize, tlb.text_frag_count));
+            let tfi = tf_s;
+            while (tfi < tf_e) : (tfi += 1) {
+                const tfrag = all_tf[tfi];
+                if (tfrag.is_list_marker) continue;
+                const b0 = @min(@as(usize, tfrag.byte_start), node.text_content.len);
+                const b1 = @min(@as(usize, tfrag.byte_end), node.text_content.len);
+                if (b1 <= b0) continue;
+                const raw_seg = node.text_content[b0..b1];
+                let seg_buf: [4096]u8 = undefined;
+                let seg_out: usize = 0;
+                let in_ws = false;
+                let sri: usize = 0;
+                while (sri < raw_seg.len && seg_out < seg_buf.len) : (sri += 1) {
+                    const ch_b = raw_seg[sri];
+                    if (ch_b == ' ' || ch_b == '\t' || ch_b == '\n' || ch_b == '\r') {
+                        if (!in_ws) {
+                            seg_buf[seg_out] = ' ';
+                            seg_out += 1;
+                            in_ws = true;
+                        }
+                    } else {
+                        seg_buf[seg_out] = ch_b;
+                        seg_out += 1;
+                        in_ws = false;
+                    }
+                }
+                const seg_slice = seg_buf[0..seg_out];
+                if (seg_slice.len == 0) continue;
+                const fx = tfrag.x - eff_scroll_dx;
+                const fy = tfrag.y - eff_scroll_dy;
+                const f_lh = if (tfrag.height > 0.0) tfrag.height else fsz;
+                const f_draw_y = if (is_ahem || fsz >= 14.0) (fy + @max(0.0, (f_lh - scaled_h) * 0.5)) else (fy + 2.0);
+                const use_vec_wf_f = (!is_ahem && (if (ps_vf := p_style_opt) (ps_vf.webfont.font_id != 0) else false));
+                if (is_ahem) {
+                    mask_canvas.drawAhemTextClipped(fx, f_draw_y, seg_slice, fsz, mask_col, active_clip);
+                } else if (use_vec_wf_f && pt_drawVectorWebfontText(mask_canvas, p_style_opt.?, fx, fy, f_lh, seg_slice, fsz, mask_col, active_clip)) {
+                } else if (fsz >= 14.0) {
+                    mask_canvas.drawScaledTextSteppedClipped(fx, f_draw_y, seg_slice, scaled_h, text_step_x, mask_col, active_clip);
+                } else {
+                    mask_canvas.drawTextClipped(fx + 1.0, fy + 2.0, seg_slice, mask_col, active_clip);
+                }
+            }
+            return;
+        }
+    }
+
+    let line_box_h = r.height;
+    if (ps := p_style_opt) {
+        if (ps.white_space.preservesNewlines() && std.mem.indexOfScalar(u8, node.text_content, '\n') != null) {
+            const plh = ps.resolvedLineHeight();
+            if (plh > 0.0 && plh < line_box_h) {
+                line_box_h = plh;
+            }
+        }
+    }
+    const draw_y = if (is_ahem || fsz >= 14.0) (r.y + @max(0.0, (line_box_h - scaled_h) * 0.5)) else (r.y + 2.0);
+    const eff_lh = if (ps := p_style_opt) (if (ps.resolvedLineHeight() > 0.0) ps.resolvedLineHeight() else fsz) else fsz;
+    const allows_wrap = if (ps := p_style_opt) ps.white_space.allowsWrap() else true;
+    const use_vec_wf = (!is_ahem && (if (ps_v := p_style_opt) (ps_v.webfont.font_id != 0) else false));
+    if (is_ahem) {
+        const eff_ws_ahem = if (ps := p_style_opt) ps.word_spacing_px else 0.0;
+        if (allows_wrap && r.height >= eff_lh * 1.5 && r.width > 0.0) {
+            mask_canvas.drawAhemTextWrappedClipped(r.x, r.y, r.width, eff_lh, trimmed, fsz, eff_ws_ahem, mask_col, active_clip);
+        } else {
+            mask_canvas.drawAhemTextClipped(r.x, draw_y, trimmed, fsz, mask_col, active_clip);
+        }
+    } else if (use_vec_wf && pt_drawVectorWebfontText(mask_canvas, p_style_opt.?, r.x, r.y, eff_lh, trimmed, fsz, mask_col, active_clip)) {
+    } else if (fsz >= 14.0) {
+        if (allows_wrap && r.height >= eff_lh * 1.5 && r.width > 0.0) {
+            mask_canvas.drawScaledTextSteppedWrappedClipped(r.x, r.y, r.width, eff_lh, trimmed, scaled_h, text_step_x, mask_col, active_clip);
+        } else {
+            mask_canvas.drawScaledTextSteppedClipped(r.x, draw_y, trimmed, scaled_h, text_step_x, mask_col, active_clip);
+        }
+    } else {
+        mask_canvas.drawTextClipped(r.x + 1.0, r.y + 2.0, trimmed, mask_col, active_clip);
+    }
+}
+
+/// Paints `background-clip: text` backgrounds (solid color, gradients, images) into an
+/// isolated offscreen canvas and masks them against opaque in-flow glyph silhouettes
+/// via `DestIn` alpha compositing.
+fn cloneResolvedPaintStyle(s: ResolvedPaintStyle): ResolvedPaintStyle {
+    return s;
+}
+
+fn paintBackgroundClipText(
+    canvas: *Canvas,
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    node_id: NodeId,
+    style: *const ComputedStyle,
+    effective_paint_style: ResolvedPaintStyle,
+    paint_box_r: Rect,
+    opts: *const ScreenshotOptions,
+    eff_scroll_dx: f32,
+    eff_scroll_dy: f32,
+    vw: f32,
+    vh: f32,
+    active_clip: ClipRect?,
+    has_layout_bg_pad: bool,
+    collapsed_tbl_bdr_t: f32,
+    collapsed_tbl_bdr_r: f32,
+    collapsed_tbl_bdr_b: f32,
+    collapsed_tbl_bdr_l: f32,
+) {
+    const has_bg = (effective_paint_style.bg_color.a > 0)
+        || effective_paint_style.conic_gradient.has_gradient
+        || (effective_paint_style.bg_gradient.kind != BgGradientKind.None && effective_paint_style.bg_gradient.stop_count > 0)
+        || (style.bg_image_url_len > 0);
+    if (!has_bg) return;
+
+    let bg_box_r = paint_box_r;
+    const is_non_atomic_inl = !style.display.is_keyword && style.display.pair.outside == .Inline && style.display.pair.inside == .Flow;
+    if (is_non_atomic_inl && @as(usize, node_id) < opts.layout_boxes.len) {
+        const ilb = &opts.layout_boxes[@as(usize, node_id)];
+        const all_if = pt_getInlineFragments(opts);
+        if (ilb.inline_frag_count > 0 && all_if.len > 0) {
+            const if_s = @as(usize, ilb.inline_frag_start);
+            const if_e = @min(all_if.len, if_s + @as(usize, ilb.inline_frag_count));
+            let min_x: f32 = 1.0e9;
+            let min_y: f32 = 1.0e9;
+            let max_x: f32 = -1.0e9;
+            let max_y: f32 = -1.0e9;
+            let any_f = false;
+            let ifi = if_s;
+            while (ifi < if_e) : (ifi += 1) {
+                const frag = all_if[ifi];
+                const fx0 = frag.x - eff_scroll_dx;
+                const fy0 = frag.y - eff_scroll_dy;
+                const fx1 = fx0 + frag.width;
+                const fy1 = fy0 + frag.height;
+                if (fx0 < min_x) min_x = fx0;
+                if (fy0 < min_y) min_y = fy0;
+                if (fx1 > max_x) max_x = fx1;
+                if (fy1 > max_y) max_y = fy1;
+                any_f = true;
+            }
+            if (any_f && max_x > min_x && max_y > min_y) {
+                bg_box_r = Rect{ x: min_x, y: min_y, width: max_x - min_x, height: max_y - min_y, visible: true };
+            }
+        }
+    }
+
+    let bx0 = @max(canvas.origin_x, @as(i32, @intFromFloat(@floor(bg_box_r.x))));
+    let by0 = @max(canvas.origin_y, @as(i32, @intFromFloat(@floor(bg_box_r.y))));
+    let bx1 = @min(canvas.origin_x + @as(i32, @intCast(canvas.width)), @as(i32, @intFromFloat(@ceil(bg_box_r.x + bg_box_r.width))));
+    let by1 = @min(canvas.origin_y + @as(i32, @intCast(canvas.height)), @as(i32, @intFromFloat(@ceil(bg_box_r.y + bg_box_r.height))));
+    if (ac := active_clip) {
+        bx0 = @max(bx0, ac.x0);
+        by0 = @max(by0, ac.y0);
+        bx1 = @min(bx1, ac.x1);
+        by1 = @min(by1, ac.y1);
+    }
+    if (bx1 <= bx0 || by1 <= by0) return;
+    const bw = @as(u32, @intCast(bx1 - bx0));
+    const bh = @as(u32, @intCast(by1 - by0));
+    if (bw == 0 || bh == 0 || bw > 4096 || bh > 4096) return;
+
+    let bg_canvas = Canvas.init(canvas.allocator, bw, bh, CssColor.rgba(0, 0, 0, 0)) catch return;
+    defer bg_canvas.deinit();
+    bg_canvas.origin_x = bx0;
+    bg_canvas.origin_y = by0;
+    bg_canvas.clip_shapes = canvas.clip_shapes;
+    bg_canvas.clip_shape_depth = canvas.clip_shape_depth;
+    bg_canvas.mask_layers = canvas.mask_layers;
+    bg_canvas.mask_layer_depth = canvas.mask_layer_depth;
+
+    let bg_only = cloneResolvedPaintStyle(effective_paint_style);
+    bg_only.border_width = 0.0;
+    bg_only.border_top_width = 0.0;
+    bg_only.border_right_width = 0.0;
+    bg_only.border_bottom_width = 0.0;
+    bg_only.border_left_width = 0.0;
+    bg_only.outline_width = 0.0;
+    bg_only.box_shadow.has_shadow = false;
+    bg_only.background_clip = BackgroundClip.BorderBox;
+    bg_only.bg_gradient.clip_text = false;
+    bg_canvas.paintBoxClipped(bg_box_r, bg_only, active_clip);
+
+    if (style.bg_image_url_len > 0) {
+        const bg_fit = switch (style.bg_size_kw) {
+            .Auto => ObjectFit.Fill,
+            .Contain => ObjectFit.Contain,
+            .Cover => ObjectFit.Cover,
+        };
+        const bg_src = style.bg_image_url_buf[0..style.bg_image_url_len];
+        const bg_pos_rect = if (style.bg_attachment_fixed)
+            Rect{ x: 0.0, y: 0.0, width: vw, height: vh, visible: true }
+        else if (has_layout_bg_pad)
+            computeNodeContentRectFromPaintStyle(bg_box_r, effective_paint_style)
+        else if (style.display.isTable() && style.border_collapse == BorderCollapse.Collapse && (collapsed_tbl_bdr_t > 0.0 || collapsed_tbl_bdr_r > 0.0 || collapsed_tbl_bdr_b > 0.0 || collapsed_tbl_bdr_l > 0.0))
+            Rect{
+                x: bg_box_r.x + collapsed_tbl_bdr_l,
+                y: bg_box_r.y + collapsed_tbl_bdr_t,
+                width: @max(0.0, bg_box_r.width - collapsed_tbl_bdr_l - collapsed_tbl_bdr_r),
+                height: @max(0.0, bg_box_r.height - collapsed_tbl_bdr_t - collapsed_tbl_bdr_b),
+                visible: bg_box_r.visible,
+            }
+        else
+            computeNodePaddingRect(bg_box_r, effective_paint_style);
+        if (std.mem.startsWith(u8, bg_src, "data:image/svg+xml") || std.mem.indexOf(u8, bg_src, ".svg") != null) {
+            paintImgSvgBg(&bg_canvas, canvas.allocator, bg_src, opts.doc_url, bg_box_r, bg_pos_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_w_pct, style.bg_size_h_kind, style.bg_size_h_val, style.bg_size_h_pct, style.bg_repeat_x, style.bg_repeat_y, false);
+        } else {
+            paintPngBg(&bg_canvas, canvas.allocator, bg_src, opts.doc_url, bg_box_r, bg_pos_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_w_pct, style.bg_size_h_kind, style.bg_size_h_val, style.bg_size_h_pct, style.bg_repeat_x, style.bg_repeat_y, style.bg_filter_chain);
+        }
+    }
+
+    let mask_canvas = Canvas.init(canvas.allocator, bw, bh, CssColor.rgba(0, 0, 0, 0)) catch return;
+    defer mask_canvas.deinit();
+    mask_canvas.origin_x = bx0;
+    mask_canvas.origin_y = by0;
+    mask_canvas.clip_shapes = canvas.clip_shapes;
+    mask_canvas.clip_shape_depth = canvas.clip_shape_depth;
+    mask_canvas.mask_layers = canvas.mask_layers;
+    mask_canvas.mask_layer_depth = canvas.mask_layer_depth;
+
+    paintTextClipMaskSubtree(&mask_canvas, doc, styles, rects, node_id, node_id, opts, eff_scroll_dx, eff_scroll_dy, active_clip, 0);
+
+    const bw_u = @as(usize, bw);
+    let ly: u32 = 0;
+    while (ly < bh) : (ly += 1) {
+        const wy = by0 + @as(i32, @intCast(ly));
+        let lx: u32 = 0;
+        while (lx < bw) : (lx += 1) {
+            const idx = (@as(usize, ly) * bw_u + @as(usize, lx)) * 4;
+            const ma = mask_canvas.pixels[idx + 3];
+            if (ma == 0) continue;
+            const ba = bg_canvas.pixels[idx + 3];
+            if (ba == 0) continue;
+            const out_a = @as(u8, @intCast((@as(u32, ba) * @as(u32, ma) + 127) / 255));
+            if (out_a == 0) continue;
+            const wx = bx0 + @as(i32, @intCast(lx));
+            canvas.blendPixel(wx, wy, CssColor.rgba(
+                bg_canvas.pixels[idx],
+                bg_canvas.pixels[idx + 1],
+                bg_canvas.pixels[idx + 2],
+                out_a,
+            ));
+        }
+    }
 }
 
 /// Resolves paint style while ensuring vertical border-radius percentages resolve against `box_h`.
@@ -1108,7 +1414,7 @@ fn paintNodeCore(
                         canvas.paintBoxClipped(paint_box_r, box_paint_style, active_clip);
                     }
                 }
-                if (!skip_row_bg_for_cells && node_id != skip_bg_node_id && style.bg_image_url_len > 0) {
+                if (!skip_row_bg_for_cells && node_id != skip_bg_node_id && style.bg_image_url_len > 0 && style.background_clip != BackgroundClip.Text) {
                     const bg_fit = switch (style.bg_size_kw) {
                         .Auto => ObjectFit.Fill,
                         .Contain => ObjectFit.Contain,
@@ -1150,6 +1456,29 @@ fn paintNodeCore(
                 }
                 if (style.border_collapse == BorderCollapse.Collapse && style.display.isTableRow() && !hasTableRowOrGroupContent(doc, styles, node_id, 0) && paint_box_r.height > 0.0) {
                     paintCollapsedEmptyRowBorders(canvas, doc, styles, rects, node_id, paint_box_r, eff_scroll_dx, active_clip, eff_op);
+                }
+                if (!skip_row_bg_for_cells && node_id != skip_bg_node_id && style.background_clip == BackgroundClip.Text) {
+                    paintBackgroundClipText(
+                        canvas,
+                        doc,
+                        styles,
+                        rects,
+                        node_id,
+                        style,
+                        effective_paint_style,
+                        paint_box_r,
+                        opts,
+                        eff_scroll_dx,
+                        eff_scroll_dy,
+                        vw,
+                        vh,
+                        active_clip,
+                        has_layout_bg_pad,
+                        collapsed_tbl_bdr_t,
+                        collapsed_tbl_bdr_r,
+                        collapsed_tbl_bdr_b,
+                        collapsed_tbl_bdr_l,
+                    );
                 }
             }
         }

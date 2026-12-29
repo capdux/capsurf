@@ -11,9 +11,9 @@ import {
     JS_NewObjectClass, JS_NewPromiseCapability, JS_NewStringUTF16, JS_PROP_CONFIGURABLE,
     JS_PROP_C_W_E, JS_PROP_WRITABLE, JS_SetClassProto, JS_SetConstructor, JS_SetOpaque,
     JS_SetPropertyStr, JS_SetPropertyUint32, JS_SetPrototype, JS_TAG_BOOL, JS_TAG_INT,
-    JS_TAG_OBJECT, JS_TAG_STRING, JS_ToCStringLen2, JS_ToCStringLenUTF16, JS_ToFloat64, JS_ToInt32,
-    jsBool, jsException, jsFloat, jsInt, jsIsException, jsIsNull, jsIsUndefined, jsNewString,
-    jsNull, jsToBool, jsUndefined,
+    JS_TAG_OBJECT, JS_TAG_STRING, JS_Throw, JS_ToCStringLen2, JS_ToCStringLenUTF16, JS_ToFloat64,
+    JS_ToInt32, jsBool, jsException, jsFloat, jsInt, jsIsException, jsIsNull, jsIsUndefined,
+    jsNewString, jsNull, jsToBool, jsUndefined,
 } from "../qjs_engine.cp";
 import {
     webidlDefineGetterSetter, webidlDefineMethod, webidlDefineToStringTag,
@@ -27,9 +27,16 @@ import { ManagedVec, OwnedBytes } from "cap:col";
 }
 
 pub let g_modelcontext_class_id: u32 = 0;
+pub let g_toolactivatedevent_class_id: u32 = 0;
+pub let g_toolcancelevent_class_id: u32 = 0;
 
 
 let g_mc_next_tool_id: u64 = 1;
+
+
+struct ToolEventData {
+    tool_name: []u8;
+}
 
 
 struct ToolEntry {
@@ -43,6 +50,7 @@ struct ToolEntry {
     read_only_hint: bool;
     untrusted_content_hint: bool;
     consequential_hint: bool;
+    debugging_hint: bool;
     origin: []u8;
     exposed_to: ManagedVec<[]u8>;
     tool_val: JSValue;
@@ -53,6 +61,8 @@ struct ModelContextData {
     tools: ManagedVec<ToolEntry>;
     ontoolchange_fn: JSValue;
     ontoolchange_wrapper: JSValue;
+    ontoolactivated_fn: JSValue;
+    ontoolcancel_fn: JSValue;
 }
 
 
@@ -332,6 +342,8 @@ fn getOrInitModelContextData(ctx: *JSContext, obj: JSValue): (*ModelContextData)
     data.tools = ManagedVec<ToolEntry>.init(alloc);
     data.ontoolchange_fn = jsNull();
     data.ontoolchange_wrapper = jsNull();
+    data.ontoolactivated_fn = jsNull();
+    data.ontoolcancel_fn = jsNull();
     * = JS_SetOpaque(obj, data);
     return data;
 }
@@ -349,6 +361,8 @@ fn getOrInitModelContextData(ctx: *JSContext, obj: JSValue): (*ModelContextData)
         data.tools.deinit();
         JS_FreeValueRT(rt, data.ontoolchange_fn);
         JS_FreeValueRT(rt, data.ontoolchange_wrapper);
+        JS_FreeValueRT(rt, data.ontoolactivated_fn);
+        JS_FreeValueRT(rt, data.ontoolcancel_fn);
         unsafe { alloc.destroy(data); }
     }
 }
@@ -363,7 +377,134 @@ fn getOrInitModelContextData(ctx: *JSContext, obj: JSValue): (*ModelContextData)
         }
         JS_MarkValue(rt, data.ontoolchange_fn, mark_func);
         JS_MarkValue(rt, data.ontoolchange_wrapper, mark_func);
+        JS_MarkValue(rt, data.ontoolactivated_fn, mark_func);
+        JS_MarkValue(rt, data.ontoolcancel_fn, mark_func);
     }
+}
+
+
+@c fn qjs_toolactivatedevent_finalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    if (ptr := JS_GetOpaque(val, g_toolactivatedevent_class_id)) {
+        const data = unsafe { @as(*ToolEventData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        if (data.tool_name.len > 0) unsafe { alloc.free(data.tool_name); }
+        unsafe { alloc.destroy(data); }
+    }
+}
+
+
+@c fn qjs_toolcancelevent_finalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    if (ptr := JS_GetOpaque(val, g_toolcancelevent_class_id)) {
+        const data = unsafe { @as(*ToolEventData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        if (data.tool_name.len > 0) unsafe { alloc.free(data.tool_name); }
+        unsafe { alloc.destroy(data); }
+    }
+}
+
+
+fn mcConstructToolEvent(
+    ctx: *JSContext,
+    class_id: u32,
+    new_target: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "1 argument required, but only 0 present.");
+    }
+
+    const obj = JS_NewObjectClass(ctx, class_id);
+    if (jsIsUndefined(obj) || jsIsException(obj)) return jsException();
+    const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+    if (!jsIsUndefined(nt_proto) && !jsIsException(nt_proto)) {
+        * = JS_SetPrototype(ctx, obj, nt_proto);
+    }
+    JS_FreeValue(ctx, nt_proto);
+
+    // Initialize base Event fields via Event.call(obj, ...argv)
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ev_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Event") };
+    defer JS_FreeValue(ctx, ev_ctor);
+    if (!jsIsUndefined(ev_ctor) && !jsIsException(ev_ctor) && JS_IsFunction(ctx, ev_ctor)) {
+        const base_res = JS_Call(ctx, ev_ctor, obj, argc, argv);
+        if (jsIsException(base_res)) {
+            JS_FreeValue(ctx, obj);
+            return jsException();
+        }
+        JS_FreeValue(ctx, base_res);
+    }
+
+    const alloc = std.heap.c_allocator;
+    let tool_name: []u8 = [];
+    if (argc >= 2) {
+        const opts = unsafe { argv[1] };
+        if (!jsIsUndefined(opts) && !jsIsNull(opts)) {
+            if (!jsIsObj(opts)) {
+                JS_FreeValue(ctx, obj);
+                return webidlThrowTypeError(ctx, "The provided value is not of type 'ToolEventInit'.");
+            }
+            const raw_tn = unsafe { JS_GetPropertyStr(ctx, opts, "toolName") };
+            if (jsIsException(raw_tn)) {
+                JS_FreeValue(ctx, obj);
+                return jsException();
+            }
+            defer JS_FreeValue(ctx, raw_tn);
+            if (!jsIsUndefined(raw_tn)) {
+                tool_name = valueToSlice(ctx, raw_tn, alloc) orelse {
+                    JS_FreeValue(ctx, obj);
+                    return jsException();
+                };
+            }
+        }
+    }
+
+    let data = unsafe { alloc.create(ToolEventData) } catch {
+        if (tool_name.len > 0) unsafe { alloc.free(tool_name); }
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    };
+    data.* = ToolEventData{ tool_name: tool_name };
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+
+@c fn qjs_toolactivatedevent_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return mcConstructToolEvent(ctx, g_toolactivatedevent_class_id, new_target, argc, argv);
+}
+
+
+@c fn qjs_toolcancelevent_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return mcConstructToolEvent(ctx, g_toolcancelevent_class_id, new_target, argc, argv);
+}
+
+
+@c fn qjs_toolactivatedevent_get_tool_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!jsIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const ptr = JS_GetOpaque(this_val, g_toolactivatedevent_class_id);
+    if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const data = unsafe { @as(*ToolEventData, @ptrCast(ptr.?)) };
+    return jsNewString(ctx, data.tool_name);
+}
+
+
+@c fn qjs_toolcancelevent_get_tool_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!jsIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const ptr = JS_GetOpaque(this_val, g_toolcancelevent_class_id);
+    if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const data = unsafe { @as(*ToolEventData, @ptrCast(ptr.?)) };
+    return jsNewString(ctx, data.tool_name);
 }
 
 
@@ -518,6 +659,16 @@ fn mcIsDocDetached(ctx: *JSContext, doc: JSValue): bool {
         if (jsIsObj(cd) && !jsStrictEq(cd, doc)) return true;
     }
     return false;
+}
+
+
+fn mcIsDocFullyActive(ctx: *JSContext, doc: JSValue): bool {
+    if (!jsIsObj(doc)) return false;
+    const win = mcGetDocWindow(ctx, doc);
+    defer JS_FreeValue(ctx, win);
+    if (!jsIsObj(win)) return false;
+    if (mcIsDocDetached(ctx, doc)) return false;
+    return true;
 }
 
 
@@ -1072,35 +1223,78 @@ fn mcBroadcastToolChange(
 }
 
 
-fn mcDispatchWindowToolEvent(ctx: *JSContext, target_win: JSValue, ev_type: []const u8, tool_name: []const u8) {
-    if (!jsIsObj(target_win)) return;
-    const disp_fn = getPropCStr(ctx, target_win, "dispatchEvent");
-    defer JS_FreeValue(ctx, disp_fn);
-    if (!JS_IsFunction(ctx, disp_fn)) return;
+fn mcDispatchToolEvent(ctx: *JSContext, target_mc: JSValue, ev_type: []const u8, tool_name: []const u8) {
+    if (!jsIsObj(target_mc)) return;
 
-    let ev_ctor = getPropCStr(ctx, target_win, "Event");
+    const doc = mcGetDoc(ctx, target_mc);
+    defer JS_FreeValue(ctx, doc);
+    const target_win = mcGetDocWindow(ctx, doc);
+    defer JS_FreeValue(ctx, target_win);
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+
+    let ev_ctor = jsUndefined();
+    if (std.mem.eql(u8, ev_type, "toolactivated")) {
+        if (jsIsObj(target_win)) ev_ctor = getPropCStr(ctx, target_win, "ToolActivatedEvent");
+        if (!JS_IsFunction(ctx, ev_ctor)) {
+            JS_FreeValue(ctx, ev_ctor);
+            ev_ctor = getPropCStr(ctx, g, "ToolActivatedEvent");
+        }
+    } else if (std.mem.eql(u8, ev_type, "toolcancel")) {
+        if (jsIsObj(target_win)) ev_ctor = getPropCStr(ctx, target_win, "ToolCancelEvent");
+        if (!JS_IsFunction(ctx, ev_ctor)) {
+            JS_FreeValue(ctx, ev_ctor);
+            ev_ctor = getPropCStr(ctx, g, "ToolCancelEvent");
+        }
+    }
+    let used_fallback_event = false;
     if (!JS_IsFunction(ctx, ev_ctor)) {
         JS_FreeValue(ctx, ev_ctor);
-        const g = JS_GetGlobalObject(ctx);
-        defer JS_FreeValue(ctx, g);
-        ev_ctor = getPropCStr(ctx, g, "Event");
+        used_fallback_event = true;
+        ev_ctor = if (jsIsObj(target_win)) getPropCStr(ctx, target_win, "Event") else jsUndefined();
+        if (!JS_IsFunction(ctx, ev_ctor)) {
+            JS_FreeValue(ctx, ev_ctor);
+            ev_ctor = getPropCStr(ctx, g, "Event");
+        }
     }
     defer JS_FreeValue(ctx, ev_ctor);
     if (!JS_IsFunction(ctx, ev_ctor)) return;
 
     const type_js = jsNewString(ctx, ev_type);
     defer JS_FreeValue(ctx, type_js);
-    let ev_args: [1]JSValue = [type_js];
-    const ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 1, @ptrCast(&ev_args[0])) };
+    const init_dict = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, init_dict);
+    unsafe { * = JS_SetPropertyStr(ctx, init_dict, "toolName", jsNewString(ctx, tool_name)); }
+
+    let ev_args: [2]JSValue = [type_js, init_dict];
+    const ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&ev_args[0])) };
     if (jsIsException(ev)) {
         * = JS_GetException(ctx);
         return;
     }
     defer JS_FreeValue(ctx, ev);
-    unsafe { * = JS_SetPropertyStr(ctx, ev, "toolName", jsNewString(ctx, tool_name)); }
+    if (used_fallback_event) {
+        unsafe { * = JS_SetPropertyStr(ctx, ev, "toolName", jsNewString(ctx, tool_name)); }
+    }
 
+    const dte = getPropCStr(ctx, g, "__capsurf_dispatchTrustedEvent");
+    defer JS_FreeValue(ctx, dte);
+    if (JS_IsFunction(ctx, dte)) {
+        let dte_args: [2]JSValue = [target_mc, ev];
+        const r = unsafe { JS_Call(ctx, dte, jsUndefined(), 2, @ptrCast(&dte_args[0])) };
+        if (jsIsException(r)) {
+            * = JS_GetException(ctx);
+        } else {
+            JS_FreeValue(ctx, r);
+        }
+        return;
+    }
+
+    const disp_fn = getPropCStr(ctx, target_mc, "dispatchEvent");
+    defer JS_FreeValue(ctx, disp_fn);
+    if (!JS_IsFunction(ctx, disp_fn)) return;
     let call_args: [1]JSValue = [ev];
-    const r = unsafe { JS_Call(ctx, disp_fn, target_win, 1, @ptrCast(&call_args[0])) };
+    const r = unsafe { JS_Call(ctx, disp_fn, target_mc, 1, @ptrCast(&call_args[0])) };
     if (jsIsException(r)) {
         * = JS_GetException(ctx);
     } else {
@@ -1432,6 +1626,7 @@ fn mcDispatchWindowToolEvent(ctx: *JSContext, target_win: JSValue, ev_type: []co
     let read_only_hint = false;
     let untrusted_content_hint = false;
     let consequential_hint = false;
+    let debugging_hint = false;
     if (!jsIsUndefined(raw_ann) && !jsIsNull(raw_ann) && jsIsObj(raw_ann)) {
         has_annotations = true;
         const ro = getPropCStr(ctx, raw_ann, "readOnlyHint");
@@ -1443,6 +1638,9 @@ fn mcDispatchWindowToolEvent(ctx: *JSContext, target_win: JSValue, ev_type: []co
         const cq = getPropCStr(ctx, raw_ann, "consequentialHint");
         consequential_hint = jsToBool(ctx, cq);
         JS_FreeValue(ctx, cq);
+        const dbg = getPropCStr(ctx, raw_ann, "debugging");
+        debugging_hint = jsToBool(ctx, dbg);
+        JS_FreeValue(ctx, dbg);
     }
 
     const doc_origin = mcGetDocOrigin(ctx, doc, alloc) orelse (unsafe { alloc.dupe(u8, "null") } catch return jsException());
@@ -1474,6 +1672,7 @@ fn mcDispatchWindowToolEvent(ctx: *JSContext, target_win: JSValue, ev_type: []co
         read_only_hint: read_only_hint,
         untrusted_content_hint: untrusted_content_hint,
         consequential_hint: consequential_hint,
+        debugging_hint: debugging_hint,
         origin: doc_origin,
         exposed_to: exposed_list,
         tool_val: JS_DupValue(ctx, tool),
@@ -1772,6 +1971,7 @@ fn mcOriginInList(list: *const ManagedVec<[]u8>, target: []const u8): bool {
                 * = JS_SetPropertyStr(ctx, ann_obj, "readOnlyHint", jsBool(ent.read_only_hint));
                 * = JS_SetPropertyStr(ctx, ann_obj, "untrustedContentHint", jsBool(ent.untrusted_content_hint));
                 * = JS_SetPropertyStr(ctx, ann_obj, "consequentialHint", jsBool(ent.consequential_hint));
+                * = JS_SetPropertyStr(ctx, ann_obj, "debugging", jsBool(ent.debugging_hint));
                 * = JS_SetPropertyStr(ctx, item, "annotations", ann_obj);
             }
         }
@@ -1820,7 +2020,7 @@ fn mcClearWatchTimer(ctx: *JSContext, state_obj: JSValue) {
     * = magic;
 
     const target_ctrl = unsafe { func_data[0] };
-    const target_win = unsafe { func_data[1] };
+    * = unsafe { func_data[1] };
     const tool_name_js = unsafe { func_data[2] };
     const target_mc = unsafe { func_data[3] };
 
@@ -1837,7 +2037,7 @@ fn mcClearWatchTimer(ctx: *JSContext, state_obj: JSValue) {
     const alloc = std.heap.c_allocator;
     if (name_s := valueToSlice(ctx, tool_name_js, alloc)) {
         defer unsafe { alloc.free(name_s); }
-        mcDispatchWindowToolEvent(ctx, target_win, "toolcancel", name_s);
+        mcDispatchToolEvent(ctx, target_mc, "toolcancel", name_s);
     }
     return jsUndefined();
 }
@@ -2037,7 +2237,7 @@ fn mcClearWatchTimer(ctx: *JSContext, state_obj: JSValue) {
     const caller_mc = unsafe { func_data[2] };
     const target_mc = unsafe { func_data[3] };
     const target_ctrl = unsafe { func_data[4] };
-    const target_win = unsafe { func_data[5] };
+    * = unsafe { func_data[5] };
     const tool_name_js = unsafe { func_data[6] };
 
     const sv = getPropCStr(ctx, state_obj, "settled");
@@ -2080,7 +2280,7 @@ fn mcClearWatchTimer(ctx: *JSContext, state_obj: JSValue) {
         const alloc = std.heap.c_allocator;
         if (name_s := valueToSlice(ctx, tool_name_js, alloc)) {
             defer unsafe { alloc.free(name_s); }
-            mcDispatchWindowToolEvent(ctx, target_win, "toolcancel", name_s);
+            mcDispatchToolEvent(ctx, target_mc, "toolcancel", name_s);
         }
         const exc = mcNewDOMExceptionObj(ctx, caller_mc, "AbortError", "Caller document navigated away");
         defer JS_FreeValue(ctx, exc);
@@ -2359,6 +2559,8 @@ fn mcClearWatchTimer(ctx: *JSContext, state_obj: JSValue) {
     const res = unsafe { JS_Call(ctx, exec_fn, found_tool, 2, @ptrCast(&call_args[0])) };
     if (jsIsException(res)) {
         * = JS_GetException(ctx);
+        // Spec: toolactivated fires even when execute() throws synchronously
+        mcDispatchToolEvent(ctx, found_mc, "toolactivated", name_slice);
         unsafe { * = JS_SetPropertyStr(ctx, state_obj, "settled", jsBool(true)); }
         const exc = mcNewDOMExceptionObj(ctx, this_val, "UnknownError", "Tool execution threw an error");
         defer JS_FreeValue(ctx, exc);
@@ -2369,8 +2571,8 @@ fn mcClearWatchTimer(ctx: *JSContext, state_obj: JSValue) {
     }
     defer JS_FreeValue(ctx, res);
 
-    // Fire toolactivated event on target window
-    mcDispatchWindowToolEvent(ctx, found_win, "toolactivated", name_slice);
+    // Fire trusted ToolActivatedEvent on target ModelContext
+    mcDispatchToolEvent(ctx, found_mc, "toolactivated", name_slice);
 
     // 12. Start iframe lifecycle watcher if either target or caller is an iframe
     const target_doc_w = mcGetDoc(ctx, found_mc);
@@ -2453,6 +2655,8 @@ fn getOrCreateDocModelContextInternal(ctx: *JSContext, doc: JSValue): JSValue {
     data.tools = ManagedVec<ToolEntry>.init(alloc);
     data.ontoolchange_fn = jsNull();
     data.ontoolchange_wrapper = jsNull();
+    data.ontoolactivated_fn = jsNull();
+    data.ontoolcancel_fn = jsNull();
     * = JS_SetOpaque(mc, data);
     unsafe {
         * = JS_DefinePropertyValueStr(ctx, mc, "_isEventTarget", jsBool(true), JS_PROP_CONFIGURABLE);
@@ -2588,6 +2792,7 @@ fn getOrCreateDocModelContextInternal(ctx: *JSContext, doc: JSValue): JSValue {
         read_only_hint: false,
         untrusted_content_hint: false,
         consequential_hint: false,
+        debugging_hint: false,
         origin: doc_origin,
         exposed_to: ManagedVec<[]u8>.init(alloc),
         tool_val: JS_DupValue(ctx, tool_obj),
@@ -2676,6 +2881,134 @@ fn getOrCreateDocModelContextInternal(ctx: *JSContext, doc: JSValue): JSValue {
             let obs_args: [1]JSValue = [doc];
             const or_res = unsafe { JS_Call(ctx, obs_fn, jsUndefined(), 1, @ptrCast(&obs_args[0])) };
             if (jsIsException(or_res)) * = JS_GetException(ctx) else JS_FreeValue(ctx, or_res);
+        }
+    }
+    return jsUndefined();
+}
+
+
+@c fn qjs_mc_get_ontoolactivated(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!jsIsObj(this_val) || JS_GetOpaque(this_val, g_modelcontext_class_id) == null) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const data = getOrInitModelContextData(ctx, this_val) orelse return jsNull();
+    if (JS_IsFunction(ctx, data.ontoolactivated_fn) || jsIsObj(data.ontoolactivated_fn)) {
+        return JS_DupValue(ctx, data.ontoolactivated_fn);
+    }
+    return jsNull();
+}
+
+
+@c fn qjs_mc_set_ontoolactivated(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!jsIsObj(this_val) || JS_GetOpaque(this_val, g_modelcontext_class_id) == null) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const data = getOrInitModelContextData(ctx, this_val) orelse return jsUndefined();
+    JS_FreeValue(ctx, data.ontoolactivated_fn);
+    data.ontoolactivated_fn = jsNull();
+    const val = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    if (JS_IsFunction(ctx, val) || jsIsObj(val)) {
+        data.ontoolactivated_fn = JS_DupValue(ctx, val);
+    }
+    return jsUndefined();
+}
+
+
+@c fn qjs_mc_get_ontoolcancel(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!jsIsObj(this_val) || JS_GetOpaque(this_val, g_modelcontext_class_id) == null) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const data = getOrInitModelContextData(ctx, this_val) orelse return jsNull();
+    if (JS_IsFunction(ctx, data.ontoolcancel_fn) || jsIsObj(data.ontoolcancel_fn)) {
+        return JS_DupValue(ctx, data.ontoolcancel_fn);
+    }
+    return jsNull();
+}
+
+
+@c fn qjs_mc_set_ontoolcancel(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!jsIsObj(this_val) || JS_GetOpaque(this_val, g_modelcontext_class_id) == null) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const data = getOrInitModelContextData(ctx, this_val) orelse return jsUndefined();
+    JS_FreeValue(ctx, data.ontoolcancel_fn);
+    data.ontoolcancel_fn = jsNull();
+    const val = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    if (JS_IsFunction(ctx, val) || jsIsObj(val)) {
+        data.ontoolcancel_fn = JS_DupValue(ctx, val);
+    }
+    return jsUndefined();
+}
+
+
+@c fn qjs_mc_noop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsUndefined();
+}
+
+
+@c fn qjs_mc_wait_for_tools_until(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!jsIsObj(this_val) || JS_GetOpaque(this_val, g_modelcontext_class_id) == null) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'waitForToolsUntil' on 'ModelContext': 1 argument required, but only 0 present.");
+    }
+
+    const doc = mcGetDoc(ctx, this_val);
+    defer JS_FreeValue(ctx, doc);
+    if (!mcIsDocFullyActive(ctx, doc)) {
+        const exc = mcNewDOMExceptionObj(ctx, this_val, "InvalidStateError", "Failed to execute 'waitForToolsUntil' on 'ModelContext': The document is not fully active.");
+        return JS_Throw(ctx, exc);
+    }
+
+    // React to the promise/thenable via Promise.resolve(arg).then(undefined, noop)
+    // so any rejection counts as handled and does not fire unhandledrejection.
+    const arg0 = unsafe { argv[0] };
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const promise_ctor = getPropCStr(ctx, g, "Promise");
+    defer JS_FreeValue(ctx, promise_ctor);
+
+    let resolved_p = jsUndefined();
+    if (jsIsObj(promise_ctor)) {
+        const resolve_fn = getPropCStr(ctx, promise_ctor, "resolve");
+        defer JS_FreeValue(ctx, resolve_fn);
+        if (JS_IsFunction(ctx, resolve_fn)) {
+            let r_args: [1]JSValue = [arg0];
+            resolved_p = unsafe { JS_Call(ctx, resolve_fn, promise_ctor, 1, @ptrCast(&r_args[0])) };
+            if (jsIsException(resolved_p)) {
+                * = JS_GetException(ctx);
+                resolved_p = jsUndefined();
+            }
+        }
+    }
+    if (!jsIsObj(resolved_p)) {
+        JS_FreeValue(ctx, resolved_p);
+        resolved_p = makePromiseResolved(ctx, arg0);
+    }
+    defer JS_FreeValue(ctx, resolved_p);
+
+    if (jsIsObj(resolved_p)) {
+        const then_fn = getPropCStr(ctx, resolved_p, "then");
+        defer JS_FreeValue(ctx, then_fn);
+        if (JS_IsFunction(ctx, then_fn)) {
+            const noop = unsafe { JS_NewCFunction2(ctx, qjs_mc_noop, "", 0, JS_CFUNC_generic, 0) };
+            defer JS_FreeValue(ctx, noop);
+            let t_args: [2]JSValue = [jsUndefined(), noop];
+            const tr = unsafe { JS_Call(ctx, then_fn, resolved_p, 2, @ptrCast(&t_args[0])) };
+            if (jsIsException(tr)) {
+                * = JS_GetException(ctx);
+            } else {
+                JS_FreeValue(ctx, tr);
+            }
         }
     }
     return jsUndefined();
@@ -2898,7 +3231,10 @@ pub fn registerModelContext(ctx: *JSContext, global: JSValue) {
     webidlDefineMethod(ctx, mc_proto, "unregisterTool", qjs_mc_unregister_tool, 1);
     webidlDefineMethod(ctx, mc_proto, "getTools", qjs_mc_get_tools, 0);
     webidlDefineMethod(ctx, mc_proto, "executeTool", qjs_mc_execute_tool, 3);
+    webidlDefineMethod(ctx, mc_proto, "waitForToolsUntil", qjs_mc_wait_for_tools_until, 1);
     webidlDefineGetterSetter(ctx, mc_proto, "ontoolchange", qjs_mc_get_ontoolchange, qjs_mc_set_ontoolchange);
+    webidlDefineGetterSetter(ctx, mc_proto, "ontoolactivated", qjs_mc_get_ontoolactivated, qjs_mc_set_ontoolactivated);
+    webidlDefineGetterSetter(ctx, mc_proto, "ontoolcancel", qjs_mc_get_ontoolcancel, qjs_mc_set_ontoolcancel);
     {
         const f_sync = unsafe { JS_NewCFunction2(ctx, qjs_mc_sync_decl_tool, "__capsurf_syncDeclTool", 6, JS_CFUNC_generic, 0) };
         unsafe { * = JS_DefinePropertyValueStr(ctx, mc_proto, "__capsurf_syncDeclTool", f_sync, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
@@ -2928,6 +3264,89 @@ pub fn registerModelContext(ctx: *JSContext, global: JSValue) {
         unsafe { * = JS_DefinePropertyValueStr(ctx, win, "ModelContext", JS_DupValue(ctx, mc_ctor), JS_PROP_C_W_E); }
     }
     JS_FreeValue(ctx, mc_ctor);
+
+    // Register ToolActivatedEvent and ToolCancelEvent (subclasses of Event)
+    const ev_ctor = getPropCStr(ctx, global, "Event");
+    defer JS_FreeValue(ctx, ev_ctor);
+    let ev_proto = jsUndefined();
+    if (jsIsObj(ev_ctor)) {
+        ev_proto = getPropCStr(ctx, ev_ctor, "prototype");
+    }
+    defer JS_FreeValue(ctx, ev_proto);
+
+    if (g_toolactivatedevent_class_id == 0) {
+        * = JS_NewClassID(rt, &g_toolactivatedevent_class_id);
+    }
+    let tae_def = JSClassDef{
+        class_name: "ToolActivatedEvent",
+        finalizer: qjs_toolactivatedevent_finalizer,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_toolactivatedevent_class_id, &tae_def);
+    webidlRegisterDescriptor(g_toolactivatedevent_class_id, 0, "ToolActivatedEvent");
+
+    const tae_proto = JS_NewObject(ctx);
+    if (jsIsObj(ev_proto)) {
+        * = JS_SetPrototype(ctx, tae_proto, ev_proto);
+    }
+    webidlDefineGetterSetter(ctx, tae_proto, "toolName", qjs_toolactivatedevent_get_tool_name, null);
+    webidlDefineToStringTag(ctx, tae_proto, "ToolActivatedEvent");
+    JS_SetClassProto(ctx, g_toolactivatedevent_class_id, JS_DupValue(ctx, tae_proto));
+
+    const tae_ctor = unsafe { JS_NewCFunction2(ctx, qjs_toolactivatedevent_ctor, "ToolActivatedEvent", 1, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, tae_ctor, tae_proto);
+    if (JS_IsFunction(ctx, ev_ctor)) {
+        * = JS_SetPrototype(ctx, tae_ctor, ev_ctor);
+    }
+    JS_FreeValue(ctx, tae_proto);
+
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global, "ToolActivatedEvent", JS_DupValue(ctx, tae_ctor), JS_PROP_C_W_E); }
+    if (jsIsObj(gt)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, gt, "ToolActivatedEvent", JS_DupValue(ctx, tae_ctor), JS_PROP_C_W_E); }
+    }
+    if (jsIsObj(win)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, win, "ToolActivatedEvent", JS_DupValue(ctx, tae_ctor), JS_PROP_C_W_E); }
+    }
+    JS_FreeValue(ctx, tae_ctor);
+
+    if (g_toolcancelevent_class_id == 0) {
+        * = JS_NewClassID(rt, &g_toolcancelevent_class_id);
+    }
+    let tce_def = JSClassDef{
+        class_name: "ToolCancelEvent",
+        finalizer: qjs_toolcancelevent_finalizer,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_toolcancelevent_class_id, &tce_def);
+    webidlRegisterDescriptor(g_toolcancelevent_class_id, 0, "ToolCancelEvent");
+
+    const tce_proto = JS_NewObject(ctx);
+    if (jsIsObj(ev_proto)) {
+        * = JS_SetPrototype(ctx, tce_proto, ev_proto);
+    }
+    webidlDefineGetterSetter(ctx, tce_proto, "toolName", qjs_toolcancelevent_get_tool_name, null);
+    webidlDefineToStringTag(ctx, tce_proto, "ToolCancelEvent");
+    JS_SetClassProto(ctx, g_toolcancelevent_class_id, JS_DupValue(ctx, tce_proto));
+
+    const tce_ctor = unsafe { JS_NewCFunction2(ctx, qjs_toolcancelevent_ctor, "ToolCancelEvent", 1, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, tce_ctor, tce_proto);
+    if (JS_IsFunction(ctx, ev_ctor)) {
+        * = JS_SetPrototype(ctx, tce_ctor, ev_ctor);
+    }
+    JS_FreeValue(ctx, tce_proto);
+
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global, "ToolCancelEvent", JS_DupValue(ctx, tce_ctor), JS_PROP_C_W_E); }
+    if (jsIsObj(gt)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, gt, "ToolCancelEvent", JS_DupValue(ctx, tce_ctor), JS_PROP_C_W_E); }
+    }
+    if (jsIsObj(win)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, win, "ToolCancelEvent", JS_DupValue(ctx, tce_ctor), JS_PROP_C_W_E); }
+    }
+    JS_FreeValue(ctx, tce_ctor);
 
     webidlDefineMethod(ctx, global, "__capsurf_getOrCreateDocModelContext", qjs_get_or_create_doc_model_context, 1);
 

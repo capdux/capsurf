@@ -7688,7 +7688,7 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
 
 @c fn qjs_spm_append(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const d = getStylePropMapPtr(ctx, this_val, true) orelse return jsException();
-    if (argc < 2) return webidlThrowTypeError(ctx, "Expected propertyName and value");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Expected propertyName");
     const prop_raw = jsValToOwnedStr(ctx, unsafe { argv[0] }) orelse return jsException();
     defer freeStr(prop_raw);
     const alloc = std.heap.c_allocator;
@@ -7721,6 +7721,7 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
             }
         }
     }
+    if (argc == 1) return jsUndefined();
     let i: usize = 1;
     while (i < @as(usize, @intCast(argc))) : (i += 1) {
         const v = unsafe { argv[i] };
@@ -7734,6 +7735,9 @@ fn buildSpmEntriesArray(ctx: *JSContext, this_val: JSValue, d: *StylePropMapData
         const s = callToString(ctx, v) orelse return jsException(); defer freeStr(s);
         if (s.len == 0 || hasTopLevelSemicolon(s) || hasTopLevelImportant(s)) {
             return webidlThrowTypeError(ctx, "Invalid property value");
+        }
+        if (!is_custom && isCssWideKeyword(trimAscii(s))) {
+            return webidlThrowTypeError(ctx, "A CSS-wide keyword cannot be appended to a list");
         }
         if (!is_custom && (containsVarRef(s) || !checkCssSupportsValue(ctx, prop, s))) {
             return webidlThrowTypeError(ctx, "Invalid property value");

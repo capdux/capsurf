@@ -121,12 +121,16 @@ pub struct EmulationHandler {
         }
 
         // 3.5. Emulated media override (e.g., "print", "", and features array)
+        // Kitesurf f3bd97f: omitting `media` resets emulated media to default (matching Chrome).
         if (std.mem.eql(u8, req.method, "Emulation.setEmulatedMedia")) {
             if (raw_media := extractJsonString(req.params_raw, "media")) {
                 const mlen = @min(raw_media.len, session.emulated_media_buf.len);
                 if (mlen > 0) @memcpy(session.emulated_media_buf[0..mlen], raw_media[0..mlen]);
                 session.emulated_media_len = mlen;
                 session.emulated_media_print = std.ascii.eqlIgnoreCase(raw_media, "print");
+            } else {
+                session.emulated_media_len = 0;
+                session.emulated_media_print = false;
             }
             if (raw_features := extractJsonArray(req.params_raw, "features")) {
                 const flen = @min(raw_features.len, session.emulated_features_buf.len);

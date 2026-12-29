@@ -14,6 +14,12 @@ pub struct PageTool {
     action_type: u8 = 0, // 0 = click, 1 = submit, 2 = input
     target_id: []const u8 = "",
     target_name: []const u8 = "",
+    has_annotations: bool = false,
+    read_only: bool = false,
+    untrusted_content: bool = false,
+    consequential: bool = false,
+    debugging: bool = false,
+    autosubmit: bool = false,
 
     fn getName(): []const u8 {
         return _.name;
@@ -326,6 +332,21 @@ fn collectPageTools(doc: *const Document, tools_out: []PageTool): usize {
 
                 if (node.id_attr.len > 0) tool.target_id = node.id_attr;
                 if (n := node.getAttribute("name")) tool.target_name = n;
+
+                // Declarative WebMCP annotation hints
+                const has_autosub = node.getAttribute("toolautosubmit") != null;
+                const has_ro = node.getAttribute("toolreadonly") != null || node.getAttribute("data-tool-readonly") != null;
+                const has_uc = node.getAttribute("tooluntrustedcontent") != null || node.getAttribute("data-tool-untrusted-content") != null;
+                const has_cq = node.getAttribute("toolconsequential") != null || node.getAttribute("data-tool-consequential") != null;
+                const has_dbg = node.getAttribute("tooldebugging") != null || node.getAttribute("data-tool-debugging") != null;
+                if (has_autosub || has_ro || has_uc || has_cq || has_dbg) {
+                    tool.has_annotations = true;
+                    tool.autosubmit = has_autosub;
+                    tool.read_only = has_ro;
+                    tool.untrusted_content = has_uc;
+                    tool.consequential = has_cq;
+                    tool.debugging = has_dbg;
+                }
 
                 tools_out[count] = tool;
                 count += 1;
@@ -649,6 +670,29 @@ fn executeInputAction(session: *CdpPageSession, tool: *const PageTool, val: []co
     return res.len;
 }
 
+fn formatToolAnnotationsJson(tool: *const PageTool, buf: []u8): []const u8 {
+    if (!tool.has_annotations) return "";
+    if (tool.autosubmit && !tool.read_only && !tool.untrusted_content && !tool.consequential && !tool.debugging) {
+        return std.fmt.bufPrint(buf, ",\"annotations\":{{\"autosubmit\":true}}", .{}) catch "";
+    }
+    const ro_s = if (tool.read_only) "true" else "false";
+    const uc_s = if (tool.untrusted_content) "true" else "false";
+    const cq_s = if (tool.consequential) "true" else "false";
+    const dbg_s = if (tool.debugging) "true" else "false";
+    if (tool.autosubmit) {
+        return std.fmt.bufPrint(
+            buf,
+            ",\"annotations\":{{\"readOnly\":{s},\"untrustedContent\":{s},\"consequential\":{s},\"debugging\":{s},\"autosubmit\":true}}",
+            .{ ro_s, uc_s, cq_s, dbg_s },
+        ) catch "";
+    }
+    return std.fmt.bufPrint(
+        buf,
+        ",\"annotations\":{{\"readOnly\":{s},\"untrustedContent\":{s},\"consequential\":{s},\"debugging\":{s}}}",
+        .{ ro_s, uc_s, cq_s, dbg_s },
+    ) catch "";
+}
+
 pub struct WebMcpHandler {
     static fn handleListTools(session: *CdpPageSession, req: CdpRequest, out_buf: []u8): CdpResponse {
         let tools: [64]PageTool = [PageTool{}; 64];
@@ -662,6 +706,7 @@ pub struct WebMcpHandler {
 
         let esc_name_buf: [128]u8 = [0; 128];
         let esc_desc_buf: [256]u8 = [0; 256];
+        let ann_buf: [256]u8 = [0; 256];
 
         let i: usize = 0;
         while (i < tool_count) : (i += 1) {
@@ -673,11 +718,12 @@ pub struct WebMcpHandler {
             const t = &tools[i];
             const esc_name = escapeJson(t.getName(), &esc_name_buf);
             const esc_desc = escapeJson(t.getDescription(), &esc_desc_buf);
+            const ann_part = formatToolAnnotationsJson(t, &ann_buf);
 
             const item = std.fmt.bufPrint(
                 out_buf[off..],
-                "{{\"name\":\"{s}\",\"description\":\"{s}\",\"frameId\":\"{s}\",\"inputSchema\":{s},\"backendNodeId\":{d}}}",
-                .{ esc_name, esc_desc, session.frame_id, t.getSchema(), t.node_id },
+                "{{\"name\":\"{s}\",\"description\":\"{s}\",\"frameId\":\"{s}\",\"inputSchema\":{s},\"backendNodeId\":{d}{s}}}",
+                .{ esc_name, esc_desc, session.frame_id, t.getSchema(), t.node_id, ann_part },
             ) catch break;
             off += item.len;
         }

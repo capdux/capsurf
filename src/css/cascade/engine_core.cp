@@ -1,7 +1,7 @@
 // src/css/cascade/engine_core.cp
 // Primary topological CSS cascade pass (`computeStylesInternal`).
 
-import { Document, NodeType, NodeId, NULL_NODE } from "../../dom/dom.cp";
+import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../../dom/dom.cp";
 import { SelectorList, Matcher } from "../matcher.cp";
 import { HtmlTag } from "../../html/tags.cp";
 import { WebfontStyleMetrics, parsePseudoContentValue, hasDynamicPseudoContent } from "../font_face.cp";
@@ -36,7 +36,7 @@ import {
 } from "./types.cp";
 import { ClipPathKind, ClipRadiusKind, LengthPercentageOrAuto, parseColorTokenFromShorthand } from "./values.cp";
 import { ComputedStyle } from "./computed_style.cp";
-import { UNLAYERED_ORDER, MatchedDeclEntry, StyleSheet } from "./stylesheet.cp";
+import { UNLAYERED_ORDER, MatchedDeclEntry, StyleSheet, SelectorMap } from "./stylesheet.cp";
 import {
     packWeight,
     packWeightLayered,
@@ -161,6 +161,7 @@ pub fn computeStylesInternal(
         sheet_has_before || sheet_has_after || sheet_has_webkit_scrollbar ||
         sheet_has_marker || sheet_has_first_letter || sheet_has_first_line ||
         sheet_has_double_colon;
+    let sel_map = SelectorMap.build(sheet, std.heap.c_allocator);
     let effective_root_font_px: f32 = root_font_px;
     let nid: usize = 1;
     while (nid < total && nid < out_styles.len) : (nid += 1) {
@@ -379,8 +380,52 @@ pub fn computeStylesInternal(
         let matched_rule_cnt: usize = 0;
 
         const node_shadow_root = getNodeShadowRoot(doc, node_id_u32);
-        let r_i: usize = 0;
-        while (r_i < sheet.rule_count) : (r_i += 1) {
+        let cand_rules: [512]u16 = undefined;
+        let cand_count: usize = 0;
+        const use_sel_map = sel_map.valid && sheet.rule_count > 0;
+        if (use_sel_map) {
+            let seen_bits: [8]u64 = [0; 8];
+            sel_map.collectUniversal(&seen_bits, &cand_rules, &cand_count);
+            if (node.tag_name.len > 0) {
+                sel_map.lookupTag(NodeData.extractLocalName(node.tag_name), &seen_bits, &cand_rules, &cand_count);
+            }
+            const elem_id = if (node.id_attr.len > 0) node.id_attr else (node.getAttribute("id") ?? "");
+            if (elem_id.len > 0) {
+                sel_map.lookupId(elem_id, &seen_bits, &cand_rules, &cand_count);
+            }
+            if (!doc.in_quirks_mode && node.class_count > 0 && node.class_count < 16) {
+                let ci: usize = 0;
+                while (ci < node.class_count) : (ci += 1) {
+                    sel_map.lookupClass(node.classes[ci], &seen_bits, &cand_rules, &cand_count);
+                }
+            } else if (node.class_attr.len > 0) {
+                let cit = std.mem.tokenizeAny(u8, node.class_attr, " \t\r\n");
+                while (cw := cit.next()) {
+                    sel_map.lookupClass(cw, &seen_bits, &cand_rules, &cand_count);
+                }
+            } else if (doc.in_quirks_mode) {
+                if (ca := node.getAttribute("class")) {
+                    let cit = std.mem.tokenizeAny(u8, ca, " \t\r\n");
+                    while (cw := cit.next()) {
+                        sel_map.lookupClass(cw, &seen_bits, &cand_rules, &cand_count);
+                    }
+                }
+            }
+            // Sort candidate rule indices ascending to preserve exact cascade source order
+            let si_c: usize = 1;
+            while (si_c < cand_count) : (si_c += 1) {
+                const key = cand_rules[si_c];
+                let sj_c: usize = si_c;
+                while (sj_c > 0 && cand_rules[sj_c - 1] > key) : (sj_c -= 1) {
+                    cand_rules[sj_c] = cand_rules[sj_c - 1];
+                }
+                cand_rules[sj_c] = key;
+            }
+        }
+        const iter_limit: usize = if (use_sel_map) cand_count else sheet.rule_count;
+        let iter_i: usize = 0;
+        while (iter_i < iter_limit) : (iter_i += 1) {
+            const r_i: usize = if (use_sel_map) @as(usize, cand_rules[iter_i]) else iter_i;
             const rules = sheet.rules_ptr ?? break;
             const rule = &rules[r_i];
             const is_shadow_scoped_rule = (rule.scope_shadow_root != NULL_NODE);

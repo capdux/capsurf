@@ -2171,10 +2171,72 @@ pub struct Matcher {
         return NULL_NODE;
     }
 
+    /// Returns trimmed tag slice if `raw` is a bare ASCII tag selector (e.g. "link", "div", "my-el", "foreignObject"),
+    /// matching Kitesurf 75d1225 so common queries bypass SelectorList parsing and full selector matching.
+    static fn parseBareAsciiTagSelector(raw: []const u8): ([]const u8)? {
+        const s = std.mem.trim(u8, raw, " \t\r\n\x0c");
+        if (s.len == 0) return null;
+        const c0 = s[0];
+        const first_alpha = (c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z');
+        if (!first_alpha) return null;
+        let i: usize = 1;
+        while (i < s.len) : (i += 1) {
+            const c = s[i];
+            const ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+            if (!ok) return null;
+        }
+        return s;
+    }
+
+    static fn matchesBareAsciiTag(cn: *const NodeData, tag: []const u8): bool {
+        const is_html_ns = cn.namespace.len == 0 || std.mem.eql(u8, cn.namespace, "http://www.w3.org/1999/xhtml");
+        if (is_html_ns) {
+            return std.ascii.eqlIgnoreCase(cn.tag_name, tag);
+        }
+        return std.mem.eql(u8, cn.tag_name, tag);
+    }
+
     /// Pre-order DOM tree traversal starting at `doc.root_element` writing all matching `NodeId`s into `out_ids`.
     static fn querySelectorAll(doc: *const Document, selector_str: []const u8, out_ids: []NodeId): usize {
         if (out_ids.len == 0) {
             return 0;
+        }
+        const root = doc.root_element;
+        if (root == NULL_NODE || @as(usize, root) >= doc.nodes.items.len) {
+            return 0;
+        }
+        if (bare_tag := Matcher.parseBareAsciiTagSelector(selector_str)) {
+            let count: usize = 0;
+            let curr = root;
+            while (curr != NULL_NODE && @as(usize, curr) < doc.nodes.items.len && count < out_ids.len) {
+                const cn = &doc.nodes.items[@as(usize, curr)];
+                if (cn.node_type == NodeType.Element) {
+                    if (Matcher.matchesBareAsciiTag(cn, bare_tag)) {
+                        out_ids[count] = curr;
+                        count += 1;
+                        if (count >= out_ids.len) {
+                            break;
+                        }
+                    }
+                }
+                const is_template = cn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(cn.tag_name, "template");
+                if (cn.first_child != NULL_NODE && !is_template) {
+                    curr = cn.first_child;
+                } else {
+                    while (curr != NULL_NODE && curr != root) {
+                        const n = &doc.nodes.items[@as(usize, curr)];
+                        if (n.next_sibling != NULL_NODE) {
+                            curr = n.next_sibling;
+                            break;
+                        }
+                        curr = n.parent;
+                    }
+                    if (curr == root) {
+                        break;
+                    }
+                }
+            }
+            return count;
         }
         let fallback_list = SelectorList{};
         const cache_opt = getSelectorCache();
@@ -2194,10 +2256,6 @@ pub struct Matcher {
             list_ptr = &fallback_list;
         }
         if (list_ptr.count == 0) {
-            return 0;
-        }
-        const root = doc.root_element;
-        if (root == NULL_NODE || @as(usize, root) >= doc.nodes.items.len) {
             return 0;
         }
         let count: usize = 0;

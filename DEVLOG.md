@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3387 (2026-12-29) — **🚀 上游 Kitesurf (`3d2ed9a` → `8ff319c`, 407 commits) 版本差异审计与全量零回归吸收**
+- 15 个本地 `.cp` 文件 + 2 笔 `cp_agy` 上游工单（`cap:taffy` Grid/Align + `cap:css` Values4/Color4，均已结单验收并 `ack`）：覆盖 CORS Preflight 错误清缓存、Cookie RFC 6265 `default-path`/`__Host-`/CDP 字段、`SelectorMap` 分桶索引、`querySelectorAll` 裸 ASCII tag 快路径、PNG 相等行快路径、表单与 Typed OM 修复、`background-clip: text` 离屏蒙版、`Kitesurf.setStorageState`、Accessibility 禁用传播与属性去重、`Emulation.setEmulatedMedia` 重置、WebMCP `waitForToolsUntil`/`ToolActivatedEvent`/`ToolCancelEvent`/hints。
+- 全部文件通过 `cpc brief --strict-raii`（0 违规），跨模块定向已 `PASS` 兄弟 WPT + SW 回归 **100% 零倒退**。
+
 ### Phase 3386 (2026-12-29) — **🎉🎉🏆 `wpt-tier1` 全部真实可测功能点 100% 通关！`postmessage-to-client-message-queue` `5/5 PASS`**
 - `html_image_iframe_impl.cp`（`_capsurf_resetForNewDocument`）：`rawContentWindow.navigator` / `on*` / `navigation` 改经 `contentWindow` Proxy 调用，根治 WebIDL receiver 校验抛 `Illegal invocation` 导致 `__capsurf_sw_client_msg_queues.delete` 被跳过的问题 -> `postmessage-to-client-message-queue.https.html` **`5/5 PASS`**（6 项 SW 回归全绿）。
 - **`wpt-tier1` `1,921 / 1,939 (99.07%)`** | 子测 **`9,191 / 9,200 (99.90%)`**（剩余 18 项全为过期路径/BFCache/XSLT/manual/上游笔误）。

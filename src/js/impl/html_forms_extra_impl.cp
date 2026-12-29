@@ -2687,6 +2687,15 @@ fn feGetButtonTypeCode(ctx: *JSContext, button: JSValue): u8 {
     if (has_cmd || has_cmdfor) {
         return 1;
     }
+    const parent = unsafe { JS_GetPropertyStr(ctx, button, "parentNode") };
+    defer JS_FreeValue(ctx, parent);
+    if (feIsObj(parent) && feGetNodeType(ctx, parent) == 1) {
+        let ptag_buf: [16]u8 = [0; 16];
+        const ptag = ptag_buf[0..feGetTagLowerLen(ctx, parent, ptag_buf[0..])];
+        if (std.mem.eql(u8, ptag, "select")) {
+            return 1;
+        }
+    }
     return 0;
 }
 

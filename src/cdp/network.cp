@@ -936,7 +936,7 @@ fn cookieMatchesAnyUrl(ck: *const CookieEntry, urls: []const []const u8): bool {
                 first = false;
                 const chunk = std.fmt.bufPrint(
                     out_buf[cursor..],
-                    "{{\"name\":\"{s}\",\"value\":\"{s}\",\"domain\":\"{s}\",\"path\":\"{s}\",\"size\":{d},\"httpOnly\":{s},\"secure\":{s},\"session\":{s},\"sameSite\":\"{s}\"}}",
+                    "{{\"name\":\"{s}\",\"value\":\"{s}\",\"domain\":\"{s}\",\"path\":\"{s}\",\"size\":{d},\"httpOnly\":{s},\"secure\":{s},\"session\":{s},\"sameSite\":\"{s}\",\"priority\":\"{s}\",\"sourceScheme\":\"{s}\",\"sourcePort\":{d}}}",
                     .{
                         cdp_ck.name,
                         cdp_ck.value,
@@ -947,6 +947,9 @@ fn cookieMatchesAnyUrl(ck: *const CookieEntry, urls: []const []const u8): bool {
                         if (cdp_ck.secure) "true" else "false",
                         if (cdp_ck.session) "true" else "false",
                         cdp_ck.same_site,
+                        cdp_ck.priority,
+                        cdp_ck.source_scheme,
+                        cdp_ck.source_port,
                     },
                 ) catch break;
                 cursor += chunk.len;
@@ -1002,13 +1005,8 @@ fn cookieMatchesAnyUrl(ck: *const CookieEntry, urls: []const []const u8): bool {
                 }
 
                 let p_buf: [256]u8 = [0; 256];
-                let p = path;
-                if (p.len == 0 && url_param.len > 0) {
-                    if (up := parseUrlParts(url_param)) {
-                        p = up.path;
-                    }
-                }
-                if (p.len == 0) p = "/";
+                // Chrome builds the cookie URL from the host alone, so a call without a path gets "/".
+                const p = if (path.len > 0) path else "/";
                 const p_str = std.fmt.bufPrint(&p_buf, "; Path={s}", .{p}) catch "; Path=/";
 
                 let ss_buf: [32]u8 = [0; 32];
@@ -1121,13 +1119,8 @@ fn cookieMatchesAnyUrl(ck: *const CookieEntry, urls: []const []const u8): bool {
                                 }
 
                                 let p_buf: [256]u8 = [0; 256];
-                                let p = path;
-                                if (p.len == 0 && url_param.len > 0) {
-                                    if (up := parseUrlParts(url_param)) {
-                                        p = up.path;
-                                    }
-                                }
-                                if (p.len == 0) p = "/";
+                                // Chrome builds the cookie URL from the host alone, so a call without a path gets "/".
+                                const p = if (path.len > 0) path else "/";
                                 const p_str = std.fmt.bufPrint(&p_buf, "; Path={s}", .{p}) catch "; Path=/";
 
                                 let ss_buf: [32]u8 = [0; 32];

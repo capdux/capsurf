@@ -24,6 +24,7 @@ import {
     checkCorsPreflight,
     preflightCacheLookup,
     preflightCacheStore,
+    clearPreflightCacheEntries,
 } from "../../net/cors.cp";
 import {
     ReferrerPolicy,
@@ -182,6 +183,7 @@ pub struct FetchAsyncState {
     on_network_upload: JSValue,
     upload_notified: bool,
     allow_url_credentials: bool,
+    needed_preflight: bool,
 }
 
 @c fn qjs_fetch_state_finalizer(rt: *JSRuntime, val: JSValue) {
@@ -1261,6 +1263,18 @@ fn fcStringifyHeadersJson(ctx: *JSContext, list: []const FetchHeaderEntry, alloc
     return fcAllocCopy(alloc, "{}");
 }
 
+enum PreflightResult {
+    NotNeeded,
+    Passed,
+    Failed,
+}
+
+fn fcClearPreflightGrants(st: *const FetchAsyncState) {
+    if (!st.needed_preflight) return;
+    const part_key = if (st.doc_origin.len > 0) st.doc_origin else "null";
+    clearPreflightCacheEntries(part_key, st.doc_origin, st.url);
+}
+
 fn fcRunCorsPreflight(
     ctx: *JSContext,
     url: []const u8,
@@ -1269,7 +1283,7 @@ fn fcRunCorsPreflight(
     credentials: []const u8,
     req_headers: []const FetchHeaderEntry,
     alloc: std.mem.Allocator,
-): bool {
+): PreflightResult {
     let unsafe_names = ManagedVec<[]u8>.init(alloc);
     defer {
         for (u_item of unsafe_names.items) fcFreeSlice(alloc, u_item);
@@ -1302,7 +1316,7 @@ fn fcRunCorsPreflight(
         }
     }
     const has_unsafe = unsafe_names.items.len > 0;
-    if (!needsPreflight(method, has_unsafe)) return true;
+    if (!needsPreflight(method, has_unsafe)) return PreflightResult.NotNeeded;
 
     // Sort CORS-unsafe request-header names lexicographically per Fetch spec
     if (unsafe_names.items.len > 1) {
@@ -1331,7 +1345,7 @@ fn fcRunCorsPreflight(
     const part_key = if (origin.len > 0) origin else "null";
 
     if (preflightCacheLookup(part_key, origin, url, method, acrh_str, cred_include, now_ms)) {
-        return true;
+        return PreflightResult.Passed;
     }
 
     let pf_hdrs = ManagedVec<FetchHeaderEntry>.init(alloc);
@@ -1355,17 +1369,17 @@ fn fcRunCorsPreflight(
     const pf_raw = fcCallHostHttp(ctx, url, "OPTIONS", "", "", pf_json);
     defer JS_FreeValue(ctx, pf_raw);
     if (jsIsNull(pf_raw) || jsIsUndefined(pf_raw) || jsIsException(pf_raw)) {
-        return false;
+        return PreflightResult.Failed;
     }
 
-    if (pf_raw.tag != JS_TAG_STRING) return false;
+    if (pf_raw.tag != JS_TAG_STRING) return PreflightResult.Failed;
     const pf_s = fcJsStrDup(ctx, pf_raw, alloc);
     defer fcFreeSlice(alloc, pf_s);
-    if (pf_s.len == 0 || pf_s[0] != '{') return false;
+    if (pf_s.len == 0 || pf_s[0] != '{') return PreflightResult.Failed;
 
     let c_pf = OwnedBytes.init(alloc);
-    c_pf.appendSlice(pf_s) catch return false;
-    c_pf.appendByte(0) catch return false;
+    c_pf.appendSlice(pf_s) catch return PreflightResult.Failed;
+    c_pf.appendByte(0) catch return PreflightResult.Failed;
 
     const meta = JS_ParseJSON(ctx, unsafe { @ptrCast(c_pf.asSlice().ptr) }, pf_s.len, "<preflight>");
     if (jsIsException(meta) || meta.tag != JS_TAG_OBJECT) {
@@ -1375,7 +1389,7 @@ fn fcRunCorsPreflight(
         } else {
             JS_FreeValue(ctx, meta);
         }
-        return false;
+        return PreflightResult.Failed;
     }
     defer JS_FreeValue(ctx, meta);
 
@@ -1383,7 +1397,7 @@ fn fcRunCorsPreflight(
     const st_val = unsafe { JS_GetPropertyStr(ctx, meta, "status") };
     const st_ok = JS_ToFloat64(ctx, &st_f, st_val) == 0;
     JS_FreeValue(ctx, st_val);
-    if (!st_ok || st_f < 200.0 || st_f >= 300.0) return false;
+    if (!st_ok || st_f < 200.0 || st_f >= 300.0) return PreflightResult.Failed;
 
     const hdrs_obj = unsafe { JS_GetPropertyStr(ctx, meta, "headers") };
     defer JS_FreeValue(ctx, hdrs_obj);
@@ -1397,17 +1411,17 @@ fn fcRunCorsPreflight(
     const acac = fcFindHeader(resp_hdrs.items, "access-control-allow-credentials") ?? "";
     const acma = fcFindHeader(resp_hdrs.items, "access-control-max-age") ?? "0";
     if (!checkCorsResponseStrict(origin, acao, acac, cred_include)) {
-        return false;
+        return PreflightResult.Failed;
     }
     if (!checkCorsPreflight(origin, method, acrh_str, acao, acam, acah, cred_include)) {
-        return false;
+        return PreflightResult.Failed;
     }
 
     const ttl_sec = std.fmt.parseInt(u32, stripHttpWhitespace(acma), 10) catch 0;
     if (ttl_sec > 0) {
         preflightCacheStore(part_key, origin, url, cred_include, acam, acah, ttl_sec, now_ms);
     }
-    return true;
+    return PreflightResult.Passed;
 }
 
 fn fcIsPrivateNetworkAllowed(ctx: *JSContext): bool {
@@ -1749,8 +1763,14 @@ fn fcPrepareFetchStep(ctx: *JSContext, st: *FetchAsyncState, alloc: std.mem.Allo
     fcCallRecordFetchHook(ctx, st.url, st.mime_type, st.method, st.body_bytes);
     fcApplyCookieHeader(ctx, st.url, st.credentials, is_same, alloc, &st.headers_list);
 
+    st.needed_preflight = false;
     if (is_cors_req && is_cross) {
-        if (!fcRunCorsPreflight(ctx, st.url, st.method, st.doc_origin, st.credentials, st.headers_list.items, alloc)) {
+        const pf_res = fcRunCorsPreflight(ctx, st.url, st.method, st.doc_origin, st.credentials, st.headers_list.items, alloc);
+        if (pf_res == PreflightResult.Passed) {
+            st.needed_preflight = true;
+        } else if (pf_res == PreflightResult.Failed) {
+            st.needed_preflight = true;
+            fcClearPreflightGrants(st);
             fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: CORS preflight failed");
             return null;
         }
@@ -1825,16 +1845,19 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
         return 0;
     }
     if (jsIsException(raw_resp)) {
+        fcClearPreflightGrants(st);
         const exc = JS_GetException(ctx);
         fcRejectFetchState(ctx, st, exc);
         return 0;
     }
     if (jsIsNull(raw_resp) || jsIsUndefined(raw_resp)) {
+        fcClearPreflightGrants(st);
         fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: network error");
         return 0;
     }
 
     if (raw_resp.tag != JS_TAG_STRING) {
+        fcClearPreflightGrants(st);
         fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: invalid host response");
         return 0;
     }
@@ -1876,6 +1899,7 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                         JS_FreeValue(ctx, meta);
                         fcFreeSlice(alloc, st_text);
                         fcFreeSlice(alloc, final_url);
+                        fcClearPreflightGrants(st);
                         fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: private network request blocked");
                         return 0;
                     }
@@ -1926,6 +1950,7 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                         JS_FreeValue(ctx, meta);
                         fcFreeSlice(alloc, st_text);
                         fcFreeSlice(alloc, final_url);
+                        fcClearPreflightGrants(st);
                         fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: redirect mode is error");
                         return 0;
                     }
@@ -1964,6 +1989,7 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                                 JS_FreeValue(ctx, meta);
                                 fcFreeSlice(alloc, st_text);
                                 fcFreeSlice(alloc, final_url);
+                                fcClearPreflightGrants(st);
                                 fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: CORS redirect check failed");
                                 return 0;
                             }
@@ -1976,6 +2002,7 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                             JS_FreeValue(ctx, meta);
                             fcFreeSlice(alloc, st_text);
                             fcFreeSlice(alloc, final_url);
+                            fcClearPreflightGrants(st);
                             fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: too many redirects");
                             return 0;
                         }
@@ -1987,6 +2014,7 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                             JS_FreeValue(ctx, meta);
                             fcFreeSlice(alloc, st_text);
                             fcFreeSlice(alloc, final_url);
+                            fcClearPreflightGrants(st);
                             fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: invalid redirect Location");
                             return 0;
                         }
@@ -1999,6 +2027,7 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                             JS_FreeValue(ctx, meta);
                             fcFreeSlice(alloc, st_text);
                             fcFreeSlice(alloc, final_url);
+                            fcClearPreflightGrants(st);
                             fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: invalid redirect scheme");
                             return 0;
                         }
@@ -2010,6 +2039,7 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                             JS_FreeValue(ctx, meta);
                             fcFreeSlice(alloc, st_text);
                             fcFreeSlice(alloc, final_url);
+                            fcClearPreflightGrants(st);
                             fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: redirect URL contains credentials in cors mode");
                             return 0;
                         }
@@ -2026,6 +2056,7 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                             JS_FreeValue(ctx, meta);
                             fcFreeSlice(alloc, st_text);
                             fcFreeSlice(alloc, final_url);
+                            fcClearPreflightGrants(st);
                             fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: redirect loop detected");
                             return 0;
                         }
@@ -2320,6 +2351,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                     fcFreeSlice(alloc, st_text);
                     fcFreeSlice(alloc, final_url);
                     if (orb_blocked) {
+                        fcClearPreflightGrants(st);
                         fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: blocked by ORB");
                         return 0;
                     }
@@ -2342,6 +2374,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                         JS_FreeValue(ctx, meta);
                         fcFreeSlice(alloc, st_text);
                         fcFreeSlice(alloc, final_url);
+                        fcClearPreflightGrants(st);
                         fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: CORS header 'Access-Control-Allow-Origin' missing");
                         return 0;
                     }
@@ -2426,6 +2459,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
                 fcResolveFetchState(ctx, st, opaque_resp);
                 return 0;
             }
+            fcClearPreflightGrants(st);
             fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: CORS header 'Access-Control-Allow-Origin' missing");
             return 0;
         }
@@ -2499,6 +2533,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
     if (ptr == null) return jsUndefined();
     let st = unsafe { @as(*FetchAsyncState, @ptrCast(ptr.?)) };
     if (!st.settled) {
+        fcClearPreflightGrants(st);
         fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: network error");
     }
     return jsUndefined();
@@ -3249,6 +3284,7 @@ fn fcDriveFetchStep(ctx: *JSContext, state_val: JSValue, st: *FetchAsyncState, a
         if (!jsIsNull(async_prom)) {
             fcFreeSlice(alloc, hdrs_json);
             if (jsIsException(async_prom)) {
+                fcClearPreflightGrants(st);
                 const exc = JS_GetException(ctx);
                 fcRejectFetchState(ctx, st, exc);
                 break;
@@ -3371,6 +3407,7 @@ fn fcExecuteHttpFetch(
         on_network_upload: JS_DupValue(ctx, on_network_upload),
         upload_notified: false,
         allow_url_credentials: allow_url_credentials,
+        needed_preflight: false,
     };
     * = JS_SetOpaque(state_val, st);
 

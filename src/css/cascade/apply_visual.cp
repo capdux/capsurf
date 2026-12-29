@@ -1777,6 +1777,8 @@ pub fn applyVisualProperty(
                     }
                     if (self_st.tryClaimSlot(PROP_BG_CLIP, weight)) {
                         self_st.background_clip = self_st.parent_bg_clip;
+                        self_st.bg_clip_count = 1;
+                        self_st.bg_clip_is_text[0] = (self_st.parent_bg_clip == BackgroundClip.Text);
                     }
                 } else {
                     if (self_st.tryClaimSlot(PROP_BG_COLOR, weight)) {
@@ -1810,6 +1812,8 @@ pub fn applyVisualProperty(
                     }
                     if (self_st.tryClaimSlot(PROP_BG_CLIP, weight)) {
                         self_st.background_clip = BackgroundClip.BorderBox;
+                        self_st.bg_clip_count = 0;
+                        self_st.bg_clip_is_text[0] = false;
                     }
                 }
                 return true;
@@ -1955,6 +1959,11 @@ pub fn applyVisualProperty(
                     has_clip = true;
                     continue;
                 }
+                if (std.ascii.eqlIgnoreCase(tok, "text")) {
+                    parsed_clip = BackgroundClip.Text;
+                    has_clip = true;
+                    continue;
+                }
                 const is_pos_kw = std.ascii.eqlIgnoreCase(tok, "left")
                     || std.ascii.eqlIgnoreCase(tok, "right")
                     || std.ascii.eqlIgnoreCase(tok, "top")
@@ -2063,7 +2072,15 @@ pub fn applyVisualProperty(
                     self_st.bg_attachment_fixed = if (has_attach) parsed_attach_fixed else false;
                 }
                 if (self_st.tryClaimSlot(PROP_BG_CLIP, weight)) {
-                    self_st.background_clip = if (has_clip) parsed_clip else BackgroundClip.BorderBox;
+                    const final_clip = if (has_clip) parsed_clip else BackgroundClip.BorderBox;
+                    self_st.background_clip = final_clip;
+                    if (final_clip == BackgroundClip.Text) {
+                        self_st.bg_clip_count = 1;
+                        self_st.bg_clip_is_text[0] = true;
+                    } else {
+                        self_st.bg_clip_count = 0;
+                        self_st.bg_clip_is_text[0] = false;
+                    }
                 }
                 if (self_st.tryClaimSlot(PROP_BG_SIZE, weight)) {
                     self_st.bg_size_kw = BgSizeKeyword.Auto;

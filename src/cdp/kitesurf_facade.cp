@@ -24,6 +24,292 @@ import { CdpPageSession } from "./session.cp";
 import { ScreencastHandler } from "./screencast.cp";
 import { extractJsonBool, extractJsonInt } from "./types.cp";
 import { getMilliTimestamp } from "../js/dom_binding.cp";
+import { OwnedBytes } from "cap:col";
+
+fn ssHasInvalidCookieChars(s: []const u8, forbid_eq: bool): bool {
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c < 0x20 || c == 0x7f || c == ';') return true;
+        if (forbid_eq && c == '=') return true;
+    }
+    return false;
+}
+
+fn ssAppendJsonEscaped(out: *OwnedBytes, s: []const u8)! {
+    out.appendByte('"')?;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        switch (c) {
+            '"' => out.appendSlice("\\\"")?,
+            '\\' => out.appendSlice("\\\\")?,
+            '\n' => out.appendSlice("\\n")?,
+            '\r' => out.appendSlice("\\r")?,
+            '\t' => out.appendSlice("\\t")?,
+            else => {
+                if (c < 0x20) {
+                    let ub: [6]u8 = undefined;
+                    const us = std.fmt.bufPrint(&ub, "\\u00{x:0>2}", .{c}) catch "";
+                    out.appendSlice(us)?;
+                } else {
+                    out.appendByte(c)?;
+                }
+            },
+        }
+    }
+    out.appendByte('"')?;
+}
+
+fn ssDefaultPathFromUrl(u: []const u8): []const u8 {
+    if (sch := std.mem.indexOf(u8, u, "://")) {
+        const rest = u[sch + 3 ..];
+        if (slash := std.mem.indexOfScalar(u8, rest, '/')) {
+            const path_part = rest[slash..];
+            const q_end = std.mem.indexOfAny(u8, path_part, "?#") ?? path_part.len;
+            const clean = path_part[0..q_end];
+            if (last_sl := std.mem.lastIndexOfScalar(u8, clean, '/')) {
+                return clean[0 .. last_sl + 1];
+            }
+            return "/";
+        }
+    }
+    return "/";
+}
+
+fn handleSetStorageState(params_json: []const u8, session: *CdpPageSession, out_buf: []u8): ([]const u8)? {
+    if (params_json.len == 0) return "__ERR__:-32602:storageState is required";
+    const parsed = std.json.parseFromSlice(std.json.Value, session.allocator, params_json, .{}) catch {
+        return "__ERR__:-32602:Invalid setStorageState parameters";
+    };
+    defer parsed.deinit();
+    if (parsed.value != .object) return "__ERR__:-32602:Invalid setStorageState parameters";
+    const root_obj = parsed.value.object;
+    const ss_val = root_obj.get("storageState") orelse return "__ERR__:-32602:Missing storageState";
+    if (ss_val != .object) return "__ERR__:-32602:storageState must be an object";
+    const ss_obj = ss_val.object;
+
+    // 1. Validate cookies & origins upfront (Kitesurf 7a182ea + 615b974: atomic error = no mutation).
+    const max_cookies: usize = 10_000;
+    const max_origins: usize = 1_000;
+    const max_expires_sec: f64 = 253402300799.0; // year 9999
+
+    if (ck_v := ss_obj.get("cookies")) {
+        if (ck_v != .array) return "__ERR__:-32602:storageState.cookies must be an array";
+        if (ck_v.array.items.len > max_cookies) return "__ERR__:-32602:Too many cookies in storageState";
+        for (item of ck_v.array.items) {
+            if (item != .object) return "__ERR__:-32602:Invalid cookie entry";
+            const co = item.object;
+            const name_v = co.get("name") orelse return "__ERR__:-32602:Cookie missing name";
+            const val_v = co.get("value") orelse return "__ERR__:-32602:Cookie missing value";
+            if (name_v != .string || val_v != .string) return "__ERR__:-32602:Cookie name/value must be strings";
+            if (name_v.string.len == 0 || ssHasInvalidCookieChars(name_v.string, true)) {
+                return "__ERR__:-32602:Invalid cookie name";
+            }
+            if (ssHasInvalidCookieChars(val_v.string, false)) {
+                return "__ERR__:-32602:Invalid cookie value";
+            }
+            let has_url = false;
+            if (uv := co.get("url")) {
+                has_url = (uv == .string && uv.string.len > 0);
+            }
+            let has_dom = false;
+            if (dv := co.get("domain")) {
+                has_dom = (dv == .string && dv.string.len > 0);
+            }
+            let has_path = false;
+            if (pv := co.get("path")) {
+                has_path = (pv == .string && pv.string.len > 0);
+            }
+            if (!has_url && !(has_dom && has_path)) {
+                return "__ERR__:-32602:Cookie requires url or domain+path";
+            }
+            if (dv := co.get("domain")) {
+                if (dv != .string || ssHasInvalidCookieChars(dv.string, false)) return "__ERR__:-32602:Invalid cookie domain";
+            }
+            if (pv := co.get("path")) {
+                if (pv != .string || pv.string.len == 0 || pv.string[0] != '/' || ssHasInvalidCookieChars(pv.string, false)) {
+                    return "__ERR__:-32602:Invalid cookie path";
+                }
+            }
+            if (ev := co.get("expires")) {
+                const ef: f64 = switch (ev) {
+                    .integer => @floatFromInt(ev.integer),
+                    .float => ev.float,
+                    else => return "__ERR__:-32602:Invalid cookie expires",
+                };
+                if (ef != -1.0 && (ef < 0.0 || ef > max_expires_sec || std.math.isNan(ef))) {
+                    return "__ERR__:-32602:Cookie expires out of range";
+                }
+            }
+        }
+    }
+
+    if (or_v := ss_obj.get("origins")) {
+        if (or_v != .array) return "__ERR__:-32602:storageState.origins must be an array";
+        if (or_v.array.items.len > max_origins) return "__ERR__:-32602:Too many origins in storageState";
+        for (item of or_v.array.items) {
+            if (item != .object) return "__ERR__:-32602:Invalid origin entry";
+            const oo = item.object;
+            const ov = oo.get("origin") orelse return "__ERR__:-32602:Origin entry missing origin";
+            if (ov != .string || ov.string.len == 0) return "__ERR__:-32602:Invalid origin string";
+            if (lsv := oo.get("localStorage")) {
+                if (lsv != .array) return "__ERR__:-32602:localStorage must be an array";
+                for (kv of lsv.array.items) {
+                    if (kv != .object) return "__ERR__:-32602:Invalid localStorage item";
+                    const kn = kv.object.get("name") orelse return "__ERR__:-32602:localStorage item missing name";
+                    const kval = kv.object.get("value") orelse return "__ERR__:-32602:localStorage item missing value";
+                    if (kn != .string || kval != .string) return "__ERR__:-32602:localStorage name/value must be strings";
+                }
+            }
+        }
+    }
+
+    // 2. Apply cookies atomically.
+    const jar = session.getActiveCookieJar();
+    jar.clear();
+    if (ck_v := ss_obj.get("cookies")) {
+        const now_sec: f64 = @as(f64, @floatFromInt(getMilliTimestamp())) / 1000.0;
+        for (item of ck_v.array.items) {
+            const co = item.object;
+            const cname = co.get("name").?.string;
+            const cval = co.get("value").?.string;
+
+            let max_age_sec: i64 = -1;
+            let has_expires = false;
+            if (ev := co.get("expires")) {
+                const ef: f64 = switch (ev) {
+                    .integer => @floatFromInt(ev.integer),
+                    .float => ev.float,
+                    else => -1.0,
+                };
+                if (ef == 0.0) continue; // epoch 0 dropped per Chrome/Playwright
+                if (ef > 0.0) {
+                    const diff = ef - now_sec;
+                    if (diff <= 0.0) continue; // already expired
+                    max_age_sec = @as(i64, @intFromFloat(diff));
+                    has_expires = true;
+                }
+            }
+
+            let url_buf = OwnedBytes.init(session.allocator);
+            let hdr_buf = OwnedBytes.init(session.allocator);
+            let secure_flag = false;
+            if (sv := co.get("secure")) {
+                secure_flag = (sv == .bool && sv.bool);
+            }
+            let http_only = false;
+            if (hv := co.get("httpOnly")) {
+                http_only = (hv == .bool && hv.bool);
+            }
+
+            if (uv := co.get("url")) {
+                if (uv == .string && uv.string.len > 0) {
+                    url_buf.appendSlice(uv.string) catch continue;
+                    if (std.mem.startsWith(u8, uv.string, "https://")) secure_flag = true;
+                }
+            }
+            if (url_buf.len() == 0) {
+                const dom = co.get("domain").?.string;
+                const clean_dom = if (dom.len > 0 && dom[0] == '.') dom[1..] else dom;
+                const cpath = co.get("path").?.string;
+                url_buf.appendSlice(if (secure_flag) "https://" else "http://") catch continue;
+                url_buf.appendSlice(clean_dom) catch continue;
+                url_buf.appendSlice(cpath) catch continue;
+            }
+
+            hdr_buf.appendSlice(cname) catch continue;
+            hdr_buf.appendByte('=') catch continue;
+            hdr_buf.appendSlice(cval) catch continue;
+
+            if (dv := co.get("domain")) {
+                if (dv == .string && dv.string.len > 0) {
+                    hdr_buf.appendSlice("; Domain=") catch continue;
+                    hdr_buf.appendSlice(dv.string) catch continue;
+                }
+            }
+            if (pv := co.get("path")) {
+                if (pv == .string && pv.string.len > 0) {
+                    hdr_buf.appendSlice("; Path=") catch continue;
+                    hdr_buf.appendSlice(pv.string) catch continue;
+                }
+            } else {
+                const dp = ssDefaultPathFromUrl(url_buf.asSlice());
+                hdr_buf.appendSlice("; Path=") catch continue;
+                hdr_buf.appendSlice(dp) catch continue;
+            }
+            if (has_expires && max_age_sec > 0) {
+                let mab: [32]u8 = undefined;
+                const mas = std.fmt.bufPrint(&mab, "; Max-Age={d}", .{max_age_sec}) catch "";
+                hdr_buf.appendSlice(mas) catch continue;
+            }
+            if (secure_flag) hdr_buf.appendSlice("; Secure") catch continue;
+            if (http_only) hdr_buf.appendSlice("; HttpOnly") catch continue;
+            if (ssv := co.get("sameSite")) {
+                if (ssv == .string && ssv.string.len > 0) {
+                    hdr_buf.appendSlice("; SameSite=") catch continue;
+                    hdr_buf.appendSlice(ssv.string) catch continue;
+                }
+            }
+
+            * = jar.store(url_buf.asSlice(), hdr_buf.asSlice(), false, null);
+        }
+    }
+
+    // 3. Apply origins localStorage atomically.
+    session.origin_storage_count = 0;
+    if (or_v := ss_obj.get("origins")) {
+        for (item of or_v.array.items) {
+            const oo = item.object;
+            const orig = oo.get("origin").?.string;
+            if (orig.len == 0 || orig.len > 256) continue;
+            const lsv = oo.get("localStorage") orelse continue;
+            if (lsv.array.items.len == 0) continue;
+
+            let jbuf = OwnedBytes.init(session.allocator);
+            jbuf.appendByte('[') catch continue;
+            let first = true;
+            for (kv of lsv.array.items) {
+                if (!first) jbuf.appendByte(',') catch break;
+                first = false;
+                jbuf.appendByte('[') catch break;
+                ssAppendJsonEscaped(&jbuf, kv.object.get("name").?.string) catch break;
+                jbuf.appendByte(',') catch break;
+                ssAppendJsonEscaped(&jbuf, kv.object.get("value").?.string) catch break;
+                jbuf.appendByte(']') catch break;
+            }
+            jbuf.appendByte(']') catch continue;
+            const js_sl = jbuf.asSlice();
+            if (js_sl.len > 4096) continue;
+
+            let idx: usize = 0;
+            while (idx < session.origin_storage_count) : (idx += 1) {
+                if (std.mem.eql(u8, session.origin_storages[idx].origin_buf[0..session.origin_storages[idx].origin_len], orig)) {
+                    break;
+                }
+            }
+            if (idx == session.origin_storage_count) {
+                if (session.origin_storage_count >= session.origin_storages.len) continue;
+                session.origin_storage_count += 1;
+                @memcpy(session.origin_storages[idx].origin_buf[0..orig.len], orig);
+                session.origin_storages[idx].origin_len = orig.len;
+            }
+            @memcpy(session.origin_storages[idx].json_buf[0..js_sl.len], js_sl);
+            session.origin_storages[idx].json_len = js_sl.len;
+        }
+    }
+
+    if (session.has_document) {
+        const clr = session.ctx.eval("(function(){try{if(typeof localStorage!=='undefined')localStorage.clear();}catch(e){}})()");
+        session.ctx.freeValue(clr);
+        session.restoreOriginStorage(session.url);
+    }
+
+    const ok_res = "{}";
+    if (ok_res.len > out_buf.len) return null;
+    @memcpy(out_buf[0..ok_res.len], ok_res);
+    return out_buf[0..ok_res.len];
+}
 
 pub struct KitesurfFacade {
     host_manifest: SceneHostManifest = SceneHostManifest{},
@@ -69,6 +355,11 @@ pub struct KitesurfFacade {
         if (std.mem.eql(u8, method, "Kitesurf.getPaintDamageSince") ||
             std.mem.eql(u8, method, "CapSurf.getPaintDamageSince")) {
             return session.getPaintDamageSinceJson(params_json, out_buf);
+        }
+
+        if (std.mem.eql(u8, method, "Kitesurf.setStorageState") ||
+            std.mem.eql(u8, method, "CapSurf.setStorageState")) {
+            return handleSetStorageState(params_json, session, out_buf);
         }
 
         if (std.mem.eql(u8, method, "Kitesurf.setOutboundFilters") ||

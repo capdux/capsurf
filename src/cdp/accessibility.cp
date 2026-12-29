@@ -111,6 +111,14 @@ pub struct AXNode {
     }
 
     fn addProperty(*_, prop: AXProperty) {
+        // Kitesurf 577d49e: send one accessibility property per name (keep last winner).
+        let i: usize = 0;
+        while (i < _.prop_count) : (i += 1) {
+            if (std.mem.eql(u8, _.properties[i].name, prop.name)) {
+                _.properties[i] = prop;
+                return;
+            }
+        }
         if (_.prop_count < MAX_PROPERTIES_PER_AX_NODE) {
             _.properties[_.prop_count] = prop;
             _.prop_count += 1;
@@ -1479,11 +1487,61 @@ pub struct AXTree {
             }
         }
 
-        if (isFocusable(node.tag_name, node)) {
+        // Kitesurf 737b3e9: propagate disabled state from enclosing <fieldset disabled> (first <legend> escapes),
+        // <select disabled>/<optgroup disabled> (for <option>), and aria-disabled="true" ancestors.
+        const is_ctrl_tag = std.ascii.eqlIgnoreCase(node.tag_name, "input") ||
+            std.ascii.eqlIgnoreCase(node.tag_name, "textarea") ||
+            std.ascii.eqlIgnoreCase(node.tag_name, "select") ||
+            std.ascii.eqlIgnoreCase(node.tag_name, "button") ||
+            std.ascii.eqlIgnoreCase(node.tag_name, "option") ||
+            std.ascii.eqlIgnoreCase(node.tag_name, "optgroup") ||
+            std.ascii.eqlIgnoreCase(node.tag_name, "fieldset");
+        let anc_disabled_fieldset = false;
+        let anc_disabled_choice = false;
+        let anc_aria_disabled = false;
+        if (is_ctrl_tag) {
+            let child_id = node.id;
+            let anc_id = node.parent;
+            let depth_d: u32 = 0;
+            while (anc_id != NULL_NODE && @as(usize, anc_id) < doc.nodes.items.len && depth_d < 64) : (depth_d += 1) {
+                const an = &doc.nodes.items[@as(usize, anc_id)];
+                if (an.node_type == NodeType.Element) {
+                    if (std.ascii.eqlIgnoreCase(an.tag_name, "fieldset") && an.getAttribute("disabled") != null) {
+                        // HTML disabled-ancestor rule: first <legend> child of this <fieldset> escapes it.
+                        let first_legend: NodeId = NULL_NODE;
+                        let fc = an.first_child;
+                        while (fc != NULL_NODE && @as(usize, fc) < doc.nodes.items.len) {
+                            const fcn = &doc.nodes.items[@as(usize, fc)];
+                            if (fcn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(fcn.tag_name, "legend")) {
+                                first_legend = fc;
+                                break;
+                            }
+                            fc = fcn.next_sibling;
+                        }
+                        if (first_legend == NULL_NODE || child_id != first_legend) {
+                            anc_disabled_fieldset = true;
+                        }
+                    } else if ((std.ascii.eqlIgnoreCase(an.tag_name, "select") || std.ascii.eqlIgnoreCase(an.tag_name, "optgroup")) && an.getAttribute("disabled") != null) {
+                        if (std.ascii.eqlIgnoreCase(node.tag_name, "option")) {
+                            anc_disabled_choice = true;
+                        }
+                    }
+                    if (ad_anc := an.getAttribute("aria-disabled")) {
+                        if (std.ascii.eqlIgnoreCase(ad_anc, "true")) {
+                            anc_aria_disabled = true;
+                        }
+                    }
+                }
+                child_id = anc_id;
+                anc_id = an.parent;
+            }
+        }
+
+        if (isFocusable(node.tag_name, node) && !anc_disabled_fieldset) {
             node_ref.addProperty(AXProperty.create("focusable", AxValue.fromBool("booleanOrUndefined", true)));
         }
 
-        if (node.getAttribute("disabled") != null) {
+        if (node.getAttribute("disabled") != null || anc_disabled_fieldset || anc_disabled_choice || anc_aria_disabled) {
             node_ref.addProperty(AXProperty.create("disabled", AxValue.fromBool("boolean", true)));
         } else if (ad := node.getAttribute("aria-disabled")) {
             if (std.ascii.eqlIgnoreCase(ad, "true")) {

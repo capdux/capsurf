@@ -710,11 +710,14 @@ fn parseInputDateTimeLocal(s: []const u8): f64? {
     const sep = s[d1 + 6];
     if (sep != 'T' && sep != ' ') return null;
     const y = parseUint(s[0..d1]) ?? return null;
+    if (y > 275760) return null;
     const mo = parseUint(s[d1 + 1 .. d1 + 3]) ?? return null;
     const d = parseUint(s[d1 + 4 .. d1 + 6]) ?? return null;
     if (!isValidYMD(y, mo, d)) return null;
     const time_ms = parseInputTime(s[d1 + 7 ..]) ?? return null;
-    return @as(f64, @floatFromInt(daysFromCivil(y, mo, d))) * MS_PER_DAY + time_ms;
+    const total = @as(f64, @floatFromInt(daysFromCivil(y, mo, d))) * MS_PER_DAY + time_ms;
+    if (!std.math.isFinite(total) || total < -8.64e15 || total > 8.64e15) return null;
+    return total;
 }
 
 fn isValidNumberStr(s: []const u8): bool {
@@ -878,6 +881,7 @@ fn serializeInputDateTimeLocal(ms: f64, out: []u8): []const u8 {
     const days = @divFloor(total_ms_i, day_ms);
     const norm = @mod(total_ms_i, day_ms);
     const cd = civilFromDays(days);
+    if (cd.year < 1 || cd.year > 275760) return "";
     const h = @divTrunc(norm, 3600000);
     const mi = @divTrunc(@mod(norm, 3600000), 60000);
     const s = @divTrunc(@mod(norm, 60000), 1000);
@@ -899,6 +903,7 @@ fn serializeInputDateTimeLocal(ms: f64, out: []u8): []const u8 {
     if (frac != 0) {
         if (pos < out.len) { out[pos] = '.'; pos += 1; }
         padInt(frac, 3, out, &pos);
+        while (pos > 0 && out[pos - 1] == '0') : (pos -= 1) {}
     }
     return out[0..pos];
 }
@@ -1024,13 +1029,25 @@ fn sanitizeInputValueAlloc(
         @memcpy(out, raw);
         return out;
     }
-    if (std.mem.eql(u8, t, "date") || std.mem.eql(u8, t, "month") || std.mem.eql(u8, t, "week") || std.mem.eql(u8, t, "time") || std.mem.eql(u8, t, "datetime-local")) {
+    if (std.mem.eql(u8, t, "date") || std.mem.eql(u8, t, "month") || std.mem.eql(u8, t, "week") || std.mem.eql(u8, t, "time")) {
         if (parseInputByType(t, raw) == null) {
             return unsafe { std.heap.c_allocator.alloc(u8, 0) } catch null;
         }
         const out = unsafe { std.heap.c_allocator.alloc(u8, raw.len) } catch return null;
         @memcpy(out, raw);
         return out;
+    }
+    if (std.mem.eql(u8, t, "datetime-local")) {
+        if (ms := parseInputDateTimeLocal(raw)) {
+            if (std.math.isFinite(ms)) {
+                let buf: [64]u8 = [0; 64];
+                const norm = serializeInputDateTimeLocal(ms, buf[0..]);
+                const out = unsafe { std.heap.c_allocator.alloc(u8, norm.len) } catch return null;
+                if (norm.len > 0) @memcpy(out, norm);
+                return out;
+            }
+        }
+        return unsafe { std.heap.c_allocator.alloc(u8, 0) } catch null;
     }
     if (std.mem.eql(u8, t, "range")) {
         let min_v: f64 = 0.0;
@@ -2273,6 +2290,17 @@ fn getNonNegIntAttr(ctx: *JSContext, el: JSValue, attr: []const u8, def_val: i32
     if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = argAt(argc, argv, 0);
     return htmlReflectSetBool(ctx, this_val, "alpha", v);
+}
+
+@c fn qjs_input_get_switch_attr(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return htmlReflectGetBool(ctx, this_val, "switch");
+}
+@c fn qjs_input_set_switch_attr(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!hiRequireInputBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = argAt(argc, argv, 0);
+    return htmlReflectSetBool(ctx, this_val, "switch", v);
 }
 
 @c fn qjs_input_get_form_enctype(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3877,6 +3905,7 @@ fn registerHtmlInputElementImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineGetterSetter(ctx, proto, "minLength", qjs_input_get_min_length, qjs_input_set_min_length);
     webidlDefineGetterSetter(ctx, proto, "size", qjs_input_get_size, qjs_input_set_size);
     webidlDefineGetterSetter(ctx, proto, "alpha", qjs_input_get_alpha, qjs_input_set_alpha);
+    webidlDefineGetterSetter(ctx, proto, "switch", qjs_input_get_switch_attr, qjs_input_set_switch_attr);
     webidlDefineGetterSetter(ctx, proto, "colorSpace", qjs_input_get_color_space, qjs_input_set_color_space);
     webidlDefineGetterSetter(ctx, proto, "formEnctype", qjs_input_get_form_enctype, qjs_input_set_form_enctype);
     webidlDefineGetterSetter(ctx, proto, "formMethod", qjs_input_get_form_method, qjs_input_set_form_method);

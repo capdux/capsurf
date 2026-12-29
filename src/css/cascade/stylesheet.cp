@@ -1,9 +1,9 @@
 // src/css/cascade/stylesheet.cp
 // StyleSheet, CascadeLayerEntry, StyleRuleEntry, ContainerRuleEntry, CssPropertyRule, CssCounterStyleRule, @supports, nesting, @media, @keyframes.
 
-import { ManagedVec } from "cap:col";
+import { ManagedVec, ManagedStringMap } from "cap:col";
 import { NodeId, NULL_NODE } from "../../dom/dom.cp";
-import { SelectorList } from "../matcher.cp";
+import { SelectorList, Selector, ComponentKind } from "../matcher.cp";
 import { CssFontFaceRule } from "../font_face.cp";
 import { PageMarginRule } from "../paged_media.cp";
 import {
@@ -2072,6 +2072,294 @@ pub struct StyleSheet {
             }
         }
         return best_scoped ?? best_doc;
+    }
+}
+
+pub const SELECTOR_MAP_NONE: u32 = 0xFFFF_FFFF;
+
+pub struct SelectorMapNode {
+    rule_idx: u16 = 0;
+    next: u32 = SELECTOR_MAP_NONE;
+}
+
+pub enum SelectorBucketKind: u8 {
+    Universal = 0,
+    Id = 1,
+    Class = 2,
+    Tag = 3,
+}
+
+pub struct SelectorBucketKey {
+    kind: SelectorBucketKind = SelectorBucketKind.Universal;
+    raw: []const u8 = "";
+}
+
+fn selectorMapLowerAscii(src: []const u8, out_buf: *[128]u8): ([]const u8)? {
+    if (src.len == 0 || src.len > 128) return null;
+    let i: usize = 0;
+    while (i < src.len) : (i += 1) {
+        out_buf[i] = std.ascii.toLower(src[i]);
+    }
+    return out_buf[0..src.len];
+}
+
+fn selectorMapHasEscape(s: []const u8): bool {
+    return std.mem.indexOfScalar(u8, s, '\\') != null;
+}
+
+fn selectorMapExtractKey(sel: *const Selector): SelectorBucketKey {
+    if (sel.comp_count == 0) {
+        return SelectorBucketKey{};
+    }
+    let best_id: []const u8 = "";
+    let best_cls: []const u8 = "";
+    let best_tag: []const u8 = "";
+
+    let i: usize = 0;
+    while (i < sel.comp_count) : (i += 1) {
+        const comp = &sel.components[i];
+        if (comp.kind == ComponentKind.CombinatorComp) {
+            break;
+        }
+        if (comp.kind == ComponentKind.Id) {
+            if (best_id.len == 0 && comp.ident.len > 0 && comp.ident.len <= 128 && !selectorMapHasEscape(comp.ident)) {
+                best_id = comp.ident;
+            }
+        } else if (comp.kind == ComponentKind.Class) {
+            if (best_cls.len == 0 && comp.ident.len > 0 && comp.ident.len <= 128 && !selectorMapHasEscape(comp.ident)) {
+                best_cls = comp.ident;
+            }
+        } else if (comp.kind == ComponentKind.LocalName) {
+            if (best_tag.len == 0 && comp.ident.len > 0 && comp.ident.len <= 128 && !selectorMapHasEscape(comp.ident)) {
+                best_tag = comp.ident;
+            }
+        }
+    }
+
+    if (best_id.len > 0) {
+        return SelectorBucketKey{ kind: SelectorBucketKind.Id, raw: best_id };
+    }
+    if (best_cls.len > 0) {
+        return SelectorBucketKey{ kind: SelectorBucketKind.Class, raw: best_cls };
+    }
+    if (best_tag.len > 0) {
+        return SelectorBucketKey{ kind: SelectorBucketKind.Tag, raw: best_tag };
+    }
+    return SelectorBucketKey{};
+}
+
+pub struct SelectorMap {
+    id_heads: ManagedStringMap<u32>;
+    class_heads: ManagedStringMap<u32>;
+    tag_heads: ManagedStringMap<u32>;
+    universal: ManagedVec<u16>;
+    nodes: ManagedVec<SelectorMapNode>;
+    valid: bool = true;
+
+    static fn init(alloc: std.mem.Allocator): SelectorMap {
+        return SelectorMap{
+            id_heads: ManagedStringMap<u32>.init(alloc),
+            class_heads: ManagedStringMap<u32>.init(alloc),
+            tag_heads: ManagedStringMap<u32>.init(alloc),
+            universal: ManagedVec<u16>.init(alloc),
+            nodes: ManagedVec<SelectorMapNode>.init(alloc),
+            valid: true,
+        };
+    }
+
+    ~init() {
+        _.id_heads.~init();
+        _.class_heads.~init();
+        _.tag_heads.~init();
+        _.universal.~init();
+        _.nodes.~init();
+    }
+
+    static fn insertBucket(
+        nodes: *ManagedVec<SelectorMapNode>,
+        map: *ManagedStringMap<u32>,
+        raw_key: []const u8,
+        rule_idx: u16,
+    ): bool {
+        let lower_buf: [128]u8 = undefined;
+        const key = selectorMapLowerAscii(raw_key, &lower_buf) ?? return false;
+        const prev_head = map.get(key) ?? SELECTOR_MAP_NONE;
+        if (prev_head != SELECTOR_MAP_NONE) {
+            const existing = nodes.asSlice()[@as(usize, prev_head)];
+            if (existing.rule_idx == rule_idx) {
+                return true;
+            }
+        }
+        const new_idx: u32 = @intCast(nodes.len);
+        nodes.push(SelectorMapNode{
+            rule_idx: rule_idx,
+            next: prev_head,
+        }) catch return false;
+        map.put(key, new_idx) catch return false;
+        return true;
+    }
+
+    static fn build(sheet: *const StyleSheet, alloc: std.mem.Allocator): SelectorMap {
+        let sm = SelectorMap.init(alloc);
+        const rules = sheet.rules_ptr ?? return sm;
+        if (sheet.rule_count == 0) return sm;
+
+        sm.nodes.reserve(sheet.rule_count) catch {
+            sm.valid = false;
+            return sm;
+        };
+
+        // Reverse order so head-insertion yields strictly ascending rule_idx per bucket.
+        let r_rev: usize = sheet.rule_count;
+        while (r_rev > 0) {
+            r_rev -= 1;
+            const rule_idx_u16: u16 = @intCast(r_rev);
+            const rule = &rules[r_rev];
+            if (rule.selectors.count == 0) continue;
+
+            if (rule.scope_shadow_root != NULL_NODE) {
+                sm.universal.push(rule_idx_u16) catch {
+                    sm.valid = false;
+                    return sm;
+                };
+                continue;
+            }
+
+            let keys: [8]SelectorBucketKey = [SelectorBucketKey{}; 8];
+            let needs_universal = false;
+            let si: usize = 0;
+            while (si < rule.selectors.count) : (si += 1) {
+                const bk = selectorMapExtractKey(&rule.selectors.selectors[si]);
+                if (bk.kind == SelectorBucketKind.Universal) {
+                    needs_universal = true;
+                    break;
+                }
+                keys[si] = bk;
+            }
+
+            if (needs_universal) {
+                sm.universal.push(rule_idx_u16) catch {
+                    sm.valid = false;
+                    return sm;
+                };
+                continue;
+            }
+
+            let ki: usize = 0;
+            while (ki < rule.selectors.count) : (ki += 1) {
+                const bk = keys[ki];
+                const ok = switch (bk.kind) {
+                    .Id => SelectorMap.insertBucket(&sm.nodes, &sm.id_heads, bk.raw, rule_idx_u16),
+                    .Class => SelectorMap.insertBucket(&sm.nodes, &sm.class_heads, bk.raw, rule_idx_u16),
+                    .Tag => SelectorMap.insertBucket(&sm.nodes, &sm.tag_heads, bk.raw, rule_idx_u16),
+                    .Universal => false,
+                };
+                if (!ok) {
+                    sm.valid = false;
+                    return sm;
+                }
+            }
+        }
+
+        let univ_slice = sm.universal.asMutSlice();
+        if (univ_slice.len > 1) {
+            let lo: usize = 0;
+            let hi: usize = univ_slice.len - 1;
+            while (lo < hi) {
+                const tmp = univ_slice[lo];
+                univ_slice[lo] = univ_slice[hi];
+                univ_slice[hi] = tmp;
+                lo += 1;
+                hi -= 1;
+            }
+        }
+
+        return sm;
+    }
+
+    fn appendChain(
+        head_opt: u32?,
+        seen_bits: *[8]u64,
+        out_rules: *[512]u16,
+        out_count: *usize,
+    ) {
+        let cur = head_opt ?? return;
+        const nodes_slice = _.nodes.asSlice();
+        while (cur != SELECTOR_MAP_NONE && @as(usize, cur) < nodes_slice.len) {
+            const node = nodes_slice[@as(usize, cur)];
+            const ridx: usize = @as(usize, node.rule_idx);
+            const word = ridx >> 6;
+            const bit: u64 = @as(u64, 1) << @as(u6, @intCast(ridx & 63));
+            if ((seen_bits[word] & bit) == 0) {
+                seen_bits[word] |= bit;
+                if (out_count.* < 512) {
+                    out_rules[out_count.*] = node.rule_idx;
+                    out_count.* += 1;
+                }
+            }
+            cur = node.next;
+        }
+    }
+
+    fn lookupId(
+        raw_id: []const u8,
+        seen_bits: *[8]u64,
+        out_rules: *[512]u16,
+        out_count: *usize,
+    ) {
+        if (_.id_heads.isEmpty()) return;
+        let lower_buf: [128]u8 = undefined;
+        if (key := selectorMapLowerAscii(raw_id, &lower_buf)) {
+            _.appendChain(_.id_heads.get(key), seen_bits, out_rules, out_count);
+        }
+    }
+
+    fn lookupClass(
+        raw_cls: []const u8,
+        seen_bits: *[8]u64,
+        out_rules: *[512]u16,
+        out_count: *usize,
+    ) {
+        if (_.class_heads.isEmpty()) return;
+        let lower_buf: [128]u8 = undefined;
+        if (key := selectorMapLowerAscii(raw_cls, &lower_buf)) {
+            _.appendChain(_.class_heads.get(key), seen_bits, out_rules, out_count);
+        }
+    }
+
+    fn lookupTag(
+        raw_tag: []const u8,
+        seen_bits: *[8]u64,
+        out_rules: *[512]u16,
+        out_count: *usize,
+    ) {
+        if (_.tag_heads.isEmpty()) return;
+        let lower_buf: [128]u8 = undefined;
+        if (key := selectorMapLowerAscii(raw_tag, &lower_buf)) {
+            _.appendChain(_.tag_heads.get(key), seen_bits, out_rules, out_count);
+        }
+    }
+
+    fn collectUniversal(
+        seen_bits: *[8]u64,
+        out_rules: *[512]u16,
+        out_count: *usize,
+    ) {
+        const univ = _.universal.asSlice();
+        let i: usize = 0;
+        while (i < univ.len) : (i += 1) {
+            const r_u16 = univ[i];
+            const ridx: usize = @as(usize, r_u16);
+            const word = ridx >> 6;
+            const bit: u64 = @as(u64, 1) << @as(u6, @intCast(ridx & 63));
+            if ((seen_bits[word] & bit) == 0) {
+                seen_bits[word] |= bit;
+                if (out_count.* < 512) {
+                    out_rules[out_count.*] = r_u16;
+                    out_count.* += 1;
+                }
+            }
+        }
     }
 }
 

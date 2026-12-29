@@ -32,6 +32,9 @@ pub struct CookieEntry {
     host_only: bool = false,
     expires_at: i64? = null,
     created_at: i64 = 0,
+    priority: []const u8 = "Medium",
+    source_scheme: []const u8 = "Unset",
+    source_port: i32 = -1,
 }
 
 pub struct RequestContext {
@@ -51,6 +54,9 @@ pub struct CdpCookie {
     secure: bool = false,
     session: bool = false,
     same_site: []const u8 = "",
+    priority: []const u8 = "Medium",
+    source_scheme: []const u8 = "Unset",
+    source_port: i32 = -1,
 }
 
 pub struct UrlParts {
@@ -58,6 +64,8 @@ pub struct UrlParts {
     path: []const u8 = "/",
     secure: bool = false,
     trustworthy: bool = false,
+    source_scheme: []const u8 = "Unset",
+    source_port: i32 = -1,
 }
 
 fn startsWithIgnoreCase(s: []const u8, prefix: []const u8): bool {
@@ -80,29 +88,45 @@ pub fn isTrustworthy(host: []const u8, secure: bool): bool {
 
 pub fn parseUrlParts(url_str: []const u8): UrlParts? {
     let secure = false;
+    let source_scheme: []const u8 = "Unset";
+    let default_port: i32 = -1;
     let rest: []const u8 = "";
     if (std.mem.startsWith(u8, url_str, "https://")) {
         secure = true;
+        source_scheme = "Secure";
+        default_port = 443;
         rest = url_str[8..];
     } else if (std.mem.startsWith(u8, url_str, "http://")) {
         secure = false;
+        source_scheme = "NonSecure";
+        default_port = 80;
         rest = url_str[7..];
     } else {
         return null;
     }
 
     let host_end: usize = 0;
-    while (host_end < rest.len) : (host_end += 1) {
-        const ch = rest[host_end];
-        if (ch == '/' || ch == ':' || ch == '?' || ch == '#') break;
+    if (rest.len > 0 && rest[0] == '[') {
+        while (host_end < rest.len && rest[host_end] != ']') : (host_end += 1) {}
+        if (host_end < rest.len && rest[host_end] == ']') host_end += 1;
+    } else {
+        while (host_end < rest.len) : (host_end += 1) {
+            const ch = rest[host_end];
+            if (ch == '/' || ch == ':' || ch == '?' || ch == '#') break;
+        }
     }
     const host = rest[0..host_end];
     if (host.len == 0) return null;
 
     let cursor = host_end;
+    let source_port: i32 = default_port;
     if (cursor < rest.len && rest[cursor] == ':') {
         cursor += 1;
+        const port_start = cursor;
         while (cursor < rest.len && rest[cursor] >= '0' && rest[cursor] <= '9') : (cursor += 1) {}
+        if (cursor > port_start) {
+            source_port = std.fmt.parseInt(i32, rest[port_start..cursor], 10) catch default_port;
+        }
     }
 
     let path: []const u8 = "/";
@@ -120,7 +144,18 @@ pub fn parseUrlParts(url_str: []const u8): UrlParts? {
         path: path,
         secure: secure,
         trustworthy: isTrustworthy(host, secure),
+        source_scheme: source_scheme,
+        source_port: source_port,
     };
+}
+
+// RFC 6265 5.1.4: the directory of the request path, "/" at the top level.
+pub fn defaultPath(request_path: []const u8): []const u8 {
+    if (request_path.len == 0 || request_path[0] != '/') return "/";
+    if (slash := std.mem.lastIndexOfScalar(u8, request_path, '/')) {
+        return if (slash == 0) "/" else request_path[0..slash];
+    }
+    return "/";
 }
 
 pub fn pathMatches(cookie_path: []const u8, request_path: []const u8): bool {
@@ -290,7 +325,8 @@ pub struct ParsedSetCookie {
     value: []const u8 = "",
     domain: []const u8 = "",
     has_domain: bool = false,
-    path: []const u8 = "/",
+    path: []const u8 = "",
+    has_path: bool = false,
     secure: bool = false,
     http_only: bool = false,
     same_site: SameSite? = null,
@@ -333,7 +369,8 @@ pub fn parseSetCookie(raw: []const u8): ParsedSetCookie? {
             res.domain = attr_val;
             res.has_domain = true;
         } else if (std.ascii.eqlIgnoreCase(attr_name, "path")) {
-            res.path = if (attr_val.len > 0) attr_val else "/";
+            res.path = attr_val;
+            res.has_path = true;
         } else if (std.ascii.eqlIgnoreCase(attr_name, "secure")) {
             res.secure = true;
         } else if (std.ascii.eqlIgnoreCase(attr_name, "httponly")) {
@@ -433,6 +470,13 @@ pub struct CookieJar {
             host_only = isPublicSuffix(resolved);
         }
 
+        // RFC 6265 5.2.4: a Path attribute that is missing, empty or does not start
+        // with "/" leaves the cookie on the request's default-path (5.1.4).
+        const cookie_path: []const u8 = if (parsed.has_path && parsed.path.len > 0 && parsed.path[0] == '/')
+            parsed.path
+        else
+            defaultPath(parts.path);
+
         // Prefix invariants (RFC 6265bis, case-insensitive)
         if (startsWithIgnoreCase(parsed.name, "__Secure-")) {
             if (!parsed.secure || !parts.trustworthy) return null;
@@ -441,11 +485,13 @@ pub struct CookieJar {
             if (!parsed.secure || !parts.trustworthy) return null;
             if (!parsed.http_only || from_script) return null;
             if (parsed.has_domain && parsed.domain.len > 0) return null;
-            if (!std.mem.eql(u8, parsed.path, "/")) return null;
+            // The Path attribute itself must be "/"; a default path of "/" does not count.
+            if (!parsed.has_path || !std.mem.eql(u8, parsed.path, "/")) return null;
         } else if (startsWithIgnoreCase(parsed.name, "__Host-")) {
             if (!parsed.secure || !parts.trustworthy) return null;
             if (parsed.has_domain && parsed.domain.len > 0) return null;
-            if (!std.mem.eql(u8, parsed.path, "/")) return null;
+            // The Path attribute itself must be "/"; a default path of "/" does not count.
+            if (!parsed.has_path || !std.mem.eql(u8, parsed.path, "/")) return null;
         } else if (startsWithIgnoreCase(parsed.name, "__Http-")) {
             if (!parsed.secure || !parts.trustworthy) return null;
             if (!parsed.http_only || from_script) return null;
@@ -492,7 +538,7 @@ pub struct CookieJar {
             for (ck of _.entries.items) {
                 if (ck.secure && std.mem.eql(u8, ck.name, parsed.name)) {
                     if (domainMatches(ck.host, host) || domainMatches(host, ck.host)) {
-                        if (pathMatches(ck.path, parsed.path)) return null;
+                        if (pathMatches(ck.path, cookie_path)) return null;
                     }
                 }
             }
@@ -503,18 +549,21 @@ pub struct CookieJar {
         if (parsed.has_max_age) {
             if (parsed.max_age.? <= 0) {
                 // Immediate removal of existing cookie
-                * = _.remove(parsed.name, "", host, parsed.path);
+                * = _.remove(parsed.name, "", host, cookie_path);
                 return CookieEntry {
                     name: parsed.name,
                     value: parsed.value,
                     host: host,
-                    path: parsed.path,
+                    path: cookie_path,
                     secure: parsed.secure,
                     http_only: is_http_only,
                     same_site: parsed.same_site,
                     host_only: host_only,
                     expires_at: _.now() - 1000,
                     created_at: _.now(),
+                    priority: "Medium",
+                    source_scheme: parts.source_scheme,
+                    source_port: parts.source_port,
                 };
             } else {
                 expires_at = _.now() + parsed.max_age.? * MILLISECONDS_PER_SECOND;
@@ -522,18 +571,21 @@ pub struct CookieJar {
         } else if (parsed.expires.len > 0) {
             if (exp_ms := parseHttpDateMs(parsed.expires)) {
                 if (exp_ms <= _.now()) {
-                    * = _.remove(parsed.name, "", host, parsed.path);
+                    * = _.remove(parsed.name, "", host, cookie_path);
                     return CookieEntry {
                         name: parsed.name,
                         value: parsed.value,
                         host: host,
-                        path: parsed.path,
+                        path: cookie_path,
                         secure: parsed.secure,
                         http_only: is_http_only,
                         same_site: parsed.same_site,
                         host_only: host_only,
                         expires_at: exp_ms,
                         created_at: _.now(),
+                        priority: "Medium",
+                        source_scheme: parts.source_scheme,
+                        source_port: parts.source_port,
                     };
                 } else {
                     expires_at = exp_ms;
@@ -542,7 +594,7 @@ pub struct CookieJar {
         }
 
         // Check entry size
-        if (parsed.name.len + parsed.value.len + parsed.path.len > MAX_COOKIE_BYTES) {
+        if (parsed.name.len + parsed.value.len + cookie_path.len > MAX_COOKIE_BYTES) {
             return null;
         }
 
@@ -564,7 +616,7 @@ pub struct CookieJar {
         while (hi < d_host.len) : (hi += 1) {
             d_host[hi] = std.ascii.toLower(d_host[hi]);
         }
-        const d_path = unsafe { _.allocator.dupe(u8, parsed.path) } catch {
+        const d_path = unsafe { _.allocator.dupe(u8, cookie_path) } catch {
             unsafe {
                 _.allocator.free(d_name);
                 _.allocator.free(d_val);
@@ -585,6 +637,9 @@ pub struct CookieJar {
             host_only: host_only,
             expires_at: expires_at,
             created_at: _.seq,
+            priority: "Medium",
+            source_scheme: parts.source_scheme,
+            source_port: parts.source_port,
         };
 
         // Update or insert
@@ -840,5 +895,8 @@ pub fn entryToCdp(cookie: *const CookieEntry): CdpCookie {
         secure: cookie.secure,
         session: cookie.expires_at == null,
         same_site: ss_str,
+        priority: if (cookie.priority.len > 0) cookie.priority else "Medium",
+        source_scheme: if (cookie.source_scheme.len > 0) cookie.source_scheme else "Unset",
+        source_port: cookie.source_port,
     };
 }

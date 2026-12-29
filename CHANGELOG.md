@@ -2,6 +2,25 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3387 (2026-12-29) — **🚀 吸收上游 Kitesurf (`3d2ed9a` → `8ff319c`, 407 commits) 核心规范与性能优化（全量零回归）**
+- **网络与安全规范（`0b34d14`、`9e67d70`、`a144269`）**：
+  - `src/net/cors.cp` + `src/js/impl/fetch_core_impl.cp`：新增 `clearPreflightCacheEntries`，在需 preflight 请求发生网络错误、CORS/CORP 拒绝或非法重定向时清除对应缓存条目。
+  - `src/net/cookies.cp` + `src/cdp/network.cp`：补齐 RFC 6265 §5.1.4 `default-path` 计算、`__Host-` 严格显式 `Path=/` 校验，以及 CDP Cookie `priority`/`sourceScheme`/`sourcePort` 字段。
+- **核心引擎性能（`065281c`、`75d1225`、`de37669`）**：
+  - `src/css/cascade/stylesheet.cp` + `src/css/cascade/engine_core.cp`：落地 `SelectorMap` 按最右侧 `#id`/`.class`/`tag`/`universal` 分桶索引（链式前向星 + 512-bit 栈上位图去重，严格保持原始 `rule_idx` 升序层叠语义）。
+  - `src/css/matcher.cp`：`querySelectorAll` 裸 ASCII 标签名（HTML 大小写不敏感、SVG/MathML 敏感、跳过 `<template>`）零解析前序 DFS 快速路径。
+  - `src/render/png.cp`：PNG 编码相邻相等行快路径（`Filter Up` + 全零残差）。
+- **DOM / 表单 / Typed OM / Paint（`bfce7ad`、`dc4f3e0`、`80767fe`、`3440728`、`e2619b8`）**：
+  - `src/js/impl/html_input_impl.cp` + `src/js/impl/html_forms_extra_impl.cp` + `src/js/impl/css_typed_om_impl.cp`：补齐 `HTMLInputElement.switch` 布尔反射、`<select>` 下 `<button>` 缺省 `type="button"`、`datetime-local` 规范化与越界年份校验、`StylePropertyMap.append` 空参与 CSS-wide keywords 拒绝。
+  - `src/css/cascade/apply_visual.cp` + `src/render/paint/tree_render.cp`：补齐 `background` shorthand `text` token 解析与 `background-clip: text` 离屏字形 `DestIn` 蒙版绘制。
+- **CDP / Accessibility / WebMCP（`7a182ea`、`615b974`、`737b3e9`、`577d49e`、`f3bd97f`、`e9d76ff`、`f0cee6f`、`c89e84f`）**：
+  - `src/cdp/kitesurf_facade.cp`：新增 `Kitesurf.setStorageState` / `CapSurf.setStorageState`（Playwright `storageState` 原子注入 cookies 与 origins localStorage，含完整校验与边界限制）。
+  - `src/cdp/accessibility.cp`：AX 属性同名去重保留最终胜出值 + `<fieldset disabled>`（首 `<legend>` 例外）/`<select>`/`<optgroup>`/`aria-disabled` 禁用容器传播。
+  - `src/cdp/emulation.cp`：`Emulation.setEmulatedMedia` 缺省 `media` 时重置为默认。
+  - `src/js/impl/model_context_impl.cp` + `src/cdp/webmcp.cp`：新增 `ModelContext.waitForToolsUntil(promise)`、`ToolActivatedEvent`/`ToolCancelEvent`、`ontoolactivated`/`ontoolcancel` 与 `consequential`/`debugging` hints。
+- **上游 `cap:taffy` / `cap:css` 联动升级（已 `ack`）**：集成 `cp_agy` 结单的 `task-capsurf-20261229-taffy-grid-span-abspos-safe`（`5d4577b`/`40a035a`/`6e6b2d5`）与 `task-capsurf-20261229-css-values4-nan-color4-none`（`445fbf8`/`fe674b8`/`4274e6d`）。
+- **验证**：全部 15 个改动 `.cp` 文件通过 `cpc brief --strict-raii`（`raw_alloc: 0, zig_unmanaged: 0`）；`wpt_dbg_kitesurf1` 构建成功；54 项定向跨模块已 `PASS` 兄弟 WPT + 5 项 SW 回归 **100% 零倒退**。
+
 ### Phase 3386 (2026-12-29) — **🎉🎉🏆 `wpt-tier1` 全部真实可测功能点 100% 通关！`postmessage-to-client-message-queue` `5/5 PASS`！**
 - `src/js/impl/html_image_iframe_impl.cp`（`_capsurf_resetForNewDocument`，第 7274–7298 行）：修复导航重置时通过 `rawContentWindow.navigator` / `rawContentWindow.on*` / `rawContentWindow.navigation` 访问 `<webidl-global>` accessor 触发 `TypeError: Illegal invocation` 被吞导致 `__capsurf_sw_client_msg_queues` 残留 `about:blank` `started: true` 条目的缺陷，统一改为经 `contentWindow` Proxy 调用。
 - **🏆 `service-workers/service-worker/postmessage-to-client-message-queue.https.html`**：`0/5 -> 5/5 PASS` (1158ms)！6 项 SW 兄弟回归（`postmessage` `5/5`、`postmessage-from-waiting-serviceworker` `1/1`、`opaque-script` `4/4`、`fetch-audio-tainting` `1/1`、`unregister-immediately-*` `1/1 + 2/2`）100% 全绿，`cpc brief --strict-raii` 零违规。
