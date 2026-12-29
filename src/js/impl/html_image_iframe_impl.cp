@@ -5106,8 +5106,9 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\        return;
             \\      }
             \\      var ErrEvCtor = getPg("ErrorEvent");
-            \\      if (typeof ErrEvCtor === "function" && typeof win.dispatchEvent === "function") {
-            \\        try { win.dispatchEvent(new ErrEvCtor("error", { message: msg, error: err, cancelable: true })); } catch (_) {}
+            \\      var _repWin = (win && win.window && typeof win.window.dispatchEvent === "function") ? win.window : win;
+            \\      if (typeof ErrEvCtor === "function" && typeof _repWin.dispatchEvent === "function") {
+            \\        try { _repWin.dispatchEvent(new ErrEvCtor("error", { message: msg, error: err, cancelable: true })); } catch (_) {}
             \\      }
             \\    };
             \\  }
@@ -11213,6 +11214,22 @@ fn iiStartEmbedObjectImageLoad(ctx: *JSContext, el: JSValue, raw_url: []const u8
             JS_FreeValue(ctx, disp);
         }
         JS_FreeValue(ctx, ul_ev);
+    }
+    // Abort any ongoing Navigation API intercept BEFORE marking cw._detached = true,
+    // so onnavigateerror sees navigation.currentEntry as still active per HTML spec.
+    {
+        const cw_nav = unsafe { JS_GetPropertyStr(ctx, cw, "navigation") };
+        if (iiIsObjectOrFunction(cw_nav)) {
+            unsafe { * = JS_SetPropertyStr(ctx, cw_nav, "__nav_in_detach_abort", jsBool(true)); }
+            const ab_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_nav_abort_ongoing") };
+            if (JS_IsFunction(ctx, ab_fn)) {
+                const ar = iiCall1(ctx, ab_fn, g, cw_nav);
+                if (jsIsException(ar)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, ar);
+            }
+            JS_FreeValue(ctx, ab_fn);
+            unsafe { * = JS_SetPropertyStr(ctx, cw_nav, "__nav_in_detach_abort", jsBool(false)); }
+        }
+        if (jsIsException(cw_nav)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, cw_nav);
     }
     // Synchronously discard nested child iframes/frames inside this browsing context
     unsafe {

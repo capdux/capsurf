@@ -4595,7 +4595,7 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
 
     ibApplyRealmElementProto(ctx, gt, this_val, el, is_xml_non_html_ns);
 
-    if (is_html_doc && !is_inert_tpl && !is_xml_non_html_ns && std.mem.indexOfScalar(u8, lower_tag, '-') != null && ibIsObj(el)) {
+    if (is_html_doc && !is_inert_tpl && !is_xml_non_html_ns && ibIsObj(el)) {
         const st_v = JS_GetPropertyStr(ctx, el, "_customElementState");
         if (st_v.tag == JS_TAG_STRING) {
             let slen: usize = 0;
@@ -4604,15 +4604,31 @@ fn ibApplyRealmElementProto(ctx: *JSContext, gt: JSValue, doc: JSValue, el: JSVa
                 const failed = std.mem.eql(u8, unsafe { scs.?[0..slen] }, "failed");
                 JS_FreeCString(ctx, scs);
                 if (failed) {
-                    const unk_ctor = JS_GetPropertyStr(ctx, gt, "HTMLUnknownElement");
-                    if (ibIsObj(unk_ctor) || JS_IsFunction(ctx, unk_ctor)) {
-                        const unk_proto = JS_GetPropertyStr(ctx, unk_ctor, "prototype");
-                        if (ibIsObj(unk_proto)) {
-                            unsafe { * = JS_SetPrototype(ctx, el, unk_proto); }
+                    const dv_fail = if (ibIsObj(this_val)) JS_GetPropertyStr(ctx, this_val, "defaultView") else jsUndefined();
+                    const proto_host = if (ibIsObj(dv_fail)) dv_fail else gt;
+                    if (std.mem.indexOfScalar(u8, lower_tag, '-') != null) {
+                        const unk_ctor = JS_GetPropertyStr(ctx, proto_host, "HTMLUnknownElement");
+                        if (ibIsObj(unk_ctor) || JS_IsFunction(ctx, unk_ctor)) {
+                            const unk_proto = JS_GetPropertyStr(ctx, unk_ctor, "prototype");
+                            if (ibIsObj(unk_proto)) {
+                                unsafe { * = JS_SetPrototype(ctx, el, unk_proto); }
+                            }
+                            JS_FreeValue(ctx, unk_proto);
                         }
-                        JS_FreeValue(ctx, unk_proto);
+                        JS_FreeValue(ctx, unk_ctor);
+                    } else {
+                        const ctor_name = ibLookupHtmlCtor(lower_tag);
+                        const bi_ctor = JS_GetPropertyStr(ctx, proto_host, ctor_name);
+                        if (ibIsObj(bi_ctor) || JS_IsFunction(ctx, bi_ctor)) {
+                            const bi_proto = JS_GetPropertyStr(ctx, bi_ctor, "prototype");
+                            if (ibIsObj(bi_proto)) {
+                                unsafe { * = JS_SetPrototype(ctx, el, bi_proto); }
+                            }
+                            JS_FreeValue(ctx, bi_proto);
+                        }
+                        JS_FreeValue(ctx, bi_ctor);
                     }
-                    JS_FreeValue(ctx, unk_ctor);
+                    JS_FreeValue(ctx, dv_fail);
                 }
             }
         }

@@ -6143,7 +6143,15 @@ fn navDispatchErrorEvent(ctx: *JSContext, nav_obj: JSValue, err_val: JSValue) {
             }
             JS_FreeValue(ctx, st_v);
         }
-        if (jsIsUndefined(filename_val) && navIsDetached(ctx, nav_obj)) {
+        let in_detach_abort = false;
+        if (nav_obj.tag == JS_TAG_OBJECT) {
+            const ida_v = unsafe { JS_GetPropertyStr(ctx, nav_obj, "__nav_in_detach_abort") };
+            if (jsIsException(ida_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else {
+                in_detach_abort = jsToBool(ctx, ida_v);
+                JS_FreeValue(ctx, ida_v);
+            }
+        }
+        if (jsIsUndefined(filename_val) && (navIsDetached(ctx, nav_obj) || in_detach_abort)) {
             const top_g_err = JS_GetGlobalObject(ctx);
             const loc_err = unsafe { JS_GetPropertyStr(ctx, top_g_err, "location") };
             if (!jsIsException(loc_err) && loc_err.tag == JS_TAG_OBJECT) {

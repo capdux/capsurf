@@ -1768,6 +1768,30 @@ fn reportUpgradeError(ctx: *JSContext, ctor: JSValue, err_val: JSValue, tag_name
                     }
                 }
                 if (jsIsException(getter)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, getter);
+                if (!isObjectOrFunction(target_win)) {
+                    let cur_p = JS_GetPrototype(ctx, ctor);
+                    let depth: usize = 0;
+                    while (depth < 8 && isObjectOrFunction(cur_p)) : (depth += 1) {
+                        const pr = unsafe { JS_GetPropertyStr(ctx, cur_p, "__capsurf_realm") };
+                        if (!jsIsException(pr) && isObjectOrFunction(pr)) {
+                            target_win = pr;
+                            JS_FreeValue(ctx, cur_p);
+                            break;
+                        }
+                        if (jsIsException(pr)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, pr);
+                        const pw = unsafe { JS_GetPropertyStr(ctx, cur_p, "__capsurfWptRealmWin") };
+                        if (!jsIsException(pw) && isObjectOrFunction(pw)) {
+                            target_win = pw;
+                            JS_FreeValue(ctx, cur_p);
+                            break;
+                        }
+                        if (jsIsException(pw)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, pw);
+                        const next_p = JS_GetPrototype(ctx, cur_p);
+                        JS_FreeValue(ctx, cur_p);
+                        cur_p = next_p;
+                    }
+                    if (!isObjectOrFunction(target_win)) JS_FreeValue(ctx, cur_p);
+                }
             }
         }
     }
