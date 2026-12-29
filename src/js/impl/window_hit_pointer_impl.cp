@@ -2968,6 +2968,11 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
         if (jsIsException(worker_csp_raw)) whpClearExc(ctx) else JS_FreeValue(ctx, worker_csp_raw);
         break :blk jsNewString(ctx, "");
     };
+    const worker_csp_ro_raw = unsafe { JS_GetPropertyStr(ctx, ws, "worker_csp_ro") };
+    const worker_csp_ro_v = if (!jsIsException(worker_csp_ro_raw) && worker_csp_ro_raw.tag == JS_TAG_STRING) worker_csp_ro_raw else blk: {
+        if (jsIsException(worker_csp_ro_raw)) whpClearExc(ctx) else JS_FreeValue(ctx, worker_csp_ro_raw);
+        break :blk jsNewString(ctx, "");
+    };
     const zero_sw_v = jsInt(0);
     const empty_scope_v = jsNewString(ctx, "");
     const is_mod_raw = unsafe { JS_GetPropertyStr(ctx, ws, "is_module") };
@@ -2975,11 +2980,12 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
         if (jsIsException(is_mod_raw)) whpClearExc(ctx) else JS_FreeValue(ctx, is_mod_raw);
         break :blk jsInt(0);
     };
-    const sargs: [13]JSValue = [ id_v, href_v, wname_v, src_val, ua_v, orig_v, now_v, bc_part_key_v, is_shared_v, zero_sw_v, empty_scope_v, is_mod_v, worker_csp_v ];
-    let status_v = unsafe { JS_Call(ctx, spawn_fn, global, 13, @ptrCast(&sargs[0])) };
+    const sargs: [14]JSValue = [ id_v, href_v, wname_v, src_val, ua_v, orig_v, now_v, bc_part_key_v, is_shared_v, zero_sw_v, empty_scope_v, is_mod_v, worker_csp_v, worker_csp_ro_v ];
+    let status_v = unsafe { JS_Call(ctx, spawn_fn, global, 14, @ptrCast(&sargs[0])) };
     JS_FreeValue(ctx, empty_scope_v);
     JS_FreeValue(ctx, is_mod_v);
     JS_FreeValue(ctx, worker_csp_v);
+    JS_FreeValue(ctx, worker_csp_ro_v);
 
     let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
@@ -3316,18 +3322,21 @@ fn whpWorkerFallbackFetch(ctx: *JSContext, global: JSValue, wstate: JSValue, ws:
                                                     if (ksptr != null) {
                                                         const ks = unsafe { ksptr.?[0..kslen] };
                                                         const is_csp = std.ascii.eqlIgnoreCase(ks, "content-security-policy");
+                                                        const is_csp_ro = std.ascii.eqlIgnoreCase(ks, "content-security-policy-report-only");
                                                         JS_FreeCString(ctx, ksptr);
-                                                        if (is_csp) {
+                                                        if (is_csp || is_csp_ro) {
                                                             const cv = JS_GetProperty(ctx, hdrs_v, JS_ValueToAtom(ctx, kv));
                                                             if (!jsIsException(cv) && cv.tag == JS_TAG_STRING) {
-                                                                * = unsafe { JS_SetPropertyStr(ctx, ws, "worker_csp", cv) };
+                                                                if (is_csp) {
+                                                                    * = unsafe { JS_SetPropertyStr(ctx, ws, "worker_csp", cv) };
+                                                                } else {
+                                                                    * = unsafe { JS_SetPropertyStr(ctx, ws, "worker_csp_ro", cv) };
+                                                                }
                                                             } else if (jsIsException(cv)) {
                                                                 whpClearExc(ctx);
                                                             } else {
                                                                 JS_FreeValue(ctx, cv);
                                                             }
-                                                            JS_FreeValue(ctx, kv);
-                                                            break;
                                                         }
                                                     }
                                                 }

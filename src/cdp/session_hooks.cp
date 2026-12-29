@@ -6,7 +6,7 @@ import { JsDomContext } from "../js/dom_binding.cp";
 import { registerCryptoClasses } from "../js/impl/crypto_impl.cp";
 import { registerIndexedDBClasses } from "../js/impl/idb_impl.cp";
 import { registerStreamsCoreClasses } from "../js/impl/streams_core_impl.cp";
-import { registerTrustedTypesClasses, ttConfigureCspFromHeader } from "../js/impl/trusted_types_impl.cp";
+import { registerTrustedTypesClasses, ttConfigureCspFromHeader, ttConfigureCspFromHeaderWithMode } from "../js/impl/trusted_types_impl.cp";
 import { registerLocksAndWsClasses } from "../js/impl/locks_ws_impl.cp";
 import { registerUrlPatternClass } from "../js/native_webapis.cp";
 import { recordResourceTimingForWindowFull } from "../js/impl/performance_impl.cp";
@@ -3619,6 +3619,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    setResourceTimingBufferSize: function(maxSize) { _resBufMax = Math.max(0, Number(maxSize) || 0); }\n" ++
     "  };\n" ++
     "  g.setTimeout = function(fn) {\n" ++
+    "    if (typeof fn !== 'function' && typeof g.__capsurf_tt_require_script === 'function') {\n" ++
+    "      fn = g.__capsurf_tt_require_script(fn, 'WorkerGlobalScope setTimeout');\n" ++
+    "    }\n" ++
     "    var ms = arguments[1];\n" ++
     "    var id = _nextTimerId++;\n" ++
     "    if (_closing) return id;\n" ++
@@ -3631,6 +3634,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  };\n" ++
     "  g.clearTimeout = function() { var id = arguments[0]; for (var i = 0; i < _timers.length; i++) if (_timers[i].id === id) _timers[i].cancelled = true; };\n" ++
     "  g.setInterval = function(fn) {\n" ++
+    "    if (typeof fn !== 'function' && typeof g.__capsurf_tt_require_script === 'function') {\n" ++
+    "      fn = g.__capsurf_tt_require_script(fn, 'WorkerGlobalScope setInterval');\n" ++
+    "    }\n" ++
     "    var ms = arguments[1];\n" ++
     "    var id = _nextTimerId++;\n" ++
     "    if (_closing) return id;\n" ++
@@ -8896,6 +8902,11 @@ const MAX_SW_PULL_CBS: usize = 64;
     defer if (worker_csp_ptr != null) JS_FreeCString(ctx, worker_csp_ptr);
     const worker_csp_s = if (worker_csp_ptr != null) unsafe { worker_csp_ptr.?[0..worker_csp_len] } else "";
 
+    let worker_csp_ro_len: usize = 0;
+    const worker_csp_ro_ptr = if (argc >= 14) JS_ToCStringLen2(ctx, &worker_csp_ro_len, unsafe { argv[13] }, 0) else null;
+    defer if (worker_csp_ro_ptr != null) JS_FreeCString(ctx, worker_csp_ro_ptr);
+    const worker_csp_ro_s = if (worker_csp_ro_ptr != null) unsafe { worker_csp_ro_ptr.?[0..worker_csp_ro_len] } else "";
+
     let slot_idx: usize = MAX_WORKER_SLOTS;
     let i: usize = 0;
     while (i < MAX_WORKER_SLOTS) : (i += 1) {
@@ -9105,6 +9116,9 @@ const MAX_SW_PULL_CBS: usize = 64;
     const init_fn = getGlobalProp(w_ctx, "__capsurf_worker_init");
     if (worker_csp_s.len > 0) {
         ttConfigureCspFromHeader(w_ctx, worker_csp_s);
+    }
+    if (worker_csp_ro_s.len > 0) {
+        ttConfigureCspFromHeaderWithMode(w_ctx, worker_csp_ro_s, true);
     }
     if (JS_IsFunction(w_ctx, init_fn)) {
         let init_args: [13]JSValue = [

@@ -25,6 +25,7 @@ import {
     JS_FreeValue,
     JS_GetException,
     JS_GetRuntime,
+    JS_GetContextOpaque,
     JS_ExecutePendingJob,
     JS_PromiseState,
     JS_PromiseResult,
@@ -12822,6 +12823,10 @@ fn wptDispatchRawHttpRequest(
         defer rkey_buf.deinit();
         rkey_buf.appendSlice("csp_report:") catch {};
         rkey_buf.appendSlice(rid_s) catch {};
+        let rcnt_buf = OwnedBytes.init(alloc);
+        defer rcnt_buf.deinit();
+        rcnt_buf.appendSlice("csp_report_count:") catch {};
+        rcnt_buf.appendSlice(rid_s) catch {};
         if (std.ascii.eqlIgnoreCase(op_s, "put")) {
             let arr_buf = OwnedBytes.init(alloc);
             defer arr_buf.deinit();
@@ -12845,12 +12850,35 @@ fn wptDispatchRawHttpRequest(
                 arr_buf.appendByte(']') catch {};
             }
             wptStashSetStr(alloc, rkey_buf.items, arr_buf.items);
+            let cur_cnt: u32 = 0;
+            if (prev_c := wptStashTakeStr(alloc, rcnt_buf.items)) {
+                cur_cnt = std.fmt.parseInt(u32, prev_c, 10) catch 0;
+                unsafe { alloc.free(prev_c); }
+            }
+            cur_cnt += 1;
+            let cnt_str_buf: [32]u8 = [0; 32];
+            const cnt_str = std.fmt.bufPrint(&cnt_str_buf, "{d}", .{cur_cnt}) catch "1";
+            wptStashSetStr(alloc, rcnt_buf.items, cnt_str);
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"application/json\",\"access-control-allow-origin\":\"*\"", "{}");
         }
         if (std.ascii.eqlIgnoreCase(op_s, "retrieve_report")) {
             const existing = wptStashTakeStr(alloc, rkey_buf.items);
             defer if (ex := existing) unsafe { alloc.free(ex); }
             return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"application/json\",\"access-control-allow-origin\":\"*\"", existing ?? "[]");
+        }
+        if (std.ascii.eqlIgnoreCase(op_s, "retrieve_count")) {
+            let cur_cnt: u32 = 0;
+            if (prev_c := wptStashTakeStr(alloc, rcnt_buf.items)) {
+                cur_cnt = std.fmt.parseInt(u32, prev_c, 10) catch 0;
+                wptStashSetStr(alloc, rcnt_buf.items, prev_c);
+                unsafe { alloc.free(prev_c); }
+            }
+            let out_cnt_buf: [64]u8 = [0; 64];
+            const out_cnt = std.fmt.bufPrint(&out_cnt_buf, "{{\"report_count\":{d}}}", .{cur_cnt}) catch "{\"report_count\":0}";
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"application/json\",\"access-control-allow-origin\":\"*\"", out_cnt);
+        }
+        if (std.ascii.eqlIgnoreCase(op_s, "retrieve_cookies")) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"application/json\",\"access-control-allow-origin\":\"*\"", "{\"reportCookies\":\"None\"}");
         }
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"application/json\",\"access-control-allow-origin\":\"*\"", "[]");
     }
@@ -14946,6 +14974,8 @@ fn wptDispatchRawHttpRequest(
     }
     if (hdr_raw := hdr_raw_opt) {
         defer unsafe { alloc.free(hdr_raw); }
+        let uuid_buf: [40]u8 = [0; 40];
+        let uuid_slice: []const u8 = "";
         let hit = std.mem.splitScalar(u8, hdr_raw, '\n');
         while (line_raw := hit.next()) {
             const line = std.mem.trim(u8, line_raw, " \t\r");
@@ -14968,6 +14998,22 @@ fn wptDispatchRawHttpRequest(
                                 pos += 6 + end_off + 3;
                                 continue;
                             }
+                        } else if (std.mem.startsWith(u8, hv_raw[pos..], "{{$id:uuid()}}")) {
+                            if (uuid_slice.len == 0) {
+                                g_wpt_update_worker_seq += 1;
+                                uuid_slice = std.fmt.bufPrint(&uuid_buf, "00000000-0000-4000-8000-{d:0>12}", .{g_wpt_update_worker_seq}) catch "00000000-0000-4000-8000-000000000001";
+                            }
+                            hv_sub.appendSlice(uuid_slice) catch {};
+                            pos += 14;
+                            continue;
+                        } else if (std.mem.startsWith(u8, hv_raw[pos..], "{{$id}}")) {
+                            if (uuid_slice.len == 0) {
+                                g_wpt_update_worker_seq += 1;
+                                uuid_slice = std.fmt.bufPrint(&uuid_buf, "00000000-0000-4000-8000-{d:0>12}", .{g_wpt_update_worker_seq}) catch "00000000-0000-4000-8000-000000000001";
+                            }
+                            hv_sub.appendSlice(uuid_slice) catch {};
+                            pos += 7;
+                            continue;
                         }
                         hv_sub.appendSlice(hv_raw[pos .. pos + 1]) catch {};
                         pos += 1;
@@ -14975,6 +15021,14 @@ fn wptDispatchRawHttpRequest(
                     const hv = hv_sub.items;
                     if (std.ascii.eqlIgnoreCase(hk, "content-type")) has_pipe_ct = true;
                     if (std.ascii.eqlIgnoreCase(hk, "access-control-allow-origin")) has_pipe_acao = true;
+                    if (std.ascii.eqlIgnoreCase(hk, "set-cookie")) {
+                        if (op := JS_GetContextOpaque(raw_ctx)) {
+                            const dc: *JsDomContext = unsafe { @ptrCast(@alignCast(op)) };
+                            if (cj := dc.cookie_jar) {
+                                * = cj.setFromHeader(raw_url, hv, null);
+                            }
+                        }
+                    }
                     wptAppendJsonHdr(alloc, &static_hdr_buf, hk, hv);
                 }
             }

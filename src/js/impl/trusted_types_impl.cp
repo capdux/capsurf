@@ -134,6 +134,7 @@ struct TrustedTypesCspPolicy {
     allow_none: bool;
     allow_wildcard: bool;
     report_only: bool;
+    blocks_eval: bool;
     allowed_policies: ManagedVec<OwnedBytes>;
     original_policy: OwnedBytes;
 }
@@ -654,6 +655,106 @@ fn ttParseStackLoc(stack_s: []const u8): TtStackLoc {
     return TtStackLoc{ file: "", line: 0, col: 0, found: false };
 }
 
+fn ttExtractReportUri(policy_text: []const u8): []const u8 {
+    let dir_start: usize = 0;
+    let i: usize = 0;
+    while (i <= policy_text.len) : (i += 1) {
+        if (i == policy_text.len || policy_text[i] == ';') {
+            const dir_raw = ttTrimAsciiWhitespace(policy_text[dir_start..i]);
+            dir_start = i + 1;
+            if (dir_raw.len == 0) continue;
+            let name_end: usize = 0;
+            while (name_end < dir_raw.len && !ttIsAsciiWhitespace(dir_raw[name_end])) : (name_end += 1) {}
+            const dir_name = dir_raw[0..name_end];
+            if (ttEqlIgnoreCase(dir_name, "report-uri")) {
+                const dir_val = ttTrimAsciiWhitespace(dir_raw[name_end..]);
+                let tok_end: usize = 0;
+                while (tok_end < dir_val.len && !ttIsAsciiWhitespace(dir_val[tok_end])) : (tok_end += 1) {}
+                return dir_val[0..tok_end];
+            }
+        }
+    }
+    return "";
+}
+
+fn ttSendCspReportUri(
+    ctx: *JSContext,
+    global_obj: JSValue,
+    doc_uri_val: JSValue,
+    blocked_uri: []const u8,
+    effective_directive: []const u8,
+    original_policy: []const u8,
+    sample: []const u8,
+    report_only: bool,
+) {
+    const report_uri = ttExtractReportUri(original_policy);
+    if (report_uri.len == 0) return;
+    const req_fn = unsafe { JS_GetPropertyStr(ctx, global_obj, "__capsurf_http_request") };
+    if (!JS_IsFunction(ctx, req_fn)) {
+        JS_FreeValue(ctx, req_fn);
+        return;
+    }
+    defer JS_FreeValue(ctx, req_fn);
+
+    let resolved_uri = jsNewString(ctx, report_uri);
+    const url_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "URL") };
+    if (JS_IsFunction(ctx, url_ctor)) {
+        let uargs: [2]JSValue = [resolved_uri, doc_uri_val];
+        const uobj = unsafe { JS_CallConstructor(ctx, url_ctor, 2, @ptrCast(&uargs[0])) };
+        if (!jsIsException(uobj)) {
+            const href_v = unsafe { JS_GetPropertyStr(ctx, uobj, "href") };
+            if (!jsIsException(href_v) && href_v.tag == JS_TAG_STRING) {
+                JS_FreeValue(ctx, resolved_uri);
+                resolved_uri = href_v;
+            } else {
+                if (jsIsException(href_v)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, href_v);
+            }
+            JS_FreeValue(ctx, uobj);
+        } else {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+    }
+    JS_FreeValue(ctx, url_ctor);
+    defer JS_FreeValue(ctx, resolved_uri);
+
+    const inner = JS_NewObject(ctx);
+    * = unsafe { JS_SetPropertyStr(ctx, inner, "document-uri", JS_DupValue(ctx, doc_uri_val)) };
+    * = unsafe { JS_SetPropertyStr(ctx, inner, "referrer", jsNewString(ctx, "")) };
+    * = unsafe { JS_SetPropertyStr(ctx, inner, "blocked-uri", jsNewString(ctx, blocked_uri)) };
+    * = unsafe { JS_SetPropertyStr(ctx, inner, "violated-directive", jsNewString(ctx, effective_directive)) };
+    * = unsafe { JS_SetPropertyStr(ctx, inner, "effective-directive", jsNewString(ctx, effective_directive)) };
+    * = unsafe { JS_SetPropertyStr(ctx, inner, "original-policy", jsNewString(ctx, original_policy)) };
+    * = unsafe { JS_SetPropertyStr(ctx, inner, "disposition", jsNewString(ctx, if (report_only) "report" else "enforce")) };
+    * = unsafe { JS_SetPropertyStr(ctx, inner, "script-sample", jsNewString(ctx, sample)) };
+    * = unsafe { JS_SetPropertyStr(ctx, inner, "status-code", jsInt(200)) };
+    const outer = JS_NewObject(ctx);
+    * = unsafe { JS_SetPropertyStr(ctx, outer, "csp-report", inner) };
+    defer JS_FreeValue(ctx, outer);
+
+    const json_ns = unsafe { JS_GetPropertyStr(ctx, global_obj, "JSON") };
+    defer JS_FreeValue(ctx, json_ns);
+    const str_fn = unsafe { JS_GetPropertyStr(ctx, json_ns, "stringify") };
+    defer JS_FreeValue(ctx, str_fn);
+    if (!JS_IsFunction(ctx, str_fn)) return;
+    let sargs: [1]JSValue = [outer];
+    const body_js = unsafe { JS_Call(ctx, str_fn, json_ns, 1, @ptrCast(&sargs[0])) };
+    if (jsIsException(body_js)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    defer JS_FreeValue(ctx, body_js);
+
+    const m_post = jsNewString(ctx, "POST");
+    const ct_js = jsNewString(ctx, "application/csp-report");
+    const empty_h = jsNewString(ctx, "{}");
+    let rargs: [5]JSValue = [resolved_uri, m_post, body_js, ct_js, empty_h];
+    const r = unsafe { JS_Call(ctx, req_fn, global_obj, 5, @ptrCast(&rargs[0])) };
+    JS_FreeValue(ctx, m_post);
+    JS_FreeValue(ctx, ct_js);
+    JS_FreeValue(ctx, empty_h);
+    if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, r);
+}
+
 fn ttDispatchViolation(
     ctx: *JSContext,
     blocked_uri: []const u8,
@@ -664,10 +765,6 @@ fn ttDispatchViolation(
 ) {
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
-
-    const spv_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "SecurityPolicyViolationEvent") };
-    defer JS_FreeValue(ctx, spv_ctor);
-    if (!JS_IsFunction(ctx, spv_ctor)) return;
 
     const active_iframe_win = ttGetActiveIframeWin(ctx, global_obj);
     defer JS_FreeValue(ctx, active_iframe_win);
@@ -686,24 +783,46 @@ fn ttDispatchViolation(
         doc_obj = unsafe { JS_GetPropertyStr(ctx, global_obj, "document") };
     }
     defer JS_FreeValue(ctx, doc_obj);
-    if (doc_obj.tag != JS_TAG_OBJECT) return;
 
-    let doc_uri = unsafe { JS_GetPropertyStr(ctx, doc_obj, "documentURI") };
-    if (jsIsException(doc_uri)) {
-        const exc = JS_GetException(ctx);
-        JS_FreeValue(ctx, exc);
-        doc_uri = jsNewString(ctx, "");
-    } else if (jsIsUndefined(doc_uri) || jsIsNull(doc_uri)) {
-        JS_FreeValue(ctx, doc_uri);
-        doc_uri = unsafe { JS_GetPropertyStr(ctx, doc_obj, "URL") };
+    let doc_uri = jsUndefined();
+    if (doc_obj.tag == JS_TAG_OBJECT) {
+        doc_uri = unsafe { JS_GetPropertyStr(ctx, doc_obj, "documentURI") };
         if (jsIsException(doc_uri)) {
-            const exc = JS_GetException(ctx);
-            JS_FreeValue(ctx, exc);
-            doc_uri = jsNewString(ctx, "");
-        } else if (jsIsUndefined(doc_uri) || jsIsNull(doc_uri)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            doc_uri = jsUndefined();
+        }
+        if (jsIsUndefined(doc_uri) || jsIsNull(doc_uri)) {
             JS_FreeValue(ctx, doc_uri);
+            doc_uri = unsafe { JS_GetPropertyStr(ctx, doc_obj, "URL") };
+            if (jsIsException(doc_uri)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                doc_uri = jsUndefined();
+            }
+        }
+    }
+    if (jsIsUndefined(doc_uri) || jsIsNull(doc_uri)) {
+        JS_FreeValue(ctx, doc_uri);
+        const loc = unsafe { JS_GetPropertyStr(ctx, global_obj, "location") };
+        if (!jsIsException(loc) && loc.tag == JS_TAG_OBJECT) {
+            doc_uri = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
+            if (jsIsException(doc_uri)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                doc_uri = jsNewString(ctx, "");
+            }
+        } else {
+            if (jsIsException(loc)) JS_FreeValue(ctx, JS_GetException(ctx));
             doc_uri = jsNewString(ctx, "");
         }
+        JS_FreeValue(ctx, loc);
+    }
+
+    ttSendCspReportUri(ctx, global_obj, doc_uri, blocked_uri, effective_directive, original_policy, sample, report_only);
+
+    const spv_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "SecurityPolicyViolationEvent") };
+    defer JS_FreeValue(ctx, spv_ctor);
+    if (!JS_IsFunction(ctx, spv_ctor) || doc_obj.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, doc_uri);
+        return;
     }
 
     const init_obj = JS_NewObject(ctx);
@@ -1839,7 +1958,8 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
 
     // Expose temporary native helpers for eval/Function/toggleAttribute/srcdoc enforcement wrappers.
     const req_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_require_script_eval, "__capsurf_tt_require_script_eval", 2, JS_CFUNC_generic, 0) };
-    * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_tt_require_script_eval", req_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
+    * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_tt_require_script_eval", JS_DupValue(ctx, req_fn), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
+    * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_tt_require_script", req_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
     const bypass_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_set_bypass, "__capsurf_tt_set_bypass", 1, JS_CFUNC_generic, 0) };
     * = unsafe { JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_tt_set_bypass", bypass_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
     const set_src_fn = unsafe { JS_NewCFunction2(ctx, qjs_tt_set_eval_source_url, "__capsurf_tt_set_eval_source_url", 2, JS_CFUNC_generic, 0) };
@@ -2023,6 +2143,11 @@ pub fn registerTrustedTypesClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: 
             JS_FreeValue(ctx, res);
             return webidlThrowError(ctx, "EvalError", "Refused to evaluate a string as JavaScript because a Trusted Types default policy modified it.");
         }
+        // Also enforce CSP script-src / default-src without 'unsafe-eval' (e.g. in DedicatedWorkers).
+        if (ttCspBlocksEval(ctx)) {
+            JS_FreeValue(ctx, res);
+            return webidlThrowError(ctx, "EvalError", "Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script in the Content Security Policy.");
+        }
         return res;
     }
     const exc = JS_GetException(ctx);
@@ -2129,12 +2254,31 @@ pub fn ttIsTrustedScript(ctx: *JSContext, val: JSValue): bool {
     return ttIsClassInstance(val, g_trusted_script_class_id);
 }
 
+fn ttCspBlocksEval(ctx: *JSContext): bool {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const tt_obj = unsafe { JS_GetPropertyStr(ctx, g, "trustedTypes") };
+    defer JS_FreeValue(ctx, tt_obj);
+    if (jsIsException(tt_obj) || tt_obj.tag != JS_TAG_OBJECT) return false;
+    const f_ptr = JS_GetOpaque(tt_obj, g_trusted_type_policy_factory_class_id);
+    if (f_ptr == null) return false;
+    const fd = unsafe { @as(*TrustedTypePolicyFactoryData, @ptrCast(f_ptr.?)) };
+    for (pol of fd.csp_state.policies.items) {
+        if (!pol.report_only && pol.blocks_eval) return true;
+    }
+    return false;
+}
+
 fn ttParseCspPolicyIntoState(csp: *TrustedTypesCspState, policy_text: []const u8, report_only: bool) {
     let require_tt_for_script = false;
     let has_tt_directive = false;
     let allow_duplicates = false;
     let allow_none = false;
     let allow_wildcard = false;
+    let seen_script_src = false;
+    let script_src_unsafe_eval = false;
+    let seen_default_src = false;
+    let default_src_unsafe_eval = false;
     let allowed_policies = ManagedVec<OwnedBytes>.init(std.heap.c_allocator);
     let seen_tt_directive = false;
     let seen_req_directive = false;
@@ -2201,11 +2345,41 @@ fn ttParseCspPolicyIntoState(csp: *TrustedTypesCspState, policy_text: []const u8
                         tok_start = j + 1;
                     }
                 }
+            } else if (ttEqlIgnoreCase(dir_name, "script-src")) {
+                if (!seen_script_src) {
+                    seen_script_src = true;
+                    let tok_start: usize = 0;
+                    let j: usize = 0;
+                    while (j <= dir_val.len) : (j += 1) {
+                        if (j == dir_val.len || ttIsAsciiWhitespace(dir_val[j])) {
+                            if (j > tok_start && ttEqlIgnoreCase(dir_val[tok_start..j], "'unsafe-eval'")) {
+                                script_src_unsafe_eval = true;
+                            }
+                            tok_start = j + 1;
+                        }
+                    }
+                }
+            } else if (ttEqlIgnoreCase(dir_name, "default-src")) {
+                if (!seen_default_src) {
+                    seen_default_src = true;
+                    let tok_start: usize = 0;
+                    let j: usize = 0;
+                    while (j <= dir_val.len) : (j += 1) {
+                        if (j == dir_val.len || ttIsAsciiWhitespace(dir_val[j])) {
+                            if (j > tok_start && ttEqlIgnoreCase(dir_val[tok_start..j], "'unsafe-eval'")) {
+                                default_src_unsafe_eval = true;
+                            }
+                            tok_start = j + 1;
+                        }
+                    }
+                }
             }
         }
     }
 
-    if (!seen_req_directive && !seen_tt_directive) {
+    const blocks_eval = !report_only && ((seen_script_src && !script_src_unsafe_eval) || (!seen_script_src && seen_default_src && !default_src_unsafe_eval));
+
+    if (!seen_req_directive && !seen_tt_directive && !blocks_eval) {
         ttFreeOwnedBytesVec(&allowed_policies);
         return;
     }
@@ -2221,6 +2395,7 @@ fn ttParseCspPolicyIntoState(csp: *TrustedTypesCspState, policy_text: []const u8
         allow_none: allow_none,
         allow_wildcard: allow_wildcard,
         report_only: report_only,
+        blocks_eval: blocks_eval,
         allowed_policies: move allowed_policies,
         original_policy: move orig_pol,
     };
