@@ -1266,6 +1266,216 @@ fn c2dDecodeImageElementRgbaEx(ctx: *JSContext, image: JSValue): C2dImgDecodeRes
 }
 
 
+fn c2dU64(hi: u32, lo: u32): u64 {
+    return (@as(u64, hi) << 32) | @as(u64, lo);
+}
+
+fn c2dSplitmix64(x_in: u64): u64 {
+    let z = x_in +% c2dU64(0x9e3779b9, 0x7f4a7c15);
+    z = (z ^ (z >> 30)) *% c2dU64(0xbf58476d, 0x1ce4e5b9);
+    z = (z ^ (z >> 27)) *% c2dU64(0x94d049bb, 0x133111eb);
+    return z ^ (z >> 31);
+}
+
+fn c2dReadCanvasNoiseSeed(ctx: *JSContext): u64 {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const sv = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_canvas_noise_seed") };
+    defer JS_FreeValue(ctx, sv);
+    if (jsIsUndefined(sv) || jsIsNull(sv)) return 0;
+    let d: f64 = 0.0;
+    if (unsafe { JS_ToFloat64(ctx, &d, sv) } != 0) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return 0;
+    }
+    if (!std.math.isFinite(d) || d == 0.0) return 0;
+    const iv = @as(i64, @intFromFloat(@trunc(d)));
+    if (iv == 0) return 0;
+    return @as(u64, @bitCast(iv));
+}
+
+fn c2dIsAaChannel(c: i32, has_a: bool, a: i32, has_b: bool, b: i32): bool {
+    if (!has_a || !has_b) return false;
+    const lo = if (a < b) a else b;
+    const hi = if (a > b) a else b;
+    if (c - lo < 3 || hi - c < 3) return false;
+    const span = hi - lo;
+    const diff = 2 * c - (a + b);
+    const abs_diff = if (diff < 0) -diff else diff;
+    if (span <= 10 && abs_diff <= 2) return false;
+    return true;
+}
+
+fn c2dApplyCanvasNoise(
+    seed: u64,
+    out_pix: []u8,
+    src_pix: []const u8,
+    bw: i32,
+    bh: i32,
+    sx: i32,
+    sy: i32,
+    sw: i32,
+    sh: i32,
+) {
+    if (seed == 0 || bw <= 0 || bh <= 0 || sw <= 0 || sh <= 0) return;
+    const bw_u = @as(usize, @intCast(bw));
+    const sw_u = @as(usize, @intCast(sw));
+    let y: i32 = 0;
+    while (y < sh) : (y += 1) {
+        const src_y = sy + y;
+        if (src_y < 0 || src_y >= bh) continue;
+        const src_y_u = @as(usize, @intCast(src_y));
+        const y_u = @as(usize, @intCast(y));
+        let x: i32 = 0;
+        while (x < sw) : (x += 1) {
+            const src_x = sx + x;
+            if (src_x < 0 || src_x >= bw) continue;
+            const d_idx = (y_u * sw_u + @as(usize, @intCast(x))) * 4;
+            if (d_idx + 3 >= out_pix.len) continue;
+            const a_val = out_pix[d_idx + 3];
+            if (a_val != 255) continue;
+
+            const r_val: i32 = @intCast(out_pix[d_idx]);
+            const g_val: i32 = @intCast(out_pix[d_idx + 1]);
+            const b_val: i32 = @intCast(out_pix[d_idx + 2]);
+
+            let min_r: i32 = r_val;
+            let max_r: i32 = r_val;
+            let min_g: i32 = g_val;
+            let max_g: i32 = g_val;
+            let min_b: i32 = b_val;
+            let max_b: i32 = b_val;
+
+            let has_l = false;
+            let has_r = false;
+            let has_u = false;
+            let has_d = false;
+            let lr: i32 = 0; let lg: i32 = 0; let lb: i32 = 0;
+            let rr: i32 = 0; let rg: i32 = 0; let rb: i32 = 0;
+            let ur: i32 = 0; let ug: i32 = 0; let ub: i32 = 0;
+            let dr: i32 = 0; let dg: i32 = 0; let db: i32 = 0;
+
+            const src_x_u = @as(usize, @intCast(src_x));
+            if (src_x > 0) {
+                const idx = (src_y_u * bw_u + (src_x_u - 1)) * 4;
+                if (idx + 3 < src_pix.len) {
+                    has_l = true;
+                    lr = @intCast(src_pix[idx]);
+                    lg = @intCast(src_pix[idx + 1]);
+                    lb = @intCast(src_pix[idx + 2]);
+                    if (lr < min_r) min_r = lr;
+                    if (lr > max_r) max_r = lr;
+                    if (lg < min_g) min_g = lg;
+                    if (lg > max_g) max_g = lg;
+                    if (lb < min_b) min_b = lb;
+                    if (lb > max_b) max_b = lb;
+                }
+            }
+            if (src_x + 1 < bw) {
+                const idx = (src_y_u * bw_u + (src_x_u + 1)) * 4;
+                if (idx + 3 < src_pix.len) {
+                    has_r = true;
+                    rr = @intCast(src_pix[idx]);
+                    rg = @intCast(src_pix[idx + 1]);
+                    rb = @intCast(src_pix[idx + 2]);
+                    if (rr < min_r) min_r = rr;
+                    if (rr > max_r) max_r = rr;
+                    if (rg < min_g) min_g = rg;
+                    if (rg > max_g) max_g = rg;
+                    if (rb < min_b) min_b = rb;
+                    if (rb > max_b) max_b = rb;
+                }
+            }
+            if (src_y > 0) {
+                const idx = ((src_y_u - 1) * bw_u + src_x_u) * 4;
+                if (idx + 3 < src_pix.len) {
+                    has_u = true;
+                    ur = @intCast(src_pix[idx]);
+                    ug = @intCast(src_pix[idx + 1]);
+                    ub = @intCast(src_pix[idx + 2]);
+                    if (ur < min_r) min_r = ur;
+                    if (ur > max_r) max_r = ur;
+                    if (ug < min_g) min_g = ug;
+                    if (ug > max_g) max_g = ug;
+                    if (ub < min_b) min_b = ub;
+                    if (ub > max_b) max_b = ub;
+                }
+            }
+            if (src_y + 1 < bh) {
+                const idx = ((src_y_u + 1) * bw_u + src_x_u) * 4;
+                if (idx + 3 < src_pix.len) {
+                    has_d = true;
+                    dr = @intCast(src_pix[idx]);
+                    dg = @intCast(src_pix[idx + 1]);
+                    db = @intCast(src_pix[idx + 2]);
+                    if (dr < min_r) min_r = dr;
+                    if (dr > max_r) max_r = dr;
+                    if (dg < min_g) min_g = dg;
+                    if (dg > max_g) max_g = dg;
+                    if (db < min_b) min_b = db;
+                    if (db > max_b) max_b = db;
+                }
+            }
+
+            const r_aa = c2dIsAaChannel(r_val, has_l, lr, has_r, rr) || c2dIsAaChannel(r_val, has_u, ur, has_d, dr);
+            const g_aa = c2dIsAaChannel(g_val, has_l, lg, has_r, rg) || c2dIsAaChannel(g_val, has_u, ug, has_d, dg);
+            const b_aa = c2dIsAaChannel(b_val, has_l, lb, has_r, rb) || c2dIsAaChannel(b_val, has_u, ub, has_d, db);
+            if (!r_aa && !g_aa && !b_aa) continue;
+
+            const h = c2dSplitmix64(
+                seed ^ (@as(u64, @intCast(src_x)) *% @as(u64, 73856093)) ^ (@as(u64, @intCast(src_y)) *% @as(u64, 19349663)),
+            );
+            if ((h & 3) != 0) continue;
+
+            let delta: i32 = if (((h >> 4) & 1) != 0) 1 else -1;
+            if (r_val == g_val && g_val == b_val) {
+                if (!r_aa || !g_aa || !b_aa) continue;
+                let nr = r_val + delta;
+                if (nr < min_r || nr > max_r || nr < min_g || nr > max_g || nr < min_b || nr > max_b || nr < 0 || nr > 255) {
+                    delta = -delta;
+                    nr = r_val + delta;
+                    if (nr < min_r || nr > max_r || nr < min_g || nr > max_g || nr < min_b || nr > max_b || nr < 0 || nr > 255) {
+                        continue;
+                    }
+                }
+                const nv = @as(u8, @intCast(nr));
+                out_pix[d_idx] = nv;
+                out_pix[d_idx + 1] = nv;
+                out_pix[d_idx + 2] = nv;
+                continue;
+            }
+
+            let eligible: [3]u8 = [0, 0, 0];
+            let eligible_count: usize = 0;
+            if (r_aa) {
+                eligible[eligible_count] = 0;
+                eligible_count += 1;
+            }
+            if (g_aa) {
+                eligible[eligible_count] = 1;
+                eligible_count += 1;
+            }
+            if (b_aa) {
+                eligible[eligible_count] = 2;
+                eligible_count += 1;
+            }
+            if (eligible_count == 0) continue;
+            const ch_slot = @as(usize, @intCast((h >> 2) % @as(u64, eligible_count)));
+            const ch = eligible[ch_slot];
+            const cur_v: i32 = if (ch == 0) r_val else if (ch == 1) g_val else b_val;
+            const ch_min: i32 = if (ch == 0) min_r else if (ch == 1) min_g else min_b;
+            const ch_max: i32 = if (ch == 0) max_r else if (ch == 1) max_g else max_b;
+            let cand = cur_v + delta;
+            if (cand < ch_min || cand > ch_max || cand < 0 || cand > 255) {
+                cand = cur_v - delta;
+                if (cand < ch_min || cand > ch_max || cand < 0 || cand > 255) continue;
+            }
+            out_pix[d_idx + @as(usize, ch)] = @as(u8, @intCast(cand));
+        }
+    }
+}
+
 @c fn qjs_ctx2d_get_image_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let c = getCtx2DNative(ctx, this_val) orelse return jsException();
     c.ops_sent += c.ops_queued;
@@ -1330,6 +1540,10 @@ fn c2dDecodeImageElementRgbaEx(ctx: *JSContext, image: JSValue): C2dImgDecodeRes
                         out_pix[d_idx + 2] = src_pix[s_idx + 2];
                         out_pix[d_idx + 3] = src_pix[s_idx + 3];
                     }
+                }
+                const noise_seed = c2dReadCanvasNoiseSeed(ctx);
+                if (noise_seed != 0) {
+                    c2dApplyCanvasNoise(noise_seed, out_pix, src_pix, bw, bh, sx, sy, sw, sh);
                 }
             }
         }

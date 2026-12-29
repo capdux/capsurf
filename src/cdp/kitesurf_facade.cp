@@ -25,6 +25,7 @@ import { ScreencastHandler } from "./screencast.cp";
 import { extractJsonBool, extractJsonInt } from "./types.cp";
 import { getMilliTimestamp } from "../js/dom_binding.cp";
 import { OwnedBytes } from "cap:col";
+import { DeviceProfile } from "./device_profile.cp";
 
 fn ssHasInvalidCookieChars(s: []const u8, forbid_eq: bool): bool {
     let i: usize = 0;
@@ -209,7 +210,7 @@ fn handleSetStorageState(params_json: []const u8, session: *CdpPageSession, out_
                     if (std.mem.startsWith(u8, uv.string, "https://")) secure_flag = true;
                 }
             }
-            if (url_buf.len() == 0) {
+            if (url_buf.len == 0) {
                 const dom = co.get("domain").?.string;
                 const clean_dom = if (dom.len > 0 && dom[0] == '.') dom[1..] else dom;
                 const cpath = co.get("path").?.string;
@@ -311,6 +312,71 @@ fn handleSetStorageState(params_json: []const u8, session: *CdpPageSession, out_
     return out_buf[0..ok_res.len];
 }
 
+fn handleSetDeviceProfile(params_json: []const u8, session: *CdpPageSession, out_buf: []u8): ([]const u8)? {
+    if (params_json.len == 0) return "__ERR__:-32602:DeviceProfile parameters required";
+    const parsed = std.json.parseFromSlice(std.json.Value, session.allocator, params_json, .{}) catch {
+        return "__ERR__:-32602:Invalid setDeviceProfile parameters";
+    };
+    defer parsed.deinit();
+    if (parsed.value != .object) return "__ERR__:-32602:Invalid setDeviceProfile parameters";
+    const obj = parsed.value.object;
+
+    let profile = DeviceProfile{};
+    if (pv := obj.get("preset")) {
+        if (pv == .string && pv.string.len > 0) {
+            if (p := DeviceProfile.fromPreset(pv.string)) {
+                profile = p;
+            } else {
+                return "__ERR__:-32602:Unknown device profile preset";
+            }
+        }
+    }
+    if (v := obj.get("userAgent")) {
+        if (v == .string && v.string.len > 0) profile.user_agent = v.string;
+    }
+    if (v := obj.get("locale")) {
+        if (v == .string && v.string.len > 0) profile.locale = v.string;
+    }
+    if (v := obj.get("acceptLanguage")) {
+        if (v == .string && v.string.len > 0) profile.accept_language = v.string;
+    }
+    if (v := obj.get("timezone")) {
+        if (v == .string && v.string.len > 0) profile.timezone = v.string;
+    }
+    if (v := obj.get("blockLoopbackProbes")) {
+        if (v == .bool) profile.block_loopback_probes = v.bool;
+    }
+    if (v := obj.get("canvasNoise")) {
+        if (v == .bool) profile.canvas_noise_enabled = v.bool;
+    }
+    if (v := obj.get("audioNoise")) {
+        if (v == .bool) profile.audio_noise_enabled = v.bool;
+    }
+    if (v := obj.get("noiseSeed")) {
+        if (v == .integer && v.integer >= 0) {
+            profile.privacy_noise_seed = @as(u64, @intCast(v.integer));
+        }
+    }
+    if (v := obj.get("smoothInput")) {
+        if (v == .bool) profile.smooth_input = v.bool;
+    }
+
+    if (profile.user_agent.len > 0) {
+        session.setUserAgentOverride(profile.user_agent);
+    }
+    if (session.has_document) {
+        if (js_buf := profile.buildApplyJs(session.allocator) catch null) {
+            const rv = session.ctx.eval(js_buf.asSlice());
+            session.ctx.freeValue(rv);
+        }
+    }
+
+    const ok_res = "{}";
+    if (ok_res.len > out_buf.len) return null;
+    @memcpy(out_buf[0..ok_res.len], ok_res);
+    return out_buf[0..ok_res.len];
+}
+
 pub struct KitesurfFacade {
     host_manifest: SceneHostManifest = SceneHostManifest{},
     stream_mgr: SceneStreamManager = SceneStreamManager{},
@@ -360,6 +426,11 @@ pub struct KitesurfFacade {
         if (std.mem.eql(u8, method, "Kitesurf.setStorageState") ||
             std.mem.eql(u8, method, "CapSurf.setStorageState")) {
             return handleSetStorageState(params_json, session, out_buf);
+        }
+
+        if (std.mem.eql(u8, method, "Kitesurf.setDeviceProfile") ||
+            std.mem.eql(u8, method, "CapSurf.setDeviceProfile")) {
+            return handleSetDeviceProfile(params_json, session, out_buf);
         }
 
         if (std.mem.eql(u8, method, "Kitesurf.setOutboundFilters") ||

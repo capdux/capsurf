@@ -2,6 +2,21 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3388 (2026-12-29) — **🛡️ 落地 `DeviceProfile` 跨层自洽画像、loopback 端口扫描防护、可选隐私微扰、平滑输入轨迹与主世界纯净度加固（零回归）**
+- **自洽 `DeviceProfile` 与跨层同步**：
+  - 新增 `src/cdp/device_profile.cp`（内置 `macos-m3`/`macos-m4`/`windows-intel`/`windows-nvidia`/`linux-desktop` 5 套自洽预设，覆盖 `User-Agent`、`Sec-CH-UA-*` Client Hints、`navigator.platform/userAgentData/hardwareConcurrency/deviceMemory`、`screen/availHeight/devicePixelRatio`、`locale/Accept-Language/timezone`）；
+  - `src/cdp/kitesurf_facade.cp` 新增 `CapSurf.setDeviceProfile` / `Kitesurf.setDeviceProfile` CDP 命令；
+  - `src/cdp/session_hooks.cp` 在 Worker 启动时自动同步宿主 `DeviceProfile` 至 `WorkerGlobalScope`；`src/js/impl/fetch_core_impl.cp` 为网络请求按需补齐缺失的 `Accept-Language` / `Sec-CH-UA-*` / `Device-Memory` 头。
+- **宿主安全 & 可选隐私保护（全部默认关闭，零 WPT 影响）**：
+  - `src/js/impl/fetch_core_impl.cp`：新增 `globalThis.__capsurf_block_loopback_probes` 开关，开启时拦截非 loopback 页面探测 `127.0.0.1`/`localhost`/`[::1]`/`0.0.0.0` 本地端口；
+  - `src/js/impl/canvas2d/c2d_ctx_media_reg.cp`：新增基于 `splitmix64` 的 4-邻域抗锯齿边缘 `±1` 确定性微扰（仅 `globalThis.__capsurf_canvas_noise_seed != 0` 生效，灰度同步微扰防偏色、Alpha 永不变）；
+  - `src/js/impl/geo_audio_impl.cp`：新增 AudioContext 非零样本 `±1e-5` 确定性微扰（仅 `globalThis.__capsurf_audio_noise_seed != 0` 生效，纯静音 `0.0` 严格保持 `0.0`）。
+- **平滑输入轨迹 & 主世界纯净度**：
+  - `src/cdp/input.cp`：`Input.dispatchMouseEvent` 新增可选 `"smooth": true`（默认 `false`），基于三次 Bézier + Minimum-Jerk 生成平滑鼠标轨迹与分步滚轮事件；
+  - `src/cdp/session_hooks.cp`：页面初始化末尾将 `globalThis` 上 `__capsurf_*` 内部属性统一设为 `enumerable: false`，消除 `Object.keys(window)` 污染。
+- **CP 生态代理鉴权**：向 `cp_agy` 提交 `task-capsurf-20261229-http-net-proxy-auth` 完善 `cap:http`/`cap:net` 的 HTTP CONNECT 与 SOCKS5 代理鉴权。
+- **验证**：全部 7 个 `.cp` 文件通过 `cpc brief --strict-raii`（0 违规）；`wpt_dbg_profile1` 构建成功；SW / Canvas 2D / WebAudio / Selectors 7/7 回归全绿。
+
 ### Phase 3387 (2026-12-29) — **🚀 吸收上游 Kitesurf (`3d2ed9a` → `8ff319c`, 407 commits) 核心规范与性能优化（全量零回归）**
 - **网络与安全规范（`0b34d14`、`9e67d70`、`a144269`）**：
   - `src/net/cors.cp` + `src/js/impl/fetch_core_impl.cp`：新增 `clearPreflightCacheEntries`，在需 preflight 请求发生网络错误、CORS/CORP 拒绝或非法重定向时清除对应缓存条目。

@@ -39,6 +39,8 @@ import {
     JS_ToBool,
     JS_ToCStringLen2,
     JS_FreeCString,
+    JS_GetArrayBuffer,
+    JS_GetTypedArrayBuffer,
     JS_FreeValue,
     JS_FreeValueRT,
     JS_MarkValue,
@@ -619,6 +621,76 @@ fn gaMakeAudioEvent(ctx: *JSContext, event_type: []const u8): JSValue {
     return obj;
 }
 
+fn gaU64(hi: u32, lo: u32): u64 {
+    return (@as(u64, hi) << 32) | @as(u64, lo);
+}
+
+fn gaSplitmix64(x_in: u64): u64 {
+    let z = x_in +% gaU64(0x9e3779b9, 0x7f4a7c15);
+    z = (z ^ (z >> 30)) *% gaU64(0xbf58476d, 0x1ce4e5b9);
+    z = (z ^ (z >> 27)) *% gaU64(0x94d049bb, 0x133111eb);
+    return z ^ (z >> 31);
+}
+
+fn gaReadAudioNoiseSeed(ctx: *JSContext): u64 {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const sv = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_audio_noise_seed") };
+    defer JS_FreeValue(ctx, sv);
+    if (jsIsUndefined(sv) || jsIsNull(sv)) return 0;
+    let d: f64 = 0.0;
+    if (unsafe { JS_ToFloat64(ctx, &d, sv) } != 0) {
+        gaClearException(ctx);
+        return 0;
+    }
+    if (!std.math.isFinite(d) || d == 0.0) return 0;
+    const iv = @as(i64, @intFromFloat(@trunc(d)));
+    if (iv == 0) return 0;
+    return @as(u64, @bitCast(iv));
+}
+
+fn gaApplyAudioBufferNoise(ctx: *JSContext, audio_buf: JSValue, seed: u64) {
+    if (seed == 0 || audio_buf.tag != JS_TAG_OBJECT || jsIsNull(audio_buf)) return;
+    const channels_arr = unsafe { JS_GetPropertyStr(ctx, audio_buf, "_channels") };
+    defer JS_FreeValue(ctx, channels_arr);
+    const nch = gaGetArrayLen(ctx, channels_arr);
+    let ch_idx: u32 = 0;
+    while (ch_idx < nch) : (ch_idx += 1) {
+        const ch_val = JS_GetPropertyUint32(ctx, channels_arr, ch_idx);
+        defer JS_FreeValue(ctx, ch_val);
+        let byte_off: usize = 0;
+        let byte_len: usize = 0;
+        let bpe: usize = 0;
+        const ab = JS_GetTypedArrayBuffer(ctx, ch_val, &byte_off, &byte_len, &bpe);
+        if (jsIsException(ab)) {
+            gaClearException(ctx);
+            continue;
+        }
+        defer JS_FreeValue(ctx, ab);
+        if (bpe != 4 || byte_len < 4) continue;
+        let full_len: usize = 0;
+        if (raw_ptr := JS_GetArrayBuffer(ctx, &full_len, ab)) {
+            if (byte_off + byte_len > full_len) continue;
+            let bytes = unsafe { raw_ptr[byte_off .. byte_off + byte_len] };
+            const sample_count = byte_len / 4;
+            let s_idx: usize = 0;
+            while (s_idx < sample_count) : (s_idx += 1) {
+                const off = s_idx * 4;
+                const raw_u32 = std.mem.readInt(u32, bytes[off..][0..4], .little);
+                const val = @as(f32, @bitCast(raw_u32));
+                if (val == 0.0 || !std.math.isFinite(val)) continue;
+                const h = gaSplitmix64(
+                    seed ^ (@as(u64, ch_idx) *% @as(u64, 73856093)) ^ (@as(u64, s_idx) *% @as(u64, 19349663)),
+                );
+                const sign: f32 = if ((h & 1) != 0) 1.0 else -1.0;
+                const perturbed: f32 = val + sign * @as(f32, 1.0e-5);
+                const out_u32 = @as(u32, @bitCast(perturbed));
+                std.mem.writeInt(u32, bytes[off..][0..4], out_u32, .little);
+            }
+        }
+    }
+}
+
 @c fn qjs_audio_process_cb(
     ctx: *JSContext,
     this_val: JSValue,
@@ -711,6 +783,16 @@ fn gaMakeAudioEvent(ctx: *JSContext, event_type: []const u8): JSValue {
             if (jsIsException(hr)) gaClearException(ctx) else JS_FreeValue(ctx, hr);
         }
         JS_FreeValue(ctx, handler);
+
+        const audio_seed = gaReadAudioNoiseSeed(ctx);
+        if (audio_seed != 0) {
+            const ev_in = unsafe { JS_GetPropertyStr(ctx, ev, "inputBuffer") };
+            gaApplyAudioBufferNoise(ctx, ev_in, audio_seed);
+            JS_FreeValue(ctx, ev_in);
+            const ev_out = unsafe { JS_GetPropertyStr(ctx, ev, "outputBuffer") };
+            gaApplyAudioBufferNoise(ctx, ev_out, audio_seed);
+            JS_FreeValue(ctx, ev_out);
+        }
         JS_FreeValue(ctx, ev);
     }
     return jsUndefined();
@@ -924,6 +1006,10 @@ fn gaMakeAudioNode(ctx: *JSContext, audio_ctx: JSValue): JSValue {
     * = argc;
     * = argv;
     const buf = gaCreateAudioBuffer(ctx, 1, 1, 44100.0);
+    const audio_seed = gaReadAudioNoiseSeed(ctx);
+    if (audio_seed != 0) {
+        gaApplyAudioBufferNoise(ctx, buf, audio_seed);
+    }
     const p = gaPromiseResolve(ctx, buf);
     JS_FreeValue(ctx, buf);
     return p;

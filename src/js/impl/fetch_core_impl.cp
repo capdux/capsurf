@@ -1432,6 +1432,172 @@ fn fcIsPrivateNetworkAllowed(ctx: *JSContext): bool {
     return jsToBool(ctx, val);
 }
 
+fn fcIsLoopbackProbeBlocked(ctx: *JSContext): bool {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const val = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_block_loopback_probes") };
+    defer JS_FreeValue(ctx, val);
+    if (jsIsUndefined(val) || jsIsNull(val)) return false;
+    return jsToBool(ctx, val);
+}
+
+fn fcEndsWithIgnoreCase(haystack: []const u8, suffix: []const u8): bool {
+    if (haystack.len < suffix.len) return false;
+    return std.ascii.eqlIgnoreCase(haystack[haystack.len - suffix.len ..], suffix);
+}
+
+fn fcUrlHasLoopbackHost(url_or_origin: []const u8): bool {
+    if (url_or_origin.len == 0) return false;
+    const scheme_sep = std.mem.indexOf(u8, url_or_origin, "://") orelse return false;
+    let rest = url_or_origin[scheme_sep + 3 ..];
+    if (rest.len == 0) return false;
+
+    let auth_end: usize = rest.len;
+    let i: usize = 0;
+    while (i < rest.len) : (i += 1) {
+        const ch = rest[i];
+        if (ch == '/' || ch == '?' || ch == '#') {
+            auth_end = i;
+            break;
+        }
+    }
+    let authority = rest[0..auth_end];
+    if (at_pos := std.mem.lastIndexOfScalar(u8, authority, '@')) {
+        authority = authority[at_pos + 1 ..];
+    }
+    if (authority.len == 0) return false;
+
+    let host = authority;
+    if (authority[0] == '[') {
+        if (rb := std.mem.indexOfScalar(u8, authority, ']')) {
+            host = authority[0 .. rb + 1];
+        }
+    } else if (colon := std.mem.indexOfScalar(u8, authority, ':')) {
+        host = authority[0..colon];
+    }
+    if (host.len > 1 && host[host.len - 1] == '.') {
+        host = host[0 .. host.len - 1];
+    }
+    if (host.len == 0) return false;
+
+    if (std.ascii.eqlIgnoreCase(host, "localhost")) return true;
+    if (fcEndsWithIgnoreCase(host, ".localhost")) return true;
+    if (std.mem.startsWith(u8, host, "127.")) return true;
+    if (std.mem.eql(u8, host, "[::1]") || std.mem.eql(u8, host, "::1")) return true;
+    if (std.mem.eql(u8, host, "0.0.0.0") || std.mem.eql(u8, host, "[::]") || std.mem.eql(u8, host, "[0:0:0:0:0:0:0:1]")) return true;
+    return false;
+}
+
+struct DeviceProfileAddedHeaders {
+    accept_language: bool = false,
+    sec_ch_ua_platform: bool = false,
+    sec_ch_ua_platform_version: bool = false,
+    sec_ch_ua_arch: bool = false,
+    sec_ch_ua_bitness: bool = false,
+    device_memory: bool = false,
+}
+
+fn fcProfileSetStrHeader(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    list: *ManagedVec<FetchHeaderEntry>,
+    prof: JSValue,
+    prop_primary: cstr,
+    prop_fallback: cstr?,
+    hdr_lower: []const u8,
+    quote_sf: bool,
+): bool {
+    if (fcFindHeader(list.items, hdr_lower) != null) return false;
+    let val = unsafe { JS_GetPropertyStr(ctx, prof, prop_primary) };
+    if ((jsIsUndefined(val) || jsIsNull(val)) && prop_fallback != null) {
+        JS_FreeValue(ctx, val);
+        val = unsafe { JS_GetPropertyStr(ctx, prof, prop_fallback.?) };
+    }
+    defer JS_FreeValue(ctx, val);
+    if (val.tag != JS_TAG_STRING) return false;
+    let slen: usize = 0;
+    const cptr = unsafe { JS_ToCStringLen2(ctx, &slen, val, 0) } orelse return false;
+    defer unsafe { JS_FreeCString(ctx, cptr); }
+    if (slen == 0) return false;
+    const raw_s = unsafe { cptr[0..slen] };
+    if (!quote_sf || (raw_s.len >= 2 && raw_s[0] == '"' && raw_s[raw_s.len - 1] == '"')) {
+        fcSetOrUpdateHeader(alloc, list, hdr_lower, raw_s);
+        return true;
+    }
+    if (raw_s.len + 2 <= 128) {
+        let qbuf: [128]u8 = undefined;
+        qbuf[0] = '"';
+        @memcpy(qbuf[1 .. 1 + raw_s.len], raw_s);
+        qbuf[1 + raw_s.len] = '"';
+        fcSetOrUpdateHeader(alloc, list, hdr_lower, qbuf[0 .. raw_s.len + 2]);
+        return true;
+    }
+    return false;
+}
+
+fn fcApplyDeviceProfileHeaders(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    list: *ManagedVec<FetchHeaderEntry>,
+): DeviceProfileAddedHeaders {
+    let added = DeviceProfileAddedHeaders{};
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const prof = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_device_profile") };
+    defer JS_FreeValue(ctx, prof);
+    if (prof.tag != JS_TAG_OBJECT || jsIsNull(prof)) return added;
+
+    added.accept_language = fcProfileSetStrHeader(ctx, alloc, list, prof, "acceptLanguage", "accept_language", "accept-language", false);
+    added.sec_ch_ua_platform = fcProfileSetStrHeader(ctx, alloc, list, prof, "osName", "secChUaPlatform", "sec-ch-ua-platform", true);
+    added.sec_ch_ua_platform_version = fcProfileSetStrHeader(ctx, alloc, list, prof, "osVersion", "secChUaPlatformVersion", "sec-ch-ua-platform-version", true);
+    added.sec_ch_ua_arch = fcProfileSetStrHeader(ctx, alloc, list, prof, "arch", "secChUaArch", "sec-ch-ua-arch", true);
+    added.sec_ch_ua_bitness = fcProfileSetStrHeader(ctx, alloc, list, prof, "bitness", "secChUaBitness", "sec-ch-ua-bitness", true);
+
+    if (fcFindHeader(list.items, "device-memory") == null) {
+        let mv = unsafe { JS_GetPropertyStr(ctx, prof, "mem") };
+        if (jsIsUndefined(mv) || jsIsNull(mv)) {
+            JS_FreeValue(ctx, mv);
+            mv = unsafe { JS_GetPropertyStr(ctx, prof, "deviceMemory") };
+        }
+        defer JS_FreeValue(ctx, mv);
+        if (!jsIsUndefined(mv) && !jsIsNull(mv)) {
+            let mem_f: f64 = 0.0;
+            if (unsafe { JS_ToFloat64(ctx, &mem_f, mv) } == 0 && std.math.isFinite(mem_f) && mem_f > 0.0) {
+                let mbuf: [32]u8 = undefined;
+                if (mem_f == @trunc(mem_f)) {
+                    const mem_i = @as(i64, @intFromFloat(mem_f));
+                    if (ms := std.fmt.bufPrint(mbuf[0..], "{d}", .{ mem_i }) catch null) {
+                        fcSetOrUpdateHeader(alloc, list, "device-memory", ms);
+                        added.device_memory = true;
+                    }
+                } else {
+                    if (ms := std.fmt.bufPrint(mbuf[0..], "{d:.2}", .{ mem_f }) catch null) {
+                        fcSetOrUpdateHeader(alloc, list, "device-memory", ms);
+                        added.device_memory = true;
+                    }
+                }
+            } else {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            }
+        }
+    }
+    return added;
+}
+
+fn fcRemoveDeviceProfileHeaders(
+    alloc: std.mem.Allocator,
+    list: *ManagedVec<FetchHeaderEntry>,
+    added: DeviceProfileAddedHeaders,
+) {
+    if (added.device_memory) fcRemoveHeader(alloc, list, "device-memory");
+    if (added.sec_ch_ua_bitness) fcRemoveHeader(alloc, list, "sec-ch-ua-bitness");
+    if (added.sec_ch_ua_arch) fcRemoveHeader(alloc, list, "sec-ch-ua-arch");
+    if (added.sec_ch_ua_platform_version) fcRemoveHeader(alloc, list, "sec-ch-ua-platform-version");
+    if (added.sec_ch_ua_platform) fcRemoveHeader(alloc, list, "sec-ch-ua-platform");
+    if (added.accept_language) fcRemoveHeader(alloc, list, "accept-language");
+}
+
 fn fcContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
     if (needle.len == 0) return true;
     if (haystack.len < needle.len) return false;
@@ -1711,6 +1877,13 @@ fn fcPrepareFetchStep(ctx: *JSContext, st: *FetchAsyncState, alloc: std.mem.Allo
             return null;
         }
     }
+    if (fcIsLoopbackProbeBlocked(ctx)) {
+        const lb_initiator = if (st.doc_origin.len > 0 && !std.mem.eql(u8, st.doc_origin, "null")) st.doc_origin else st.doc_url;
+        if (!fcUrlHasLoopbackHost(lb_initiator) && fcUrlHasLoopbackHost(st.url)) {
+            fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: loopback port-scan blocked");
+            return null;
+        }
+    }
     if (!st.allow_url_credentials && std.mem.eql(u8, st.mode, "cors") && fcHasCredentialsInUrl(st.url)) {
         fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: Request cannot be constructed from a URL that includes credentials");
         return null;
@@ -1829,7 +2002,10 @@ fn fcPrepareFetchStep(ctx: *JSContext, st: *FetchAsyncState, alloc: std.mem.Allo
         added_creds_hdr = true;
     }
 
+    const dp_added = fcApplyDeviceProfileHeaders(ctx, alloc, &st.headers_list);
+
     const hdrs_json = fcStringifyHeadersJson(ctx, st.headers_list.items, alloc);
+    fcRemoveDeviceProfileHeaders(alloc, &st.headers_list, dp_added);
     if (added_creds_hdr) fcRemoveHeader(alloc, &st.headers_list, "__capsurf_credentials");
     if (added_no_redirect) fcRemoveHeader(alloc, &st.headers_list, "__capsurf_no_redirect");
     if (added_cl) fcRemoveHeader(alloc, &st.headers_list, "content-length");

@@ -665,6 +665,126 @@ fn deliverMouseMove(session: *CdpPageSession, x: f32, y: f32, btn_num: i32, butt
     }
 }
 
+struct SmoothPoint {
+    x: f32 = 0.0,
+    y: f32 = 0.0,
+}
+
+fn minJerkProgress(u_in: f32): f32 {
+    const u = std.math.clamp(u_in, 0.0, 1.0);
+    return u * u * u * (10.0 + u * (-15.0 + 6.0 * u));
+}
+
+fn evalCubicBezier(p0: SmoothPoint, p1: SmoothPoint, p2: SmoothPoint, p3: SmoothPoint, s: f32): SmoothPoint {
+    const inv: f32 = 1.0 - s;
+    const b0: f32 = inv * inv * inv;
+    const b1: f32 = 3.0 * inv * inv * s;
+    const b2: f32 = 3.0 * inv * s * s;
+    const b3: f32 = s * s * s;
+    return SmoothPoint{
+        x: b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x,
+        y: b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y,
+    };
+}
+
+fn dispatchSmoothMouseTrajectory(
+    session: *CdpPageSession,
+    target_x: f32,
+    target_y: f32,
+    steps_opt: i64?,
+    btn_num: i32,
+    buttons: i64,
+    modifiers: i64,
+    has_force: bool,
+    force_val: f32,
+) {
+    const start_x: f32 = if (session.has_last_mouse_pos) session.last_mouse_x else 0.0;
+    const start_y: f32 = if (session.has_last_mouse_pos) session.last_mouse_y else 0.0;
+    const dx: f32 = target_x - start_x;
+    const dy: f32 = target_y - start_y;
+    const dist: f32 = @sqrt(dx * dx + dy * dy);
+    if (!(dist > 2.0) || !std.math.isFinite(dist)) return;
+
+    let steps: usize = 6;
+    if (req_steps := steps_opt) {
+        if (req_steps <= 1) {
+            steps = 1;
+        } else if (req_steps >= 64) {
+            steps = 64;
+        } else {
+            steps = @as(usize, @intCast(req_steps));
+        }
+    } else {
+        const extra = @as(usize, @intFromFloat(@floor(std.math.clamp(dist / 40.0, 0.0, 14.0))));
+        steps = 6 + extra;
+    }
+    if (steps <= 1) return;
+
+    const nx: f32 = (0.0 - dy) / dist;
+    const ny: f32 = dx / dist;
+    const coord_sum: f32 = std.math.clamp(start_x + target_x + start_y + target_y, -1000000.0, 1000000.0);
+    const seed_i = @as(i64, @intFromFloat(@floor(coord_sum)));
+    const bow_sign: f32 = if ((seed_i & 1) == 0) 1.0 else -1.0;
+    const arc_scale: f32 = 0.06;
+    const bow1: f32 = dist * arc_scale * bow_sign;
+    const bow2: f32 = dist * arc_scale * 0.7 * bow_sign;
+
+    const p0 = SmoothPoint{ x: start_x, y: start_y };
+    const p1 = SmoothPoint{
+        x: start_x + dx * 0.30 + nx * bow1,
+        y: start_y + dy * 0.30 + ny * bow1,
+    };
+    const p2 = SmoothPoint{
+        x: start_x + dx * 0.70 + nx * bow2,
+        y: start_y + dy * 0.70 + ny * bow2,
+    };
+    const p3 = SmoothPoint{ x: target_x, y: target_y };
+
+    const total_f = @as(f32, @floatFromInt(steps));
+    let step_i: usize = 1;
+    while (step_i < steps) : (step_i += 1) {
+        const u: f32 = @as(f32, @floatFromInt(step_i)) / total_f;
+        const s: f32 = minJerkProgress(u);
+        const pt = evalCubicBezier(p0, p1, p2, p3, s);
+        deliverMouseMove(session, pt.x, pt.y, btn_num, buttons, modifiers, has_force, force_val);
+    }
+}
+
+fn dispatchWheelStep(session: *CdpPageSession, x: f32, y: f32, step_dx: f32, step_dy: f32, modifiers: i64) {
+    if (session.has_document) {
+        let wh_buf: [512]u8 = [0; 512];
+        const wh_js = std.fmt.bufPrint(
+            &wh_buf,
+            "(() => {{ if (typeof __capsurf_dispatch_wheel_event === 'function') {{ const r = __capsurf_dispatch_wheel_event({d:.4}, {d:.4}, {d:.4}, {d:.4}, {d}); if (r) return r[0] + ',' + r[1]; }} return ''; }})()",
+            .{ x, y, step_dx, step_dy, modifiers },
+        ) catch null;
+        if (wjs := wh_js) {
+            const wval = session.ctx.eval(wjs);
+            if (!jsIsException(wval)) {
+                const ws = session.ctx.toCString(wval);
+                if (ws.len > 0) {
+                    let it = std.mem.splitScalar(u8, ws, ',');
+                    if (sx_str := it.next()) {
+                        if (sx_val := std.fmt.parseFloat(f32, sx_str) catch null) {
+                            session.scroll_x = sx_val;
+                        }
+                    }
+                    if (sy_str := it.next()) {
+                        if (sy_val := std.fmt.parseFloat(f32, sy_str) catch null) {
+                            session.scroll_y = sy_val;
+                        }
+                    }
+                }
+            }
+            session.ctx.freeValue(wval);
+            session.ctx.drainJobs();
+        }
+    } else {
+        session.scroll_x += step_dx;
+        session.scroll_y += step_dy;
+    }
+}
+
 pub struct InputHandler {
     pub static fn flushPendingDragMove(session: *CdpPageSession) {
         if (!session.pending_drag_move_active) return;
@@ -712,6 +832,7 @@ pub struct InputHandler {
                 .Forward => 16,
                 * => 0,
             };
+            const prev_mouse_buttons: i64 = @as(i64, session.mouse_buttons);
             let buttons: i64 = 0;
             if (ev_type == .MousePressed) {
                 const eff: i32 = if (b := buttons_opt) (@as(i32, @truncate(b)) | btn_mask) else (session.mouse_buttons | btn_mask);
@@ -731,6 +852,9 @@ pub struct InputHandler {
             const modifiers = extractJsonInt(req.params_raw, "modifiers") ?? 0;
             const delta_x = extractJsonFloat(req.params_raw, "deltaX") ?? 0.0;
             const delta_y = extractJsonFloat(req.params_raw, "deltaY") ?? 0.0;
+            const smooth = (extractJsonBool(req.params_raw, "smooth") ?? false) ||
+                (extractJsonBool(req.params_raw, "humanize") ?? false);
+            const steps_opt: i64? = if (smooth) extractJsonInt(req.params_raw, "steps") else null;
 
             const mouse_ev = MouseEvent {
                 event_type: ev_type,
@@ -747,37 +871,46 @@ pub struct InputHandler {
 
             // Handle mouseWheel: dispatch WheelEvent + scroll chaining + overscroll-behavior
             if (ev_type == .MouseWheel) {
-                if (session.has_document) {
-                    let wh_buf: [512]u8 = [0; 512];
-                    const wh_js = std.fmt.bufPrint(
-                        &wh_buf,
-                        "(() => {{ if (typeof __capsurf_dispatch_wheel_event === 'function') {{ const r = __capsurf_dispatch_wheel_event({d:.4}, {d:.4}, {d:.4}, {d:.4}, {d}); if (r) return r[0] + ',' + r[1]; }} return ''; }})()",
-                        .{ x, y, delta_x, delta_y, modifiers },
-                    ) catch null;
-                    if (wjs := wh_js) {
-                        const wval = session.ctx.eval(wjs);
-                        if (!jsIsException(wval)) {
-                            const ws = session.ctx.toCString(wval);
-                            if (ws.len > 0) {
-                                let it = std.mem.splitScalar(u8, ws, ',');
-                                if (sx_str := it.next()) {
-                                    if (sx_val := std.fmt.parseFloat(f32, sx_str) catch null) {
-                                        session.scroll_x = sx_val;
-                                    }
-                                }
-                                if (sy_str := it.next()) {
-                                    if (sy_val := std.fmt.parseFloat(f32, sy_str) catch null) {
-                                        session.scroll_y = sy_val;
-                                    }
-                                }
-                            }
+                if (smooth) {
+                    let wheel_steps: usize = 4;
+                    if (req_steps := steps_opt) {
+                        if (req_steps <= 1) {
+                            wheel_steps = 1;
+                        } else if (req_steps >= 64) {
+                            wheel_steps = 64;
+                        } else {
+                            wheel_steps = @as(usize, @intCast(req_steps));
                         }
-                        session.ctx.freeValue(wval);
-                        session.ctx.drainJobs();
+                    }
+                    if (wheel_steps <= 1) {
+                        dispatchWheelStep(session, x, y, delta_x, delta_y, modifiers);
+                    } else {
+                        const wf = @as(f32, @floatFromInt(wheel_steps));
+                        let prev_s: f32 = 0.0;
+                        let sent_dx: f32 = 0.0;
+                        let sent_dy: f32 = 0.0;
+                        let wi: usize = 1;
+                        while (wi <= wheel_steps) : (wi += 1) {
+                            let step_dx: f32 = 0.0;
+                            let step_dy: f32 = 0.0;
+                            if (wi == wheel_steps) {
+                                step_dx = delta_x - sent_dx;
+                                step_dy = delta_y - sent_dy;
+                            } else {
+                                const u: f32 = @as(f32, @floatFromInt(wi)) / wf;
+                                const cur_s: f32 = minJerkProgress(u);
+                                const frac: f32 = cur_s - prev_s;
+                                prev_s = cur_s;
+                                step_dx = delta_x * frac;
+                                step_dy = delta_y * frac;
+                                sent_dx += step_dx;
+                                sent_dy += step_dy;
+                            }
+                            dispatchWheelStep(session, x, y, step_dx, step_dy, modifiers);
+                        }
                     }
                 } else {
-                    session.scroll_x += delta_x;
-                    session.scroll_y += delta_y;
+                    dispatchWheelStep(session, x, y, delta_x, delta_y, modifiers);
                 }
             }
 
@@ -791,7 +924,7 @@ pub struct InputHandler {
             };
 
             // Hit test and dispatch mouse / range drag events (coalesce unflagged mouseMoved bursts)
-            if (ev_type == .MouseMoved && buttons_opt == null) {
+            if (ev_type == .MouseMoved && buttons_opt == null && !smooth) {
                 session.pending_drag_move_active = true;
                 session.pending_drag_move_x = x;
                 session.pending_drag_move_y = y;
@@ -805,6 +938,22 @@ pub struct InputHandler {
                 return CdpResponse.ok(req.id, out_buf[0..ok_res.len]);
             }
             InputHandler.flushPendingDragMove(session);
+
+            if (smooth && (ev_type == .MouseMoved || ev_type == .MousePressed)) {
+                const traj_buttons = if (ev_type == .MousePressed) prev_mouse_buttons else buttons;
+                const traj_btn_num: i32 = if (ev_type == .MousePressed) 0 else btn_num;
+                dispatchSmoothMouseTrajectory(
+                    session,
+                    x,
+                    y,
+                    steps_opt,
+                    traj_btn_num,
+                    traj_buttons,
+                    modifiers,
+                    has_force,
+                    force_val,
+                );
+            }
 
             if (ev_type == .MousePressed) {
                 session.pointer_down_prevented = false;

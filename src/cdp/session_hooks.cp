@@ -9210,11 +9210,85 @@ struct SwParseInterruptState {
         const be = JS_GetException(w_ctx);
         JS_FreeValue(w_ctx, be);
         JS_FreeValue(w_ctx, boot_res);
+
+    // Sync active DeviceProfile from creator Window to WorkerGlobalScope (if configured).
+    {
+        const g_dp = JS_GetGlobalObject(ctx);
+        const dp_val = unsafe { JS_GetPropertyStr(ctx, g_dp, "__capsurf_device_profile") };
+        if (!jsIsException(dp_val) && dp_val.tag == JS_TAG_OBJECT && !jsIsNull(dp_val)) {
+            const json_obj = unsafe { JS_GetPropertyStr(ctx, g_dp, "JSON") };
+            const str_fn = if (json_obj.tag == JS_TAG_OBJECT) unsafe { JS_GetPropertyStr(ctx, json_obj, "stringify") } else jsUndefined();
+            if (JS_IsFunction(ctx, str_fn)) {
+                let sargs: [1]JSValue = [dp_val];
+                const jv = unsafe { JS_Call(ctx, str_fn, json_obj, 1, &sargs) };
+                if (!jsIsException(jv) && jv.tag == JS_TAG_STRING) {
+                    let jlen: usize = 0;
+                    const jptr = JS_ToCStringLen2(ctx, &jlen, jv, 0);
+                    if (jptr != null && jlen > 2 && jlen < 4096) {
+                        const jslice = unsafe { jptr.?[0..jlen] };
+                        let sync_buf = OwnedBytes.init(std.heap.page_allocator);
+                        sync_buf.appendSlice("(function(p){var g=globalThis;var dh=function(o,k,v){try{Object.defineProperty(o,k,{value:v,configurable:true,writable:true,enumerable:false});}catch(_){}};dh(g,'__capsurf_device_profile',p);dh(g,'__capsurf_block_loopback_probes',!!p.blockLoopback);dh(g,'__capsurf_canvas_noise_seed',p.canvasNoise?(p.seed||1):0);dh(g,'__capsurf_audio_noise_seed',p.audioNoise?(p.seed||1):0);if(g.navigator){var dn=function(k,v){try{Object.defineProperty(g.navigator,k,{get:function(){return v;},configurable:true,enumerable:true});}catch(_){}};if(p.ua)dn('userAgent',p.ua);if(p.platform)dn('platform',p.platform);if(p.hc)dn('hardwareConcurrency',p.hc);if(p.mem)dn('deviceMemory',p.mem);if(p.locale){dn('language',p.locale);dn('languages',Object.freeze([p.locale,p.locale.split('-')[0]]));}}})(") catch {};
+                        sync_buf.appendSlice(jslice) catch {};
+                        sync_buf.appendSlice(");\x00") catch {};
+                        if (sync_buf.len > 2) {
+                            const sres = JS_Eval(w_ctx, sync_buf.asSlice().ptr, sync_buf.len - 1, "<worker-device-profile>", 0);
+                            if (jsIsException(sres)) JS_FreeValue(w_ctx, JS_GetException(w_ctx)) else JS_FreeValue(w_ctx, sres);
+                        }
+                    }
+                    if (jptr != null) JS_FreeCString(ctx, jptr);
+                } else if (jsIsException(jv)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                }
+                JS_FreeValue(ctx, jv);
+            }
+            JS_FreeValue(ctx, str_fn);
+            JS_FreeValue(ctx, json_obj);
+        }
+        if (jsIsException(dp_val)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, dp_val);
+        JS_FreeValue(ctx, g_dp);
+    }
         unregisterCtxSession(w_ctx);
         JS_FreeContext(w_ctx);
         return jsNewString(ctx, "ERR");
     }
     JS_FreeValue(w_ctx, boot_res);
+
+    // Sync active DeviceProfile from creator Window to WorkerGlobalScope (if configured).
+    {
+        const g_dp = JS_GetGlobalObject(ctx);
+        const dp_val = unsafe { JS_GetPropertyStr(ctx, g_dp, "__capsurf_device_profile") };
+        if (!jsIsException(dp_val) && dp_val.tag == JS_TAG_OBJECT && !jsIsNull(dp_val)) {
+            const json_obj = unsafe { JS_GetPropertyStr(ctx, g_dp, "JSON") };
+            const str_fn = if (json_obj.tag == JS_TAG_OBJECT) unsafe { JS_GetPropertyStr(ctx, json_obj, "stringify") } else jsUndefined();
+            if (JS_IsFunction(ctx, str_fn)) {
+                let sargs: [1]JSValue = [dp_val];
+                const jv = unsafe { JS_Call(ctx, str_fn, json_obj, 1, &sargs) };
+                if (!jsIsException(jv) && jv.tag == JS_TAG_STRING) {
+                    let jlen: usize = 0;
+                    const jptr = JS_ToCStringLen2(ctx, &jlen, jv, 0);
+                    if (jptr != null && jlen > 2 && jlen < 4096) {
+                        const jslice = unsafe { jptr.?[0..jlen] };
+                        let sync_buf = OwnedBytes.init(std.heap.page_allocator);
+                        sync_buf.appendSlice("(function(p){var g=globalThis;var dh=function(o,k,v){try{Object.defineProperty(o,k,{value:v,configurable:true,writable:true,enumerable:false});}catch(_){}};dh(g,'__capsurf_device_profile',p);dh(g,'__capsurf_block_loopback_probes',!!p.blockLoopback);dh(g,'__capsurf_canvas_noise_seed',p.canvasNoise?(p.seed||1):0);dh(g,'__capsurf_audio_noise_seed',p.audioNoise?(p.seed||1):0);if(g.navigator){var dn=function(k,v){try{Object.defineProperty(g.navigator,k,{get:function(){return v;},configurable:true,enumerable:true});}catch(_){}};if(p.ua)dn('userAgent',p.ua);if(p.platform)dn('platform',p.platform);if(p.hc)dn('hardwareConcurrency',p.hc);if(p.mem)dn('deviceMemory',p.mem);if(p.locale){dn('language',p.locale);dn('languages',Object.freeze([p.locale,p.locale.split('-')[0]]));}}})(") catch {};
+                        sync_buf.appendSlice(jslice) catch {};
+                        sync_buf.appendSlice(");\x00") catch {};
+                        if (sync_buf.len > 2) {
+                            const sres = JS_Eval(w_ctx, sync_buf.asSlice().ptr, sync_buf.len - 1, "<worker-device-profile>", 0);
+                            if (jsIsException(sres)) JS_FreeValue(w_ctx, JS_GetException(w_ctx)) else JS_FreeValue(w_ctx, sres);
+                        }
+                    }
+                    if (jptr != null) JS_FreeCString(ctx, jptr);
+                } else if (jsIsException(jv)) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                }
+                JS_FreeValue(ctx, jv);
+            }
+            JS_FreeValue(ctx, str_fn);
+            JS_FreeValue(ctx, json_obj);
+        }
+        if (jsIsException(dp_val)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, dp_val);
+        JS_FreeValue(ctx, g_dp);
+    }
 
     let bc_part_key_buf: [512]u8 = [0; 512];
     let site_tmp_buf: [256]u8 = [0; 256];
@@ -11356,6 +11430,17 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "      }\n" ++
     "    }\n" ++
     "  } catch (e) {}\n" ++
+    "  try {\n" ++
+    "    var _gKeys = Object.getOwnPropertyNames(g);\n" ++
+    "    for (var _gi = 0; _gi < _gKeys.length; _gi++) {\n" ++
+    "      var _gk = _gKeys[_gi];\n" ++
+    "      if (_gk.indexOf('__capsurf_') !== 0) continue;\n" ++
+    "      var _gd = Object.getOwnPropertyDescriptor(g, _gk);\n" ++
+    "      if (_gd && _gd.enumerable && _gd.configurable !== false) {\n" ++
+    "        Object.defineProperty(g, _gk, { value: _gd.value, writable: _gd.writable !== false, configurable: true, enumerable: false });\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "  } catch (_eHide) {}\n" ++
     "})();";
 
 pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
