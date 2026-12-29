@@ -19198,6 +19198,13 @@ pub struct WptNativeRunner {
         // 1b. Mount HTML [id] named globals onto globalThis before scripts run
         const id_globals_js =
             "(function(root) {\n" ++
+            "  try {\n" ++
+            "    if (root.location && root.location.href && !root.__capsurf_wpt_top_harness_url) {\n" ++
+            "      root.__capsurf_wpt_top_harness_url = new URL('/testharness_runner.html', root.location.href).href;\n" ++
+            "      if (!root.__capsurf_sw_focus_seq) root.__capsurf_sw_focus_seq = 2;\n" ++
+            "      if (!root.__capsurf_sw_focus_seq_counter) root.__capsurf_sw_focus_seq_counter = 2;\n" ++
+            "    }\n" ++
+            "  } catch (_eWptH) {}\n" ++
             "  if (typeof root.__capsurfSyncWptFrames === 'function') root.__capsurfSyncWptFrames();\n" ++
             "  if (typeof root.__capsurf_syncNamedGlobals === 'function') {\n" ++
             "    root.__capsurf_syncNamedGlobals();\n" ++

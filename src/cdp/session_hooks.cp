@@ -6721,7 +6721,15 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        Object.defineProperty(win, '__capsurf_sw_focus_hooked', { value: true, configurable: true, writable: true, enumerable: false });\n" ++
     "        win.addEventListener('focus', function() {\n" ++
     "          g.__capsurf_sw_last_focused_win = win;\n" ++
-    "          win.__capsurf_sw_focus_seq = ++_focusSeq;\n" ++
+    "          var nextSeq = (g.__capsurf_sw_focus_seq_counter || 0) + 1;\n" ++
+    "          g.__capsurf_sw_focus_seq_counter = nextSeq;\n" ++
+    "          var curW = win;\n" ++
+    "          var guard = 0;\n" ++
+    "          while (curW && guard++ < 16) {\n" ++
+    "            try { curW.__capsurf_sw_focus_seq = nextSeq; } catch (_eFs) {}\n" ++
+    "            var nextP = (curW._capsurf_parentWin && curW._capsurf_parentWin !== curW) ? curW._capsurf_parentWin : ((curW.parent && curW.parent !== curW) ? curW.parent : null);\n" ++
+    "            curW = nextP;\n" ++
+    "          }\n" ++
     "        });\n" ++
     "      } catch (e) {}\n" ++
     "    }\n" ++
@@ -6929,13 +6937,26 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "        }\n" ++
     "        matched.push(entry);\n" ++
     "      }\n" ++
+    "      var _addTopHarness = Boolean(includeUncontrolled && g.__capsurf_wpt_top_harness_url && (swOrig === 'null' || _originOf(g.__capsurf_wpt_top_harness_url) === swOrig));\n" ++
+    "      if (_addTopHarness) {\n" ++
+    "        matched.push({ win: { __capsurf_sw_client_id: 'sw-client-wpt-runner', __capsurf_sw_focus_seq: 1 }, url: String(g.__capsurf_wpt_top_harness_url), frameType: 'top-level', order: -1, _isSyntheticHarness: true });\n" ++
+    "      }\n" ++
     "      matched.sort(function(a, b) {\n" ++
     "        var fa = a.win.__capsurf_sw_focus_seq || 0;\n" ++
     "        var fb = b.win.__capsurf_sw_focus_seq || 0;\n" ++
     "        if (fa !== fb) return fb - fa;\n" ++
     "        return a.order - b.order;\n" ++
     "      });\n" ++
-    "      for (var j = 0; j < matched.length; j++) out.push(_winInfo(matched[j]));\n" ++
+    "      for (var j = 0; j < matched.length; j++) {\n" ++
+    "        var me = matched[j];\n" ++
+    "        if (me._isSyntheticHarness) {\n" ++
+    "          out.push({ id: 'sw-client-wpt-runner', url: me.url, frameType: 'top-level', type: 'window', visibilityState: 'visible', focused: false, lifecycleState: 'active', ancestorOrigins: [] });\n" ++
+    "        } else {\n" ++
+    "          var wi = _winInfo(me);\n" ++
+    "          if (_addTopHarness && me.win === g) wi.frameType = 'auxiliary';\n" ++
+    "          out.push(wi);\n" ++
+    "        }\n" ++
+    "      }\n" ++
     "    }\n" ++
     "    if (tf === 'sharedworker' || tf === 'all') {\n" ++
     "      var swMap = g.__capsurf_worker_state && g.__capsurf_worker_state.shared_workers;\n" ++
@@ -7612,7 +7633,7 @@ const SW_CLIENT_HOST_JS: []const u8 =
     "      var _qTarget = (w.navigator && w.navigator.serviceWorker) ? w.navigator.serviceWorker : navSw;\n" ++
     "      var _qs = _qMap.get(_qTarget);\n" ++
     "      if (!_qs) {\n" ++
-    "        var _dclOk = Boolean(w.__capsurf_sw_dcl_passed === true || (w.document && w.document.readyState === 'complete'));\n" ++
+    "        var _dclOk = (w.__capsurf_sw_dcl_passed === false) ? false : Boolean(w.__capsurf_sw_dcl_passed === true || (w.document && w.document.readyState === 'complete'));\n" ++
     "        _qs = { started: _dclOk, queue: [], flushScheduled: false };\n" ++
     "        _qMap.set(_qTarget, _qs);\n" ++
     "      }\n" ++

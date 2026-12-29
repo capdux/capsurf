@@ -6461,6 +6461,7 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
                     iiClearExc(ctx);
                 } else {
                     if (iiIsObjectOrFunction(win_dcl)) {
+                        unsafe { * = JS_SetPropertyStr(ctx, win_dcl, "__capsurf_sw_dcl_passed", jsBool(true)); }
                         const nav_dcl = unsafe { JS_GetPropertyStr(ctx, win_dcl, "navigator") };
                         if (jsIsException(nav_dcl)) {
                             iiClearExc(ctx);
@@ -7255,6 +7256,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    onunload: null,
             \\    onscroll: null,
             \\    onscrollend: null,
+            \\    __capsurf_sw_dcl_passed: false,
             \\    _capsurf_resetForNewDocument: function () {
             \\      frameListeners.clear();
             \\      if (frameScrollendTimer !== null && typeof clearTimeout === "function") {
@@ -7264,6 +7266,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      frameScrollX = 0;
             \\      frameScrollY = 0;
             \\      delete rawContentWindow.__capsurf_sw_creation_url;
+            \\      rawContentWindow.__capsurf_sw_dcl_passed = false;
             \\      try {
             \\        var _qMap = globalThis.__capsurf_sw_client_msg_queues;
             \\        var _swNav = rawContentWindow.navigator;
