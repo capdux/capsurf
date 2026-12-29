@@ -1530,7 +1530,7 @@ pub fn canRewriteDocumentUrl(doc_url: []const u8, target_url: []const u8): bool 
     return std.mem.eql(u8, doc_base, tgt_base);
 }
 
-pub const DEFAULT_HTTP_USER_AGENT: []const u8 = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 CapSurf/1.0.0";
+pub const DEFAULT_HTTP_USER_AGENT: []const u8 = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
 
 pub struct ImportMapEntry {
     key: []const u8 = "",

@@ -20068,10 +20068,10 @@ pub struct WptNativeRunner {
             "  var isWorkerNav = function(t) { return t === workerNavObj; };\n" ++
             "  var navAppCodeName = (origNav && typeof origNav.appCodeName === 'string') ? origNav.appCodeName : 'Mozilla';\n" ++
             "  var navAppName = (origNav && typeof origNav.appName === 'string') ? origNav.appName : 'Netscape';\n" ++
-            "  var navAppVersion = (origNav && typeof origNav.appVersion === 'string') ? origNav.appVersion : '5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 CapSurf/1.0.0';\n" ++
+            "  var navAppVersion = (origNav && typeof origNav.appVersion === 'string') ? origNav.appVersion : '5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';\n" ++
             "  var navPlatform = (origNav && typeof origNav.platform === 'string') ? origNav.platform : 'Linux x86_64';\n" ++
             "  var navProduct = (origNav && typeof origNav.product === 'string') ? origNav.product : 'Gecko';\n" ++
-            "  var navUserAgent = (origNav && typeof origNav.userAgent === 'string') ? origNav.userAgent : 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 CapSurf/1.0.0';\n" ++
+            "  var navUserAgent = (origNav && typeof origNav.userAgent === 'string') ? origNav.userAgent : 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';\n" ++
             "  var navLanguage = (origNav && typeof origNav.language === 'string') ? origNav.language : 'en-US';\n" ++
             "  var navLanguages = Object.freeze((origNav && Array.isArray(origNav.languages)) ? origNav.languages.slice() : ['en-US', 'en']);\n" ++
             "  var navOnLine = (origNav && typeof origNav.onLine === 'boolean') ? origNav.onLine : true;\n" ++

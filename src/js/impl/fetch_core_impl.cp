@@ -3820,7 +3820,7 @@ fn fcExecuteHttpFetch(
     const nav_obj = unsafe { JS_GetPropertyStr(ctx, global, "navigator") };
     const ua_s = if (nav_obj.tag == JS_TAG_OBJECT) fcGetPropStrDup(ctx, nav_obj, "userAgent", alloc) else g_empty_u8[0..0];
     JS_FreeValue(ctx, nav_obj);
-    fcSetOrUpdateHeader(alloc, &req_headers, "user-agent", if (ua_s.len > 0) ua_s else "CapSurf/1.0.0");
+    fcSetOrUpdateHeader(alloc, &req_headers, "user-agent", if (ua_s.len > 0) ua_s else "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36");
     fcFreeSlice(alloc, ua_s);
     fcSetOrUpdateHeader(alloc, &req_headers, "accept", "*/*");
     fcSetOrUpdateHeader(alloc, &req_headers, "accept-language", "*");

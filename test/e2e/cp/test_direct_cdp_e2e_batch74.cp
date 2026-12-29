@@ -487,7 +487,7 @@ fn runNetworkUaOverrideDemo(client: *DirectCdpClient, res: *SuiteResult) {
             "(() => {\n" ++
             "  const docUa = globalThis.__ks_doc_headers && globalThis.__ks_doc_headers['user-agent'];\n" ++
             "  return typeof docUa === 'string' && docUa.includes('Mozilla/5.0') &&\n" ++
-            "    navigator.userAgent.includes('CapSurf/1.0.0');\n" ++
+            "    navigator.userAgent.includes('Chrome/');\n" ++
             "})()",
         );
     }

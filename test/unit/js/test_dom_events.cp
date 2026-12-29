@@ -179,7 +179,7 @@ fn main() {
             "sessionStorage.setItem('temp_key', 'val123');\n" ++
             "const agent = localStorage.getItem('agent_id');\n" ++
             "const sess = sessionStorage.getItem('temp_key');\n" ++
-            "const uaValid = navigator.userAgent.includes('CapSurf/1.0.0') || navigator.userAgent.includes('Kitesurf');\n" ++
+            "const uaValid = navigator.userAgent.includes('Chrome/') || navigator.userAgent.includes('CapSurf/1.0.0') || navigator.userAgent.includes('Kitesurf');\n" ++
             "const plat = navigator.platform;\n" ++
             "const href = document.location.href;\n" ++
             "agent + '|' + sess + '|' + uaValid + '|' + plat + '|' + href;\n";

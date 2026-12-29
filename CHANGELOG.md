@@ -2,6 +2,9 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3389 (2026-12-29) — **🌐 默认 User-Agent 升级为标准 Chrome 136 兼容格式**
+- `src/cdp/session.cp`、`src/js/impl/navigator_impl.cp`、`src/js/impl/window_core_env_impl.cp`、`src/js/impl/fetch_core_impl.cp`、`src/eval/wpt_native_runner.cp`：默认 `userAgent` 统一升级为 `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36`（同步更新 `appVersion` 与 HTTP 回退头），并同步更新 `test/unit/js/test_dom_events.cp` 与 `test/e2e/cp/test_direct_cdp_e2e_batch74.cp` 断言；`wpt_dbg` 构建与回归冒烟全绿。
+
 ### Phase 3388 (2026-12-29) — **🛡️ 落地 `DeviceProfile` 跨层自洽画像、loopback 端口扫描防护、可选隐私微扰、平滑输入轨迹与主世界纯净度加固（零回归）**
 - **自洽 `DeviceProfile` 与跨层同步**：
   - 新增 `src/cdp/device_profile.cp`（内置 `macos-m3`/`macos-m4`/`windows-intel`/`windows-nvidia`/`linux-desktop` 5 套自洽预设，覆盖 `User-Agent`、`Sec-CH-UA-*` Client Hints、`navigator.platform/userAgentData/hardwareConcurrency/deviceMemory`、`screen/availHeight/devicePixelRatio`、`locale/Accept-Language/timezone`）；
