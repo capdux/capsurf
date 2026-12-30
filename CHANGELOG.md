@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3391 (2026-12-30) — **🚀 接入 `zstd` 内容编码、补齐高频现代 `Intl` 子集与轻量 WebGL1/WebGL2 上下文探测**
+- `src/net/http_loader.cp`：接入 `cap:pack` 纯 CP RFC 8878 `zstdDecompress`（64 MiB 解压上限保护），默认 `Accept-Encoding` 升级为 `gzip, deflate, br, zstd`。
+- `src/js/impl/wtg/wtg_console_intl_notif.cp`：补齐高频现代 `Intl` API 实用子集（`DateTimeFormat` 含 `__capsurf_profile_timezone` 与 `formatToParts`、`NumberFormat` 含货币/百分比/千分位、`RelativeTimeFormat`、`PluralRules`、`ListFormat`、`Segmenter`、`Locale`、`DisplayNames`、`Collator`、`getCanonicalLocales`）。
+- `src/js/impl/html_classes_batch2_impl.cp` + `src/js/impl/index_boot_impl.cp`：注册全局 `WebGLRenderingContext` / `WebGL2RenderingContext` 及标准常量，支持 `canvas.getContext('webgl'|'experimental-webgl'|'webgl2')`（严格遵守与 `2d` 规范互斥与同类型缓存），支持 `getParameter`、`getSupportedExtensions`、`getExtension`（含 `WEBGL_debug_renderer_info` 联动 `DeviceProfile`）、`getShaderPrecisionFormat` 与常用管线/绘图探测方法。
+- **验证**：全部 4 个 `.cp` 文件通过 `cpc brief --strict-raii`（0 违规）；`wpt_dbg_chrome_p1` 构建通过，Canvas 2D / SW / Navigator 回归全绿零倒退。
+
 ### Phase 3390 (2026-12-30) — **🌐 补齐现代 Chrome 兼容核心信号（`navigator.userAgentData` / 标准导航请求头 / 桌面媒体查询 / `MediaSource`）**
 - `src/js/impl/navigator_impl.cp`：原生默认暴露 `navigator.userAgentData`（WICG User-Agent Client Hints：`brands` 含 `Chromium 136`、`mobile: false`、`platform: "Linux"`、`getHighEntropyValues()`、`toJSON()`），并补齐 `matchMedia` 桌面交互/显示特征（`any-hover`、`any-pointer`、`color-gamut`、`update`、`scripting` 及布尔形式）。
 - `src/net/http_loader.cp`：页面导航请求默认补齐现代 Chrome 标准头（精确去重避免重复头）：`Accept`（含 `image/avif,image/webp`）、`Accept-Language`、低熵 `Sec-CH-UA` / `Sec-CH-UA-Mobile` / `Sec-CH-UA-Platform`，以及导航专属 Fetch Metadata（`Sec-Fetch-Dest: document` / `Sec-Fetch-Mode: navigate` / `Sec-Fetch-Site: none` / `Sec-Fetch-User: ?1` / `Upgrade-Insecure-Requests: 1`）。

@@ -50,6 +50,8 @@ import {
     JS_MarkValue,
     JS_GetGlobalObject,
     JS_NewArrayBufferCopy,
+    JS_GetArrayBuffer,
+    JS_GetTypedArrayBuffer,
     JS_NewPromiseCapability,
     JS_PROP_C_W_E,
     JS_PROP_CONFIGURABLE,
@@ -77,6 +79,7 @@ import {
     webidlDefineMethod,
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
+    webidlDefineConstant,
 } from "../webidl_runtime.cp";
 import {
     htmlReflectGetStr,
@@ -111,6 +114,8 @@ pub let g_html_directory_element_class_id: u32 = 0;
 pub let g_html_font_element_class_id: u32 = 0;
 pub let g_html_map_element_class_id: u32 = 0;
 pub let g_html_object_element_class_id: u32 = 0;
+pub let g_webgl_rendering_context_class_id: u32 = 0;
+pub let g_webgl2_rendering_context_class_id: u32 = 0;
 
 const VALID_PNG_DATA_URL: []const u8 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQI12NgAAIAAAUAAeImBZsAAAAASUVORK5CYII=";
 
@@ -2772,23 +2777,77 @@ fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, va
     if (ptr == null) return jsNull();
     defer JS_FreeCString(ctx, ptr);
     const s = unsafe { ptr.?[0..len] };
-    if (!asciiLowerEq(s, "2d")) {
-        return jsNull();
-    }
-    const existing = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctx2d") };
-    if (isObjectOrFunction(existing)) return existing;
-    JS_FreeValue(ctx, existing);
+    const attrs = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
 
-    const g = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, g);
-    const factory = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_createCanvasRenderingContext2D") };
-    defer JS_FreeValue(ctx, factory);
-    if (!JS_IsFunction(ctx, factory)) return jsNull();
-    const ctx2d = jsCall1(ctx, factory, jsUndefined(), this_val);
-    if (!jsIsException(ctx2d) && isObjectOrFunction(ctx2d)) {
-        unsafe { * = JS_SetPropertyStr(ctx, this_val, "_ctx2d", JS_DupValue(ctx, ctx2d)); }
+    if (asciiLowerEq(s, "2d")) {
+        const wgl1 = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctxWebGL") };
+        const has_wgl1 = isObjectOrFunction(wgl1);
+        JS_FreeValue(ctx, wgl1);
+        if (has_wgl1) return jsNull();
+        const wgl2 = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctxWebGL2") };
+        const has_wgl2 = isObjectOrFunction(wgl2);
+        JS_FreeValue(ctx, wgl2);
+        if (has_wgl2) return jsNull();
+
+        const existing = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctx2d") };
+        if (isObjectOrFunction(existing)) return existing;
+        JS_FreeValue(ctx, existing);
+
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const factory = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_createCanvasRenderingContext2D") };
+        defer JS_FreeValue(ctx, factory);
+        if (!JS_IsFunction(ctx, factory)) return jsNull();
+        const ctx2d = jsCall1(ctx, factory, jsUndefined(), this_val);
+        if (!jsIsException(ctx2d) && isObjectOrFunction(ctx2d)) {
+            unsafe { * = JS_SetPropertyStr(ctx, this_val, "_ctx2d", JS_DupValue(ctx, ctx2d)); }
+        }
+        return ctx2d;
     }
-    return ctx2d;
+
+    if (asciiLowerEq(s, "webgl") || asciiLowerEq(s, "experimental-webgl")) {
+        const existing_2d = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctx2d") };
+        const has_2d = isObjectOrFunction(existing_2d);
+        JS_FreeValue(ctx, existing_2d);
+        if (has_2d) return jsNull();
+        const existing_wgl2 = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctxWebGL2") };
+        const has_wgl2 = isObjectOrFunction(existing_wgl2);
+        JS_FreeValue(ctx, existing_wgl2);
+        if (has_wgl2) return jsNull();
+
+        const existing_wgl = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctxWebGL") };
+        if (isObjectOrFunction(existing_wgl)) return existing_wgl;
+        JS_FreeValue(ctx, existing_wgl);
+
+        const gl = createWebGLContext(ctx, this_val, false, attrs);
+        if (!jsIsException(gl) && isObjectOrFunction(gl)) {
+            unsafe { * = JS_SetPropertyStr(ctx, this_val, "_ctxWebGL", JS_DupValue(ctx, gl)); }
+        }
+        return gl;
+    }
+
+    if (asciiLowerEq(s, "webgl2")) {
+        const existing_2d = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctx2d") };
+        const has_2d = isObjectOrFunction(existing_2d);
+        JS_FreeValue(ctx, existing_2d);
+        if (has_2d) return jsNull();
+        const existing_wgl1 = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctxWebGL") };
+        const has_wgl1 = isObjectOrFunction(existing_wgl1);
+        JS_FreeValue(ctx, existing_wgl1);
+        if (has_wgl1) return jsNull();
+
+        const existing_wgl2 = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctxWebGL2") };
+        if (isObjectOrFunction(existing_wgl2)) return existing_wgl2;
+        JS_FreeValue(ctx, existing_wgl2);
+
+        const gl2 = createWebGLContext(ctx, this_val, true, attrs);
+        if (!jsIsException(gl2) && isObjectOrFunction(gl2)) {
+            unsafe { * = JS_SetPropertyStr(ctx, this_val, "_ctxWebGL2", JS_DupValue(ctx, gl2)); }
+        }
+        return gl2;
+    }
+
+    return jsNull();
 }
 
 @c fn qjs_canvas_to_data_url(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3891,6 +3950,9 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineMethod(ctx, obj_proto, "checkValidity", qjs_object_check_validity, 0);
     webidlDefineMethod(ctx, obj_proto, "reportValidity", qjs_object_report_validity, 0);
     webidlDefineMethod(ctx, obj_proto, "setCustomValidity", qjs_object_set_custom_validity, 1);
+
+    // 14. WebGLRenderingContext & WebGL2RenderingContext
+    registerWebGLClasses(ctx, rt, global_obj);
 }
 
 @c fn qjs_map_areas_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4132,6 +4194,853 @@ fn b2IsCrossDomainDoc(ctx: *JSContext, elem: JSValue, target_doc: JSValue): bool
     * = argc;
     * = argv;
     return htmlReflectGetBool(ctx, this_val, "disabled");
+}
+
+// ============================================================================
+// WebGLRenderingContext / WebGL2RenderingContext Lightweight Probe & Constants
+// ============================================================================
+
+@c fn qjs_webgl_illegal_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+fn webglGetCanvasDim(ctx: *JSContext, gl_obj: JSValue, prop_name: [*:0]const u8, fallback: i32): i32 {
+    const canvas = unsafe { JS_GetPropertyStr(ctx, gl_obj, "_canvas") };
+    defer JS_FreeValue(ctx, canvas);
+    if (!isObjectOrFunction(canvas)) return fallback;
+    const dim_v = unsafe { JS_GetPropertyStr(ctx, canvas, prop_name) };
+    defer JS_FreeValue(ctx, dim_v);
+    if (jsIsUndefined(dim_v) || jsIsNull(dim_v)) return fallback;
+    let out: i32 = fallback;
+    if (JS_ToInt32(ctx, &out, dim_v) != 0) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return fallback;
+    }
+    if (out < 0) return 0;
+    return out;
+}
+
+fn webglNewInt32Array2(ctx: *JSContext, a: i32, b: i32): JSValue {
+    const arr = JS_NewArray(ctx);
+    * = JS_SetPropertyUint32(ctx, arr, 0, jsInt(a));
+    * = JS_SetPropertyUint32(ctx, arr, 1, jsInt(b));
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, g, "Int32Array") };
+    defer JS_FreeValue(ctx, ctor);
+    if (JS_IsFunction(ctx, ctor)) {
+        let args: [1]JSValue = [arr];
+        const ta = JS_CallConstructor(ctx, ctor, 1, unsafe { @ptrCast(&args[0]) });
+        JS_FreeValue(ctx, arr);
+        if (!jsIsException(ta)) return ta;
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        const fb = JS_NewArray(ctx);
+        * = JS_SetPropertyUint32(ctx, fb, 0, jsInt(a));
+        * = JS_SetPropertyUint32(ctx, fb, 1, jsInt(b));
+        return fb;
+    }
+    return arr;
+}
+
+fn webglNewInt32Array4(ctx: *JSContext, a: i32, b: i32, c: i32, d: i32): JSValue {
+    const arr = JS_NewArray(ctx);
+    * = JS_SetPropertyUint32(ctx, arr, 0, jsInt(a));
+    * = JS_SetPropertyUint32(ctx, arr, 1, jsInt(b));
+    * = JS_SetPropertyUint32(ctx, arr, 2, jsInt(c));
+    * = JS_SetPropertyUint32(ctx, arr, 3, jsInt(d));
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, g, "Int32Array") };
+    defer JS_FreeValue(ctx, ctor);
+    if (JS_IsFunction(ctx, ctor)) {
+        let args: [1]JSValue = [arr];
+        const ta = JS_CallConstructor(ctx, ctor, 1, unsafe { @ptrCast(&args[0]) });
+        JS_FreeValue(ctx, arr);
+        if (!jsIsException(ta)) return ta;
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        const fb = JS_NewArray(ctx);
+        * = JS_SetPropertyUint32(ctx, fb, 0, jsInt(a));
+        * = JS_SetPropertyUint32(ctx, fb, 1, jsInt(b));
+        * = JS_SetPropertyUint32(ctx, fb, 2, jsInt(c));
+        * = JS_SetPropertyUint32(ctx, fb, 3, jsInt(d));
+        return fb;
+    }
+    return arr;
+}
+
+fn webglNewFloat32Array2(ctx: *JSContext, a: f64, b: f64): JSValue {
+    const arr = JS_NewArray(ctx);
+    * = JS_SetPropertyUint32(ctx, arr, 0, jsFloat(a));
+    * = JS_SetPropertyUint32(ctx, arr, 1, jsFloat(b));
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, g, "Float32Array") };
+    defer JS_FreeValue(ctx, ctor);
+    if (JS_IsFunction(ctx, ctor)) {
+        let args: [1]JSValue = [arr];
+        const ta = JS_CallConstructor(ctx, ctor, 1, unsafe { @ptrCast(&args[0]) });
+        JS_FreeValue(ctx, arr);
+        if (!jsIsException(ta)) return ta;
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        const fb = JS_NewArray(ctx);
+        * = JS_SetPropertyUint32(ctx, fb, 0, jsFloat(a));
+        * = JS_SetPropertyUint32(ctx, fb, 1, jsFloat(b));
+        return fb;
+    }
+    return arr;
+}
+
+fn webglGetDeviceProfileStr(ctx: *JSContext, prop_name: [*:0]const u8, fallback: []const u8): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const prof = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_device_profile") };
+    defer JS_FreeValue(ctx, prof);
+    if (isObjectOrFunction(prof)) {
+        const v = unsafe { JS_GetPropertyStr(ctx, prof, prop_name) };
+        if (v.tag == JS_TAG_STRING) {
+            let slen: usize = 0;
+            const sptr = JS_ToCStringLen2(ctx, &slen, v, 0);
+            if (sptr != null) {
+                JS_FreeCString(ctx, sptr);
+                if (slen > 0) return v;
+            }
+        }
+        JS_FreeValue(ctx, v);
+    }
+    return jsNewString(ctx, fallback);
+}
+
+fn webglCopyBoolAttr(ctx: *JSContext, dst: JSValue, src: JSValue, name: [*:0]const u8, default_val: bool) {
+    let val = default_val;
+    if (isObjectOrFunction(src)) {
+        const v = unsafe { JS_GetPropertyStr(ctx, src, name) };
+        if (!jsIsUndefined(v)) {
+            val = JS_ToBool(ctx, v) > 0;
+        }
+        JS_FreeValue(ctx, v);
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, dst, name, jsBool(val)); }
+}
+
+@c fn qjs_webgl_canvas_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return unsafe { JS_GetPropertyStr(ctx, this_val, "_canvas") };
+}
+
+@c fn qjs_webgl_drawing_buffer_width_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return jsInt(webglGetCanvasDim(ctx, this_val, "width", 300));
+}
+
+@c fn qjs_webgl_drawing_buffer_height_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return jsInt(webglGetCanvasDim(ctx, this_val, "height", 150));
+}
+
+@c fn qjs_webgl_get_context_attributes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const saved = unsafe { JS_GetPropertyStr(ctx, this_val, "_attrs") };
+    defer JS_FreeValue(ctx, saved);
+    const out = JS_NewObject(ctx);
+    webglCopyBoolAttr(ctx, out, saved, "alpha", true);
+    webglCopyBoolAttr(ctx, out, saved, "antialias", true);
+    webglCopyBoolAttr(ctx, out, saved, "depth", true);
+    webglCopyBoolAttr(ctx, out, saved, "desynchronized", false);
+    webglCopyBoolAttr(ctx, out, saved, "failIfMajorPerformanceCaveat", false);
+    webglCopyBoolAttr(ctx, out, saved, "premultipliedAlpha", true);
+    webglCopyBoolAttr(ctx, out, saved, "preserveDrawingBuffer", false);
+    webglCopyBoolAttr(ctx, out, saved, "stencil", false);
+    webglCopyBoolAttr(ctx, out, saved, "xrCompatible", false);
+    let pp_set = false;
+    if (isObjectOrFunction(saved)) {
+        const pp = unsafe { JS_GetPropertyStr(ctx, saved, "powerPreference") };
+        if (pp.tag == JS_TAG_STRING) {
+            unsafe { * = JS_SetPropertyStr(ctx, out, "powerPreference", pp); }
+            pp_set = true;
+        } else {
+            JS_FreeValue(ctx, pp);
+        }
+    }
+    if (!pp_set) {
+        unsafe { * = JS_SetPropertyStr(ctx, out, "powerPreference", jsNewString(ctx, "default")); }
+    }
+    return out;
+}
+
+@c fn qjs_webgl_is_context_lost(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const lost_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_lost") };
+    const is_lost = JS_ToBool(ctx, lost_v) > 0;
+    JS_FreeValue(ctx, lost_v);
+    return jsBool(is_lost);
+}
+
+@c fn qjs_webgl_get_error(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsInt(0);
+}
+
+@c fn qjs_webgl_get_parameter(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsNull();
+    let pname: i32 = 0;
+    if (JS_ToInt32(ctx, &pname, unsafe { argv[0] }) != 0) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsNull();
+    }
+    const is_gl2_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_isWebGL2") };
+    const is_gl2 = JS_ToBool(ctx, is_gl2_v) > 0;
+    JS_FreeValue(ctx, is_gl2_v);
+
+    switch (pname) {
+        0x1F00 => return jsNewString(ctx, "WebKit"),
+        0x1F01 => return jsNewString(ctx, "WebKit WebGL"),
+        0x1F02 => return jsNewString(ctx, if (is_gl2) "WebGL 2.0 (OpenGL ES 3.0 Chromium)" else "WebGL 1.0 (OpenGL ES 2.0 Chromium)"),
+        0x8B8C => return jsNewString(ctx, if (is_gl2) "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)" else "WebGL GLSL ES 1.00 (OpenGL ES GLSL ES 1.0 Chromium)"),
+        0x9245 => return webglGetDeviceProfileStr(ctx, "webglVendor", "Google Inc. (Intel)"),
+        0x9246 => return webglGetDeviceProfileStr(ctx, "webglRenderer", "ANGLE (Intel, Mesa Intel(R) UHD Graphics, OpenGL 4.6)"),
+        0x0D33 => return jsInt(16384),
+        0x851C => return jsInt(16384),
+        0x84E8 => return jsInt(16384),
+        0x0D3A => return webglNewInt32Array2(ctx, 32767, 32767),
+        0x8869 => return jsInt(16),
+        0x8DFB => return jsInt(4096),
+        0x8DFC => return jsInt(30),
+        0x8DFD => return jsInt(1024),
+        0x8B4C => return jsInt(16),
+        0x8872 => return jsInt(16),
+        0x8B4D => return jsInt(32),
+        0x8D57 => return jsInt(4),
+        0x8073 => return jsInt(2048),
+        0x88FF => return jsInt(2048),
+        0x8CDF => return jsInt(8),
+        0x8824 => return jsInt(8),
+        0x8A2F => return jsInt(72),
+        0x8A30 => return jsInt(65536),
+        0x84FF => return jsInt(16),
+        0x846E => return webglNewFloat32Array2(ctx, 1.0, 1.0),
+        0x846D => return webglNewFloat32Array2(ctx, 1.0, 1024.0),
+        0x0D50 => return jsInt(8),
+        0x0D52 => return jsInt(8),
+        0x0D53 => return jsInt(8),
+        0x0D54 => return jsInt(8),
+        0x0D55 => return jsInt(8),
+        0x0D56 => return jsInt(24),
+        0x0D57 => return jsInt(0),
+        0x80A9 => return jsInt(4),
+        0x80A8 => return jsInt(1),
+        0x0BA2 => {
+            const w = webglGetCanvasDim(ctx, this_val, "width", 300);
+            const h = webglGetCanvasDim(ctx, this_val, "height", 150);
+            return webglNewInt32Array4(ctx, 0, 0, w, h);
+        },
+        0x0C10 => {
+            const w = webglGetCanvasDim(ctx, this_val, "width", 300);
+            const h = webglGetCanvasDim(ctx, this_val, "height", 150);
+            return webglNewInt32Array4(ctx, 0, 0, w, h);
+        },
+        else => return jsNull(),
+    }
+}
+
+@c fn qjs_webgl_get_supported_extensions(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const exts: [25][]const u8 = [
+        "ANGLE_instanced_arrays",
+        "EXT_blend_minmax",
+        "EXT_color_buffer_half_float",
+        "EXT_float_blend",
+        "EXT_frag_depth",
+        "EXT_shader_texture_lod",
+        "EXT_sRGB",
+        "EXT_texture_compression_bptc",
+        "EXT_texture_compression_rgtc",
+        "EXT_texture_filter_anisotropic",
+        "OES_element_index_uint",
+        "OES_fbo_render_mipmap",
+        "OES_standard_derivatives",
+        "OES_texture_float",
+        "OES_texture_float_linear",
+        "OES_texture_half_float",
+        "OES_texture_half_float_linear",
+        "OES_vertex_array_object",
+        "WEBGL_color_buffer_float",
+        "WEBGL_compressed_texture_s3tc",
+        "WEBGL_debug_renderer_info",
+        "WEBGL_debug_shaders",
+        "WEBGL_depth_texture",
+        "WEBGL_draw_buffers",
+        "WEBGL_lose_context",
+    ];
+    const arr = JS_NewArray(ctx);
+    let i: u32 = 0;
+    while (i < 25) : (i += 1) {
+        * = JS_SetPropertyUint32(ctx, arr, i, jsNewString(ctx, exts[i]));
+    }
+    return arr;
+}
+
+@c fn qjs_webgl_lose_context_cb(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const gl_obj = unsafe { func_data[0] };
+    if (isObjectOrFunction(gl_obj)) {
+        unsafe { * = JS_SetPropertyStr(ctx, gl_obj, "_lost", jsBool(magic != 0)); }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_webgl_get_extension(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsNull();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+    if (ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+
+    if (asciiLowerEq(s, "webgl_debug_renderer_info")) {
+        const ext = JS_NewObject(ctx);
+        unsafe { * = JS_SetPropertyStr(ctx, ext, "UNMASKED_VENDOR_WEBGL", jsInt(0x9245)); }
+        unsafe { * = JS_SetPropertyStr(ctx, ext, "UNMASKED_RENDERER_WEBGL", jsInt(0x9246)); }
+        return ext;
+    }
+    if (asciiLowerEq(s, "ext_texture_filter_anisotropic") ||
+        asciiLowerEq(s, "moz_ext_texture_filter_anisotropic") ||
+        asciiLowerEq(s, "webkit_ext_texture_filter_anisotropic")) {
+        const ext = JS_NewObject(ctx);
+        unsafe { * = JS_SetPropertyStr(ctx, ext, "TEXTURE_MAX_ANISOTROPY_EXT", jsInt(0x84FE)); }
+        unsafe { * = JS_SetPropertyStr(ctx, ext, "MAX_TEXTURE_MAX_ANISOTROPY_EXT", jsInt(0x84FF)); }
+        return ext;
+    }
+    if (asciiLowerEq(s, "webgl_lose_context")) {
+        const ext = JS_NewObject(ctx);
+        let fd: [1]JSValue = [this_val];
+        const lose_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_webgl_lose_context_cb, "loseContext", 0, 1, 1, @ptrCast(&fd[0])) };
+        const restore_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_webgl_lose_context_cb, "restoreContext", 0, 0, 1, @ptrCast(&fd[0])) };
+        unsafe { * = JS_SetPropertyStr(ctx, ext, "loseContext", lose_fn); }
+        unsafe { * = JS_SetPropertyStr(ctx, ext, "restoreContext", restore_fn); }
+        return ext;
+    }
+    if (asciiLowerEq(s, "oes_vertex_array_object")) {
+        const ext = JS_NewObject(ctx);
+        unsafe { * = JS_SetPropertyStr(ctx, ext, "VERTEX_ARRAY_BINDING_OES", jsInt(0x85B5)); }
+        webidlDefineMethod(ctx, ext, "createVertexArrayOES", qjs_webgl_ret_obj, 0);
+        webidlDefineMethod(ctx, ext, "deleteVertexArrayOES", qjs_webgl_noop, 1);
+        webidlDefineMethod(ctx, ext, "isVertexArrayOES", qjs_webgl_ret_true, 1);
+        webidlDefineMethod(ctx, ext, "bindVertexArrayOES", qjs_webgl_noop, 1);
+        return ext;
+    }
+    if (asciiLowerEq(s, "angle_instanced_arrays")) {
+        const ext = JS_NewObject(ctx);
+        unsafe { * = JS_SetPropertyStr(ctx, ext, "VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE", jsInt(0x88FE)); }
+        webidlDefineMethod(ctx, ext, "drawArraysInstancedANGLE", qjs_webgl_noop, 4);
+        webidlDefineMethod(ctx, ext, "drawElementsInstancedANGLE", qjs_webgl_noop, 5);
+        webidlDefineMethod(ctx, ext, "vertexAttribDivisorANGLE", qjs_webgl_noop, 2);
+        return ext;
+    }
+    if (asciiLowerEq(s, "webgl_debug_shaders")) {
+        const ext = JS_NewObject(ctx);
+        webidlDefineMethod(ctx, ext, "getTranslatedShaderSource", qjs_webgl_ret_empty_str, 1);
+        return ext;
+    }
+    if (asciiLowerEq(s, "oes_texture_half_float")) {
+        const ext = JS_NewObject(ctx);
+        unsafe { * = JS_SetPropertyStr(ctx, ext, "HALF_FLOAT_OES", jsInt(0x8D61)); }
+        return ext;
+    }
+    if (asciiLowerEq(s, "ext_blend_minmax")) {
+        const ext = JS_NewObject(ctx);
+        unsafe { * = JS_SetPropertyStr(ctx, ext, "MIN_EXT", jsInt(0x8007)); }
+        unsafe { * = JS_SetPropertyStr(ctx, ext, "MAX_EXT", jsInt(0x8008)); }
+        return ext;
+    }
+    if (asciiLowerEq(s, "webgl_draw_buffers")) {
+        const ext = JS_NewObject(ctx);
+        unsafe { * = JS_SetPropertyStr(ctx, ext, "COLOR_ATTACHMENT0_WEBGL", jsInt(0x8CE0)); }
+        unsafe { * = JS_SetPropertyStr(ctx, ext, "MAX_COLOR_ATTACHMENTS_WEBGL", jsInt(0x8CDF)); }
+        unsafe { * = JS_SetPropertyStr(ctx, ext, "MAX_DRAW_BUFFERS_WEBGL", jsInt(0x8824)); }
+        webidlDefineMethod(ctx, ext, "drawBuffersWEBGL", qjs_webgl_noop, 1);
+        return ext;
+    }
+    if (asciiLowerEq(s, "oes_texture_float") ||
+        asciiLowerEq(s, "oes_texture_float_linear") ||
+        asciiLowerEq(s, "oes_texture_half_float_linear") ||
+        asciiLowerEq(s, "oes_standard_derivatives") ||
+        asciiLowerEq(s, "oes_element_index_uint") ||
+        asciiLowerEq(s, "oes_fbo_render_mipmap") ||
+        asciiLowerEq(s, "ext_color_buffer_half_float") ||
+        asciiLowerEq(s, "ext_float_blend") ||
+        asciiLowerEq(s, "ext_frag_depth") ||
+        asciiLowerEq(s, "ext_shader_texture_lod") ||
+        asciiLowerEq(s, "ext_srgb") ||
+        asciiLowerEq(s, "ext_texture_compression_bptc") ||
+        asciiLowerEq(s, "ext_texture_compression_rgtc") ||
+        asciiLowerEq(s, "webgl_color_buffer_float") ||
+        asciiLowerEq(s, "webgl_compressed_texture_s3tc") ||
+        asciiLowerEq(s, "webgl_depth_texture")) {
+        return JS_NewObject(ctx);
+    }
+    return jsNull();
+}
+
+@c fn qjs_webgl_get_shader_precision_format(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    let prec_type: i32 = 0x8DF2;
+    if (argc >= 2) {
+        if (JS_ToInt32(ctx, &prec_type, unsafe { argv[1] }) != 0) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            prec_type = 0x8DF2;
+        }
+    }
+    const out = JS_NewObject(ctx);
+    if (prec_type == 0x8DF3 || prec_type == 0x8DF4 || prec_type == 0x8DF5) {
+        unsafe { * = JS_SetPropertyStr(ctx, out, "rangeMin", jsInt(31)); }
+        unsafe { * = JS_SetPropertyStr(ctx, out, "rangeMax", jsInt(30)); }
+        unsafe { * = JS_SetPropertyStr(ctx, out, "precision", jsInt(0)); }
+    } else {
+        unsafe { * = JS_SetPropertyStr(ctx, out, "rangeMin", jsInt(127)); }
+        unsafe { * = JS_SetPropertyStr(ctx, out, "rangeMax", jsInt(127)); }
+        unsafe { * = JS_SetPropertyStr(ctx, out, "precision", jsInt(23)); }
+    }
+    return out;
+}
+
+@c fn qjs_webgl_noop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsUndefined();
+}
+
+@c fn qjs_webgl_ret_obj(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    return JS_NewObject(ctx);
+}
+
+@c fn qjs_webgl_ret_true(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsBool(true);
+}
+
+@c fn qjs_webgl_ret_empty_str(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_webgl_ret_zero(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsInt(0);
+}
+
+@c fn qjs_webgl_check_framebuffer_status(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsInt(0x8CD5);
+}
+
+@c fn qjs_webgl_read_pixels(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 7) return jsUndefined();
+    const pixels = unsafe { argv[6] };
+    if (!isObjectOrFunction(pixels)) return jsUndefined();
+    let byte_offset: usize = 0;
+    let byte_len: usize = 0;
+    let bpe: usize = 0;
+    const ab = JS_GetTypedArrayBuffer(ctx, pixels, &byte_offset, &byte_len, &bpe);
+    if (jsIsException(ab)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, ab);
+    let total_len: usize = 0;
+    if (raw_ptr := JS_GetArrayBuffer(ctx, &total_len, ab)) {
+        if (byte_offset <= total_len) {
+            const avail = total_len - byte_offset;
+            const n = if (byte_len < avail) byte_len else avail;
+            unsafe {
+                let dst = raw_ptr[byte_offset .. byte_offset + n];
+                let i: usize = 0;
+                while (i < n) : (i += 1) {
+                    dst[i] = 0;
+                }
+            }
+        }
+    }
+    return jsUndefined();
+}
+
+fn webglDefineConstants(ctx: *JSContext, ctor: JSValue, proto: JSValue, is_webgl2: bool) {
+    webidlDefineConstant(ctx, ctor, proto, "NO_ERROR", 0);
+    webidlDefineConstant(ctx, ctor, proto, "INVALID_ENUM", 0x0500);
+    webidlDefineConstant(ctx, ctor, proto, "INVALID_VALUE", 0x0501);
+    webidlDefineConstant(ctx, ctor, proto, "INVALID_OPERATION", 0x0502);
+    webidlDefineConstant(ctx, ctor, proto, "OUT_OF_MEMORY", 0x0505);
+    webidlDefineConstant(ctx, ctor, proto, "CONTEXT_LOST_WEBGL", 0x9242);
+
+    webidlDefineConstant(ctx, ctor, proto, "DEPTH_BUFFER_BIT", 0x0100);
+    webidlDefineConstant(ctx, ctor, proto, "STENCIL_BUFFER_BIT", 0x0400);
+    webidlDefineConstant(ctx, ctor, proto, "COLOR_BUFFER_BIT", 0x4000);
+
+    webidlDefineConstant(ctx, ctor, proto, "POINTS", 0x0000);
+    webidlDefineConstant(ctx, ctor, proto, "LINES", 0x0001);
+    webidlDefineConstant(ctx, ctor, proto, "LINE_LOOP", 0x0002);
+    webidlDefineConstant(ctx, ctor, proto, "LINE_STRIP", 0x0003);
+    webidlDefineConstant(ctx, ctor, proto, "TRIANGLES", 0x0004);
+    webidlDefineConstant(ctx, ctor, proto, "TRIANGLE_STRIP", 0x0005);
+    webidlDefineConstant(ctx, ctor, proto, "TRIANGLE_FAN", 0x0006);
+
+    webidlDefineConstant(ctx, ctor, proto, "ZERO", 0);
+    webidlDefineConstant(ctx, ctor, proto, "ONE", 1);
+    webidlDefineConstant(ctx, ctor, proto, "SRC_ALPHA", 0x0302);
+    webidlDefineConstant(ctx, ctor, proto, "ONE_MINUS_SRC_ALPHA", 0x0303);
+    webidlDefineConstant(ctx, ctor, proto, "BLEND", 0x0BE2);
+    webidlDefineConstant(ctx, ctor, proto, "CULL_FACE", 0x0B44);
+    webidlDefineConstant(ctx, ctor, proto, "DEPTH_TEST", 0x0B71);
+    webidlDefineConstant(ctx, ctor, proto, "SCISSOR_TEST", 0x0C11);
+    webidlDefineConstant(ctx, ctor, proto, "STENCIL_TEST", 0x0B90);
+    webidlDefineConstant(ctx, ctor, proto, "DITHER", 0x0BD0);
+
+    webidlDefineConstant(ctx, ctor, proto, "ARRAY_BUFFER", 0x8892);
+    webidlDefineConstant(ctx, ctor, proto, "ELEMENT_ARRAY_BUFFER", 0x8893);
+    webidlDefineConstant(ctx, ctor, proto, "STATIC_DRAW", 0x88E4);
+    webidlDefineConstant(ctx, ctor, proto, "DYNAMIC_DRAW", 0x88E8);
+    webidlDefineConstant(ctx, ctor, proto, "STREAM_DRAW", 0x88E0);
+
+    webidlDefineConstant(ctx, ctor, proto, "TEXTURE_2D", 0x0DE1);
+    webidlDefineConstant(ctx, ctor, proto, "TEXTURE_CUBE_MAP", 0x8513);
+    webidlDefineConstant(ctx, ctor, proto, "TEXTURE0", 0x84C0);
+    webidlDefineConstant(ctx, ctor, proto, "TEXTURE_MAG_FILTER", 0x2800);
+    webidlDefineConstant(ctx, ctor, proto, "TEXTURE_MIN_FILTER", 0x2801);
+    webidlDefineConstant(ctx, ctor, proto, "TEXTURE_WRAP_S", 0x2802);
+    webidlDefineConstant(ctx, ctor, proto, "TEXTURE_WRAP_T", 0x2803);
+    webidlDefineConstant(ctx, ctor, proto, "NEAREST", 0x2600);
+    webidlDefineConstant(ctx, ctor, proto, "LINEAR", 0x2601);
+    webidlDefineConstant(ctx, ctor, proto, "CLAMP_TO_EDGE", 0x812F);
+    webidlDefineConstant(ctx, ctor, proto, "REPEAT", 0x2901);
+
+    webidlDefineConstant(ctx, ctor, proto, "BYTE", 0x1400);
+    webidlDefineConstant(ctx, ctor, proto, "UNSIGNED_BYTE", 0x1401);
+    webidlDefineConstant(ctx, ctor, proto, "SHORT", 0x1402);
+    webidlDefineConstant(ctx, ctor, proto, "UNSIGNED_SHORT", 0x1403);
+    webidlDefineConstant(ctx, ctor, proto, "INT", 0x1404);
+    webidlDefineConstant(ctx, ctor, proto, "UNSIGNED_INT", 0x1405);
+    webidlDefineConstant(ctx, ctor, proto, "FLOAT", 0x1406);
+    webidlDefineConstant(ctx, ctor, proto, "ALPHA", 0x1906);
+    webidlDefineConstant(ctx, ctor, proto, "RGB", 0x1907);
+    webidlDefineConstant(ctx, ctor, proto, "RGBA", 0x1908);
+    webidlDefineConstant(ctx, ctor, proto, "LUMINANCE", 0x1909);
+    webidlDefineConstant(ctx, ctor, proto, "LUMINANCE_ALPHA", 0x190A);
+
+    webidlDefineConstant(ctx, ctor, proto, "FRAGMENT_SHADER", 0x8B30);
+    webidlDefineConstant(ctx, ctor, proto, "VERTEX_SHADER", 0x8B31);
+    webidlDefineConstant(ctx, ctor, proto, "DELETE_STATUS", 0x8B80);
+    webidlDefineConstant(ctx, ctor, proto, "COMPILE_STATUS", 0x8B81);
+    webidlDefineConstant(ctx, ctor, proto, "LINK_STATUS", 0x8B82);
+    webidlDefineConstant(ctx, ctor, proto, "VALIDATE_STATUS", 0x8B83);
+    webidlDefineConstant(ctx, ctor, proto, "LOW_FLOAT", 0x8DF0);
+    webidlDefineConstant(ctx, ctor, proto, "MEDIUM_FLOAT", 0x8DF1);
+    webidlDefineConstant(ctx, ctor, proto, "HIGH_FLOAT", 0x8DF2);
+    webidlDefineConstant(ctx, ctor, proto, "LOW_INT", 0x8DF3);
+    webidlDefineConstant(ctx, ctor, proto, "MEDIUM_INT", 0x8DF4);
+    webidlDefineConstant(ctx, ctor, proto, "HIGH_INT", 0x8DF5);
+
+    webidlDefineConstant(ctx, ctor, proto, "FRAMEBUFFER", 0x8D40);
+    webidlDefineConstant(ctx, ctor, proto, "RENDERBUFFER", 0x8D41);
+    webidlDefineConstant(ctx, ctor, proto, "FRAMEBUFFER_COMPLETE", 0x8CD5);
+    webidlDefineConstant(ctx, ctor, proto, "COLOR_ATTACHMENT0", 0x8CE0);
+    webidlDefineConstant(ctx, ctor, proto, "DEPTH_ATTACHMENT", 0x8D00);
+    webidlDefineConstant(ctx, ctor, proto, "STENCIL_ATTACHMENT", 0x8D20);
+
+    webidlDefineConstant(ctx, ctor, proto, "VENDOR", 0x1F00);
+    webidlDefineConstant(ctx, ctor, proto, "RENDERER", 0x1F01);
+    webidlDefineConstant(ctx, ctor, proto, "VERSION", 0x1F02);
+    webidlDefineConstant(ctx, ctor, proto, "SHADING_LANGUAGE_VERSION", 0x8B8C);
+    webidlDefineConstant(ctx, ctor, proto, "MAX_TEXTURE_SIZE", 0x0D33);
+    webidlDefineConstant(ctx, ctor, proto, "MAX_VIEWPORT_DIMS", 0x0D3A);
+    webidlDefineConstant(ctx, ctor, proto, "MAX_VERTEX_ATTRIBS", 0x8869);
+    webidlDefineConstant(ctx, ctor, proto, "MAX_VERTEX_UNIFORM_VECTORS", 0x8DFB);
+    webidlDefineConstant(ctx, ctor, proto, "MAX_VARYING_VECTORS", 0x8DFC);
+    webidlDefineConstant(ctx, ctor, proto, "MAX_FRAGMENT_UNIFORM_VECTORS", 0x8DFD);
+    webidlDefineConstant(ctx, ctor, proto, "MAX_VERTEX_TEXTURE_IMAGE_UNITS", 0x8B4C);
+    webidlDefineConstant(ctx, ctor, proto, "MAX_TEXTURE_IMAGE_UNITS", 0x8872);
+    webidlDefineConstant(ctx, ctor, proto, "MAX_COMBINED_TEXTURE_IMAGE_UNITS", 0x8B4D);
+    webidlDefineConstant(ctx, ctor, proto, "MAX_CUBE_MAP_TEXTURE_SIZE", 0x851C);
+    webidlDefineConstant(ctx, ctor, proto, "MAX_RENDERBUFFER_SIZE", 0x84E8);
+    webidlDefineConstant(ctx, ctor, proto, "MAX_SAMPLES", 0x8D57);
+    webidlDefineConstant(ctx, ctor, proto, "ALIASED_LINE_WIDTH_RANGE", 0x846E);
+    webidlDefineConstant(ctx, ctor, proto, "ALIASED_POINT_SIZE_RANGE", 0x846D);
+    webidlDefineConstant(ctx, ctor, proto, "SUBPIXEL_BITS", 0x0D50);
+    webidlDefineConstant(ctx, ctor, proto, "RED_BITS", 0x0D52);
+    webidlDefineConstant(ctx, ctor, proto, "GREEN_BITS", 0x0D53);
+    webidlDefineConstant(ctx, ctor, proto, "BLUE_BITS", 0x0D54);
+    webidlDefineConstant(ctx, ctor, proto, "ALPHA_BITS", 0x0D55);
+    webidlDefineConstant(ctx, ctor, proto, "DEPTH_BITS", 0x0D56);
+    webidlDefineConstant(ctx, ctor, proto, "STENCIL_BITS", 0x0D57);
+    webidlDefineConstant(ctx, ctor, proto, "SAMPLES", 0x80A9);
+    webidlDefineConstant(ctx, ctor, proto, "SAMPLE_BUFFERS", 0x80A8);
+    webidlDefineConstant(ctx, ctor, proto, "VIEWPORT", 0x0BA2);
+    webidlDefineConstant(ctx, ctor, proto, "SCISSOR_BOX", 0x0C10);
+
+    if (is_webgl2) {
+        webidlDefineConstant(ctx, ctor, proto, "MAX_3D_TEXTURE_SIZE", 0x8073);
+        webidlDefineConstant(ctx, ctor, proto, "MAX_ARRAY_TEXTURE_LAYERS", 0x88FF);
+        webidlDefineConstant(ctx, ctor, proto, "MAX_COLOR_ATTACHMENTS", 0x8CDF);
+        webidlDefineConstant(ctx, ctor, proto, "MAX_DRAW_BUFFERS", 0x8824);
+        webidlDefineConstant(ctx, ctor, proto, "MAX_UNIFORM_BUFFER_BINDINGS", 0x8A2F);
+        webidlDefineConstant(ctx, ctor, proto, "MAX_UNIFORM_BLOCK_SIZE", 0x8A30);
+    }
+}
+
+fn webglDefineMethods(ctx: *JSContext, proto: JSValue, is_webgl2: bool) {
+    webidlDefineGetterSetter(ctx, proto, "canvas", qjs_webgl_canvas_get, null);
+    webidlDefineGetterSetter(ctx, proto, "drawingBufferWidth", qjs_webgl_drawing_buffer_width_get, null);
+    webidlDefineGetterSetter(ctx, proto, "drawingBufferHeight", qjs_webgl_drawing_buffer_height_get, null);
+
+    webidlDefineMethod(ctx, proto, "getContextAttributes", qjs_webgl_get_context_attributes, 0);
+    webidlDefineMethod(ctx, proto, "isContextLost", qjs_webgl_is_context_lost, 0);
+    webidlDefineMethod(ctx, proto, "getError", qjs_webgl_get_error, 0);
+    webidlDefineMethod(ctx, proto, "getParameter", qjs_webgl_get_parameter, 1);
+    webidlDefineMethod(ctx, proto, "getSupportedExtensions", qjs_webgl_get_supported_extensions, 0);
+    webidlDefineMethod(ctx, proto, "getExtension", qjs_webgl_get_extension, 1);
+    webidlDefineMethod(ctx, proto, "getShaderPrecisionFormat", qjs_webgl_get_shader_precision_format, 2);
+
+    webidlDefineMethod(ctx, proto, "createShader", qjs_webgl_ret_obj, 1);
+    webidlDefineMethod(ctx, proto, "shaderSource", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "compileShader", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "getShaderParameter", qjs_webgl_ret_true, 2);
+    webidlDefineMethod(ctx, proto, "getShaderInfoLog", qjs_webgl_ret_empty_str, 1);
+    webidlDefineMethod(ctx, proto, "getShaderSource", qjs_webgl_ret_empty_str, 1);
+    webidlDefineMethod(ctx, proto, "deleteShader", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "isShader", qjs_webgl_ret_true, 1);
+
+    webidlDefineMethod(ctx, proto, "createProgram", qjs_webgl_ret_obj, 0);
+    webidlDefineMethod(ctx, proto, "attachShader", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "detachShader", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "linkProgram", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "validateProgram", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "getProgramParameter", qjs_webgl_ret_true, 2);
+    webidlDefineMethod(ctx, proto, "getProgramInfoLog", qjs_webgl_ret_empty_str, 1);
+    webidlDefineMethod(ctx, proto, "useProgram", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "deleteProgram", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "isProgram", qjs_webgl_ret_true, 1);
+
+    webidlDefineMethod(ctx, proto, "createBuffer", qjs_webgl_ret_obj, 0);
+    webidlDefineMethod(ctx, proto, "bindBuffer", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "bufferData", qjs_webgl_noop, 3);
+    webidlDefineMethod(ctx, proto, "bufferSubData", qjs_webgl_noop, 3);
+    webidlDefineMethod(ctx, proto, "deleteBuffer", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "isBuffer", qjs_webgl_ret_true, 1);
+
+    webidlDefineMethod(ctx, proto, "createTexture", qjs_webgl_ret_obj, 0);
+    webidlDefineMethod(ctx, proto, "activeTexture", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "bindTexture", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "texParameteri", qjs_webgl_noop, 3);
+    webidlDefineMethod(ctx, proto, "texParameterf", qjs_webgl_noop, 3);
+    webidlDefineMethod(ctx, proto, "texImage2D", qjs_webgl_noop, 6);
+    webidlDefineMethod(ctx, proto, "texSubImage2D", qjs_webgl_noop, 7);
+    webidlDefineMethod(ctx, proto, "generateMipmap", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "pixelStorei", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "deleteTexture", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "isTexture", qjs_webgl_ret_true, 1);
+
+    webidlDefineMethod(ctx, proto, "createFramebuffer", qjs_webgl_ret_obj, 0);
+    webidlDefineMethod(ctx, proto, "bindFramebuffer", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "framebufferTexture2D", qjs_webgl_noop, 5);
+    webidlDefineMethod(ctx, proto, "framebufferRenderbuffer", qjs_webgl_noop, 4);
+    webidlDefineMethod(ctx, proto, "checkFramebufferStatus", qjs_webgl_check_framebuffer_status, 1);
+    webidlDefineMethod(ctx, proto, "deleteFramebuffer", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "isFramebuffer", qjs_webgl_ret_true, 1);
+
+    webidlDefineMethod(ctx, proto, "createRenderbuffer", qjs_webgl_ret_obj, 0);
+    webidlDefineMethod(ctx, proto, "bindRenderbuffer", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "renderbufferStorage", qjs_webgl_noop, 4);
+    webidlDefineMethod(ctx, proto, "deleteRenderbuffer", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "isRenderbuffer", qjs_webgl_ret_true, 1);
+
+    webidlDefineMethod(ctx, proto, "getAttribLocation", qjs_webgl_ret_zero, 2);
+    webidlDefineMethod(ctx, proto, "getUniformLocation", qjs_webgl_ret_obj, 2);
+    webidlDefineMethod(ctx, proto, "enableVertexAttribArray", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "disableVertexAttribArray", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "vertexAttribPointer", qjs_webgl_noop, 6);
+
+    webidlDefineMethod(ctx, proto, "uniform1f", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "uniform1fv", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "uniform1i", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "uniform1iv", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "uniform2f", qjs_webgl_noop, 3);
+    webidlDefineMethod(ctx, proto, "uniform2fv", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "uniform2i", qjs_webgl_noop, 3);
+    webidlDefineMethod(ctx, proto, "uniform2iv", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "uniform3f", qjs_webgl_noop, 4);
+    webidlDefineMethod(ctx, proto, "uniform3fv", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "uniform3i", qjs_webgl_noop, 4);
+    webidlDefineMethod(ctx, proto, "uniform3iv", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "uniform4f", qjs_webgl_noop, 5);
+    webidlDefineMethod(ctx, proto, "uniform4fv", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "uniform4i", qjs_webgl_noop, 5);
+    webidlDefineMethod(ctx, proto, "uniform4iv", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "uniformMatrix2fv", qjs_webgl_noop, 3);
+    webidlDefineMethod(ctx, proto, "uniformMatrix3fv", qjs_webgl_noop, 3);
+    webidlDefineMethod(ctx, proto, "uniformMatrix4fv", qjs_webgl_noop, 3);
+
+    webidlDefineMethod(ctx, proto, "viewport", qjs_webgl_noop, 4);
+    webidlDefineMethod(ctx, proto, "scissor", qjs_webgl_noop, 4);
+    webidlDefineMethod(ctx, proto, "enable", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "disable", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "blendFunc", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "blendFuncSeparate", qjs_webgl_noop, 4);
+    webidlDefineMethod(ctx, proto, "blendEquation", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "blendColor", qjs_webgl_noop, 4);
+    webidlDefineMethod(ctx, proto, "cullFace", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "frontFace", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "depthFunc", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "depthMask", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "colorMask", qjs_webgl_noop, 4);
+    webidlDefineMethod(ctx, proto, "lineWidth", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "clearColor", qjs_webgl_noop, 4);
+    webidlDefineMethod(ctx, proto, "clearDepth", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "clearStencil", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "clear", qjs_webgl_noop, 1);
+    webidlDefineMethod(ctx, proto, "drawArrays", qjs_webgl_noop, 3);
+    webidlDefineMethod(ctx, proto, "drawElements", qjs_webgl_noop, 4);
+    webidlDefineMethod(ctx, proto, "flush", qjs_webgl_noop, 0);
+    webidlDefineMethod(ctx, proto, "finish", qjs_webgl_noop, 0);
+    webidlDefineMethod(ctx, proto, "hint", qjs_webgl_noop, 2);
+    webidlDefineMethod(ctx, proto, "readPixels", qjs_webgl_read_pixels, 7);
+
+    if (is_webgl2) {
+        webidlDefineMethod(ctx, proto, "createVertexArray", qjs_webgl_ret_obj, 0);
+        webidlDefineMethod(ctx, proto, "bindVertexArray", qjs_webgl_noop, 1);
+        webidlDefineMethod(ctx, proto, "deleteVertexArray", qjs_webgl_noop, 1);
+        webidlDefineMethod(ctx, proto, "isVertexArray", qjs_webgl_ret_true, 1);
+        webidlDefineMethod(ctx, proto, "drawArraysInstanced", qjs_webgl_noop, 4);
+        webidlDefineMethod(ctx, proto, "drawElementsInstanced", qjs_webgl_noop, 5);
+        webidlDefineMethod(ctx, proto, "vertexAttribDivisor", qjs_webgl_noop, 2);
+        webidlDefineMethod(ctx, proto, "drawBuffers", qjs_webgl_noop, 1);
+    }
+}
+
+fn createWebGLContext(ctx: *JSContext, canvas_val: JSValue, is_webgl2: bool, attrs_val: JSValue): JSValue {
+    const cid = if (is_webgl2) g_webgl2_rendering_context_class_id else g_webgl_rendering_context_class_id;
+    const obj = if (cid != 0) JS_NewObjectClass(ctx, cid) else JS_NewObject(ctx);
+    if (jsIsException(obj)) return obj;
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "_canvas", JS_DupValue(ctx, canvas_val)); }
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "_isWebGL2", jsBool(is_webgl2)); }
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "_lost", jsBool(false)); }
+    const saved_attrs = JS_NewObject(ctx);
+    webglCopyBoolAttr(ctx, saved_attrs, attrs_val, "alpha", true);
+    webglCopyBoolAttr(ctx, saved_attrs, attrs_val, "antialias", true);
+    webglCopyBoolAttr(ctx, saved_attrs, attrs_val, "depth", true);
+    webglCopyBoolAttr(ctx, saved_attrs, attrs_val, "desynchronized", false);
+    webglCopyBoolAttr(ctx, saved_attrs, attrs_val, "failIfMajorPerformanceCaveat", false);
+    webglCopyBoolAttr(ctx, saved_attrs, attrs_val, "premultipliedAlpha", true);
+    webglCopyBoolAttr(ctx, saved_attrs, attrs_val, "preserveDrawingBuffer", false);
+    webglCopyBoolAttr(ctx, saved_attrs, attrs_val, "stencil", false);
+    webglCopyBoolAttr(ctx, saved_attrs, attrs_val, "xrCompatible", false);
+    let pp_set = false;
+    if (isObjectOrFunction(attrs_val)) {
+        const pp = unsafe { JS_GetPropertyStr(ctx, attrs_val, "powerPreference") };
+        if (pp.tag == JS_TAG_STRING) {
+            unsafe { * = JS_SetPropertyStr(ctx, saved_attrs, "powerPreference", pp); }
+            pp_set = true;
+        } else {
+            JS_FreeValue(ctx, pp);
+        }
+    }
+    if (!pp_set) {
+        unsafe { * = JS_SetPropertyStr(ctx, saved_attrs, "powerPreference", jsNewString(ctx, "default")); }
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "_attrs", saved_attrs); }
+    return obj;
+}
+
+@c fn qjs_create_webgl_context_factory(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const canvas_val = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    const is_webgl2 = if (argc >= 2) (JS_ToBool(ctx, unsafe { argv[1] }) > 0) else false;
+    const attrs_val = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
+    return createWebGLContext(ctx, canvas_val, is_webgl2, attrs_val);
+}
+
+fn initWebGLClass(
+    ctx: *JSContext,
+    rt: *JSRuntime,
+    global_obj: JSValue,
+    cid: *u32,
+    name: [*:0]const u8,
+    name_slice: []const u8,
+    is_webgl2: bool,
+) {
+    if (cid.* == 0) {
+        * = JS_NewClassID(rt, cid);
+    }
+    let class_def = JSClassDef {
+        class_name: name,
+        finalizer: null,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, cid.*, &class_def);
+    webidlRegisterDescriptor(cid.*, 0, name_slice);
+
+    const proto = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, proto);
+    webidlDefineToStringTag(ctx, proto, name_slice);
+    JS_SetClassProto(ctx, cid.*, JS_DupValue(ctx, proto));
+
+    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_webgl_illegal_ctor, name, 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, ctor, proto);
+    webglDefineConstants(ctx, ctor, proto, is_webgl2);
+    webglDefineMethods(ctx, proto, is_webgl2);
+
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, name, JS_DupValue(ctx, ctor), JS_PROP_C_W_E); }
+    const win = unsafe { JS_GetPropertyStr(ctx, global_obj, "window") };
+    if (isObjectOrFunction(win)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, win, name, ctor, JS_PROP_C_W_E); }
+    } else {
+        JS_FreeValue(ctx, ctor);
+    }
+    JS_FreeValue(ctx, win);
+}
+
+fn registerWebGLClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    initWebGLClass(ctx, rt, global_obj, &g_webgl_rendering_context_class_id, "WebGLRenderingContext", "WebGLRenderingContext", false);
+    initWebGLClass(ctx, rt, global_obj, &g_webgl2_rendering_context_class_id, "WebGL2RenderingContext", "WebGL2RenderingContext", true);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_createWebGLRenderingContext", qjs_create_webgl_context_factory, 3);
 }
 
 @c fn qjs_register_html_classes_batch2(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

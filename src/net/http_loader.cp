@@ -3,7 +3,7 @@
 // Migrated from vendor/kitesurf/packages/engine/src/eval/outbound.ts and vendor/kitesurf/packages/engine/src/cdp/page.ts
 
 import { Base64 } from "cap:encoding";
-import { gunzip, inflate, brotliDecompress } from "cap:pack";
+import { gunzip, inflate, brotliDecompress, zstdDecompress } from "cap:pack";
 import { OwnedBytes } from "cap:col";
 
 import { CdpPageSession, escapeJsonString } from "../cdp/session.cp";
@@ -1432,6 +1432,11 @@ pub struct HttpLoader {
                             if (decomp_br.len > 0) {
                                 mock_html = decomp_br;
                             }
+                        } else if (HttpLoader.containsIgnoreCase(mock_content_encoding, "zstd")) {
+                            const decomp_zst = zstdDecompress(session.allocator, mock_html, 64 * 1024 * 1024) catch "";
+                            if (decomp_zst.len > 0) {
+                                mock_html = decomp_zst;
+                            }
                         }
                     }
                     if (!no_redirect && duped_headers.len > 0 && redirect_depth < 20 && (status_c == 301 || status_c == 302 || status_c == 303 || status_c == 307 || status_c == 308)) {
@@ -1634,7 +1639,7 @@ pub struct HttpLoader {
 
         req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "accept", "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8\r\n")?;
         req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "accept-language", "Accept-Language: en-US,en;q=0.9\r\n")?;
-        req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "accept-encoding", "Accept-Encoding: gzip, deflate, br\r\n")?;
+        req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "accept-encoding", "Accept-Encoding: gzip, deflate, br, zstd\r\n")?;
         req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "sec-ch-ua", "Sec-CH-UA: \"Chromium\";v=\"136\", \"Not.A/Brand\";v=\"99\"\r\n")?;
         req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "sec-ch-ua-mobile", "Sec-CH-UA-Mobile: ?0\r\n")?;
         req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "sec-ch-ua-platform", "Sec-CH-UA-Platform: \"Linux\"\r\n")?;
@@ -1934,6 +1939,11 @@ pub struct HttpLoader {
                 const decomp_br = brotliDecompress(session.allocator, body) catch "";
                 if (decomp_br.len > 0) {
                     body = decomp_br;
+                }
+            } else if (HttpLoader.containsIgnoreCase(resp_content_encoding, "zstd")) {
+                const decomp_zst = zstdDecompress(session.allocator, body, 64 * 1024 * 1024) catch "";
+                if (decomp_zst.len > 0) {
+                    body = decomp_zst;
                 }
             }
         }

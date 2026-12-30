@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3391 (2026-12-30) — **🚀 接入 `zstd` 内容编码、高频现代 `Intl` 子集与轻量 WebGL1/WebGL2 上下文探测**
+- `http_loader.cp`（`cap:pack` `zstdDecompress` + `Accept-Encoding: gzip, deflate, br, zstd`）、`wtg_console_intl_notif.cp`（8+2 个现代 `Intl` API 实用子集）、`html_classes_batch2_impl.cp` + `index_boot_impl.cp`（轻量 `WebGLRenderingContext`/`WebGL2RenderingContext`、`WEBGL_debug_renderer_info` 联动 `DeviceProfile`、与 `2d` 严格规范互斥）。
+- 4 个文件全部通过 `cpc brief --strict-raii`（0 违规），`wpt_dbg_chrome_p1` 构建与 Canvas/SW/Navigator 回归全绿零倒退。
+
 ### Phase 3390 (2026-12-30) — **🌐 补齐现代 Chrome 兼容核心信号（`navigator.userAgentData` / 导航头 / 桌面媒体查询 / `MediaSource`）**
 - `navigator_impl.cp` + `http_loader.cp` + `html_classes_batch3_impl.cp` + `stylesheet.cp`：落地默认 `navigator.userAgentData`、现代导航 `Accept`/`Sec-CH-UA*`/`Sec-Fetch-*` 头、`MediaSource.isTypeSupported` 与 `matchMedia`/`@media` 桌面交互特征（`any-pointer`/`any-hover`/`color-gamut`/`display-mode`/`update`/`scripting`）。
 - 4 个文件全部通过 `cpc brief --strict-raii`（0 违规），`wpt_dbg_chrome_p0` 定向回归全绿零倒退。

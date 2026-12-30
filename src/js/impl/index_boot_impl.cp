@@ -2102,10 +2102,70 @@ fn ibAppendEscapedAttr(alloc: std.mem.Allocator, out: *OwnedBytes, val: []const 
     const t = ibAsciiLowerAlloc(alloc, raw) catch return jsException();
     defer unsafe { alloc.free(t); }
 
-    if (std.mem.eql(u8, t, "webgl") || std.mem.eql(u8, t, "webgl2") || std.mem.eql(u8, t, "experimental-webgl")) {
+    const attrs = ibGetArg(argc, argv, 1);
+
+    if (std.mem.eql(u8, t, "webgl") || std.mem.eql(u8, t, "experimental-webgl")) {
+        const cur2d = JS_GetPropertyStr(ctx, this_val, "_ctx2d");
+        const has2d = jsToBool(ctx, cur2d);
+        JS_FreeValue(ctx, cur2d);
+        if (has2d) return jsNull();
+        const cur_wgl2 = JS_GetPropertyStr(ctx, this_val, "_ctxWebGL2");
+        const has_wgl2 = jsToBool(ctx, cur_wgl2);
+        JS_FreeValue(ctx, cur_wgl2);
+        if (has_wgl2) return jsNull();
+
+        const cur_wgl = JS_GetPropertyStr(ctx, this_val, "_ctxWebGL");
+        if (jsToBool(ctx, cur_wgl)) return cur_wgl;
+        JS_FreeValue(ctx, cur_wgl);
+
+        const cr_gl = JS_GetPropertyStr(ctx, gt, "__capsurf_createWebGLRenderingContext");
+        defer JS_FreeValue(ctx, cr_gl);
+        if (JS_IsFunction(ctx, cr_gl)) {
+            let g_args: [3]JSValue = [this_val, jsBool(false), attrs];
+            const gl = JS_Call(ctx, cr_gl, jsUndefined(), 3, &g_args);
+            if (!jsIsException(gl) && jsToBool(ctx, gl)) {
+                unsafe { * = JS_SetPropertyStr(ctx, this_val, "_ctxWebGL", JS_DupValue(ctx, gl)); }
+            }
+            return gl;
+        }
+        return jsNull();
+    }
+    if (std.mem.eql(u8, t, "webgl2")) {
+        const cur2d = JS_GetPropertyStr(ctx, this_val, "_ctx2d");
+        const has2d = jsToBool(ctx, cur2d);
+        JS_FreeValue(ctx, cur2d);
+        if (has2d) return jsNull();
+        const cur_wgl1 = JS_GetPropertyStr(ctx, this_val, "_ctxWebGL");
+        const has_wgl1 = jsToBool(ctx, cur_wgl1);
+        JS_FreeValue(ctx, cur_wgl1);
+        if (has_wgl1) return jsNull();
+
+        const cur_wgl2 = JS_GetPropertyStr(ctx, this_val, "_ctxWebGL2");
+        if (jsToBool(ctx, cur_wgl2)) return cur_wgl2;
+        JS_FreeValue(ctx, cur_wgl2);
+
+        const cr_gl2 = JS_GetPropertyStr(ctx, gt, "__capsurf_createWebGLRenderingContext");
+        defer JS_FreeValue(ctx, cr_gl2);
+        if (JS_IsFunction(ctx, cr_gl2)) {
+            let g2_args: [3]JSValue = [this_val, jsBool(true), attrs];
+            const gl2 = JS_Call(ctx, cr_gl2, jsUndefined(), 3, &g2_args);
+            if (!jsIsException(gl2) && jsToBool(ctx, gl2)) {
+                unsafe { * = JS_SetPropertyStr(ctx, this_val, "_ctxWebGL2", JS_DupValue(ctx, gl2)); }
+            }
+            return gl2;
+        }
         return jsNull();
     }
     if (std.mem.eql(u8, t, "2d")) {
+        const cur_wgl1 = JS_GetPropertyStr(ctx, this_val, "_ctxWebGL");
+        const has_wgl1 = jsToBool(ctx, cur_wgl1);
+        JS_FreeValue(ctx, cur_wgl1);
+        if (has_wgl1) return jsNull();
+        const cur_wgl2 = JS_GetPropertyStr(ctx, this_val, "_ctxWebGL2");
+        const has_wgl2 = jsToBool(ctx, cur_wgl2);
+        JS_FreeValue(ctx, cur_wgl2);
+        if (has_wgl2) return jsNull();
+
         const cur = JS_GetPropertyStr(ctx, this_val, "_ctx2d");
         if (jsToBool(ctx, cur)) return cur;
         JS_FreeValue(ctx, cur);
