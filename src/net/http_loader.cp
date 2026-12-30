@@ -295,6 +295,55 @@ pub struct HttpLoader {
         return false;
     }
 
+    static fn hasExtraHeaderIgnoreCase(raw_headers: []const u8, header_name: []const u8): bool {
+        if (raw_headers.len == 0 || header_name.len == 0) return false;
+        const trimmed = std.mem.trim(u8, raw_headers, " \t\r\n");
+        if (trimmed.len == 0 || std.mem.eql(u8, trimmed, "{}")) return false;
+        if (trimmed.len >= 2 && trimmed[0] == '{') {
+            let p: usize = 1;
+            while (p < trimmed.len) {
+                while (p < trimmed.len && (trimmed[p] == ' ' || trimmed[p] == ',' || trimmed[p] == '\t' || trimmed[p] == '\r' || trimmed[p] == '\n')) : (p += 1) {}
+                if (p >= trimmed.len || trimmed[p] == '}') break;
+                if (trimmed[p] != '"') break;
+                p += 1;
+                const k_start = p;
+                while (p < trimmed.len && trimmed[p] != '"') : (p += 1) {
+                    if (trimmed[p] == '\\' && p + 1 < trimmed.len) p += 1;
+                }
+                const key = trimmed[k_start..p];
+                if (p < trimmed.len && trimmed[p] == '"') p += 1;
+                if (std.ascii.eqlIgnoreCase(key, header_name)) return true;
+                while (p < trimmed.len && (trimmed[p] == ' ' || trimmed[p] == ':' || trimmed[p] == '\t')) : (p += 1) {}
+                if (p >= trimmed.len || trimmed[p] != '"') break;
+                p += 1;
+                while (p < trimmed.len && trimmed[p] != '"') : (p += 1) {
+                    if (trimmed[p] == '\\' && p + 1 < trimmed.len) p += 1;
+                }
+                if (p < trimmed.len && trimmed[p] == '"') p += 1;
+            }
+            return false;
+        }
+        return HttpLoader.hasHeaderIgnoreCase(trimmed, header_name);
+    }
+
+    static fn appendDefaultHeader(
+        req_buf: []u8,
+        pos: usize,
+        fetch_headers: []const u8,
+        extra_headers: []const u8,
+        header_name: []const u8,
+        header_line: []const u8,
+    ): usize! {
+        if (HttpLoader.hasHeaderIgnoreCase(fetch_headers, header_name) ||
+            HttpLoader.hasExtraHeaderIgnoreCase(extra_headers, header_name))
+        {
+            return pos;
+        }
+        if (pos + header_line.len > req_buf.len) return error.BufferOverflow;
+        @memcpy(req_buf[pos .. pos + header_line.len], header_line);
+        return pos + header_line.len;
+    }
+
     static fn containsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
         if (needle.len == 0) return true;
         if (haystack.len < needle.len) return false;
@@ -1557,19 +1606,18 @@ pub struct HttpLoader {
         let req_line_len: usize = 0;
         const has_fetch_host = HttpLoader.hasHeaderIgnoreCase(fetch_headers, "host");
         const has_fetch_ua = HttpLoader.hasHeaderIgnoreCase(fetch_headers, "user-agent");
-        const has_fetch_accept = HttpLoader.hasHeaderIgnoreCase(fetch_headers, "accept");
-        const has_fetch_ae = HttpLoader.hasHeaderIgnoreCase(fetch_headers, "accept-encoding");
-        const has_fetch_conn = HttpLoader.hasHeaderIgnoreCase(fetch_headers, "connection");
         let active_extra_headers: []const u8 = if (redirect_depth == 0) session.extra_headers else "";
         if (fetch_url_overridden && !HttpLoader.isSameOrigin(url, fetch_url) && active_extra_headers.len > 0) {
             active_extra_headers = HttpLoader.stripCookieHeader(session.allocator, active_extra_headers);
         }
-        const has_extra_ae = HttpLoader.containsIgnoreCase(active_extra_headers, "accept-encoding");
+        const has_extra_host = HttpLoader.hasExtraHeaderIgnoreCase(active_extra_headers, "host");
+        const has_extra_ua = HttpLoader.hasExtraHeaderIgnoreCase(active_extra_headers, "user-agent");
+        const is_doc_nav = std.ascii.eqlIgnoreCase(effective_type, "Document") && !std.ascii.eqlIgnoreCase(fetch_method, "OPTIONS");
 
         const rl_start = std.fmt.bufPrint(req_buf[req_pos..], "{s} {s} HTTP/1.1\r\n", .{ fetch_method, parsed.path }) catch return error.BufferOverflow;
         req_line_len += rl_start.len;
 
-        if (!has_fetch_host) {
+        if (!has_fetch_host && !has_extra_host) {
             if ((parsed.secure && parsed.port != 443) || (!parsed.secure && parsed.port != 80)) {
                 const h_hdr = std.fmt.bufPrint(req_buf[req_pos + req_line_len ..], "Host: {s}:{d}\r\n", .{ parsed.host, parsed.port }) catch return error.BufferOverflow;
                 req_line_len += h_hdr.len;
@@ -1578,23 +1626,26 @@ pub struct HttpLoader {
                 req_line_len += h_hdr.len;
             }
         }
-        if (!has_fetch_ua) {
+        if (!has_fetch_ua && !has_extra_ua) {
             const ua_hdr = std.fmt.bufPrint(req_buf[req_pos + req_line_len ..], "User-Agent: {s}\r\n", .{ session.user_agent }) catch return error.BufferOverflow;
             req_line_len += ua_hdr.len;
         }
-        if (!has_fetch_accept) {
-            const acc_hdr = std.fmt.bufPrint(req_buf[req_pos + req_line_len ..], "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\n", .{}) catch return error.BufferOverflow;
-            req_line_len += acc_hdr.len;
-        }
-        if (!has_extra_ae && !has_fetch_ae) {
-            const ae_line = std.fmt.bufPrint(req_buf[req_pos + req_line_len ..], "Accept-Encoding: gzip, deflate, br\r\n", .{}) catch return error.BufferOverflow;
-            req_line_len += ae_line.len;
-        }
-        if (!has_fetch_conn) {
-            const conn_hdr = std.fmt.bufPrint(req_buf[req_pos + req_line_len ..], "Connection: close\r\n", .{}) catch return error.BufferOverflow;
-            req_line_len += conn_hdr.len;
-        }
         req_pos += req_line_len;
+
+        req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "accept", "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8\r\n")?;
+        req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "accept-language", "Accept-Language: en-US,en;q=0.9\r\n")?;
+        req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "accept-encoding", "Accept-Encoding: gzip, deflate, br\r\n")?;
+        req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "sec-ch-ua", "Sec-CH-UA: \"Chromium\";v=\"136\", \"Not.A/Brand\";v=\"99\"\r\n")?;
+        req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "sec-ch-ua-mobile", "Sec-CH-UA-Mobile: ?0\r\n")?;
+        req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "sec-ch-ua-platform", "Sec-CH-UA-Platform: \"Linux\"\r\n")?;
+        if (is_doc_nav) {
+            req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "sec-fetch-dest", "Sec-Fetch-Dest: document\r\n")?;
+            req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "sec-fetch-mode", "Sec-Fetch-Mode: navigate\r\n")?;
+            req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "sec-fetch-site", "Sec-Fetch-Site: none\r\n")?;
+            req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "sec-fetch-user", "Sec-Fetch-User: ?1\r\n")?;
+            req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "upgrade-insecure-requests", "Upgrade-Insecure-Requests: 1\r\n")?;
+        }
+        req_pos = HttpLoader.appendDefaultHeader(req_buf[0..], req_pos, fetch_headers, active_extra_headers, "connection", "Connection: close\r\n")?;
 
         let has_content_length = HttpLoader.hasHeaderIgnoreCase(fetch_headers, "content-length");
 
@@ -1717,6 +1768,7 @@ pub struct HttpLoader {
         }
 
         // End headers
+        if (req_pos + 2 > req_buf.len) return error.BufferOverflow;
         req_buf[req_pos] = '\r';
         req_buf[req_pos + 1] = '\n';
         req_pos += 2;

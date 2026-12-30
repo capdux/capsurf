@@ -23,6 +23,8 @@ import {
     JS_GetGlobalObject,
     JS_GetPropertyStr,
     JS_GetPropertyUint32,
+    JS_SetPropertyUint32,
+    JS_IsArray,
     JS_SetPropertyStr,
     JS_DefinePropertyValueStr,
     JS_NewCFunction2,
@@ -523,6 +525,154 @@ struct NavigatorData {
     * = argv;
     if (webidlCheckBrand(ctx, this_val, g_navigator_class_id) == null) return jsException();
     return newJsStr(ctx, "20030107");
+}
+
+@c fn qjs_uad_get_high_entropy_values(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const res = JS_NewObject(ctx);
+    if (jsIsException(res)) return res;
+
+    const brands = JS_NewArray(ctx);
+    const b0 = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, b0, "brand", newJsStr(ctx, "Chromium"));
+        * = JS_SetPropertyStr(ctx, b0, "version", newJsStr(ctx, "136"));
+        * = JS_SetPropertyUint32(ctx, brands, 0, b0);
+    }
+    const b1 = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, b1, "brand", newJsStr(ctx, "Not.A/Brand"));
+        * = JS_SetPropertyStr(ctx, b1, "version", newJsStr(ctx, "99"));
+        * = JS_SetPropertyUint32(ctx, brands, 1, b1);
+    }
+    unsafe {
+        * = JS_SetPropertyStr(ctx, res, "brands", brands);
+        * = JS_SetPropertyStr(ctx, res, "mobile", jsBool(false));
+        * = JS_SetPropertyStr(ctx, res, "platform", newJsStr(ctx, "Linux"));
+    }
+
+    if (argc >= 1 && JS_IsArray(unsafe { argv[0] })) {
+        const hints = unsafe { argv[0] };
+        const len_v = unsafe { JS_GetPropertyStr(ctx, hints, "length") };
+        let hlen: i32 = 0;
+        * = JS_ToInt32(ctx, &hlen, len_v);
+        JS_FreeValue(ctx, len_v);
+        let hi: i32 = 0;
+        while (hi < hlen && hi < 32) : (hi += 1) {
+            const hv = unsafe { JS_GetPropertyUint32(ctx, hints, @as(u32, @intCast(hi))) };
+            let slen: usize = 0;
+            const sptr = JS_ToCStringLen2(ctx, &slen, hv, 0);
+            JS_FreeValue(ctx, hv);
+            if (sptr != null) {
+                const hs = unsafe { sptr.?[0..slen] };
+                if (std.mem.eql(u8, hs, "architecture")) {
+                    unsafe { * = JS_SetPropertyStr(ctx, res, "architecture", newJsStr(ctx, "x86")); }
+                } else if (std.mem.eql(u8, hs, "bitness")) {
+                    unsafe { * = JS_SetPropertyStr(ctx, res, "bitness", newJsStr(ctx, "64")); }
+                } else if (std.mem.eql(u8, hs, "platformVersion")) {
+                    unsafe { * = JS_SetPropertyStr(ctx, res, "platformVersion", newJsStr(ctx, "6.8.0")); }
+                } else if (std.mem.eql(u8, hs, "uaFullVersion")) {
+                    unsafe { * = JS_SetPropertyStr(ctx, res, "uaFullVersion", newJsStr(ctx, "136.0.0.0")); }
+                } else if (std.mem.eql(u8, hs, "model")) {
+                    unsafe { * = JS_SetPropertyStr(ctx, res, "model", newJsStr(ctx, "")); }
+                } else if (std.mem.eql(u8, hs, "wow64")) {
+                    unsafe { * = JS_SetPropertyStr(ctx, res, "wow64", jsBool(false)); }
+                } else if (std.mem.eql(u8, hs, "formFactors")) {
+                    const ff = JS_NewArray(ctx);
+                    unsafe {
+                        * = JS_SetPropertyUint32(ctx, ff, 0, newJsStr(ctx, "Desktop"));
+                        * = JS_SetPropertyStr(ctx, res, "formFactors", ff);
+                    }
+                } else if (std.mem.eql(u8, hs, "fullVersionList")) {
+                    const fvl = JS_NewArray(ctx);
+                    const f0 = JS_NewObject(ctx);
+                    const f1 = JS_NewObject(ctx);
+                    unsafe {
+                        * = JS_SetPropertyStr(ctx, f0, "brand", newJsStr(ctx, "Chromium"));
+                        * = JS_SetPropertyStr(ctx, f0, "version", newJsStr(ctx, "136.0.0.0"));
+                        * = JS_SetPropertyUint32(ctx, fvl, 0, f0);
+                        * = JS_SetPropertyStr(ctx, f1, "brand", newJsStr(ctx, "Not.A/Brand"));
+                        * = JS_SetPropertyStr(ctx, f1, "version", newJsStr(ctx, "99.0.0.0"));
+                        * = JS_SetPropertyUint32(ctx, fvl, 1, f1);
+                        * = JS_SetPropertyStr(ctx, res, "fullVersionList", fvl);
+                    }
+                }
+                JS_FreeCString(ctx, sptr);
+            }
+        }
+    }
+
+    const prom_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Promise") };
+    defer JS_FreeValue(ctx, prom_ctor);
+    if (prom_ctor.tag == JS_TAG_OBJECT) {
+        const res_fn = unsafe { JS_GetPropertyStr(ctx, prom_ctor, "resolve") };
+        defer JS_FreeValue(ctx, res_fn);
+        if (JS_IsFunction(ctx, res_fn)) {
+            let pargs: [1]JSValue = [res];
+            const p = unsafe { JS_Call(ctx, res_fn, prom_ctor, 1, @ptrCast(&pargs[0])) };
+            JS_FreeValue(ctx, res);
+            return p;
+        }
+    }
+    return res;
+}
+
+@c fn qjs_uad_to_json(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    const obj = JS_NewObject(ctx);
+    const brands = JS_NewArray(ctx);
+    const b0 = JS_NewObject(ctx);
+    const b1 = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, b0, "brand", newJsStr(ctx, "Chromium"));
+        * = JS_SetPropertyStr(ctx, b0, "version", newJsStr(ctx, "136"));
+        * = JS_SetPropertyUint32(ctx, brands, 0, b0);
+        * = JS_SetPropertyStr(ctx, b1, "brand", newJsStr(ctx, "Not.A/Brand"));
+        * = JS_SetPropertyStr(ctx, b1, "version", newJsStr(ctx, "99"));
+        * = JS_SetPropertyUint32(ctx, brands, 1, b1);
+        * = JS_SetPropertyStr(ctx, obj, "brands", brands);
+        * = JS_SetPropertyStr(ctx, obj, "mobile", jsBool(false));
+        * = JS_SetPropertyStr(ctx, obj, "platform", newJsStr(ctx, "Linux"));
+    }
+    return obj;
+}
+
+@c fn qjs_navigator_get_user_agent_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_navigator_class_id) == null) return jsException();
+    const cached = unsafe { JS_GetPropertyStr(ctx, this_val, "__capsurf_ua_data") };
+    if (!jsIsException(cached) && cached.tag == JS_TAG_OBJECT && !jsIsNull(cached)) {
+        return cached;
+    }
+    if (jsIsException(cached)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else {
+        JS_FreeValue(ctx, cached);
+    }
+    const uad = JS_NewObject(ctx);
+    const brands = JS_NewArray(ctx);
+    const b0 = JS_NewObject(ctx);
+    const b1 = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, b0, "brand", newJsStr(ctx, "Chromium"));
+        * = JS_SetPropertyStr(ctx, b0, "version", newJsStr(ctx, "136"));
+        * = JS_SetPropertyUint32(ctx, brands, 0, b0);
+        * = JS_SetPropertyStr(ctx, b1, "brand", newJsStr(ctx, "Not.A/Brand"));
+        * = JS_SetPropertyStr(ctx, b1, "version", newJsStr(ctx, "99"));
+        * = JS_SetPropertyUint32(ctx, brands, 1, b1);
+        * = JS_SetPropertyStr(ctx, uad, "brands", brands);
+        * = JS_SetPropertyStr(ctx, uad, "mobile", jsBool(false));
+        * = JS_SetPropertyStr(ctx, uad, "platform", newJsStr(ctx, "Linux"));
+    }
+    webidlDefineMethod(ctx, uad, "getHighEntropyValues", qjs_uad_get_high_entropy_values, 1);
+    webidlDefineMethod(ctx, uad, "toJSON", qjs_uad_to_json, 0);
+    webidlDefineToStringTag(ctx, uad, "NavigatorUAData");
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, this_val, "__capsurf_ua_data", JS_DupValue(ctx, uad), 0x03);
+    }
+    return uad;
 }
 
 @c fn qjs_navigator_get_vendor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1874,18 +2024,45 @@ fn evaluateMediaFeature(
         }
         return eqlLowerAscii(val_raw, "standard");
     }
-    if (eqlLowerAscii(feat_raw, "hover")) {
+    if (eqlLowerAscii(feat_raw, "hover") || eqlLowerAscii(feat_raw, "any-hover")) {
+        if (val_raw.len == 0) return true;
         if (!eqlLowerAscii(val_raw, "none") && !eqlLowerAscii(val_raw, "hover")) return null;
-        const ef_opt = getEmulatedFeature(ctx, global, "hover", alloc);
+        const ef_opt = getEmulatedFeature(ctx, global, if (eqlLowerAscii(feat_raw, "any-hover")) "any-hover" else "hover", alloc);
         if (ef_v := ef_opt) {
             defer freeSlice(alloc, ef_v);
             return eqlLowerAscii(val_raw, ef_v);
         }
         return eqlLowerAscii(val_raw, "hover");
     }
-    if (eqlLowerAscii(feat_raw, "pointer")) {
+    if (eqlLowerAscii(feat_raw, "pointer") || eqlLowerAscii(feat_raw, "any-pointer")) {
+        if (val_raw.len == 0) return true;
         if (!eqlLowerAscii(val_raw, "none") && !eqlLowerAscii(val_raw, "coarse") && !eqlLowerAscii(val_raw, "fine")) return null;
+        const ef_opt = getEmulatedFeature(ctx, global, if (eqlLowerAscii(feat_raw, "any-pointer")) "any-pointer" else "pointer", alloc);
+        if (ef_v := ef_opt) {
+            defer freeSlice(alloc, ef_v);
+            return eqlLowerAscii(val_raw, ef_v);
+        }
         return eqlLowerAscii(val_raw, "fine");
+    }
+    if (eqlLowerAscii(feat_raw, "color-gamut")) {
+        if (val_raw.len == 0) return true;
+        if (!eqlLowerAscii(val_raw, "srgb") && !eqlLowerAscii(val_raw, "p3") && !eqlLowerAscii(val_raw, "rec2020")) return null;
+        const ef_opt = getEmulatedFeature(ctx, global, "color-gamut", alloc);
+        if (ef_v := ef_opt) {
+            defer freeSlice(alloc, ef_v);
+            return eqlLowerAscii(val_raw, ef_v);
+        }
+        return eqlLowerAscii(val_raw, "srgb");
+    }
+    if (eqlLowerAscii(feat_raw, "update")) {
+        if (val_raw.len == 0) return true;
+        if (!eqlLowerAscii(val_raw, "none") && !eqlLowerAscii(val_raw, "slow") && !eqlLowerAscii(val_raw, "fast")) return null;
+        return eqlLowerAscii(val_raw, "fast");
+    }
+    if (eqlLowerAscii(feat_raw, "scripting")) {
+        if (val_raw.len == 0) return true;
+        if (!eqlLowerAscii(val_raw, "none") && !eqlLowerAscii(val_raw, "initial-only") && !eqlLowerAscii(val_raw, "enabled")) return null;
+        return eqlLowerAscii(val_raw, "enabled");
     }
     if (eqlLowerAscii(feat_raw, "min-resolution") || eqlLowerAscii(feat_raw, "max-resolution") || eqlLowerAscii(feat_raw, "resolution")) {
         const target_dpr_opt = parseResolutionDpr(val_raw);
@@ -2296,6 +2473,7 @@ pub fn registerNavigatorClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlRegisterDescriptor(g_navigator_class_id, 0, "Navigator");
     const nav_proto = JS_NewObject(ctx);
     webidlDefineGetterSetter(ctx, nav_proto, "userAgent", qjs_navigator_get_user_agent, null);
+    webidlDefineGetterSetter(ctx, nav_proto, "userAgentData", qjs_navigator_get_user_agent_data, null);
     webidlDefineGetterSetter(ctx, nav_proto, "appVersion", qjs_navigator_get_app_version, null);
     webidlDefineGetterSetter(ctx, nav_proto, "platform", qjs_navigator_get_platform, null);
     webidlDefineGetterSetter(ctx, nav_proto, "oscpu", qjs_navigator_get_oscpu, null);

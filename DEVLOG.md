@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3390 (2026-12-30) — **🌐 补齐现代 Chrome 兼容核心信号（`navigator.userAgentData` / 导航头 / 桌面媒体查询 / `MediaSource`）**
+- `navigator_impl.cp` + `http_loader.cp` + `html_classes_batch3_impl.cp` + `stylesheet.cp`：落地默认 `navigator.userAgentData`、现代导航 `Accept`/`Sec-CH-UA*`/`Sec-Fetch-*` 头、`MediaSource.isTypeSupported` 与 `matchMedia`/`@media` 桌面交互特征（`any-pointer`/`any-hover`/`color-gamut`/`display-mode`/`update`/`scripting`）。
+- 4 个文件全部通过 `cpc brief --strict-raii`（0 违规），`wpt_dbg_chrome_p0` 定向回归全绿零倒退。
+
 ### Phase 3388 (2026-12-29) — **🛡️ `DeviceProfile` 跨层画像、loopback 防护、可选 Canvas/Audio 隐私噪声、平滑输入轨迹与主世界纯净度加固**
 - 新增 `src/cdp/device_profile.cp` 并接入 `kitesurf_facade.cp`、`session_hooks.cp`、`fetch_core_impl.cp`、`c2d_ctx_media_reg.cp`、`geo_audio_impl.cp`、`input.cp`；所有隐私/安全/平滑输入开关默认关闭以保证 WPT 100% 零倒退，并向 `cp_agy` 提交 `task-capsurf-20261229-http-net-proxy-auth`。
 - 7 个文件全部通过 `cpc brief --strict-raii`（0 违规），`wpt_dbg_profile1` 实测 SW/Canvas2D/WebAudio/Selectors 7/7 回归全绿。

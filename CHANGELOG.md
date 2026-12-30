@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3390 (2026-12-30) — **🌐 补齐现代 Chrome 兼容核心信号（`navigator.userAgentData` / 标准导航请求头 / 桌面媒体查询 / `MediaSource`）**
+- `src/js/impl/navigator_impl.cp`：原生默认暴露 `navigator.userAgentData`（WICG User-Agent Client Hints：`brands` 含 `Chromium 136`、`mobile: false`、`platform: "Linux"`、`getHighEntropyValues()`、`toJSON()`），并补齐 `matchMedia` 桌面交互/显示特征（`any-hover`、`any-pointer`、`color-gamut`、`update`、`scripting` 及布尔形式）。
+- `src/net/http_loader.cp`：页面导航请求默认补齐现代 Chrome 标准头（精确去重避免重复头）：`Accept`（含 `image/avif,image/webp`）、`Accept-Language`、低熵 `Sec-CH-UA` / `Sec-CH-UA-Mobile` / `Sec-CH-UA-Platform`，以及导航专属 Fetch Metadata（`Sec-Fetch-Dest: document` / `Sec-Fetch-Mode: navigate` / `Sec-Fetch-Site: none` / `Sec-Fetch-User: ?1` / `Upgrade-Insecure-Requests: 1`）。
+- `src/js/impl/html_classes_batch3_impl.cp`：新增全局 `MediaSource` 构造器及静态方法 `MediaSource.isTypeSupported(mimeType)`（覆盖 `video/mp4`、`audio/mp4`、`video/webm`、`audio/webm`、`audio/mpeg`、`audio/aac` 及现代编解码）。
+- `src/css/cascade/stylesheet.cp`：CSS `@media` 归一化补齐 `any-pointer`、`any-hover`、`color-gamut`、`display-mode`、`update` 及布尔特征求值。
+- **验证**：4 个 `.cp` 文件全部通过 `cpc brief --strict-raii`（`raw_alloc: 0, zig_unmanaged: 0`）；`wpt_dbg_chrome_p0` 构建通过，`navigator` / `css-conditional` / `media-elements` / `service-workers` 定向回归 100% 零倒退。
+
 ### Phase 3389 (2026-12-29) — **🌐 默认 User-Agent 升级为标准 Chrome 136 兼容格式**
 - `src/cdp/session.cp`、`src/js/impl/navigator_impl.cp`、`src/js/impl/window_core_env_impl.cp`、`src/js/impl/fetch_core_impl.cp`、`src/eval/wpt_native_runner.cp`：默认 `userAgent` 统一升级为 `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36`（同步更新 `appVersion` 与 HTTP 回退头），并同步更新 `test/unit/js/test_dom_events.cp` 与 `test/e2e/cp/test_direct_cdp_e2e_batch74.cp` 断言；`wpt_dbg` 构建与回归冒烟全绿。
 

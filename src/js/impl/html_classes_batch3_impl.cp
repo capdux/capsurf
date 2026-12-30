@@ -117,6 +117,7 @@ pub let g_audio_track_list_class_id: u32 = 0;
 pub let g_video_track_list_class_id: u32 = 0;
 pub let g_audio_track_class_id: u32 = 0;
 pub let g_video_track_class_id: u32 = 0;
+pub let g_media_source_class_id: u32 = 0;
 
 struct Batch3RealmState {
     media_state: JSValue,
@@ -3212,6 +3213,261 @@ fn codecAllowedForContainer(mime_lower: []const u8, base_codec: []const u8): boo
     return false;
 }
 
+fn mseCodecAllowedForContainer(mime_lower: []const u8, base_codec: []const u8): bool {
+    if (std.mem.eql(u8, mime_lower, "video/mp4")) {
+        return std.ascii.eqlIgnoreCase(base_codec, "avc1") ||
+            std.ascii.eqlIgnoreCase(base_codec, "avc3") ||
+            std.ascii.eqlIgnoreCase(base_codec, "mp4a") ||
+            std.ascii.eqlIgnoreCase(base_codec, "hev1") ||
+            std.ascii.eqlIgnoreCase(base_codec, "hvc1") ||
+            std.ascii.eqlIgnoreCase(base_codec, "vp09") ||
+            std.ascii.eqlIgnoreCase(base_codec, "vp9") ||
+            std.ascii.eqlIgnoreCase(base_codec, "av01") ||
+            std.ascii.eqlIgnoreCase(base_codec, "opus") ||
+            std.ascii.eqlIgnoreCase(base_codec, "flac") ||
+            std.ascii.eqlIgnoreCase(base_codec, "ac-3") ||
+            std.ascii.eqlIgnoreCase(base_codec, "ec-3");
+    }
+    if (std.mem.eql(u8, mime_lower, "audio/mp4")) {
+        return std.ascii.eqlIgnoreCase(base_codec, "mp4a") ||
+            std.ascii.eqlIgnoreCase(base_codec, "ac-3") ||
+            std.ascii.eqlIgnoreCase(base_codec, "ec-3") ||
+            std.ascii.eqlIgnoreCase(base_codec, "opus") ||
+            std.ascii.eqlIgnoreCase(base_codec, "flac");
+    }
+    if (std.mem.eql(u8, mime_lower, "video/webm")) {
+        return std.ascii.eqlIgnoreCase(base_codec, "vp8") ||
+            std.ascii.eqlIgnoreCase(base_codec, "vp9") ||
+            std.ascii.eqlIgnoreCase(base_codec, "vp09") ||
+            std.ascii.eqlIgnoreCase(base_codec, "av01") ||
+            std.ascii.eqlIgnoreCase(base_codec, "vorbis") ||
+            std.ascii.eqlIgnoreCase(base_codec, "opus");
+    }
+    if (std.mem.eql(u8, mime_lower, "audio/webm")) {
+        return std.ascii.eqlIgnoreCase(base_codec, "vorbis") ||
+            std.ascii.eqlIgnoreCase(base_codec, "opus");
+    }
+    if (std.mem.eql(u8, mime_lower, "audio/mpeg")) {
+        return std.ascii.eqlIgnoreCase(base_codec, "mp3");
+    }
+    if (std.mem.eql(u8, mime_lower, "audio/aac")) {
+        return std.ascii.eqlIgnoreCase(base_codec, "mp4a") ||
+            std.ascii.eqlIgnoreCase(base_codec, "aac");
+    }
+    return false;
+}
+
+fn mseIsTypeSupportedStr(raw: []const u8): bool {
+    const orig = asciiTrimSpace(raw);
+    if (orig.len == 0) return false;
+
+    let semi_idx: usize = orig.len;
+    if (si := std.mem.indexOf(u8, orig, ";")) semi_idx = si;
+    const mime_raw = asciiTrimSpace(orig[0..semi_idx]);
+    if (mime_raw.len == 0 || mime_raw.len > 64) return false;
+    let mime_buf: [64]u8 = undefined;
+    let mi: usize = 0;
+    while (mi < mime_raw.len) : (mi += 1) {
+        let ch = mime_raw[mi];
+        if (ch >= 'A' && ch <= 'Z') ch += 32;
+        mime_buf[mi] = ch;
+    }
+    const mime = mime_buf[0..mime_raw.len];
+
+    const is_supported_mime = std.mem.eql(u8, mime, "video/mp4") ||
+        std.mem.eql(u8, mime, "audio/mp4") ||
+        std.mem.eql(u8, mime, "video/webm") ||
+        std.mem.eql(u8, mime, "audio/webm") ||
+        std.mem.eql(u8, mime, "audio/mpeg") ||
+        std.mem.eql(u8, mime, "audio/aac");
+    if (!is_supported_mime) return false;
+
+    const params = if (semi_idx < orig.len) asciiTrimSpace(orig[semi_idx + 1 .. orig.len]) else "";
+    if (params.len == 0) return true;
+
+    let codecs_slice: []const u8 = "";
+    let has_codecs = false;
+    let pp: usize = 0;
+    while (pp < params.len) {
+        let p_end = params.len;
+        if (ni := std.mem.indexOfPos(u8, params, pp, ";")) p_end = ni;
+        const part = asciiTrimSpace(params[pp..p_end]);
+        if (part.len >= 7 && asciiLowerEq(part[0..6], "codecs")) {
+            const after_key = asciiTrimSpace(part[6..part.len]);
+            if (after_key.len >= 1 && after_key[0] == '=') {
+                const raw_val = asciiTrimSpace(after_key[1..after_key.len]);
+                if (raw_val.len >= 2 && ((raw_val[0] == '"' && raw_val[raw_val.len - 1] == '"') || (raw_val[0] == '\'' && raw_val[raw_val.len - 1] == '\''))) {
+                    codecs_slice = asciiTrimSpace(raw_val[1 .. raw_val.len - 1]);
+                } else {
+                    codecs_slice = raw_val;
+                }
+                has_codecs = true;
+                break;
+            }
+        }
+        pp = if (p_end < params.len) p_end + 1 else params.len;
+    }
+
+    if (!has_codecs) return true;
+    if (codecs_slice.len == 0) return false;
+
+    let cp: usize = 0;
+    let non_empty_parts: usize = 0;
+    while (cp < codecs_slice.len) {
+        let c_end = codecs_slice.len;
+        if (ci := std.mem.indexOfPos(u8, codecs_slice, cp, ",")) c_end = ci;
+        const c = asciiTrimSpace(codecs_slice[cp..c_end]);
+        if (c.len == 0) return false;
+        non_empty_parts += 1;
+
+        let dot_idx: usize = c.len;
+        if (di := std.mem.indexOf(u8, c, ".")) dot_idx = di;
+        const base_codec = c[0..dot_idx];
+        if (base_codec.len == 0) return false;
+        if (!mseCodecAllowedForContainer(mime, base_codec)) return false;
+
+        if (c_end < codecs_slice.len) {
+            cp = c_end + 1;
+            if (cp >= codecs_slice.len) return false;
+        } else {
+            cp = codecs_slice.len;
+        }
+    }
+    return non_empty_parts > 0;
+}
+
+fn b3RequireMediaSourceBrand(ctx: *JSContext, this_val: JSValue): bool {
+    if (!isObjectOrFunction(this_val)) return false;
+    if (b3HasOwnCtor(ctx, this_val)) return false;
+    const atom = unsafe { JS_NewAtom(ctx, "_isMediaSource") };
+    let own_desc: JSPropertyDescriptor = undefined;
+    const rc = unsafe { JS_GetOwnProperty(ctx, &own_desc, this_val, atom) };
+    JS_FreeAtom(ctx, atom);
+    if (rc < 0) {
+        b3ClearExc(ctx);
+        return false;
+    }
+    if (rc == 0) return false;
+    const ok = JS_ToBool(ctx, own_desc.value) > 0;
+    JS_FreeValue(ctx, own_desc.value);
+    JS_FreeValue(ctx, own_desc.getter);
+    JS_FreeValue(ctx, own_desc.setter);
+    return ok;
+}
+
+@c fn qjs_media_source_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'MediaSource': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    const obj = JS_NewObjectClass(ctx, g_media_source_class_id);
+    if (jsIsException(obj)) return obj;
+    const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+    if (isObjectOrFunction(nt_proto)) {
+        * = JS_SetPrototype(ctx, obj, nt_proto);
+    }
+    JS_FreeValue(ctx, nt_proto);
+    const internal_flags = JS_PROP_C_W_E ^ JS_PROP_ENUMERABLE;
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, obj, "_isMediaSource", jsBool(true), 0);
+        * = JS_DefinePropertyValueStr(ctx, obj, "_readyState", jsNewString(ctx, "closed"), internal_flags);
+        * = JS_DefinePropertyValueStr(ctx, obj, "_duration", jsFloat(std.math.nan(f64)), internal_flags);
+        * = JS_DefinePropertyValueStr(ctx, obj, "_sourceBuffers", JS_NewArray(ctx), internal_flags);
+        * = JS_DefinePropertyValueStr(ctx, obj, "_activeSourceBuffers", JS_NewArray(ctx), internal_flags);
+    }
+    return obj;
+}
+
+@c fn qjs_media_source_is_type_supported(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'isTypeSupported' on 'MediaSource': 1 argument required, but only 0 present.");
+    const tv = toJsStringVal(ctx, unsafe { argv[0] });
+    if (jsIsException(tv)) return tv;
+    defer JS_FreeValue(ctx, tv);
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) return jsBool(false);
+    defer JS_FreeCString(ctx, ptr);
+    return jsBool(mseIsTypeSupportedStr(unsafe { ptr.?[0..len] }));
+}
+
+@c fn qjs_media_source_can_construct_in_worker_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsBool(true);
+}
+
+@c fn qjs_media_source_ready_state_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b3RequireMediaSourceBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, "_readyState") };
+    if (v.tag == JS_TAG_STRING) return v;
+    JS_FreeValue(ctx, v);
+    return jsNewString(ctx, "closed");
+}
+
+@c fn qjs_media_source_duration_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b3RequireMediaSourceBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return unsafe { JS_GetPropertyStr(ctx, this_val, "_duration") };
+}
+
+@c fn qjs_media_source_duration_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b3RequireMediaSourceBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let val: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &val, arg) != 0) return jsException();
+    if (val < 0.0 || std.math.isNan(val)) {
+        return webidlThrowTypeError(ctx, "Failed to set the 'duration' property on 'MediaSource': The duration provided is negative or NaN.");
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_duration", jsFloat(val)); }
+    return jsUndefined();
+}
+
+@c fn qjs_media_source_source_buffers_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b3RequireMediaSourceBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return unsafe { JS_GetPropertyStr(ctx, this_val, "_sourceBuffers") };
+}
+
+@c fn qjs_media_source_active_source_buffers_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b3RequireMediaSourceBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return unsafe { JS_GetPropertyStr(ctx, this_val, "_activeSourceBuffers") };
+}
+
+@c fn qjs_media_source_add_source_buffer(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!b3RequireMediaSourceBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'addSourceBuffer' on 'MediaSource': 1 argument required, but only 0 present.");
+    const tv = toJsStringVal(ctx, unsafe { argv[0] });
+    if (jsIsException(tv)) return tv;
+    defer JS_FreeValue(ctx, tv);
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) return webidlThrowTypeError(ctx, "Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided is empty.");
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    if (s.len == 0) return webidlThrowTypeError(ctx, "Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided is empty.");
+    if (!mseIsTypeSupportedStr(s)) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided is unsupported.", "NotSupportedError");
+    }
+    return webidlThrowDOMException(ctx, "Failed to execute 'addSourceBuffer' on 'MediaSource': The MediaSource's readyState is not 'open'.", "InvalidStateError");
+}
+
+@c fn qjs_media_source_noop_method(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!b3RequireMediaSourceBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsUndefined();
+}
+
 @c fn qjs_media_can_play_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!b3RequireMediaBrand(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'canPlayType' on 'HTMLMediaElement': 1 argument required, but only 0 present.");
@@ -4869,6 +5125,25 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     const vt_proto = initBatch3Class(ctx, rt, global_obj, &g_video_track_class_id, "VideoTrack", "VideoTrack", jsUndefined(), jsUndefined(), qjs_html_batch3_illegal_ctor);
     defer JS_FreeValue(ctx, vt_proto);
     defineTrackInterfaceProps(ctx, vt_proto, 1);
+
+    // 13. MediaSource (inherits EventTarget, constructible, static isTypeSupported)
+    const ms_proto = initBatch3Class(ctx, rt, global_obj, &g_media_source_class_id, "MediaSource", "MediaSource", et_ctor, et_proto, qjs_media_source_ctor);
+    defer JS_FreeValue(ctx, ms_proto);
+    webidlDefineGetterSetter(ctx, ms_proto, "readyState", qjs_media_source_ready_state_get, null);
+    webidlDefineGetterSetter(ctx, ms_proto, "duration", qjs_media_source_duration_get, qjs_media_source_duration_set);
+    webidlDefineGetterSetter(ctx, ms_proto, "sourceBuffers", qjs_media_source_source_buffers_get, null);
+    webidlDefineGetterSetter(ctx, ms_proto, "activeSourceBuffers", qjs_media_source_active_source_buffers_get, null);
+    webidlDefineMethod(ctx, ms_proto, "addSourceBuffer", qjs_media_source_add_source_buffer, 1);
+    webidlDefineMethod(ctx, ms_proto, "removeSourceBuffer", qjs_media_source_noop_method, 1);
+    webidlDefineMethod(ctx, ms_proto, "endOfStream", qjs_media_source_noop_method, 0);
+    webidlDefineMethod(ctx, ms_proto, "setLiveSeekableRange", qjs_media_source_noop_method, 2);
+    webidlDefineMethod(ctx, ms_proto, "clearLiveSeekableRange", qjs_media_source_noop_method, 0);
+    const ms_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "MediaSource") };
+    defer JS_FreeValue(ctx, ms_ctor);
+    if (isObjectOrFunction(ms_ctor)) {
+        webidlDefineMethod(ctx, ms_ctor, "isTypeSupported", qjs_media_source_is_type_supported, 1);
+        webidlDefineGetterSetter(ctx, ms_ctor, "canConstructInDedicatedWorker", qjs_media_source_can_construct_in_worker_get, null);
+    }
 }
 
 @c fn qjs_embed_content_window_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

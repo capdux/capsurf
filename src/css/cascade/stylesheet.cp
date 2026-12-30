@@ -1223,11 +1223,90 @@ pub struct StyleSheet {
         return null;
     }
 
-    static fn normalizeMediaPreludeBuf(cond: []const u8, vw: f64, vh: f64, out_buf: *[512]u8): []const u8 {
+    static fn rewriteDesktopMediaFeature(inner: []const u8): ([]const u8)? {
+        if (colon := std.mem.indexOfScalar(u8, inner, ':')) {
+            const feat = std.mem.trim(u8, inner[0..colon], " \t\r\n");
+            const val = std.mem.trim(u8, inner[colon + 1 ..], " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(feat, "any-pointer")) {
+                if (std.ascii.eqlIgnoreCase(val, "fine")) return "(pointer: fine)";
+                if (std.ascii.eqlIgnoreCase(val, "coarse")) return "(pointer: coarse)";
+                if (std.ascii.eqlIgnoreCase(val, "none")) return "(pointer: none)";
+                return null;
+            }
+            if (std.ascii.eqlIgnoreCase(feat, "any-hover")) {
+                if (std.ascii.eqlIgnoreCase(val, "hover")) return "(hover: hover)";
+                if (std.ascii.eqlIgnoreCase(val, "none")) return "(hover: none)";
+                return null;
+            }
+            if (std.ascii.eqlIgnoreCase(feat, "color-gamut")) {
+                if (std.ascii.eqlIgnoreCase(val, "srgb")) return "(hover: hover)";
+                if (std.ascii.eqlIgnoreCase(val, "p3") || std.ascii.eqlIgnoreCase(val, "rec2020")) return "(hover: none)";
+                return null;
+            }
+            if (std.ascii.eqlIgnoreCase(feat, "display-mode")) {
+                if (std.ascii.eqlIgnoreCase(val, "browser")) return "(hover: hover)";
+                if (std.ascii.eqlIgnoreCase(val, "fullscreen") ||
+                    std.ascii.eqlIgnoreCase(val, "standalone") ||
+                    std.ascii.eqlIgnoreCase(val, "minimal-ui") ||
+                    std.ascii.eqlIgnoreCase(val, "window-controls-overlay") ||
+                    std.ascii.eqlIgnoreCase(val, "picture-in-picture"))
+                {
+                    return "(hover: none)";
+                }
+                return null;
+            }
+            if (std.ascii.eqlIgnoreCase(feat, "update")) {
+                if (std.ascii.eqlIgnoreCase(val, "fast")) return "(hover: hover)";
+                if (std.ascii.eqlIgnoreCase(val, "slow") || std.ascii.eqlIgnoreCase(val, "none")) return "(hover: none)";
+                return null;
+            }
+            return null;
+        }
+        if (std.mem.indexOfAny(u8, inner, "<>=") != null) return null;
+        if (std.ascii.eqlIgnoreCase(inner, "hover") || std.ascii.eqlIgnoreCase(inner, "any-hover")) {
+            return "(hover: hover)";
+        }
+        if (std.ascii.eqlIgnoreCase(inner, "pointer") || std.ascii.eqlIgnoreCase(inner, "any-pointer")) {
+            return "(pointer: fine)";
+        }
+        if (std.ascii.eqlIgnoreCase(inner, "color-gamut") ||
+            std.ascii.eqlIgnoreCase(inner, "display-mode") ||
+            std.ascii.eqlIgnoreCase(inner, "update"))
+        {
+            return "(hover: hover)";
+        }
+        if (std.ascii.eqlIgnoreCase(inner, "prefers-reduced-motion")) {
+            return "(prefers-reduced-motion: reduce)";
+        }
+        return null;
+    }
+
+    static fn normalizeMediaPreludeBuf(cond: []const u8, vw: f64, vh: f64, out_buf: *[1024]u8): []const u8 {
         let out_len: usize = 0;
         let paren_depth: i32 = 0;
         let i: usize = 0;
         while (i < cond.len) {
+            if (cond[i] == '(') {
+                let k: usize = i + 1;
+                let has_nested = false;
+                while (k < cond.len && cond[k] != ')') : (k += 1) {
+                    if (cond[k] == '(') {
+                        has_nested = true;
+                        break;
+                    }
+                }
+                if (!has_nested && k < cond.len && cond[k] == ')') {
+                    const inner = std.mem.trim(u8, cond[i + 1 .. k], " \t\r\n");
+                    if (repl := StyleSheet.rewriteDesktopMediaFeature(inner)) {
+                        if (out_len + repl.len <= out_buf.len) {
+                            @memcpy(out_buf[out_len .. out_len + repl.len], repl);
+                            out_len += repl.len;
+                            i = k + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
             if (i + 5 <= cond.len && std.ascii.startsWithIgnoreCase(cond[i..], "calc(")) {
                 let j: usize = i + 5;
                 let depth: i32 = 1;
@@ -1304,8 +1383,8 @@ pub struct StyleSheet {
             return res_match;
         }
         const env_h: f64 = if (viewport_w == 800.0) @as(f64, 600.0) else @as(f64, 720.0);
-        let norm_buf: [512]u8 = undefined;
-        const eval_cond = if (cond.len <= 480) StyleSheet.normalizeMediaPreludeBuf(cond, @as(f64, viewport_w), env_h, &norm_buf) else cond;
+        let norm_buf: [1024]u8 = undefined;
+        const eval_cond = if (cond.len <= 960) StyleSheet.normalizeMediaPreludeBuf(cond, @as(f64, viewport_w), env_h, &norm_buf) else cond;
         if (mql := MediaQueryList.parse(eval_cond) catch null) {
             const env = MediaEnv {
                 media_type: if (is_print) MediaType.print else MediaType.screen,
