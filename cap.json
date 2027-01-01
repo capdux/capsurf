@@ -1,6 +1,6 @@
 {
   "name": "capsurf",
-  "ver": "0.1.0",
+  "ver": "1.0.0",
   "license": "Apache-2.0",
   "description": "Million-Agent Native Headless Browser Engine in CP",
   "main": "src/main.cp",

@@ -1762,7 +1762,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                 "{{\n" ++
                 "  \"Browser\": \"CapSurf/1.0.0\",\n" ++
                 "  \"Protocol-Version\": \"1.3\",\n" ++
-                "  \"User-Agent\": \"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 CapSurf/1.0\",\n" ++
+                "  \"User-Agent\": \"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36\",\n" ++
                 "  \"V8-Version\": \"QuickJS-NG\",\n" ++
                 "  \"webSocketDebuggerUrl\": \"{s}://{s}/devtools/browser\"\n" ++
                 "}}",

@@ -101,8 +101,7 @@ pub fn runSpeculativePrefetchForNav(bctx: []const u8, origin: []const u8, nav_se
                 e.prefetched_nav_seq = nav_seq;
             } else {
                 // 404 / gone: stop prefetching on subsequent navigations
-                e.req_flags = 0;
-        e.active = false;
+                e.active = false;
                 e.prefetched_nav_seq = 0;
                 e.prefetched_body_len = 0;
             }

@@ -32,6 +32,9 @@ __pycache__/
 test/stats.db
 test/stats.db-shm
 test/stats.db-wal
+test/wpt/stats.db
+test/wpt/.wpt-reports/
+test_bak/
 
 # Local session logs (kept locally only, not pushed to GitHub)
 SESSION.md

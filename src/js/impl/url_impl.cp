@@ -2572,7 +2572,6 @@ fn parseUrlFromArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): (Parse
         href: dupSlice(alloc, ""),
     };
     defer freeParsedURL(alloc, &base_parsed_owned);
-    let base_ptr: (*const ParsedURL)? = null;
 
     if (argc >= 2) {
         const arg1 = unsafe { argv[1] };
@@ -2587,12 +2586,10 @@ fn parseUrlFromArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): (Parse
             freeParsedURL(alloc, &base_parsed_owned);
             base_parsed_owned = bp_opt.?;
             has_base_parsed = true;
-            base_ptr = &base_parsed_owned;
         }
     }
-    * = has_base_parsed;
 
-    const parsed_opt = parseUrlString(alloc, url_s, base_ptr);
+    const parsed_opt = parseUrlString(alloc, url_s, if (has_base_parsed) &base_parsed_owned else null);
     if (parsed_opt == null) {
         * = webidlThrowTypeError(ctx, "Invalid URL");
         return null;
@@ -4011,19 +4008,19 @@ pub fn urlExtractParts(
         href: dupSlice(alloc, ""),
     };
     defer freeParsedURL(alloc, &base_parsed_owned);
-    let base_ptr: (*const ParsedURL)? = null;
+    let has_base_parsed = false;
 
     if (b := base) {
         if (bp := parseUrlString(alloc, b, null)) {
             freeParsedURL(alloc, &base_parsed_owned);
             base_parsed_owned = bp;
-            base_ptr = &base_parsed_owned;
+            has_base_parsed = true;
         } else {
             return false;
         }
     }
 
-    const parsed_opt = parseUrlString(alloc, input, base_ptr);
+    const parsed_opt = parseUrlString(alloc, input, if (has_base_parsed) &base_parsed_owned else null);
     if (parsed_opt == null) return false;
     let parsed = parsed_opt.?;
     defer freeParsedURL(alloc, &parsed);

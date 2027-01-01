@@ -1864,7 +1864,7 @@ pub struct DomHandler {
                             while (fi < iframe_count) : (fi += 1) {
                                 if (iframe_entries[fi].nid == node_id) {
                                     let dup_fid = OwnedBytes.fromSlice(session.allocator, fid_cstr) catch null;
-                                    iframe_entries[fi].frame_id = if (dup_fid != null) (dup_fid.?.toOwnedSlice() catch fid_cstr) else fid_cstr;
+                                    iframe_entries[fi].frame_id = if (dup_fid != null) (dup_fid.?.toOwnedSlice() catch "") else "";
                                     matched_slot = true;
                                     break;
                                 }
@@ -1873,7 +1873,7 @@ pub struct DomHandler {
                                 let dup_fid = OwnedBytes.fromSlice(session.allocator, fid_cstr) catch null;
                                 iframe_entries[iframe_count] = IframeFrameEntry{
                                     nid: node_id,
-                                    frame_id: if (dup_fid != null) (dup_fid.?.toOwnedSlice() catch fid_cstr) else fid_cstr,
+                                    frame_id: if (dup_fid != null) (dup_fid.?.toOwnedSlice() catch "") else "",
                                 };
                                 iframe_count += 1;
                             }

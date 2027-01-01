@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3392 (2027-01-01) — **🎉 对外发布 v1.0.0 P0 收口与三端 `cpc_cp 1.0.0-selfhost` Release 构建验收**
+- 修复 `dom.cp`、`session_hooks.cp`、`url_impl.cp` 3 处 Release 路径问题；统一 `cap.json` / `browser.cp` / `server.cp` 版本与 `Chrome/136.0.0.0` 标识；重写 `README.md` 并新增 `NOTICE` / `SECURITY.md`。
+- 三端 ReleaseFast + `cap slim` 全部通过：`bin/capsurf`（28M）、`bin/capsurf-lite`（5.0M）、`bin/capsurf-gui`（4.6M，Vulkan 1.3 `--headless-smoke` PASS 0 leaks）。
+
 ### Phase 3391 (2026-12-30) — **🚀 接入 `zstd` 内容编码、高频现代 `Intl` 子集与轻量 WebGL1/WebGL2 上下文探测**
 - `http_loader.cp`（`cap:pack` `zstdDecompress` + `Accept-Encoding: gzip, deflate, br, zstd`）、`wtg_console_intl_notif.cp`（8+2 个现代 `Intl` API 实用子集）、`html_classes_batch2_impl.cp` + `index_boot_impl.cp`（轻量 `WebGLRenderingContext`/`WebGL2RenderingContext`、`WEBGL_debug_renderer_info` 联动 `DeviceProfile`、与 `2d` 严格规范互斥）。
 - 4 个文件全部通过 `cpc brief --strict-raii`（0 违规），`wpt_dbg_chrome_p1` 构建与 Canvas/SW/Navigator 回归全绿零倒退。
