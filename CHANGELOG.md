@@ -6,10 +6,10 @@
 - **版本与标识统一**：`cap.json` 升级为 `"ver": "1.0.0"`；`src/cdp/browser.cp` 与 `src/cdp/server.cp` 统一对齐 `Chrome/136.0.0.0` 与 `CapSurf/1.0.0`。
 - **发布构建修复**：修复 `src/cdp/dom.cp`（`dup_fid` 失败分支 `const` 限定匹配）、`src/cdp/session_hooks.cp`（移除 `LearnedScriptEntry` 误植的 `e.req_flags = 0`）与 `src/js/impl/url_impl.cp`（简化 `parseUrlFromArgs` / `urlExtractParts` 生命周期写法）。
 - **文档与仓库清理**：移除根目录空文件 `11,622`/`89`/`90`，更新 `.gitignore`；重写 `README.md`（权威 WPT 成绩、三端体积、构建与 Quick Start、已知边界），新增 `NOTICE`（Apache-2.0 第三方组件声明）与 `SECURITY.md`（安全报告与生产加固指南）。
-- **三端 ReleaseFast + `cap slim` 终验（纯自举 `cpc_cp 1.0.0-selfhost`）**：
-  - `bin/capsurf`（988 模块）：`116M -> 28M (-76%)`，`fetch --dump` PASS
-  - `bin/capsurf-lite`（568 模块）：`20M -> 5.0M (-75%)`，`fetch --dump` PASS
-  - `bin/capsurf-gui`（722 模块）：`18M -> 4.6M (-74%)`，`--headless-smoke` P0+P1 PASS（0 leaks）
+- **三端 ReleaseSmall + `cap slim` 终验（纯自举 `cpc_cp 1.0.0-selfhost` + `cap 2.0`，已修复 `cap build -r -s` 优先级 bug `task-capsurf-20270102-cap-build-small-override-bug` 并 `ack`）**：
+  - `bin/capsurf`（988 模块）：`ReleaseFast 28M` → **`ReleaseSmall 18M`**，`fetch --dump` PASS
+  - `bin/capsurf-lite`（568 模块）：`ReleaseFast 5.0M` → **`ReleaseSmall 3.5M`**（`3,630,160 B`），`fetch --dump` PASS
+  - `bin/capsurf-gui`（722 模块）：`ReleaseFast 4.6M` → **`ReleaseSmall 3.4M`**（`3,476,768 B`），`--headless-smoke` P0+P1 PASS（0 leaks）
 
 ### Phase 3391 (2026-12-30) — **🚀 接入 `zstd` 内容编码、补齐高频现代 `Intl` 子集与轻量 WebGL1/WebGL2 上下文探测**
 - `src/net/http_loader.cp`：接入 `cap:pack` 纯 CP RFC 8878 `zstdDecompress`（64 MiB 解压上限保护），默认 `Accept-Encoding` 升级为 `gzip, deflate, br, zstd`。

@@ -18,11 +18,11 @@
 
 ## 发布版本与选型
 
-| 版本 | 产物路径 | 瘦身后体积 | 适用场合 |
+| 版本 | 产物路径 | `ReleaseSmall` 体积 | 适用场合 |
 | --- | --- | ---: | --- |
-| **标准版** | `bin/capsurf` | **28 MiB** | 完整 Web 兼容场景：WPT 全量兼容、OTF/GSUB 字体（`skrifa`/`read-fonts`）、富文本编辑器、WebAssembly、Canvas 2D、Print/PDF、Playwright / CDP 兼容服务、Live Takeover CSIP v2 |
-| **极简守护版** | `bin/capsurf-lite` | **5.0 MiB** | 高密度常驻守护进程与百万级 AI Agent 并发：HTML5 + CSS3 + `cap:taffy` 布局 + 轻量 QuickJS DOM + HTTP/1.1 + 无障碍语义树 + PNG 截图与 CSIP v2 Multi-Tab |
-| **原生 GPU 桌面壳** | `bin/capsurf-gui` | **4.6 MiB** | 基于 `@cap/ui` + `@cap/ui-host`（Vulkan 1.3，无 ICD 自动回退 `llvmpipe`）的多标签桌面浏览器与 `--app` 应用壳 |
+| **标准版** | `bin/capsurf` | **18 MiB** | 完整 Web 兼容场景：WPT 全量兼容、OTF/GSUB 字体（`skrifa`/`read-fonts`）、富文本编辑器、WebAssembly、Canvas 2D、Print/PDF、Playwright / CDP 兼容服务、Live Takeover CSIP v2 |
+| **极简守护版** | `bin/capsurf-lite` | **3.5 MiB** | 高密度常驻守护进程与百万级 AI Agent 并发：HTML5 + CSS3 + `cap:taffy` 布局 + 轻量 QuickJS DOM + HTTP/1.1 + 无障碍语义树 + PNG 截图与 CSIP v2 Multi-Tab |
+| **原生 GPU 桌面壳** | `bin/capsurf-gui` | **3.4 MiB** | 基于 `@cap/ui` + `@cap/ui-host`（Vulkan 1.3，无 ICD 自动回退 `llvmpipe`）的多标签桌面浏览器与 `--app` 应用壳 |
 
 ---
 
@@ -31,15 +31,20 @@
 依赖 CP 工具链（`cpc_cp >= 1.0.0-selfhost`）与 Zig `0.17`：
 
 ```bash
-# 标准版 Release 构建与瘦身
-cap build -r -f
+# 标准版 ReleaseSmall 构建（推荐对外默认发布）
+cap build -r -s
 cap slim bin/capsurf
 
 # 极简守护版构建
-cap build --profile=lite
+cap build --profile=lite -r -s
+cap slim bin/capsurf-lite
 
 # 原生 GPU 桌面壳构建
-cap build --profile=gui
+cap build --profile=gui -r -s
+cap slim bin/capsurf-gui
+
+# 性能压测可选 ReleaseFast（-f 为 --fast）
+cap build -r -f
 
 # WPT 调试增量构建
 cap build -p wpt_dbg
