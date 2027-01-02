@@ -2,6 +2,21 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3395 (2027-01-03) — **🚀 原生纯 CP HTTPS + HTTP/2（ALPN `h2`/`http/1.1` 回退）主链路落地、DNS 双栈建链与 CLI/单测补齐**
+- **原生 TLS + HTTP/2 主链路**：
+  - 验收并 `ack` `cp_agy` 结单 `task-capsurf-20270103-tlsdyn-alpn-and-read-err`（`cap:crypto/tlsDyn` 补齐 `alpn_protos`、`selectedAlpn()` 与 `WantRead`/`WantWrite`/EOF 区分）。
+  - 新增 `src/net/http2_driver.cp`（纯 CP、Strict-RAII、零裸分配，复用 `cap:http` 的 `encodeClientPreface` / `HpackSessionCodec` / `H2FrameDispatcher` / `encodeHeaderBlockFrames` / `encodeDataWindowed` / `H2FlowControl`）。
+  - `src/net/http_loader.cp` 落地 `connectTcpHost`（保留 `HttpLoader.parseIpv4` 本地/WPT fast-path + IPv4/IPv6 `getaddrinfo` 与 5s 超时）与 `TlsDynSession` + `H2TlsConn` + `tlsReadHttp`；ALPN 选中 `"h2"` 时走 `fetchHttp2OverTls`，需回退时自动重开 `alpn_protos: "\x08http/1.1"` 新 TLS 连接无损回退 HTTP/1.1。
+- **一致性修复**：
+  - `src/net/http_simple.cp` 替代硬编码 `CP/1.0` / `gzip, deflate` 的 `HTTPClient.formatRequest`，补齐 `Chrome/136.0.0.0` UA、`Accept-Encoding: gzip, deflate, br, zstd`、`brotliDecompress`（`br`）与 `curl` 默认头。
+  - 统一 `src/actor/protocol.cp` `parseDumpFormat` 与 `src/cli/options.cp` 白名单（修复 `--dump text|json|ax|semantic|screenshot-full` 变 `none` 与 `--dump semantic_tree_text|md` 误当 URL 的问题），更新 `src/main.cp` `printUsage()` 覆盖 `--screenshot`、`--eval`、`-o` 与 `--daemon` 家族。
+- **新增 3 套纯 CP 单测 + 回归**：
+  - `test/unit/cdp/test_device_profile.cp`（3/3 PASS）
+  - `test/unit/net/test_http2_driver.cp`（PASS）
+  - `test/unit/net/test_http_compression.cp`（PASS）
+  - `test/unit/cdp/test_cli_options.cp`（4/4 PASS，含新增 `--dump` 别名断言）
+- **验证**：全部修改/新增 `.cp` 通过 `cpc brief --strict-raii -n 8`（`raw_alloc: 0, zig_unmanaged: 0`）；`wpt_dbg` 与 `ReleaseSmall` `bin/capsurf`（19M）均首次链接通过；20/20 极速 `PASS` 样本（123/123 subtests）+ `scheme-data`（8/8）+ `cors/basic`（12/12）零倒退；`./bin/capsurf fetch https://example.com --dump markdown` **活体 HTTPS 实测通过**；`--dump text` 与 `--screenshot`（25K PNG）PASS。
+
 ### Phase 3394 (2027-01-03) — **🚀 v1.0.0 P1 工程化收口：CI/Release Workflow、英文 README、示例、`zstd` 全链路对齐与 CLI/版本一致性**
 - **CI / Release / 文档 / 示例**：新增 `.github/workflows/ci.yml`、`release.yml`、`README.en.md`、`examples/playwright_connect.mjs`、`examples/cli_quickstart.sh`（YAML/Bash/Node 语法校验通过），并同步 `README.md` 精确 CLI 语法。
 - **`zstd` 全链路对齐**：`src/net/http_simple.cp` 补齐 `Encoding.Zstd`（64 MiB 上限防炸弹保护）；`src/js/impl/fetch_core_impl.cp` 默认 `accept-encoding` 升级为 `"gzip, deflate, br, zstd"`。

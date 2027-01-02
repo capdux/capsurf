@@ -2,6 +2,12 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3395 (2027-01-03) — **🚀 原生纯 CP HTTPS + HTTP/2 (ALPN `h2`/`http/1.1` 回退)、DNS 双栈建链与单测/CLI 收口**
+- `cp_agy` 结单 `task-capsurf-20270103-tlsdyn-alpn-and-read-err` 后，新建 `src/net/http2_driver.cp` 并在 `src/net/http_loader.cp` 完成 `connectTcpHost`（IPv4/IPv6 `getaddrinfo` + 本地/WPT fast-path）与 `TlsDynSession` + `H2TlsConn` 接线；当 ALPN 选中 `h2` 后需回退时重开 `alpn_protos: "\x08http/1.1"` 连接避免脏流复用。
+- 修复 `src/net/http_simple.cp`（`Chrome/136` UA、`Accept-Encoding: gzip, deflate, br, zstd`、`br` 解压、`curl` 默认头）、`src/actor/protocol.cp` + `src/cli/options.cp`（统一 `--dump` 别名解析）与 `src/main.cp` `printUsage()`。
+- 新增 3 套纯 CP 单测（`test_device_profile.cp` 3/3、`test_http2_driver.cp`、`test_http_compression.cp`）与 `test_cli_options.cp`（4/4）；`wpt_dbg` 20/20 冒烟（123/123 subtests）与 `ReleaseSmall` `bin/capsurf`（19M）活体抓取 `https://example.com` 实测通过；`task-capsurf-20270103-tlsdyn-alpn-and-read-err` 已 `ack`。
+- 遗留备忘：`src/cdp/session.cp:9744` 的 `pending_async_http` 异步路径尚未做 `content-encoding` 解压；`.github/workflows/{ci,release}.yml` 工具链安装步骤仍为占位检查；`bin/capsurf-lite`、`bin/capsurf-gui` 待下批按需重编。
+
 ### Phase 3394 (2027-01-03) — **🚀 v1.0.0 P1 工程化收口、`zstd` 全链路对齐与 HTTPS + HTTP/2 ALPN 前置审计**
 - 新增 `.github/workflows/{ci,release}.yml`、`README.en.md`、`examples/{playwright_connect.mjs,cli_quickstart.sh}`；`options.cp` 新增 `--screenshot` / 无参 `--dump` 别名；`http_simple.cp` 与 `fetch_core_impl.cp` 对齐 `zstd`（64 MiB 上限）；`main_lite.cp` / `main_gui.cp` 统一版本 `1.0.0`；`session_hooks.cp` 统一 `Chrome/136` 回退 UA。
 - 审计确认 `http_loader.cp` 尚未接入 TLS，向 `cp_agy` 提单 `task-capsurf-20270103-tlsdyn-alpn-and-read-err` 补齐 `cap:crypto/tlsDyn` ALPN 与 EOF/错误区分。

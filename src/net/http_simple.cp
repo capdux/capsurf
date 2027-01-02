@@ -7,7 +7,7 @@ import { OwnedBytes } from "cap:col";
 import { HTTPClient } from "cap:http/client";
 import { Method } from "cap:http/method";
 import { Encoding } from "cap:http/encoding";
-import { gunzip, inflate, zstdDecompress } from "cap:pack";
+import { brotliDecompress, gunzip, inflate, zstdDecompress } from "cap:pack";
 
 @c {
     struct SimpleAddrInfo {
@@ -39,6 +39,9 @@ const SIMPLE_SOCK_STREAM: i32 = 1;
 const SIMPLE_MAX_REDIRECTS: u8 = 8;
 const SIMPLE_MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 const SIMPLE_MAX_DECOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
+const SIMPLE_DEFAULT_USER_AGENT: [:0]const u8 = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
+const SIMPLE_DEFAULT_ACCEPT_ENCODING: [:0]const u8 = "gzip, deflate, br, zstd";
+const SIMPLE_DEFAULT_ACCEPT_ENCODING_HDR: [:0]const u8 = "Accept-Encoding: gzip, deflate, br, zstd";
 
 fn simpleFindHeaderValue(headers: []const u8, target_name: []const u8): ([]const u8)? {
     let pos: usize = 0;
@@ -101,13 +104,17 @@ fn simpleFetchHttpsCurl(allocator: std.mem.Allocator, url: []const u8): OwnedByt
         * = std.c.close(fds[1]);
         const devnull = std.c.open("/dev/null", .{ .ACCMODE = .WRONLY });
         if (devnull >= 0) { * = unsafe { dup2(devnull, 2) }; * = std.c.close(devnull); }
-        let argv: [7]*!? = [null; 7];
+        let argv: [11]*!? = [null; 11];
         argv[0] = unsafe { @ptrCast(@constCast("curl".ptr)) };
         argv[1] = unsafe { @ptrCast(@constCast("-sSL".ptr)) };
         argv[2] = unsafe { @ptrCast(@constCast("--max-time".ptr)) };
         argv[3] = unsafe { @ptrCast(@constCast("15".ptr)) };
-        argv[4] = unsafe { @ptrCast(@constCast("--".ptr)) };
-        argv[5] = unsafe { @ptrCast(&url_z) };
+        argv[4] = unsafe { @ptrCast(@constCast("-A".ptr)) };
+        argv[5] = unsafe { @ptrCast(@constCast(SIMPLE_DEFAULT_USER_AGENT.ptr)) };
+        argv[6] = unsafe { @ptrCast(@constCast("-H".ptr)) };
+        argv[7] = unsafe { @ptrCast(@constCast(SIMPLE_DEFAULT_ACCEPT_ENCODING_HDR.ptr)) };
+        argv[8] = unsafe { @ptrCast(@constCast("--".ptr)) };
+        argv[9] = unsafe { @ptrCast(&url_z) };
         * = unsafe { execvp("curl", @ptrCast(&argv)) };
         unsafe { _exit(127); }
     }
@@ -125,6 +132,78 @@ fn simpleFetchHttpsCurl(allocator: std.mem.Allocator, url: []const u8): OwnedByt
     * = unsafe { waitpid(pid, &status, 0) };
     if (status != 0 && out.len == 0) return error.HttpsFetchFailed;
     return simpleStripUtf8Bom(allocator, out.asSlice());
+}
+
+fn simpleHasCustomHeader(client: *const HTTPClient, target_name: []const u8): bool {
+    if (h := client.headers) {
+        let i: usize = 0;
+        while (i < h.count()) : (i += 1) {
+            if (entry := h.at(i)) {
+                if (std.ascii.eqlIgnoreCase(entry.name, target_name)) return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn simpleFormatRequest(client: *const HTTPClient, buf: []u8): ([]const u8)! {
+    let pos: usize = 0;
+
+    const line = std.fmt.bufPrint(buf[pos..], "{s} {s} HTTP/1.1\r\n", .{ client.method.toString(), client.path }) catch return error.RequestFormatFailed;
+    pos += line.len;
+
+    let host_line: []const u8 = "";
+    if (client.port == 80 || client.port == 443) {
+        host_line = std.fmt.bufPrint(buf[pos..], "Host: {s}\r\n", .{ client.hostname }) catch return error.RequestFormatFailed;
+    } else {
+        host_line = std.fmt.bufPrint(buf[pos..], "Host: {s}:{d}\r\n", .{ client.hostname, client.port }) catch return error.RequestFormatFailed;
+    }
+    pos += host_line.len;
+
+    if (!simpleHasCustomHeader(client, "user-agent")) {
+        const ua_line = std.fmt.bufPrint(buf[pos..], "User-Agent: {s}\r\n", .{ SIMPLE_DEFAULT_USER_AGENT }) catch return error.RequestFormatFailed;
+        pos += ua_line.len;
+    }
+    if (!simpleHasCustomHeader(client, "accept")) {
+        const accept_line = "Accept: */*\r\n";
+        if (pos + accept_line.len > buf.len) return error.RequestFormatFailed;
+        @memcpy(buf[pos .. pos + accept_line.len], accept_line);
+        pos += accept_line.len;
+    }
+    if (!simpleHasCustomHeader(client, "accept-encoding")) {
+        const ae_line = std.fmt.bufPrint(buf[pos..], "Accept-Encoding: {s}\r\n", .{ SIMPLE_DEFAULT_ACCEPT_ENCODING }) catch return error.RequestFormatFailed;
+        pos += ae_line.len;
+    }
+
+    const conn_hdr: []const u8 = if (client.keep_alive) "Connection: keep-alive\r\n" else "Connection: close\r\n";
+    if (pos + conn_hdr.len > buf.len) return error.RequestFormatFailed;
+    @memcpy(buf[pos .. pos + conn_hdr.len], conn_hdr);
+    pos += conn_hdr.len;
+
+    if (h := client.headers) {
+        let i: usize = 0;
+        while (i < h.count()) : (i += 1) {
+            if (entry := h.at(i)) {
+                const custom_hdr = std.fmt.bufPrint(buf[pos..], "{s}: {s}\r\n", .{ entry.name, entry.value }) catch return error.RequestFormatFailed;
+                pos += custom_hdr.len;
+            }
+        }
+    }
+
+    if (client.body.len > 0) {
+        const cl_hdr = std.fmt.bufPrint(buf[pos..], "Content-Length: {d}\r\n\r\n", .{ client.body.len }) catch return error.RequestFormatFailed;
+        pos += cl_hdr.len;
+        if (pos + client.body.len > buf.len) return error.RequestFormatFailed;
+        @memcpy(buf[pos .. pos + client.body.len], client.body);
+        pos += client.body.len;
+    } else {
+        const end_hdr = "\r\n";
+        if (pos + end_hdr.len > buf.len) return error.RequestFormatFailed;
+        @memcpy(buf[pos .. pos + end_hdr.len], end_hdr);
+        pos += end_hdr.len;
+    }
+
+    return buf[0..pos];
 }
 
 fn simpleFetchHttpOnce(allocator: std.mem.Allocator, client: *HTTPClient): OwnedBytes! {
@@ -161,7 +240,7 @@ fn simpleFetchHttpOnce(allocator: std.mem.Allocator, client: *HTTPClient): Owned
     defer * = std.c.close(sock_fd);
 
     let req_buf: [4096]u8 = [0; 4096];
-    const req = client.formatRequest(&req_buf) catch return error.RequestFormatFailed;
+    const req = simpleFormatRequest(client, &req_buf)?;
     let sent: usize = 0;
     while (sent < req.len) {
         const n = unsafe { send(sock_fd, req.ptr + sent, req.len - sent, 0) };
@@ -241,6 +320,12 @@ pub fn fetchHttpSimple(allocator: std.mem.Allocator, url: []const u8): OwnedByte
                     if (dec_buf := gunzip(body)) return simpleStripUtf8Bom(allocator, dec_buf);
                 } else if (enc == Encoding.Deflate) {
                     if (dec_buf := inflate(body)) return simpleStripUtf8Bom(allocator, dec_buf);
+                } else if (enc == Encoding.Brotli) {
+                    const dec_buf = brotliDecompress(allocator, body) catch "";
+                    if (dec_buf.len > 0) {
+                        defer unsafe { allocator.free(dec_buf); }
+                        return simpleStripUtf8Bom(allocator, dec_buf);
+                    }
                 } else if (enc == Encoding.Zstd) {
                     const dec_buf = zstdDecompress(allocator, body, SIMPLE_MAX_DECOMPRESSED_BYTES) catch "";
                     if (dec_buf.len > 0) {

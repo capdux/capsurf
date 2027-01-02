@@ -5,6 +5,8 @@
 import { Base64 } from "cap:encoding";
 import { gunzip, inflate, brotliDecompress, zstdDecompress } from "cap:pack";
 import { OwnedBytes } from "cap:col";
+import { TlsDynOptions, TlsDynSession } from "cap:crypto";
+import { H2RawResponse, fetchHttp2OverTls } from "./http2_driver.cp";
 
 import { CdpPageSession, escapeJsonString } from "../cdp/session.cp";
 import { BlockableRequest, ResourceType, RequestBlocker } from "./request_blocker.cp";
@@ -22,16 +24,252 @@ import {
     POLLIN,
     poll,
     socket,
-    connect,
     recv,
     socketWriteAll,
     socketReadAll
 } from "../cdp/server.cp";
 
+const HL_POLLOUT: i16 = 0x0004;
+
+/// Adapter bridging `cap:crypto` `TlsDynSession` to `http2_driver.fetchHttp2OverTls`.
+struct H2TlsConn {
+    tls: *TlsDynSession,
+    fd: i32,
+
+    fn writeAll(data: []const u8)! {
+        let sent: usize = 0;
+        let retries: usize = 0;
+        while (sent < data.len) {
+            const n = _.tls.write(data[sent..]) catch |e| {
+                if (e == error.WantRead || e == error.WantWrite) {
+                    if (retries >= 20) return e;
+                    retries += 1;
+                    let pfd = PollFd{ fd: _.fd, events: if (e == error.WantRead) POLLIN else HL_POLLOUT, revents: 0 };
+                    * = poll(&pfd, 1, 5000);
+                    continue;
+                }
+                return e;
+            };
+            if (n == 0) return error.WriteFailed;
+            sent += n;
+            retries = 0;
+        }
+    }
+
+    fn readSome(buf: []u8): usize?! {
+        let retries: usize = 0;
+        while (true) {
+            const n = _.tls.read(buf) catch |e| {
+                if (e == error.WantRead || e == error.WantWrite) {
+                    if (retries >= 20) return e;
+                    retries += 1;
+                    let pfd = PollFd{ fd: _.fd, events: if (e == error.WantRead) POLLIN else HL_POLLOUT, revents: 0 };
+                    const pr = poll(&pfd, 1, 5000);
+                    if (pr <= 0) return e;
+                    continue;
+                }
+                return e;
+            };
+            if (n == 0) return null;
+            return n;
+        }
+    }
+}
+
+fn hlWriteH2RespIntoOutBuf(resp: H2RawResponse, out_buf: []u8): usize! {
+    const status_u16: u16 = @intCast(@min(resp.status_code, 65535));
+    const st_text = httpStatusText(status_u16);
+    const hdr_line = std.fmt.bufPrint(out_buf, "HTTP/2.0 {d} {s}\r\n", .{ resp.status_code, st_text }) catch return error.BufferOverflow;
+    let pos: usize = hdr_line.len;
+    const raw_hdrs = resp.raw_headers.asSlice();
+    if (raw_hdrs.len > 0) {
+        if (pos + raw_hdrs.len > out_buf.len) return error.BufferOverflow;
+        std.mem.copyForwards(u8, out_buf[pos .. pos + raw_hdrs.len], raw_hdrs);
+        pos += raw_hdrs.len;
+    }
+    if (pos + 2 > out_buf.len) return error.BufferOverflow;
+    out_buf[pos] = '\r';
+    out_buf[pos + 1] = '\n';
+    pos += 2;
+    const body = resp.body.asSlice();
+    if (body.len > 0) {
+        if (pos + body.len > out_buf.len) return error.BufferOverflow;
+        std.mem.copyForwards(u8, out_buf[pos .. pos + body.len], body);
+        pos += body.len;
+    }
+    return pos;
+}
+
+fn tlsReadHttp(tls: *TlsDynSession, fd: i32, buf: []u8): usize! {
+    let received: usize = 0;
+    let header_end_pos: usize? = null;
+    let content_length: usize? = null;
+    let is_chunked = false;
+    let retries: usize = 0;
+    while (received < buf.len) {
+        const n = tls.read(buf[received..]) catch |e| {
+            if (e == error.WantRead || e == error.WantWrite) {
+                if (retries >= 20) {
+                    if (received > 0 && header_end_pos == null) break;
+                    return error.ReadFailed;
+                }
+                retries += 1;
+                let pfd = PollFd{ fd: fd, events: if (e == error.WantRead) POLLIN else HL_POLLOUT, revents: 0 };
+                const pr = poll(&pfd, 1, 5000);
+                if (pr <= 0) {
+                    if (received > 0 && header_end_pos == null) break;
+                    return error.ReadFailed;
+                }
+                continue;
+            }
+            if (received > 0 && header_end_pos == null) break;
+            return error.ReadFailed;
+        };
+        if (n == 0) break;
+        retries = 0;
+        received += n;
+        if (header_end_pos == null) {
+            if (hend := std.mem.indexOf(u8, buf[0..received], "\r\n\r\n")) {
+                header_end_pos = hend;
+                const hdrs = buf[0..hend];
+                let hit = std.mem.splitSequence(u8, hdrs, "\r\n");
+                while (hline := hit.next()) {
+                    if (hline.len >= 15 && std.ascii.eqlIgnoreCase(hline[0..15], "Content-Length:")) {
+                        const cl_str = std.mem.trim(u8, hline[15..], " \t");
+                        content_length = std.fmt.parseInt(usize, cl_str, 10) catch null;
+                    } else if (hline.len >= 18 && std.ascii.eqlIgnoreCase(hline[0..18], "Transfer-Encoding:")) {
+                        const te_val = std.mem.trim(u8, hline[18..], " \t");
+                        if (HttpLoader.containsIgnoreCase(te_val, "chunked")) {
+                            is_chunked = true;
+                        }
+                    }
+                }
+            }
+        }
+        if (hend := header_end_pos) {
+            const body_start = hend + 4;
+            if (!is_chunked) {
+                if (cl := content_length) {
+                    if (received >= body_start + cl) break;
+                }
+            } else {
+                const body_slice = buf[body_start..received];
+                if (std.mem.endsWith(u8, body_slice, "\r\n0\r\n\r\n") ||
+                    std.mem.eql(u8, body_slice, "0\r\n\r\n") ||
+                    (std.mem.endsWith(u8, body_slice, "\r\n\r\n") &&
+                     (std.mem.indexOf(u8, body_slice, "\r\n0\r\n") != null || std.mem.startsWith(u8, body_slice, "0\r\n"))))
+                {
+                    break;
+                }
+            }
+        }
+    }
+    return received;
+}
+
 fn hl_dupe(allocator: std.mem.Allocator, s: []const u8): ([]const u8)! {
     let ob = OwnedBytes.fromSlice(allocator, s)?;
     defer ob.deinit();
     return ob.toOwnedSlice()?;
+}
+
+@c {
+    struct HlAddrInfo {
+        ai_flags: i32;
+        ai_family: i32;
+        ai_socktype: i32;
+        ai_protocol: i32;
+        ai_addrlen: u32;
+        ai_addr: *!?;
+        ai_canonname: *!?;
+        ai_next: (*HlAddrInfo)?;
+    }
+
+    struct HlTimeval {
+        tv_sec: i64;
+        tv_usec: i64;
+    }
+
+    fn getaddrinfo(node: [*:0]const u8, service: [*:0]const u8, hints: *const HlAddrInfo, res: *((*HlAddrInfo)?)): i32;
+    fn freeaddrinfo(res: *HlAddrInfo);
+    fn connect(fd: i32, addr: *const !?, addrlen: u32): i32;
+    fn setsockopt(fd: i32, level: i32, optname: i32, optval: *const !?, optlen: u32): i32;
+}
+
+const HL_AF_UNSPEC: i32 = 0;
+const HL_SOCK_STREAM: i32 = 1;
+const HL_SOL_SOCKET: i32 = 1;
+const HL_SO_RCVTIMEO: i32 = 20;
+const HL_SO_SNDTIMEO: i32 = 21;
+const HL_IPPROTO_TCP: i32 = 6;
+const HL_TCP_NODELAY: i32 = 1;
+
+fn connectTcpHost(host: []const u8, port: u16, timeout_ms: u32): i32! {
+    const clean_host = if (host.len >= 2 && host[0] == '[' && host[host.len - 1] == ']')
+        host[1 .. host.len - 1]
+    else
+        host;
+
+    // Fast-path: IPv4 literal avoids DNS resolution overhead (zero WPT regression)
+    if (ip_addr := HttpLoader.parseIpv4(clean_host)) {
+        const sock_fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (sock_fd < 0) return error.SocketCreationFailed;
+        const addr = SockAddrIn{
+            sin_family: @as(u16, @intCast(AF_INET)),
+            sin_port: std.mem.nativeToBig(u16, port),
+            sin_addr: ip_addr,
+            sin_zero: [0; 8],
+        };
+        if (unsafe { connect(sock_fd, @ptrCast(&addr), @sizeOf(SockAddrIn)) } < 0) {
+            * = std.c.close(sock_fd);
+            return error.ConnectionFailed;
+        }
+        return sock_fd;
+    }
+
+    if (clean_host.len == 0 || clean_host.len >= 255) return error.NameNotResolved;
+    let host_z: [256]u8 = [0; 256];
+    @memcpy(host_z[0..clean_host.len], clean_host);
+    host_z[clean_host.len] = 0;
+
+    let port_z: [16]u8 = [0; 16];
+    const port_s = std.fmt.bufPrint(port_z[0..15], "{d}", .{port}) catch return error.NameNotResolved;
+    port_z[port_s.len] = 0;
+
+    const hints = HlAddrInfo{
+        ai_flags: 0,
+        ai_family: HL_AF_UNSPEC,
+        ai_socktype: HL_SOCK_STREAM,
+        ai_protocol: 0,
+        ai_addrlen: 0,
+        ai_addr: null,
+        ai_canonname: null,
+        ai_next: null,
+    };
+    let res_ptr: (*HlAddrInfo)? = null;
+    const gai_rc = unsafe { getaddrinfo(@ptrCast(&host_z), @ptrCast(&port_z), &hints, &res_ptr) };
+    if (gai_rc != 0 || res_ptr == null) return error.NameNotResolved;
+    defer unsafe { freeaddrinfo(res_ptr.?); }
+
+    const one: i32 = 1;
+    const tv = HlTimeval{
+        tv_sec: @as(i64, timeout_ms / 1000),
+        tv_usec: @as(i64, (timeout_ms % 1000) * 1000),
+    };
+
+    let cur = res_ptr;
+    while (ai := cur) {
+        const fd = socket(ai.ai_family, ai.ai_socktype, ai.ai_protocol);
+        if (fd >= 0) {
+            * = unsafe { setsockopt(fd, HL_IPPROTO_TCP, HL_TCP_NODELAY, @ptrCast(&one), @sizeOf(i32)) };
+            * = unsafe { setsockopt(fd, HL_SOL_SOCKET, HL_SO_RCVTIMEO, @ptrCast(&tv), @sizeOf(HlTimeval)) };
+            * = unsafe { setsockopt(fd, HL_SOL_SOCKET, HL_SO_SNDTIMEO, @ptrCast(&tv), @sizeOf(HlTimeval)) };
+            if (unsafe { connect(fd, ai.ai_addr, ai.ai_addrlen) } == 0) return fd;
+            * = std.c.close(fd);
+        }
+        cur = ai.ai_next;
+    }
+    return error.ConnectionFailed;
 }
 
 pub struct HostAndPort {
@@ -1587,22 +1825,8 @@ pub struct HttpLoader {
         const parsed = parsed_opt.?;
 
         // 5. Connect to target host via TCP
-        const ip_opt = HttpLoader.parseIpv4(parsed.host);
-        const ip_addr = ip_opt ?? 0x0100007F; // Default to 127.0.0.1 for local testing
-        const sock_fd = socket(AF_INET, SOCK_STREAM, 0);
-        if (sock_fd < 0) return error.SocketCreationFailed;
+        const sock_fd = connectTcpHost(parsed.host, parsed.port, 5000)?;
         defer * = std.c.close(sock_fd);
-
-        const addr = SockAddrIn{
-            sin_family: @as(u16, @intCast(AF_INET)),
-            sin_port: std.mem.nativeToBig(u16, parsed.port),
-            sin_addr: ip_addr,
-            sin_zero: [0; 8],
-        };
-
-        if (connect(sock_fd, &addr, @sizeOf(SockAddrIn)) < 0) {
-            return error.ConnectionFailed;
-        }
 
         // 6. Format HTTP/1.1 request with User-Agent, Extra-Headers, Fetch overrides, Referer, and Cookies
         let req_buf: [16384]u8 = undefined;
@@ -1779,13 +2003,94 @@ pub struct HttpLoader {
         req_pos += 2;
 
         const req_headers_text = hl_dupe(session.allocator, req_buf[0..req_pos]) catch "";
-        socketWriteAll(sock_fd, req_buf[0..req_pos]) catch return error.SendFailed;
-        if (fetch_post_data.len > 0) {
-            socketWriteAll(sock_fd, fetch_post_data) catch return error.SendFailed;
+        let total_read: usize = 0;
+        if (parsed.secure) {
+            const tls_opts = TlsDynOptions{
+                verify_peer: true,
+                verify_hostname: true,
+                alpn_protos: "\x02h2\x08http/1.1",
+            };
+            let tls_sess = TlsDynSession.connect(sock_fd, parsed.host, tls_opts) catch return error.TlsFailed;
+            let tls_closed = false;
+            defer {
+                if (!tls_closed) {
+                    tls_sess.shutdown();
+                    tls_sess.close();
+                }
+            }
+            let alpn_buf: [32]u8 = [0; 32];
+            const alpn = tls_sess.selectedAlpn(&alpn_buf);
+            let h2_done = false;
+            let h2_attempted = false;
+            if (std.mem.eql(u8, alpn, "h2")) {
+                h2_attempted = true;
+                let h2_conn = H2TlsConn{ tls: &tls_sess, fd: sock_fd };
+                let authority_buf: [512]u8 = [0; 512];
+                const authority = if (parsed.port == 443)
+                    parsed.host
+                else
+                    (std.fmt.bufPrint(&authority_buf, "{s}:{d}", .{ parsed.host, parsed.port }) catch parsed.host);
+                const crlf0_opt = std.mem.indexOf(u8, req_buf[0..req_pos], "\r\n");
+                const hdr_lines_start = if (crlf0_opt != null) crlf0_opt.? + 2 else req_pos;
+                const req_hdrs_raw = req_buf[hdr_lines_start..req_pos];
+                const h2_res_opt: H2RawResponse? = fetchHttp2OverTls(
+                    session.allocator,
+                    &h2_conn,
+                    fetch_method,
+                    "https",
+                    authority,
+                    parsed.path,
+                    req_hdrs_raw,
+                    fetch_post_data,
+                    "",
+                    out_buf.len,
+                ) catch null;
+                if (h2_res := h2_res_opt) {
+                    total_read = hlWriteH2RespIntoOutBuf(h2_res, out_buf)?;
+                    h2_done = true;
+                }
+            }
+            if (!h2_done) {
+                if (h2_attempted) {
+                    // H2 already wrote preface on this TLS stream; open a fresh HTTP/1.1-only TLS connection.
+                    tls_sess.shutdown();
+                    tls_sess.close();
+                    tls_closed = true;
+                    const fb_fd = connectTcpHost(parsed.host, parsed.port, 5000)?;
+                    defer * = std.c.close(fb_fd);
+                    const fb_opts = TlsDynOptions{
+                        verify_peer: true,
+                        verify_hostname: true,
+                        alpn_protos: "\x08http/1.1",
+                    };
+                    let fb_tls = TlsDynSession.connect(fb_fd, parsed.host, fb_opts) catch return error.TlsFailed;
+                    defer {
+                        fb_tls.shutdown();
+                        fb_tls.close();
+                    }
+                    let fb_conn = H2TlsConn{ tls: &fb_tls, fd: fb_fd };
+                    fb_conn.writeAll(req_buf[0..req_pos]) catch return error.SendFailed;
+                    if (fetch_post_data.len > 0) {
+                        fb_conn.writeAll(fetch_post_data) catch return error.SendFailed;
+                    }
+                    total_read = tlsReadHttp(&fb_tls, fb_fd, out_buf) catch return error.ReadFailed;
+                } else {
+                    let h1_conn = H2TlsConn{ tls: &tls_sess, fd: sock_fd };
+                    h1_conn.writeAll(req_buf[0..req_pos]) catch return error.SendFailed;
+                    if (fetch_post_data.len > 0) {
+                        h1_conn.writeAll(fetch_post_data) catch return error.SendFailed;
+                    }
+                    total_read = tlsReadHttp(&tls_sess, sock_fd, out_buf) catch return error.ReadFailed;
+                }
+            }
+        } else {
+            socketWriteAll(sock_fd, req_buf[0..req_pos]) catch return error.SendFailed;
+            if (fetch_post_data.len > 0) {
+                socketWriteAll(sock_fd, fetch_post_data) catch return error.SendFailed;
+            }
+            // 7. Read HTTP response
+            total_read = HttpLoader.socketReadHttp(sock_fd, out_buf) catch return error.ReadFailed;
         }
-
-        // 7. Read HTTP response
-        const total_read = HttpLoader.socketReadHttp(sock_fd, out_buf) catch return error.ReadFailed;
         if (total_read == 0) {
             if (parsed.secure) return error.TlsFailed;
             return error.EmptyResponse;

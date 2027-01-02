@@ -49,11 +49,22 @@ fn printUsage() {
         "CapSurf: Million-Agent Native Headless Browser in CP\n\n" ++
         "Usage:\n" ++
         "  capsurf [serve] [options] [url]\n" ++
-        "  capsurf fetch [--dump <markdown|semantic_tree_text|semantic_tree|html>] [--layout] <url>\n\n" ++
+        "  capsurf fetch [--dump <fmt>] [--screenshot <file>] [--eval <js>] [-o <file>] [--layout] <url>\n\n" ++
         "Options:\n" ++
-        "  --dump=<fmt>                       Dump format: markdown, semantic_tree_text, semantic_tree, html\n" ++
+        "  --dump <fmt>, --dump=<fmt>         Dump format: markdown, md, html, text, semantic,\n" ++
+        "                                     semantic_tree_text, json, semantic_tree,\n" ++
+        "                                     semantic_tree_json, ax, screenshot,\n" ++
+        "                                     screenshot_full, screenshot-full, pdf\n" ++
+        "  --screenshot [file]                Capture viewport PNG screenshot (also --screenshot=<file>)\n" ++
+        "  --eval <js>                        Evaluate JavaScript expression on the loaded page\n" ++
+        "  -o, --output <file>                Write dump/screenshot/eval output to file\n" ++
         "  --layout                           Enable on-demand FrozenLayoutSnapshot geometry\n" ++
         "  --resource                         Fetch optional image/font/media resources\n" ++
+        "  --daemon                           Run multi-tab daemon server\n" ++
+        "  --socket <path>                    Set daemon Unix socket path\n" ++
+        "  --max-tabs <n>                     Set max concurrent daemon tabs (default: 16)\n" ++
+        "  --tab-mem-mb <n>                   Set per-tab memory limit in MB (default: 25)\n" ++
+        "  --tab-timeout-ms <ms>              Set per-tab timeout in ms (default: 30000)\n" ++
         "  --remote-debugging-port=<port>     Set CDP remote debugging port (default: 9222)\n" ++
         "  --remote-debugging-address=<ip>    Set listen address (default: 127.0.0.1)\n" ++
         "  --window-size=<width>,<height>     Set viewport resolution (default: 1280,720)\n" ++

@@ -260,10 +260,10 @@ pub union(enum) PageEvent {
 pub fn parseDumpFormat(raw: []const u8): DumpFormat {
     if (std.mem.eql(u8, raw, "html")) return DumpFormat.html;
     if (std.mem.eql(u8, raw, "markdown") || std.mem.eql(u8, raw, "md")) return DumpFormat.markdown;
-    if (std.mem.eql(u8, raw, "semantic_tree_text")) return DumpFormat.semantic_tree_text;
-    if (std.mem.eql(u8, raw, "semantic_tree") || std.mem.eql(u8, raw, "semantic_tree_json")) return DumpFormat.semantic_tree_json;
+    if (std.mem.eql(u8, raw, "text") || std.mem.eql(u8, raw, "semantic") || std.mem.eql(u8, raw, "semantic_tree_text")) return DumpFormat.semantic_tree_text;
+    if (std.mem.eql(u8, raw, "json") || std.mem.eql(u8, raw, "ax") || std.mem.eql(u8, raw, "semantic_tree") || std.mem.eql(u8, raw, "semantic_tree_json")) return DumpFormat.semantic_tree_json;
     if (std.mem.eql(u8, raw, "screenshot")) return DumpFormat.screenshot;
-    if (std.mem.eql(u8, raw, "screenshot_full")) return DumpFormat.screenshot_full;
+    if (std.mem.eql(u8, raw, "screenshot_full") || std.mem.eql(u8, raw, "screenshot-full")) return DumpFormat.screenshot_full;
     if (std.mem.eql(u8, raw, "pdf")) return DumpFormat.pdf;
     return DumpFormat.none;
 }

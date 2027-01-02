@@ -156,14 +156,10 @@ pub struct CliOptions {
             if (std.mem.eql(u8, arg, "--dump")) {
                 if (i + 1 < args.len && !std.mem.startsWith(u8, args[i + 1], "-")) {
                     const next = args[i + 1];
-                    const is_fmt = std.mem.eql(u8, next, "markdown") || std.mem.eql(u8, next, "html") ||
-                        std.mem.eql(u8, next, "text") || std.mem.eql(u8, next, "json") ||
-                        std.mem.eql(u8, next, "ax") || std.mem.eql(u8, next, "semantic") ||
-                        std.mem.eql(u8, next, "screenshot") || std.mem.eql(u8, next, "screenshot-full") ||
-                        std.mem.eql(u8, next, "pdf");
-                    if (is_fmt) {
+                    const parsed_fmt = parseDumpFormat(next);
+                    if (parsed_fmt != DumpFormat.none) {
                         i += 1;
-                        opts.dump_format = parseDumpFormat(next);
+                        opts.dump_format = parsed_fmt;
                     } else {
                         opts.dump_format = DumpFormat.markdown;
                     }
