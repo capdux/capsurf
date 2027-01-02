@@ -153,10 +153,39 @@ pub struct CliOptions {
                 opts.mode = CliMode.fetch;
                 continue;
             }
-            if (std.mem.eql(u8, arg, "--dump") && i + 1 < args.len) {
-                i += 1;
-                opts.dump_format = parseDumpFormat(args[i]);
+            if (std.mem.eql(u8, arg, "--dump")) {
+                if (i + 1 < args.len && !std.mem.startsWith(u8, args[i + 1], "-")) {
+                    const next = args[i + 1];
+                    const is_fmt = std.mem.eql(u8, next, "markdown") || std.mem.eql(u8, next, "html") ||
+                        std.mem.eql(u8, next, "text") || std.mem.eql(u8, next, "json") ||
+                        std.mem.eql(u8, next, "ax") || std.mem.eql(u8, next, "semantic") ||
+                        std.mem.eql(u8, next, "screenshot") || std.mem.eql(u8, next, "screenshot-full") ||
+                        std.mem.eql(u8, next, "pdf");
+                    if (is_fmt) {
+                        i += 1;
+                        opts.dump_format = parseDumpFormat(next);
+                    } else {
+                        opts.dump_format = DumpFormat.markdown;
+                    }
+                } else {
+                    opts.dump_format = DumpFormat.markdown;
+                }
                 opts.mode = CliMode.fetch;
+                continue;
+            }
+            if (std.mem.startsWith(u8, arg, "--screenshot=")) {
+                opts.dump_format = DumpFormat.screenshot;
+                opts.output_file = arg["--screenshot=".len..];
+                opts.mode = CliMode.fetch;
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "--screenshot")) {
+                opts.dump_format = DumpFormat.screenshot;
+                opts.mode = CliMode.fetch;
+                if (i + 1 < args.len && !std.mem.startsWith(u8, args[i + 1], "-")) {
+                    i += 1;
+                    opts.output_file = args[i];
+                }
                 continue;
             }
             if (std.mem.startsWith(u8, arg, "--wait=")) {

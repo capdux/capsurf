@@ -3824,7 +3824,7 @@ fn fcExecuteHttpFetch(
     fcFreeSlice(alloc, ua_s);
     fcSetOrUpdateHeader(alloc, &req_headers, "accept", "*/*");
     fcSetOrUpdateHeader(alloc, &req_headers, "accept-language", "*");
-    fcSetOrUpdateHeader(alloc, &req_headers, "accept-encoding", "gzip, br");
+    fcSetOrUpdateHeader(alloc, &req_headers, "accept-encoding", "gzip, deflate, br, zstd");
 
     fcMergeExtraHeaders(ctx, alloc, &req_headers);
 

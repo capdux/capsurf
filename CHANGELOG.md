@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3394 (2027-01-03) — **🚀 v1.0.0 P1 工程化收口：CI/Release Workflow、英文 README、示例、`zstd` 全链路对齐与 CLI/版本一致性**
+- **CI / Release / 文档 / 示例**：新增 `.github/workflows/ci.yml`、`release.yml`、`README.en.md`、`examples/playwright_connect.mjs`、`examples/cli_quickstart.sh`（YAML/Bash/Node 语法校验通过），并同步 `README.md` 精确 CLI 语法。
+- **`zstd` 全链路对齐**：`src/net/http_simple.cp` 补齐 `Encoding.Zstd`（64 MiB 上限防炸弹保护）；`src/js/impl/fetch_core_impl.cp` 默认 `accept-encoding` 升级为 `"gzip, deflate, br, zstd"`。
+- **CLI 与版本一致性**：`src/cli/options.cp` 新增 `--screenshot <file>` / `--screenshot=<file>` 与无参 `--dump` 别名；`src/main_lite.cp`、`src/main_gui.cp` 统一版本为 `1.0.0`；`src/cdp/session_hooks.cp` 统一回退 UA 为 `Chrome/136.0.0.0`。
+- **跨 AGY 协同**：审计 `src/net/http_loader.cp` 与 `cap:crypto/tlsDyn` 后向 `cp_agy` 提单 `task-capsurf-20270103-tlsdyn-alpn-and-read-err`（补齐 `alpn_protos`、`selectedAlpn()` 及 `read()` EOF/错误区分），为下一步原生 HTTPS + HTTP/2 接入铺路。
+- **验证**：所有改动 `.cp` 文件通过 `cpc brief --strict-raii`（0 违规）；三端 `ReleaseSmall` 实测 `navigator.userAgent` / `userAgentData` / `MediaSource` / `Intl` / `WebGL2` / `--dump screenshot -o` / CDP `CapSurf.setDeviceProfile` 全部 PASS。
+
 ### Phase 3392 (2027-01-01) — **🎉 对外发布 v1.0.0 P0 收口：三端 `cpc_cp 1.0.0-selfhost` Release 构建瘦身与文档合规齐备**
 - **版本与标识统一**：`cap.json` 升级为 `"ver": "1.0.0"`；`src/cdp/browser.cp` 与 `src/cdp/server.cp` 统一对齐 `Chrome/136.0.0.0` 与 `CapSurf/1.0.0`。
 - **发布构建修复**：修复 `src/cdp/dom.cp`（`dup_fid` 失败分支 `const` 限定匹配）、`src/cdp/session_hooks.cp`（移除 `LearnedScriptEntry` 误植的 `e.req_flags = 0`）与 `src/js/impl/url_impl.cp`（简化 `parseUrlFromArgs` / `urlExtractParts` 生命周期写法）。

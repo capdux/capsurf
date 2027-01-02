@@ -57,8 +57,8 @@ cap build -p wpt_dbg
 ### 1. CLI 抓取 / 截图 / 脚本求值
 
 ```bash
-./bin/capsurf fetch https://example.com --dump
-./bin/capsurf fetch https://example.com --screenshot out.png
+./bin/capsurf fetch https://example.com --dump markdown
+./bin/capsurf fetch https://example.com --dump screenshot -o out.png
 ./bin/capsurf fetch https://example.com --eval "document.title"
 ```
 

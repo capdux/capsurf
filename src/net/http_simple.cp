@@ -7,7 +7,7 @@ import { OwnedBytes } from "cap:col";
 import { HTTPClient } from "cap:http/client";
 import { Method } from "cap:http/method";
 import { Encoding } from "cap:http/encoding";
-import { gunzip, inflate } from "cap:pack";
+import { gunzip, inflate, zstdDecompress } from "cap:pack";
 
 @c {
     struct SimpleAddrInfo {
@@ -38,6 +38,7 @@ const SIMPLE_AF_UNSPEC: i32 = 0;
 const SIMPLE_SOCK_STREAM: i32 = 1;
 const SIMPLE_MAX_REDIRECTS: u8 = 8;
 const SIMPLE_MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+const SIMPLE_MAX_DECOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
 
 fn simpleFindHeaderValue(headers: []const u8, target_name: []const u8): ([]const u8)? {
     let pos: usize = 0;
@@ -240,6 +241,12 @@ pub fn fetchHttpSimple(allocator: std.mem.Allocator, url: []const u8): OwnedByte
                     if (dec_buf := gunzip(body)) return simpleStripUtf8Bom(allocator, dec_buf);
                 } else if (enc == Encoding.Deflate) {
                     if (dec_buf := inflate(body)) return simpleStripUtf8Bom(allocator, dec_buf);
+                } else if (enc == Encoding.Zstd) {
+                    const dec_buf = zstdDecompress(allocator, body, SIMPLE_MAX_DECOMPRESSED_BYTES) catch "";
+                    if (dec_buf.len > 0) {
+                        defer unsafe { allocator.free(dec_buf); }
+                        return simpleStripUtf8Bom(allocator, dec_buf);
+                    }
                 }
             }
         }

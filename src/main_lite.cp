@@ -139,7 +139,7 @@ fn parseLiteOptionsFromProcess(): LiteCliOptions {
 
 fn printLiteUsage() {
     std.debug.print(
-        "capsurf-lite 0.1.0 — Lightweight Native Headless Browser for AI Agents\n\n" ++
+        "capsurf-lite 1.0.0 — Lightweight Native Headless Browser for AI Agents\n\n" ++
         "Usage:\n" ++
         "  capsurf-lite --daemon [--socket <path>] [--max-tabs N] [--tab-mem-mb N] [--tab-timeout-ms N] [--viewport WxH]\n" ++
         "  capsurf-lite fetch <url> [--dump semantic|json|markdown|html] [--screenshot <out.png>] [--eval <js>] [--viewport WxH]\n" ++
@@ -268,7 +268,7 @@ fn runLiteFetch(opts: LiteCliOptions)! {
 pub fn main()! {
     ensureMinStackLimit(64 * 1024 * 1024);
     const opts = parseLiteOptionsFromProcess();
-    if (opts.mode == LiteMode.version) { writeLiteOutput("", "capsurf-lite 0.1.0", true); return; }
+    if (opts.mode == LiteMode.version) { writeLiteOutput("", "capsurf-lite 1.0.0", true); return; }
     if (opts.mode == LiteMode.help) { printLiteUsage(); return; }
     if (opts.mode == LiteMode.daemon) {
         const d_opts = DaemonOptions{

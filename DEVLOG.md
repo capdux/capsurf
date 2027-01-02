@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3394 (2027-01-03) — **🚀 v1.0.0 P1 工程化收口、`zstd` 全链路对齐与 HTTPS + HTTP/2 ALPN 前置审计**
+- 新增 `.github/workflows/{ci,release}.yml`、`README.en.md`、`examples/{playwright_connect.mjs,cli_quickstart.sh}`；`options.cp` 新增 `--screenshot` / 无参 `--dump` 别名；`http_simple.cp` 与 `fetch_core_impl.cp` 对齐 `zstd`（64 MiB 上限）；`main_lite.cp` / `main_gui.cp` 统一版本 `1.0.0`；`session_hooks.cp` 统一 `Chrome/136` 回退 UA。
+- 审计确认 `http_loader.cp` 尚未接入 TLS，向 `cp_agy` 提单 `task-capsurf-20270103-tlsdyn-alpn-and-read-err` 补齐 `cap:crypto/tlsDyn` ALPN 与 EOF/错误区分。
+- 三端 `ReleaseSmall` 实测全部现代 Chrome 特征及 CDP `setDeviceProfile` PASS；全部修改文件 Strict-RAII 零违规。
+
 ### Phase 3392 (2027-01-01) — **🎉 对外发布 v1.0.0 P0 收口与三端 `cpc_cp 1.0.0-selfhost` Release 构建验收**
 - 修复 `dom.cp`、`session_hooks.cp`、`url_impl.cp` 3 处 Release 路径问题；统一 `cap.json` / `browser.cp` / `server.cp` 版本与 `Chrome/136.0.0.0` 标识；重写 `README.md` 并新增 `NOTICE` / `SECURITY.md`。
 - 三端 ReleaseFast + `cap slim` 全部通过：`bin/capsurf`（28M）、`bin/capsurf-lite`（5.0M）、`bin/capsurf-gui`（4.6M，Vulkan 1.3 `--headless-smoke` PASS 0 leaks）。

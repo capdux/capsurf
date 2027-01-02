@@ -93,7 +93,7 @@ struct GuiOptions {
     let resp = OwnedBytes.init(std.heap.c_allocator);
     defer resp.deinit();
     if (std.mem.eql(u8, cmd_slice, "getVersion")) {
-        resp.appendSlice("{\"ok\":true,\"app\":\"capsurf-gui\",\"version\":\"0.1.0\"}") catch {};
+        resp.appendSlice("{\"ok\":true,\"app\":\"capsurf-gui\",\"version\":\"1.0.0\"}") catch {};
     } else {
         resp.appendSlice("{\"ok\":true,\"cmd\":\"") catch {};
         resp.appendSlice(cmd_slice) catch {};

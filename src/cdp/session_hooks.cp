@@ -10190,7 +10190,7 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "    if (typeof window !== 'undefined') window.__capsurf_dispatch_mouse_event = wrappedDispatchMouse;\n" ++
     "  }\n" ++
     "  var pageOrigin = (g.location && g.location.origin && g.location.origin !== 'null') ? String(g.location.origin) : 'null';\n" ++
-    "  var pageUA = (g.navigator && g.navigator.userAgent) ? String(g.navigator.userAgent) : 'Mozilla/5.0 CapSurf/1.0';\n" ++
+    "  var pageUA = (g.navigator && g.navigator.userAgent) ? String(g.navigator.userAgent) : 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';\n" ++
     "  g.__capsurf_reopen_load_pending = 0;\n" ++
     "  g.__capsurf_retained_body_bytes = g.__capsurf_retained_body_bytes || 0;\n" ++
     "  g.__capsurf_retained_req_count = g.__capsurf_retained_req_count || 0;\n" ++

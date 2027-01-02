@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  RUST_MIN_STACK: "268435456"
+  CPC_STRICT_RAII: "1"
+
+jobs:
+  check-and-build:
+    name: Strict-RAII, Build & Smoke Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup CP toolchain & Zig 0.17
+        run: |
+          # Placeholder: install the released CP toolchain (cpc_cp >= 1.0.0-selfhost)
+          # and Zig 0.17 into $PATH, or configure a self-hosted runner that provides them.
+          # Example (uncomment and pin to your release artifact URL/checksum):
+          #   curl -fsSL https://example.invalid/cp-toolchain-linux-x86_64.tar.gz | tar -xz -C /opt/cp
+          #   echo "/opt/cp/bin" >> "$GITHUB_PATH"
+          echo "Checking CP and Zig toolchain availability..."
+          for bin in cap cpc zig; do
+            if ! command -v "$bin" >/dev/null 2>&1; then
+              echo "::error::Missing required tool '$bin'. Install CP toolchain (cpc_cp >= 1.0.0-selfhost) and Zig 0.17."
+              exit 1
+            fi
+          done
+          cap --version || true
+          cpc --version || true
+          zig version
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config zlib1g-dev libsqlite3-dev
+
+      - name: Strict-RAII gate check (core modules)
+        run: |
+          ulimit -s unlimited
+          CORE_FILES=$(find src/actor src/cdp src/css src/dom src/layout -name '*.cp' | sort)
+          if [ -z "$CORE_FILES" ]; then
+            echo "::error::No core .cp files found"
+            exit 1
+          fi
+          # shellcheck disable=SC2086
+          cpc brief --strict-raii -n 8 $CORE_FILES
+
+      - name: Build capsurf (ReleaseSmall)
+        run: |
+          ulimit -s 262144
+          cap build -r -s
+          cap slim bin/capsurf
+          ls -lh bin/capsurf
+
+      - name: Build capsurf-lite (ReleaseSmall)
+        run: |
+          ulimit -s 262144
+          cap build --profile=lite -r -s
+          cap slim bin/capsurf-lite
+          ls -lh bin/capsurf-lite
+
+      - name: Smoke test (fetch --dump markdown)
+        run: |
+          HTML_FILE="$(mktemp --suffix=.html)"
+          trap 'rm -f "$HTML_FILE"' EXIT
+          cat > "$HTML_FILE" <<'EOF'
+          <!doctype html>
+          <html lang="en">
+            <head><title>CapSurf Smoke</title></head>
+            <body>
+              <h1>Hello CapSurf</h1>
+              <p>CI fetch --dump markdown verification.</p>
+            </body>
+          </html>
+          EOF
+          OUT=$(./bin/capsurf fetch "file://${HTML_FILE}" --dump markdown)
+          echo "$OUT"
+          echo "$OUT" | grep -q "Hello CapSurf"
