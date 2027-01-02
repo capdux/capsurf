@@ -3,7 +3,7 @@
 // Migrated from vendor/kitesurf/packages/engine/src/eval/outbound.ts and vendor/kitesurf/packages/engine/src/cdp/page.ts
 
 import { Base64 } from "cap:encoding";
-import { gunzip, inflate, brotliDecompress, zstdDecompress } from "cap:pack";
+import { gunzipAlloc, inflateAlloc, brotliDecompress, zstdDecompress } from "cap:pack";
 import { OwnedBytes } from "cap:col";
 import { TlsDynOptions, TlsDynSession } from "cap:crypto";
 import { H2RawResponse, fetchHttp2OverTls } from "./http2_driver.cp";
@@ -1661,12 +1661,16 @@ pub struct HttpLoader {
                     }
                     if (mock_html.len > 0 && mock_content_encoding.len > 0) {
                         if (HttpLoader.containsIgnoreCase(mock_content_encoding, "gzip") || HttpLoader.containsIgnoreCase(mock_content_encoding, "x-gzip")) {
-                            if (decomp := gunzip(mock_html)) {
-                                mock_html = hl_dupe(session.allocator, decomp) catch decomp;
+                            let dec_opt = gunzipAlloc(session.allocator, mock_html) catch null;
+                            if (*dec_ob := dec_opt) {
+                                defer dec_ob.deinit();
+                                mock_html = hl_dupe(session.allocator, dec_ob.asSlice()) catch mock_html;
                             }
                         } else if (HttpLoader.containsIgnoreCase(mock_content_encoding, "deflate")) {
-                            if (decomp := inflate(mock_html)) {
-                                mock_html = hl_dupe(session.allocator, decomp) catch decomp;
+                            let dec_opt = inflateAlloc(session.allocator, mock_html) catch null;
+                            if (*dec_ob := dec_opt) {
+                                defer dec_ob.deinit();
+                                mock_html = hl_dupe(session.allocator, dec_ob.asSlice()) catch mock_html;
                             }
                         } else if (HttpLoader.containsIgnoreCase(mock_content_encoding, "br")) {
                             const decomp_br = brotliDecompress(session.allocator, mock_html) catch "";
@@ -2237,12 +2241,16 @@ pub struct HttpLoader {
         }
         if (body.len > 0 && resp_content_encoding.len > 0) {
             if (HttpLoader.containsIgnoreCase(resp_content_encoding, "gzip") || HttpLoader.containsIgnoreCase(resp_content_encoding, "x-gzip")) {
-                if (decomp := gunzip(body)) {
-                    body = hl_dupe(session.allocator, decomp) catch decomp;
+                let dec_opt = gunzipAlloc(session.allocator, body) catch null;
+                if (*dec_ob := dec_opt) {
+                    defer dec_ob.deinit();
+                    body = hl_dupe(session.allocator, dec_ob.asSlice()) catch body;
                 }
             } else if (HttpLoader.containsIgnoreCase(resp_content_encoding, "deflate")) {
-                if (decomp := inflate(body)) {
-                    body = hl_dupe(session.allocator, decomp) catch decomp;
+                let dec_opt = inflateAlloc(session.allocator, body) catch null;
+                if (*dec_ob := dec_opt) {
+                    defer dec_ob.deinit();
+                    body = hl_dupe(session.allocator, dec_ob.asSlice()) catch body;
                 }
             } else if (HttpLoader.containsIgnoreCase(resp_content_encoding, "br")) {
                 const decomp_br = brotliDecompress(session.allocator, body) catch "";

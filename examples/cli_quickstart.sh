@@ -41,9 +41,9 @@ Run the following command to launch the lightweight multi-tab daemon:
 
 Supported flags on capsurf-lite:
   --daemon                  Run as a persistent multi-tab Unix-socket daemon
-  --socket <path>           Unix domain socket path (default: /tmp/capsurf.sock)
-  --max-tabs <N>            Maximum concurrent tabs (e.g. 64)
-  --tab-mem-mb <MB>         Per-tab arena memory budget in MiB (e.g. 64)
-  --tab-timeout-ms <ms>     Per-tab idle/operation timeout in ms (e.g. 30000)
+  --socket <path>           Unix domain socket path (omit for stdio fd 0/1 mode)
+  --max-tabs <N>            Maximum concurrent tabs (default: 16; e.g. 64)
+  --tab-mem-mb <MB>         Per-tab arena memory budget in MiB (default: 25; e.g. 64)
+  --tab-timeout-ms <ms>     Per-tab idle/operation timeout in ms (default: 30000)
   --viewport <WxH>          Default viewport size (default: 1280x720)
 EOF

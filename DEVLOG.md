@@ -2,6 +2,10 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3397 (2027-01-03) — **🧹 `gunzipAlloc`/`inflateAlloc` 零泄漏解压迁移与文档/示例 Bug 修复**
+- `cp_agy` 结单 `task-capsurf-20270103-pack-gunzip-inflate-alloc` 后，清除 `_lib/pack` 缓存并将 `http_simple.cp`（2 处）与 `http_loader.cp`（4 处）全部迁移为 `gunzipAlloc`/`inflateAlloc`（`OwnedBytes` 自动释放），`wpt_dbg` `< 10s` 编译通过并 `ack`。
+- 修复 `examples/playwright_connect.mjs`（`CapSurf.setStorageState` 外层包装）与 `examples/cli_quickstart.sh`（`--socket` 默认 stdio 回退与真实默认值 16/25）。
+
 ### Phase 3396 (2027-01-03) — **🛡️ HTTP/2 大请求体窗口续传、Mock 单测与三端 `ReleaseSmall` 同步验收**
 - `http2_driver.cp` + `http_loader.cp` 修复 `> 65535B` `POST`/`PUT` 续传与 `END_STREAM`、`:status` 必选校验、`transfer-encoding` 过滤与 `out_body_cap` 预留 `16384B` 防 `BufferOverflow`；`test_http2_driver.cp` 新增 3 组纯内存 `MockH2Conn` 回归 PASS（982ms，Strict-RAII 零违规）。
 - 审计确认 `lib/pack/gzip.cp` 的 `gunzip`/`inflate` 用 `@alloc` 返回缩小切片无法安全释放，已向 `cp_agy` 提单 `task-capsurf-20270103-pack-gunzip-inflate-alloc` 待上游提供 `gunzipAlloc`/`inflateAlloc`。

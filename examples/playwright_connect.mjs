@@ -34,25 +34,27 @@ async function main() {
 
     // 2. Atomically import Playwright-compatible storageState (cookies + localStorage).
     await cdp.send("CapSurf.setStorageState", {
-      cookies: [
-        {
-          name: "session_demo",
-          value: "capsurf-v1",
-          domain: "example.com",
-          path: "/",
-          httpOnly: true,
-          secure: true,
-          sameSite: "Lax",
-        },
-      ],
-      origins: [
-        {
-          origin: "https://example.com",
-          localStorage: [
-            { name: "theme", value: "light" },
-          ],
-        },
-      ],
+      storageState: {
+        cookies: [
+          {
+            name: "session_demo",
+            value: "capsurf-v1",
+            domain: "example.com",
+            path: "/",
+            httpOnly: true,
+            secure: true,
+            sameSite: "Lax",
+          },
+        ],
+        origins: [
+          {
+            origin: "https://example.com",
+            localStorage: [
+              { name: "theme", value: "light" },
+            ],
+          },
+        ],
+      },
     });
 
     await page.goto(TARGET_URL, { waitUntil: "domcontentloaded" });

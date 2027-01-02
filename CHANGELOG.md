@@ -2,6 +2,13 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3397 (2027-01-03) — **🧹 `gunzipAlloc`/`inflateAlloc` 零泄漏解压迁移与文档/示例 Bug 修复**
+- **验收并 `ack` `cp_agy` 结单 `task-capsurf-20270103-pack-gunzip-inflate-alloc`**：`src/net/http_simple.cp`（2 处）与 `src/net/http_loader.cp`（4 处）全部迁移至 `cap:pack` 的 `gunzipAlloc` / `inflateAlloc`（返回 `OwnedBytes ! GzipError`，作用域 `defer dec_ob.deinit()` 零泄漏自动释放）。
+- **示例与文档 Bug 修复**：
+  - `examples/playwright_connect.mjs`：修复 `CapSurf.setStorageState` 缺失外层 `{ storageState: ... }` 包装（否则必报 `-32602: Missing storageState`），`node --check` 通过。
+  - `examples/cli_quickstart.sh`：修正 `--socket` 默认行为说明（未指定时为 stdio `fd 0/1` 回退），并补标 `--max-tabs`（16）与 `--tab-mem-mb`（25）默认值。
+- **验证**：`http_simple.cp` / `http_loader.cp` 均通过 `cpc brief --strict-raii -n 8`（`raw_alloc: 0, zig_unmanaged: 0`）；清 `_lib/pack` 缓存后 `wpt_dbg` 增量构建（`< 10s`、`transpiled=44`）首次通过，WPT 定向冒烟零倒退。
+
 ### Phase 3396 (2027-01-03) — **🛡️ HTTP/2 大请求体窗口续传修复、Mock 单测、`capsurf-lite`/`gui` `ReleaseSmall` 同步重编**
 - **HTTP/2 边界健壮性修复**：
   - `src/net/http2_driver.cp`：修复 `POST`/`PUT` `> 65535B` 请求体截断与漏发 `END_STREAM`（在 `fetchHttp2OverTls` 中按 `SETTINGS` / `WINDOW_UPDATE` 续传剩余 `DATA` 分片）；校验响应必须存在 `:status`（缺失返回 `error.Http2InvalidStatus`）；按 RFC 9113 §8.2.2 过滤 `transfer-encoding` 响应头。

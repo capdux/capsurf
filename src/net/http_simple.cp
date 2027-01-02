@@ -7,7 +7,7 @@ import { OwnedBytes } from "cap:col";
 import { HTTPClient } from "cap:http/client";
 import { Method } from "cap:http/method";
 import { Encoding } from "cap:http/encoding";
-import { brotliDecompress, gunzip, inflate, zstdDecompress } from "cap:pack";
+import { brotliDecompress, gunzipAlloc, inflateAlloc, zstdDecompress } from "cap:pack";
 
 @c {
     struct SimpleAddrInfo {
@@ -317,9 +317,17 @@ pub fn fetchHttpSimple(allocator: std.mem.Allocator, url: []const u8): OwnedByte
         if (ce := simpleFindHeaderValue(hdrs, "content-encoding")) {
             if (enc := Encoding.fromString(ce)) {
                 if (enc == Encoding.Gzip) {
-                    if (dec_buf := gunzip(body)) return simpleStripUtf8Bom(allocator, dec_buf);
+                    let dec_opt = gunzipAlloc(allocator, body) catch null;
+                    if (*dec_ob := dec_opt) {
+                        defer dec_ob.deinit();
+                        return simpleStripUtf8Bom(allocator, dec_ob.asSlice());
+                    }
                 } else if (enc == Encoding.Deflate) {
-                    if (dec_buf := inflate(body)) return simpleStripUtf8Bom(allocator, dec_buf);
+                    let dec_opt = inflateAlloc(allocator, body) catch null;
+                    if (*dec_ob := dec_opt) {
+                        defer dec_ob.deinit();
+                        return simpleStripUtf8Bom(allocator, dec_ob.asSlice());
+                    }
                 } else if (enc == Encoding.Brotli) {
                     const dec_buf = brotliDecompress(allocator, body) catch "";
                     if (dec_buf.len > 0) {
