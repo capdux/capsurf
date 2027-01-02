@@ -2,6 +2,11 @@
 
 > 历史记录已归档至 `DEVLOG_H.md`。
 
+### Phase 3396 (2027-01-03) — **🛡️ HTTP/2 大请求体窗口续传、Mock 单测与三端 `ReleaseSmall` 同步验收**
+- `http2_driver.cp` + `http_loader.cp` 修复 `> 65535B` `POST`/`PUT` 续传与 `END_STREAM`、`:status` 必选校验、`transfer-encoding` 过滤与 `out_body_cap` 预留 `16384B` 防 `BufferOverflow`；`test_http2_driver.cp` 新增 3 组纯内存 `MockH2Conn` 回归 PASS（982ms，Strict-RAII 零违规）。
+- 审计确认 `lib/pack/gzip.cp` 的 `gunzip`/`inflate` 用 `@alloc` 返回缩小切片无法安全释放，已向 `cp_agy` 提单 `task-capsurf-20270103-pack-gunzip-inflate-alloc` 待上游提供 `gunzipAlloc`/`inflateAlloc`。
+- `wpt_dbg`（增量 `<5s`）与三端 `ReleaseSmall` 同步就绪：`bin/capsurf`（19M）、`bin/capsurf-lite`（3.7M，实测 PASS）、`bin/capsurf-gui`（3.5M，Vulkan 1.3 `--headless-smoke` PASS 0 leaks）。
+
 ### Phase 3395 (2027-01-03) — **🚀 原生纯 CP HTTPS + HTTP/2 (ALPN `h2`/`http/1.1` 回退)、DNS 双栈建链与单测/CLI 收口**
 - `cp_agy` 结单 `task-capsurf-20270103-tlsdyn-alpn-and-read-err` 后，新建 `src/net/http2_driver.cp` 并在 `src/net/http_loader.cp` 完成 `connectTcpHost`（IPv4/IPv6 `getaddrinfo` + 本地/WPT fast-path）与 `TlsDynSession` + `H2TlsConn` 接线；当 ALPN 选中 `h2` 后需回退时重开 `alpn_protos: "\x08http/1.1"` 连接避免脏流复用。
 - 修复 `src/net/http_simple.cp`（`Chrome/136` UA、`Accept-Encoding: gzip, deflate, br, zstd`、`br` 解压、`curl` 默认头）、`src/actor/protocol.cp` + `src/cli/options.cp`（统一 `--dump` 别名解析）与 `src/main.cp` `printUsage()`。

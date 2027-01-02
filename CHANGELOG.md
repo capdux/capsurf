@@ -2,6 +2,14 @@
 
 > 历史记录已归档至 `CHANGELOG_H.md`。
 
+### Phase 3396 (2027-01-03) — **🛡️ HTTP/2 大请求体窗口续传修复、Mock 单测、`capsurf-lite`/`gui` `ReleaseSmall` 同步重编**
+- **HTTP/2 边界健壮性修复**：
+  - `src/net/http2_driver.cp`：修复 `POST`/`PUT` `> 65535B` 请求体截断与漏发 `END_STREAM`（在 `fetchHttp2OverTls` 中按 `SETTINGS` / `WINDOW_UPDATE` 续传剩余 `DATA` 分片）；校验响应必须存在 `:status`（缺失返回 `error.Http2InvalidStatus`）；按 RFC 9113 §8.2.2 过滤 `transfer-encoding` 响应头。
+  - `src/net/http_loader.cp`：`out_body_cap` 预留 `16384B` 响应头空间、`hlWriteH2RespIntoOutBuf` 安全截断避免 `BufferOverflow`，并显式 `defer h2_res.deinit()`。
+- **Mock 回归单测**：`test/unit/net/test_http2_driver.cp` 新增 3 组纯内存 `MockH2Conn` 用例（`70000B POST` 延迟 `WINDOW_UPDATE` 续传、缺失 `:status` 报错、`transfer-encoding` 过滤 + 3 条 `set-cookie` 独立行），`cpc brief --strict-raii` 与 `cap test`（982ms）全部 PASS。
+- **上游提单**：审计发现 `cap:pack` `gunzip`/`inflate` 内部 `@alloc` 返回缩小切片无法安全释放，向 `cp_agy` 提单 `task-capsurf-20270103-pack-gunzip-inflate-alloc`（请求新增 `gunzipAlloc`/`inflateAlloc`）。
+- **三端 `ReleaseSmall` + `cap slim` 全部最新**：`bin/capsurf`（19M，活体 HTTPS PASS）、`bin/capsurf-lite`（3.7M，`1.0.0` + `# LiteOK` PASS）、`bin/capsurf-gui`（3.5M，Vulkan 1.3 `--headless-smoke` P0+P1 PASS 0 leaks）。
+
 ### Phase 3395 (2027-01-03) — **🚀 原生纯 CP HTTPS + HTTP/2（ALPN `h2`/`http/1.1` 回退）主链路落地、DNS 双栈建链与 CLI/单测补齐**
 - **原生 TLS + HTTP/2 主链路**：
   - 验收并 `ack` `cp_agy` 结单 `task-capsurf-20270103-tlsdyn-alpn-and-read-err`（`cap:crypto/tlsDyn` 补齐 `alpn_protos`、`selectedAlpn()` 与 `WantRead`/`WantWrite`/EOF 区分）。

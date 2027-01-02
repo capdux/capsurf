@@ -23,7 +23,7 @@ import {
     lowercaseHeaderName,
     shouldSkipRequestHeader,
 } from "cap:http";
-import { DataWindowState } from "cap:http";
+import { DataWindowState, DataWriteResult } from "cap:http";
 
 const H2_LOCAL_INITIAL_WINDOW: u32 = 4 * 1024 * 1024;
 const H2_LOCAL_MAX_HEADER_LIST: u32 = 65536;
@@ -155,6 +155,7 @@ fn h2DecodeResponseHeaderBlock(
 
     let pos: usize = 0;
     let seen_header = false;
+    let saw_status = false;
     let total_list_size: usize = 0;
     let status_code: u32 = 0;
     let tmp_headers = ManagedVec<u8>.init(allocator);
@@ -190,7 +191,14 @@ fn h2DecodeResponseHeaderBlock(
             if (std.mem.eql(u8, hdr_dec.name, ":status")) {
                 const parsed = h2ParseStatusCode(hdr_dec.value) ?? return error.Http2InvalidStatus;
                 status_code = parsed;
+                saw_status = true;
             }
+            continue;
+        }
+
+        // RFC 9113 §8.2.2: ignore transfer-encoding in HTTP/2 responses so downstream
+        // HTTP/1.1 consumers (http_loader.cp) do not attempt to de-chunk the body.
+        if (std.ascii.eqlIgnoreCase(hdr_dec.name, "transfer-encoding")) {
             continue;
         }
 
@@ -199,6 +207,10 @@ fn h2DecodeResponseHeaderBlock(
         tmp_headers.appendSlice(": ")?;
         tmp_headers.appendSlice(hdr_dec.value)?;
         tmp_headers.appendSlice("\r\n")?;
+    }
+
+    if (!saw_status) {
+        return error.Http2InvalidStatus;
     }
 
     if (status_code >= 100 && status_code <= 199) {
@@ -214,17 +226,45 @@ fn h2DecodeResponseHeaderBlock(
     resp.saw_final_headers = true;
 }
 
-/// Pure Sans-I/O builder: encodes HTTP/2 client connection preface, SETTINGS, WINDOW_UPDATE,
-/// HPACK-encoded HEADERS(+CONTINUATION), and optional windowed DATA frames for stream 1.
-pub fn buildH2RequestBytes(
+fn h2EncodeWindowedDataChunk(
+    req_body: []const u8,
+    body_offset: usize,
+    eff_max_frame: usize,
+    send_win: *DataWindowState,
+    data_buf: *ManagedVec<u8>,
+): DataWriteResult? {
+    const rem = req_body.len - body_offset;
+    const min_win_i32 = if (send_win.stream_window < send_win.conn_window) send_win.stream_window else send_win.conn_window;
+    const max_send: usize = if (rem == 0) 0 else if (min_win_i32 > 0) (if ((min_win_i32 as usize) < rem) (min_win_i32 as usize) else rem) else 0;
+    const max_data_frames = (max_send / eff_max_frame) + 2;
+    const data_reserve = max_send + max_data_frames * 9;
+    data_buf.clear();
+    data_buf.reserve(data_reserve) catch return null;
+    const data_res = encodeDataWindowed(
+        H2_CLIENT_STREAM_ID,
+        req_body[body_offset..req_body.len],
+        eff_max_frame,
+        true,
+        rem,
+        send_win,
+        data_buf.buf[0..data_buf.buf.len],
+    ) ?? return null;
+    if (data_res.bytes_written > 0) {
+        data_buf.len = data_res.bytes_written;
+        data_buf.items = data_buf.buf[0..data_buf.len];
+    }
+    return data_res;
+}
+
+fn buildH2RequestPrefixBytes(
     allocator: std.mem.Allocator,
     method: []const u8,
     scheme: []const u8,
     authority: []const u8,
     path: []const u8,
     req_headers_raw: []const u8,
-    req_body: []const u8,
     cookie_value: []const u8,
+    end_stream_on_headers: bool,
     max_frame_size: usize,
 ): ManagedVec<u8>! {
     const eff_max_frame: usize = if (max_frame_size > 0) max_frame_size else (H2_DEFAULT_MAX_FRAME_SIZE as usize);
@@ -309,11 +349,41 @@ pub fn buildH2RequestBytes(
         H2_CLIENT_STREAM_ID,
         hpack_block.asSlice(),
         eff_max_frame,
-        req_body.len == 0,
+        end_stream_on_headers,
         out.buf[out.len..out.buf.len],
     ) ?? return error.Http2HeaderEncodeFailed;
     out.len += hdr_res.bytes_written;
     out.items = out.buf[0..out.len];
+
+    return out;
+}
+
+/// Pure Sans-I/O builder: encodes HTTP/2 client connection preface, SETTINGS, WINDOW_UPDATE,
+/// HPACK-encoded HEADERS(+CONTINUATION), and optional windowed DATA frames for stream 1.
+pub fn buildH2RequestBytes(
+    allocator: std.mem.Allocator,
+    method: []const u8,
+    scheme: []const u8,
+    authority: []const u8,
+    path: []const u8,
+    req_headers_raw: []const u8,
+    req_body: []const u8,
+    cookie_value: []const u8,
+    max_frame_size: usize,
+): ManagedVec<u8>! {
+    const eff_max_frame: usize = if (max_frame_size > 0) max_frame_size else (H2_DEFAULT_MAX_FRAME_SIZE as usize);
+    let out = buildH2RequestPrefixBytes(
+        allocator,
+        method,
+        scheme,
+        authority,
+        path,
+        req_headers_raw,
+        cookie_value,
+        req_body.len == 0,
+        eff_max_frame,
+    )?;
+    errdefer out.deinit();
 
     // 4. Emit DATA frames if a request body is present.
     if (req_body.len > 0) {
@@ -357,21 +427,31 @@ pub fn fetchHttp2OverTls(
     let resp = H2RawResponse.init(allocator);
     errdefer resp.deinit();
 
-    let req_bytes = buildH2RequestBytes(
+    let req_bytes = buildH2RequestPrefixBytes(
         allocator,
         method,
         scheme,
         authority,
         path,
         req_headers_raw,
-        req_body,
         cookie_value,
+        req_body.len == 0,
         H2_DEFAULT_MAX_FRAME_SIZE as usize,
     )?;
     defer req_bytes.deinit();
 
     conn.writeAll(req_bytes.asSlice())?;
     const headers_sent = true;
+
+    let body_offset: usize = 0;
+    let sent_end_stream: bool = req_body.len == 0;
+    let send_win = DataWindowState{
+        stream_window: H2_INITIAL_REMOTE_WINDOW,
+        conn_window: H2_INITIAL_REMOTE_WINDOW,
+    };
+
+    let data_buf = ManagedVec<u8>.init(allocator);
+    defer data_buf.deinit();
 
     let dispatcher = H2FrameDispatcher.init();
     dispatcher.local_max_header_list_size = H2_LOCAL_MAX_HEADER_LIST;
@@ -392,6 +472,26 @@ pub fn fetchHttp2OverTls(
         rst_done: false,
     };
 
+    // Emit initial window-allowed DATA frames right after HEADERS.
+    if (!sent_end_stream) {
+        const init_res = h2EncodeWindowedDataChunk(
+            req_body,
+            body_offset,
+            H2_DEFAULT_MAX_FRAME_SIZE as usize,
+            &send_win,
+            &data_buf,
+        ) ?? return error.Http2DataEncodeFailed;
+        body_offset += init_res.payload_consumed;
+        if (init_res.sent_end_stream) {
+            sent_end_stream = true;
+        }
+        flow.conn_send_window = send_win.conn_window;
+        stream.window_size = send_win.stream_window;
+        if (init_res.bytes_written > 0) {
+            conn.writeAll(data_buf.asSlice())?;
+        }
+    }
+
     let hpack = HpackSessionCodec.init(allocator, 4096);
     defer hpack.deinit();
 
@@ -410,6 +510,7 @@ pub fn fetchHttp2OverTls(
 
     while (true) {
         let consumed_any = false;
+        let need_body_flush = false;
         while (in_pos < in_buf.len) {
             let consumed: usize = 0;
             const ev_opt = dispatcher.parseNext(in_buf.asSlice()[in_pos..], &consumed) catch {
@@ -421,6 +522,17 @@ pub fn fetchHttp2OverTls(
 
             switch (ev.kind) {
                 .settings_applied => {
+                    if (dispatcher.remote_initial_window_size != flow.remote_initial_window_size) {
+                        const delta: i64 = @as(i64, dispatcher.remote_initial_window_size) - @as(i64, flow.remote_initial_window_size);
+                        flow.remote_initial_window_size = dispatcher.remote_initial_window_size;
+                        const next_win: i64 = @as(i64, stream.window_size) + delta;
+                        if (next_win > 0x7FFFFFFF || next_win < -2147483648) {
+                            return error.Http2FlowControlError;
+                        }
+                        stream.window_size = @as(i32, next_win);
+                        send_win.stream_window = stream.window_size;
+                        need_body_flush = true;
+                    }
                     const n = H2ClientSession.buildSettingsAck(&ctrl_buf);
                     if (n > 0) conn.writeAll(ctrl_buf[0..n])?;
                 },
@@ -431,11 +543,19 @@ pub fn fetchHttp2OverTls(
                 },
                 .ping_ack => {},
                 .window_update_conn => {
-                    * = flow.creditConnSend(ev.window_increment);
+                    if (!flow.creditConnSend(ev.window_increment)) {
+                        return error.Http2FlowControlError;
+                    }
+                    send_win.conn_window = flow.conn_send_window;
+                    need_body_flush = true;
                 },
                 .window_update_stream => {
                     if (ev.stream_id == H2_CLIENT_STREAM_ID) {
-                        * = stream.creditSend(ev.window_increment);
+                        if (!stream.creditSend(ev.window_increment)) {
+                            return error.Http2FlowControlError;
+                        }
+                        send_win.stream_window = stream.window_size;
+                        need_body_flush = true;
                     }
                 },
                 .goaway_received => {
@@ -507,6 +627,30 @@ pub fn fetchHttp2OverTls(
                     }
                 },
                 else => {},
+            }
+        }
+
+        if (need_body_flush && !sent_end_stream && body_offset <= req_body.len) {
+            const rem = req_body.len - body_offset;
+            const min_win_i32 = if (send_win.stream_window < send_win.conn_window) send_win.stream_window else send_win.conn_window;
+            if (rem == 0 || min_win_i32 > 0) {
+                const eff_max_frame: usize = if (dispatcher.remote_max_frame_size > 0) (dispatcher.remote_max_frame_size as usize) else (H2_DEFAULT_MAX_FRAME_SIZE as usize);
+                const next_res = h2EncodeWindowedDataChunk(
+                    req_body,
+                    body_offset,
+                    eff_max_frame,
+                    &send_win,
+                    &data_buf,
+                ) ?? return error.Http2DataEncodeFailed;
+                body_offset += next_res.payload_consumed;
+                if (next_res.sent_end_stream) {
+                    sent_end_stream = true;
+                }
+                flow.conn_send_window = send_win.conn_window;
+                stream.window_size = send_win.stream_window;
+                if (next_res.bytes_written > 0) {
+                    conn.writeAll(data_buf.asSlice())?;
+                }
             }
         }
 

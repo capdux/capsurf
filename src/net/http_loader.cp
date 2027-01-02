@@ -93,9 +93,12 @@ fn hlWriteH2RespIntoOutBuf(resp: H2RawResponse, out_buf: []u8): usize! {
     pos += 2;
     const body = resp.body.asSlice();
     if (body.len > 0) {
-        if (pos + body.len > out_buf.len) return error.BufferOverflow;
-        std.mem.copyForwards(u8, out_buf[pos .. pos + body.len], body);
-        pos += body.len;
+        const avail = out_buf.len - pos;
+        const copy_len = if (body.len <= avail) body.len else avail;
+        if (copy_len > 0) {
+            std.mem.copyForwards(u8, out_buf[pos .. pos + copy_len], body[0..copy_len]);
+            pos += copy_len;
+        }
     }
     return pos;
 }
@@ -2033,7 +2036,7 @@ pub struct HttpLoader {
                 const crlf0_opt = std.mem.indexOf(u8, req_buf[0..req_pos], "\r\n");
                 const hdr_lines_start = if (crlf0_opt != null) crlf0_opt.? + 2 else req_pos;
                 const req_hdrs_raw = req_buf[hdr_lines_start..req_pos];
-                const h2_res_opt: H2RawResponse? = fetchHttp2OverTls(
+                let h2_res_opt: H2RawResponse? = fetchHttp2OverTls(
                     session.allocator,
                     &h2_conn,
                     fetch_method,
@@ -2043,9 +2046,10 @@ pub struct HttpLoader {
                     req_hdrs_raw,
                     fetch_post_data,
                     "",
-                    out_buf.len,
+                    if (out_buf.len > 16384) out_buf.len - 16384 else out_buf.len,
                 ) catch null;
-                if (h2_res := h2_res_opt) {
+                if (*h2_res := h2_res_opt) {
+                    defer h2_res.deinit();
                     total_read = hlWriteH2RespIntoOutBuf(h2_res, out_buf)?;
                     h2_done = true;
                 }
